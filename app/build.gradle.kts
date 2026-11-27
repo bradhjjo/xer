@@ -120,7 +120,7 @@ android {
         unitTests.isReturnDefaultValues = true
         unitTests.isIncludeAndroidResources = true
         unitTests.all { test ->
-            // The terminal engine built for this Mac (scripts/build-libghostty.sh).
+            // The terminal engine built for this machine, a Mac or x86_64 Linux (scripts/build-libghostty.sh).
             test.systemProperty("java.library.path", rootProject.file("terminal/native/host").path)
             listOf("REX_LIVE_HOST", "REX_LIVE_READONLY_HOST").forEach { name ->
                 System.getenv(name)?.let { test.environment(name, it) }

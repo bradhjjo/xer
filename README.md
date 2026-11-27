@@ -236,8 +236,8 @@ The claims above come from tests that run against a real Rex server, not a mock:
   and the full UI. They are skipped unless `REX_LIVE_HOST` is set.
 - **Unit tests.** About 480 tests in all, live ones included. Among them: the board's grouping and
   order, agents that finished while the app was away, and subtasks that must not alert. They run the
-  terminal on the Mac's build of libghostty-vt (`terminal/native/host/librexterm.dylib`), so they need
-  an Apple silicon Mac.
+  terminal on a host build of libghostty-vt in `terminal/native/host`: `librexterm.dylib` for an Apple
+  silicon Mac, `librexterm.so` for x86_64 Linux (`HOST_ONLY=1 scripts/build-libghostty.sh` rebuilds it).
 
 ```sh
 ./gradlew :app:testDebugUnitTest                                              # unit tests
