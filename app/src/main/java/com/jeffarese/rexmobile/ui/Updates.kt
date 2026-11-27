@@ -73,7 +73,7 @@ import com.jeffarese.rexmobile.model.UpdateState
 import com.jeffarese.rexmobile.model.Updater
 import com.jeffarese.rexmobile.model.releaseNoteLines
 
-/** Install the downloaded update, first sending the user to let Chompy install apps if Android doesn't yet. */
+/** Install the downloaded update, first sending the user to let xer install apps if Android doesn't yet. */
 fun startInstall(updater: Updater, context: Context) {
     if (updater.canInstall()) updater.install()
     else runCatching { context.startActivity(updater.permissionIntent()) }
@@ -88,7 +88,7 @@ fun updatePending(updater: Updater): Boolean {
 
 /**
  * Home's card for a new version on its way, ready to install or installing, or for the version
- * just installed. It is laid out like an agent's card under its group's name: Chompy's head with a
+ * just installed. It is laid out like an agent's card under its group's name: xer's mark with a
  * dot in the colour of where the update is, the version, its first note, and the version you have.
  * Tapping it opens [UpdateSheet] through [onOpen]; it takes no room when there is nothing to say,
  * or the user put the version off.
@@ -125,12 +125,12 @@ fun UpdateCard(updater: Updater, onOpen: () -> Unit) {
                     .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    // Chompy's own tile, as a program has its own, with the dot an agent's card has.
+                    // xer's own tile, as a program has its own, with the dot an agent's card has.
                     Box {
                         Box(
                             Modifier.size(26.dp).clip(RoundedCornerShape(7.dp)).background(Rex.surfaceHigh),
                             contentAlignment = Alignment.Center,
-                        ) { Image(painterResource(R.drawable.chompy_head), contentDescription = null, modifier = Modifier.size(21.dp)) }
+                        ) { Image(painterResource(R.drawable.xer_mark), contentDescription = null, modifier = Modifier.size(21.dp)) }
                         Box(
                             Modifier.align(Alignment.BottomEnd).offset(3.dp, 3.dp).size(11.dp)
                                 .background(Rex.surface, CircleShape).padding(2.dp).background(color, CircleShape),
@@ -141,8 +141,8 @@ fun UpdateCard(updater: Updater, onOpen: () -> Unit) {
                         val firstNote = releaseNoteLines(release.notes).firstOrNull()?.text
                         val title = when (s) {
                             null -> "Updated to ${release.version}"
-                            is UpdateState.Available, is UpdateState.Ready -> "Chompy ${release.version}"
-                            is UpdateState.Downloading -> "Downloading Chompy ${release.version}"
+                            is UpdateState.Available, is UpdateState.Ready -> "xer ${release.version}"
+                            is UpdateState.Downloading -> "Downloading xer ${release.version}"
                             is UpdateState.Installing -> "Updating to ${release.version}"
                         }
                         Text(title, color = Rex.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -153,7 +153,7 @@ fun UpdateCard(updater: Updater, onOpen: () -> Unit) {
                             }
                         } else {
                             val detail = when (s) {
-                                is UpdateState.Installing -> "Chompy closes and is back in a moment"
+                                is UpdateState.Installing -> "xer closes and is back in a moment"
                                 else -> error ?: firstNote ?: "See what's new"
                             }
                             Text(detail, color = if (error != null) Rex.error else Rex.textDim, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -223,11 +223,11 @@ fun UpdateSheet(updater: Updater, onDismiss: () -> Unit) {
     ) {
         Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Image(painterResource(R.drawable.chompy_head), contentDescription = null, modifier = Modifier.size(36.dp))
+                Image(painterResource(R.drawable.xer_mark), contentDescription = null, modifier = Modifier.size(36.dp))
                 Spacer(Modifier.width(12.dp))
                 Column {
                     Text(
-                        if (pending == null) "Updated to ${release.version}" else "Chompy ${release.version}",
+                        if (pending == null) "Updated to ${release.version}" else "xer ${release.version}",
                         style = MaterialTheme.typography.titleLarge, color = Rex.text,
                     )
                     val sub = if (pending == null) "What this version brings"
@@ -268,13 +268,13 @@ fun UpdateSheet(updater: Updater, onDismiss: () -> Unit) {
                 is UpdateState.Downloading -> Progress("Downloading… ", pending.progress, percent = (pending.progress * 100).toInt())
                 is UpdateState.Ready -> {
                     pending.error?.let { Problem(it) }
-                    if (!canInstall) Hint("Android asks once to let Chompy install its own updates.")
+                    if (!canInstall) Hint("Android asks once to let xer install its own updates.")
                     Button(onClick = { startInstall(updater, context) }, colors = accent, modifier = wide) {
                         Text(if (canInstall) "Update now" else "Allow and update")
                     }
                     Spacer(Modifier.height(8.dp))
                     Hint(
-                        "Chompy closes to update and is back in a few seconds" +
+                        "xer closes to update and is back in a few seconds" +
                             (if (byItself) ", or updates itself once you've been away a little while" else "") +
                             ". Your sessions keep running on the Mac.",
                     )

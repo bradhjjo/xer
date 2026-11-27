@@ -259,7 +259,7 @@ class AppModel(
     }
 
     /**
-     * Chompy was just replaced by a new version, which ended watching: Android doesn't start it again,
+     * xer was just replaced by a new version, which ended watching: Android doesn't start it again,
      * and after an update made while the user was away, nobody opens the app to.
      */
     fun onReplaced() {

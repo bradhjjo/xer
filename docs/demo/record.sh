@@ -10,7 +10,7 @@ set -e
 D=${0:A:h}
 OUT=${D:h:h}/build/demo
 ADB=${ANDROID_SDK_ROOT:-/opt/homebrew/share/android-commandlinetools}/platform-tools/adb
-APP=com.jeffarese.chompy
+APP=io.github.bradhjjo.xer
 nap() { /bin/sleep $1 }
 # A screenshot named $1, in SHOTS mode only, after waiting $2 seconds there for banners and cards to settle.
 shot() { [[ -z $SHOTS ]] || { nap ${2:-0}; $ADB exec-out screencap -p > $SHOTS/$1.png } }

@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "chompy"
+rootProject.name = "xer"
 include(":app", ":terminal", ":baselineprofile")

@@ -15,6 +15,6 @@ for port in 47321 47322; do
 done
 mk() { rex -S 127.0.0.1:$1 --autostart=false new $2 --window $3 --shell none -- /usr/bin/python3 -I $D/agent.py $4 $OUT/start >/dev/null; }
 mk 47321 billing "retries" story-asks
-mk 47321 chompy "reconnect" story-permit
+mk 47321 xer "reconnect" story-permit
 mk 47322 api "redis" story-work
 mk 47322 handbook "onboarding" story-docs

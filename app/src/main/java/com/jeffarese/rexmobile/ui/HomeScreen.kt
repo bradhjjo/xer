@@ -343,9 +343,9 @@ fun HomeScreen(model: AppModel, onOpen: (Target) -> Unit, onHosts: () -> Unit, o
                         Modifier.statusBarsPadding().padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Image(painterResource(R.drawable.chompy_head), contentDescription = null, modifier = Modifier.size(26.dp))
+                        Image(painterResource(R.drawable.xer_mark), contentDescription = null, modifier = Modifier.size(26.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Chompy", style = MaterialTheme.typography.headlineMedium, fontSize = 26.sp, color = Rex.text)
+                        Text("xer", style = MaterialTheme.typography.headlineMedium, fontSize = 26.sp, color = Rex.text)
                         Spacer(Modifier.width(12.dp))
                         val summary = buildList {
                             if (hosts.isNotEmpty()) add("${hosts.count { it.second.status == ConnStatus.ONLINE }}/${hosts.size} hosts")

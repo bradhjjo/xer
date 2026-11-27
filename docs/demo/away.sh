@@ -25,7 +25,7 @@ for node in re.findall(r"<node [^>]*>", sys.stdin.read()):
 
 $D/stage.sh >/dev/null
 # Battery limits back on, so Settings asks for them to be lifted again.
-$ADB shell dumpsys deviceidle whitelist -com.jeffarese.chompy >/dev/null 2>&1 || true
+$ADB shell dumpsys deviceidle whitelist -io.github.bradhjjo.xer >/dev/null 2>&1 || true
 $ADB shell rm -f /sdcard/away.mp4
 $ADB shell screenrecord --bit-rate 16000000 /sdcard/away.mp4 &
 nap 2.5
@@ -33,7 +33,7 @@ tap "Notify when away"
 nap 1.5
 $ADB shell input swipe 540 1400 540 900 400            # up to the row it adds
 nap 1.5
-tap "Let Chompy run in the background"          # Android asks to let it run unrestricted
+tap "Let xer run in the background"          # Android asks to let it run unrestricted
 nap 1.5
 tap "Allow"
 nap 2

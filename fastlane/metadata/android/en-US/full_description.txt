@@ -1,4 +1,4 @@
-Chompy shows what your coding agents are doing on every machine at once, and opens a real terminal when one of them needs you. It is an unofficial client for Rex, Superlogical's terminal multiplexer, and connects to the Rex servers you run yourself.
+xer shows what your coding agents are doing on every machine at once, and opens a real terminal when one of them needs you. It is an unofficial client for Rex, Superlogical's terminal multiplexer, and connects to the Rex servers you run yourself.
 
 THE AGENTS COME FIRST
 
@@ -7,7 +7,7 @@ Home opens on a board of every agent on every host, ordered by what needs you:
 • Failed and Done: results you haven't looked at yet, even ones that finished while your phone was asleep
 • Working: agents still running, with progress when they report it
 
-When Claude Code asks for permission or asks a question, its card offers the answers, so one tap answers it from Home or from its notification. Before pressing an answer, Chompy reads the screen again, and presses nothing if the question has changed.
+When Claude Code asks for permission or asks a question, its card offers the answers, so one tap answers it from Home or from its notification. Before pressing an answer, xer reads the screen again, and presses nothing if the question has changed.
 
 Every status comes from the program itself, through Rex's OSC 7501 program status protocol. Nothing is guessed from what's on the screen.
 
@@ -34,6 +34,6 @@ WHAT YOU NEED
 • A Rex server of your own that your phone can reach, for example over Tailscale
 • A phone with a 64-bit ARM processor, on Android 8 or later
 
-Chompy is open source, under the Apache License 2.0: https://github.com/jeffarese/chompy
+xer is open source, under the Apache License 2.0: https://github.com/bradhjjo/xer
 
-Chompy is unofficial: it isn't affiliated with or endorsed by Superlogical. Rex belongs to Superlogical, and each program's logo to its owner.
+xer is unofficial: it isn't affiliated with or endorsed by Superlogical. Rex belongs to Superlogical, and each program's logo to its owner.

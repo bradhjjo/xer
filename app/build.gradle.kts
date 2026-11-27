@@ -21,7 +21,7 @@ val namedHosts: String? = findProperty("rex.defaultHosts") as String?
 val defaultHosts: String = namedHosts ?: localProps.getProperty("rex.defaultHosts", "")
 
 // Where release builds find their updates: the GitHub releases of rex.updateRepo, a public repository.
-val updateRepo: String = localProps.getProperty("rex.updateRepo", "jeffarese/chompy")
+val updateRepo: String = localProps.getProperty("rex.updateRepo", "bradhjjo/xer")
 
 // Release signing comes from keystore.properties (also untracked); without it, release builds use
 // the debug key so a sideloadable APK can still be produced. The play build is signed with the upload
@@ -36,7 +36,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.jeffarese.chompy"
+        applicationId = "io.github.bradhjjo.xer"
         minSdk = 26
         targetSdk = 36
         versionCode = 48

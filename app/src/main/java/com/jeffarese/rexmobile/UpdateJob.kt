@@ -15,7 +15,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
- * Keeps Chompy up to date while it is closed: every few hours on Wi-Fi it looks for a new version and
+ * Keeps xer up to date while it is closed: every few hours on Wi-Fi it looks for a new version and
  * installs it, and a while after the user leaves the app it installs the one already downloaded. Only
  * in builds that update themselves; the play build leaves it out.
  */

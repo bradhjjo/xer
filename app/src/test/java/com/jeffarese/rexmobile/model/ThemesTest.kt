@@ -56,7 +56,7 @@ class ThemesTest {
         assertEquals(0xff091a30.toInt(), ocean.terminalColors[TextStyle.COLOR_INDEX_BACKGROUND])
         assertEquals("Sandstone", model.themes.name(Themes.DEFAULT_LIGHT))
         assertNull(model.themes.byId(Themes.DEFAULT))
-        assertEquals("Chompy", model.themes.name(Themes.DEFAULT))
+        assertEquals("xer", model.themes.name(Themes.DEFAULT))
     }
 
     @Test

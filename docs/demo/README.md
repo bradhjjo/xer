@@ -90,6 +90,8 @@ little longer at some of them, for the last banner to go and the note's card to 
   question arriving as a notification, and its answer from there. The video lands in
   `build/demo/away-raw.mp4`, for the foreground service declaration, and the notification shade in
   `build/demo/notification.png`, for the listing.
+- (xer: the recordings and stills this makes were Chompy's and are removed from `docs/media` and
+  `docs/play/shots`; `store-art.py` goes with them until it is written again for xer's mark.)
 - **The promo video**, landscape as Play shows it: the take over a backdrop with the name, made by
   [`store-art.py`](../play/store-art.py) with the icon, the feature graphic and the screenshots.
 
@@ -97,7 +99,7 @@ little longer at some of them, for the last banner to go and the note's card to 
   python3 docs/play/store-art.py
   ffmpeg -loop 1 -i build/demo/promo-backdrop.png -ss 0.3 -i build/demo/demo-raw.mp4 \
     -filter_complex "[1:v]fps=60,scale=486:1080:flags=lanczos[p];[0:v][p]overlay=1250:0:shortest=1,format=yuv420p" \
-    -c:v libx264 -preset slow -crf 20 -r 60 -movflags +faststart -an build/demo/chompy-promo-1080p.mp4
+    -c:v libx264 -preset slow -crf 20 -r 60 -movflags +faststart -an build/demo/xer-promo-1080p.mp4
   ```
 
 Stop the servers with Ctrl-C when done; their state is all under `build/demo/state` and `build/demo/state2`.

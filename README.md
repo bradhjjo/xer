@@ -1,19 +1,13 @@
-# Chompy, a client for Rex
+# xer, a client for Rex
 
-<p align="center"><img src="art/preview/logo-B.png" width="128" alt="Chompy: a robot T-rex's head in a sunset gradient, grinning, on dark plum."></p>
+<p align="center"><img src="art/preview/logo.png" width="128" alt="xer: a bold x in a teal to violet gradient beside a terminal cursor, on deep navy."></p>
 
 An unofficial Android client for [Rex](https://www.superlogical.com), Superlogical's multiplexer.
 It shows what your agents are doing on every machine at once, and opens a real terminal,
 running the same engine as the Rex server, when one of them needs you.
 
-<p align="center">
-  <img src="docs/media/agent-board.gif" width="320" alt="Four Claude Code agents work on two Macs, Studio and MacBook. The one adding retries asks which queue to use, and is answered from its card on the board with one tap on webhooks. The onboarding guide finishes and moves to Done. The reconnect fix wants to run the tests: its terminal opens with the permission menu as a card, and a tap on Yes allows it. Once they pass, Claude leaves a note that shows as a card too: Learn more opens its explanation and Understood puts it away. Then Claude's controls open over the key bar, and its effort goes from high to max from the Effort chip's menu. Back on the board, a swipe clears the finished guide.">
-</p>
-<p align="center"><sub>
-  48 seconds, unedited, on an emulator (<a href="docs/media/agent-board.mp4">MP4, 720p</a>).
-  The agents are scripts that report with OSC 7501; the servers, the app and the taps are real.
-  <a href="docs/demo">How it was recorded.</a>
-</sub></p>
+xer is a fork of [Chompy](https://github.com/jeffarese/chompy) by jeffarese, maintained separately
+under the Apache License 2.0. See [NOTICE.md](NOTICE.md) for what it changes.
 
 ## Get it
 
@@ -22,31 +16,24 @@ over Tailscale, and a phone with a 64-bit ARM processor on Android 8 or later.
 
 ### Install
 
-<a href="https://play.google.com/store/apps/details?id=com.jeffarese.chompy"><img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" height="80" alt="Get it on Google Play"></a>
-
-**From [Google Play](https://play.google.com/store/apps/details?id=com.jeffarese.chompy)**, which keeps it
-up to date. It can be a version behind GitHub while Google reviews the latest.
-
-**Or from GitHub:**
-
-1. On the phone, open the **[latest release](https://github.com/jeffarese/chompy/releases/latest)**
-   and download `chompy-<version>.apk` from its Assets.
+1. On the phone, open the **[latest release](https://github.com/bradhjjo/xer/releases/latest)**
+   and download `xer-<version>.apk` from its Assets.
 2. Open the download. Android asks to let your browser (or Files) install apps the first time:
    allow it in the screen it opens, go back, and tap **Install**.
-3. Open Chompy. From then on it finds new versions on GitHub itself and offers them on Home.
+3. Open xer. From then on it finds new versions on GitHub itself and offers them on Home.
 
-Both are signed with the same key, so you can move from one to the other without uninstalling. To check
-an APK is Chompy's, `apksigner verify --print-certs chompy-<version>.apk` should print this SHA-256 for
-the certificate:
+xer has its own application ID and signing key, so it installs beside Chompy rather than over it.
+To check an APK is xer's, `apksigner verify --print-certs xer-<version>.apk` should print this
+SHA-256 for the certificate:
 
 ```
-64:03:CD:23:09:07:AF:16:1F:18:22:B7:1B:DA:99:31:64:A5:C2:CB:84:7C:08:C1:84:F0:36:C3:89:2A:59:4A
+TODO: the xer release key's certificate SHA-256, once the key exists
 ```
 
 ### Connect to your Mac
 
 1. On the Mac, run `rex server tailscale pair` to show a pairing code.
-2. In Chompy's welcome, tap **Scan a pairing code** and point the camera at it. Or type the address
+2. In xer's welcome, tap **Scan a pairing code** and point the camera at it. Or type the address
    from Rex's Server settings, such as `mac-rex.tail1234.ts.net`.
 3. Tap **Connect**. The app checks it can reach the server before adding it. If it uses a tailnet
    address, Tailscale has to be running on the phone too.
@@ -97,11 +84,6 @@ rather than guessing from the screen:
   way the terminal reads it. Before pressing one, the app reads the screen again, and presses
   nothing if the question, the command or the options have changed.
 
-<p align="center">
-  <img src="docs/media/board.png" width="250" alt="The board: under Needs you, Claude asking which queue to use and Claude asking to run the tests, each card with its answers; below them a failed test run with its subtasks, a finished Terraform plan and agents working.">
-  <img src="docs/media/answer.png" width="250" alt="The terminal opened on the Claude that wants permission, with its menu as a card: Yes, Yes and don't ask again, or No.">
-  <img src="docs/media/note.png" width="250" alt="Once the tests pass, Claude leaves a note, shown as a card: what happened, why, and what to do.">
-</p>
 
 ## The terminal is the server's terminal
 
@@ -133,7 +115,7 @@ the host.
 ### Scrolling Claude Code: classic and fullscreen
 
 Claude Code draws its screen in one of two ways, set by `tui` in its settings or with `/tui`. Both
-work in Chompy: the board, answers from cards and notifications, notes and Claude's controls are the
+work in xer: the board, answers from cards and notifications, notes and Claude's controls are the
 same in either. They differ in where the conversation lives, and that decides how scrolling feels on
 a phone.
 
@@ -144,19 +126,12 @@ a phone.
 | A drag on the phone | Scrolls the phone's copy, with no network | Goes to Claude as mouse-wheel events, and the phone waits for Claude to redraw |
 | Measured live | Within 0.03 lines of the finger; a fling glides; your place holds while Claude prints | 0.5 to 3.5 lines behind the finger, in whole-line jumps; a fling keeps redrawing for about a second after you let go |
 
-<p align="center">
-  <img src="docs/media/scroll-compare.gif" width="648" alt="The same Claude Code reply of 100 numbered lines, in classic on the left and fullscreen on the right, with the same finger movements on both: a slow drag back, a fling back and a fling forward. Classic follows the finger and glides after the fling. Fullscreen starts late, moves in jumps of whole lines, and keeps redrawing for over a second after the finger lifts.">
-</p>
-<p align="center"><sub>
-  The same drags and flings on both, on an emulator through a link with 245 ms round trip, about a
-  phone on mobile data (<a href="docs/media/scroll-compare.mp4">MP4, 60 fps</a>). The dot is the finger.
-</sub></p>
 
 Fullscreen is fine for glancing at the last reply. For reading back through a long conversation on
 the phone, classic is much better, and nothing on the phone can make fullscreen scroll the same way:
 there's no history in the terminal to scroll, only what Claude redraws.
 
-Chompy doesn't change Claude's mode for you. When scrolling a fullscreen Claude starts waiting on the
+xer doesn't change Claude's mode for you. When scrolling a fullscreen Claude starts waiting on the
 network (wheel events taking 150 ms or more to answer, as on mobile data), a note says why. On a
 quick link, such as Wi-Fi at home, it stays quiet. Closed, it stays away for that terminal; "Don't
 show again" turns it off everywhere, and Settings has it under Terminal.
@@ -238,7 +213,7 @@ app uses it:
 - Installed from GitHub, the app updates itself from its releases there. Every few hours, closed or
   not, it looks for a new version and downloads it on Wi-Fi; on Android 12 and later it installs it by
   itself once you have been away from the app a minute or more, or as long as it keeps your place if
-  that is longer. A download installs only if its SHA-256 matches, it is Chompy, it is newer, and it
+  that is longer. A download installs only if its SHA-256 matches, it is xer, it is newer, and it
   is signed with the same key. Installed from Google Play, Play updates it, and the app has no updater
   of its own.
 
@@ -246,7 +221,7 @@ Each program in a tab shows its own logo on its brand's colour, from [Simple Ico
 (CC0), [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT) and [Iconify's logos](https://github.com/gilbarbara/logos)
 (CC0) or the project's own repository, with [Lucide](https://lucide.dev) (ISC) glyphs for generic
 programs and ones whose logo isn't free to use ([`art/glyphs`](art/glyphs) lists each one's source and [license](art/glyphs/GLYPH-LICENSES.txt)). Settings › Look has 15 themes of
-Chompy's own, 9 dark and 6 light, each with terminal colors to match. [`art/themes/themes.py`](art/themes/themes.py)
+xer's own, 9 dark and 6 light, each with terminal colors to match. [`art/themes/themes.py`](art/themes/themes.py)
 makes them from a few colors each, and keeps every status, accent and terminal color at 4.5:1 or more.
 
 ## Measured, not assumed
@@ -299,7 +274,7 @@ Optional settings live in `local.properties`, which is not committed:
 | Key | What it does |
 |---|---|
 | `rex.defaultHosts` | Hosts offered on first launch of a debug build, as `Label=address,Label=address`. A build can also pass `-Prex.defaultHosts=...`. Release and Play builds offer none. |
-| `rex.updateRepo` | Where release builds look for updates, `jeffarese/chompy` unless set |
+| `rex.updateRepo` | Where release builds look for updates, `bradhjjo/xer` unless set |
 
 `./gradlew :app:assembleRelease` makes the APK for GitHub, and `./gradlew :app:bundlePlay` the bundle
 for Google Play, which leaves the updater out. Their signing keys come from `keystore.properties`.
@@ -316,17 +291,14 @@ Without it, both are signed with the debug key, so they still install.
 | `app/src/main/java/.../ui` | Compose screens: Home and the board, the terminal, Settings, onboarding |
 | `terminal/` | The terminal view, from Termux, over libghostty-vt: the JNI bridge, the native library, and Android's keys as Ghostty's |
 | `docs/perf`, `docs/demo` | The benchmark harness and [results](docs/perf/results.md); how the demo video, stills and Play's videos were made |
-| `docs/play`, `fastlane/` | How Chompy goes to Google Play, and its store listing |
+| `docs/play`, `fastlane/` | How xer goes to Google Play, and its store listing |
 | `scripts/` | Building libghostty, benchmarks, publishing releases |
 
-Copyright 2026 Jeff Arese. Chompy's own code is under the [Apache License 2.0](LICENSE);
+Copyright 2026 Jeff Arese. xer's own code is under the [Apache License 2.0](LICENSE);
 [`terminal/NOTICE.md`](terminal/NOTICE.md) lists what it builds on and their licenses.
 [PRIVACY.md](PRIVACY.md) says what the app sends where (only to your own servers, and Google's code
 scanner if you scan a pairing code), and [SECURITY.md](SECURITY.md) how to report a security problem.
 
-Chompy is unofficial: it isn't affiliated with or endorsed by Superlogical, and uses Rex's public API.
+xer is unofficial: it isn't affiliated with or endorsed by Superlogical, and uses Rex's public API.
 Rex belongs to Superlogical, and each program's logo to its owner. Jujutsu's logo is copyright 2025
-J. Jennings, SVG by Lucas Garron, under CC BY 4.0. Chompy's style borrows from the
-Android robot, which is reproduced or modified from work created and shared by Google and used
-according to terms described in the Creative Commons 3.0 Attribution License. Google Play and the
-Google Play logo are trademarks of Google LLC.
+J. Jennings, SVG by Lucas Garron, under CC BY 4.0. Google Play is a trademark of Google LLC.

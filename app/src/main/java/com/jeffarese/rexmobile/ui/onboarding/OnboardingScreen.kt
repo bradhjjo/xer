@@ -173,9 +173,9 @@ private fun StepLayout(action: String, onAction: () -> Unit, enabled: Boolean = 
 private fun WelcomeStep(onNext: () -> Unit) {
     StepLayout("Get started", onNext) {
         Spacer(Modifier.height(24.dp))
-        Image(painterResource(R.drawable.chompy), contentDescription = null, modifier = Modifier.size(72.dp))
+        Image(painterResource(R.drawable.xer_mark), contentDescription = null, modifier = Modifier.size(72.dp))
         Spacer(Modifier.height(4.dp))
-        Text("Chompy", style = MaterialTheme.typography.headlineMedium, color = Rex.text)
+        Text("xer", style = MaterialTheme.typography.headlineMedium, color = Rex.text)
         Text(
             "A client for Rex: watch and drive the terminals and agents running in Rex on your Mac.",
             color = Rex.textDim, style = MaterialTheme.typography.bodyLarge,
@@ -309,7 +309,7 @@ private fun ConnectStep(model: AppModel, onAdded: () -> Unit) {
 
     StepLayout(
         action = when {
-            connected != null -> if (model.settings.watchInBackground.value) "Open Chompy" else "Next"
+            connected != null -> if (model.settings.watchInBackground.value) "Open xer" else "Next"
             probe == Probe.Testing -> "Connecting…"
             probe is Probe.Failed -> "Try again"
             else -> "Connect"
@@ -357,7 +357,7 @@ private fun ConnectStep(model: AppModel, onAdded: () -> Unit) {
                     Text(
                         "${hostOf(p.url)} is on a tailnet. " +
                             (if (missing) "Install Tailscale and sign in to the Mac's tailnet" else "Turn Tailscale on") +
-                            ", and Chompy connects by itself.",
+                            ", and xer connects by itself.",
                         color = Rex.textDim, fontSize = 13.sp, lineHeight = 18.sp,
                     )
                     TextButton(
@@ -423,7 +423,7 @@ internal fun NotifyStep(model: AppModel, onDone: () -> Unit) {
     val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { resumed++ }
 
     StepLayout(
-        action = if (watching) "Open Chompy" else "Notify me",
+        action = if (watching) "Open xer" else "Notify me",
         onAction = {
             if (watching) onDone()
             else {
@@ -434,8 +434,8 @@ internal fun NotifyStep(model: AppModel, onDone: () -> Unit) {
     ) {
         Text("Know when you're needed", style = MaterialTheme.typography.headlineMedium, color = Rex.text)
         Text(
-            "Chompy can stay connected after you leave, so a notification says when an agent needs you, finishes or fails. " +
-                "Android shows that Chompy is running while it does.",
+            "xer can stay connected after you leave, so a notification says when an agent needs you, finishes or fails. " +
+                "Android shows that xer is running while it does.",
             color = Rex.textDim,
         )
         if (!watching) {
@@ -453,14 +453,14 @@ internal fun NotifyStep(model: AppModel, onDone: () -> Unit) {
             }
         }
         if (!notificationsOn) {
-            FixCard("Notifications are off for Chompy", "Turn them on to hear from your agents", "Turn them on") {
+            FixCard("Notifications are off for xer", "Turn them on to hear from your agents", "Turn them on") {
                 context.startActivity(
                     Intent(SystemSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(SystemSettings.EXTRA_APP_PACKAGE, context.packageName),
                 )
             }
         }
         if (!batteryFree) {
-            FixCard("Let Chompy run in the background", "Otherwise the phone may close it to save battery, and the notifications stop", "Allow") {
+            FixCard("Let xer run in the background", "Otherwise the phone may close it to save battery, and the notifications stop", "Allow") {
                 @SuppressLint("BatteryLife")
                 val ask = Intent(SystemSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
                 context.startActivity(ask)

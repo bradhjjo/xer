@@ -195,7 +195,7 @@ class UpdaterTest {
 
     @Test
     fun aDownloadThatIsntRexIsThrownAway() {
-        problem = "The download isn't signed with Chompy's key"
+        problem = "The download isn't signed with xer's key"
         val u = updater()
         u.check()
         val available = u.await { it as? UpdateState.Available }
@@ -352,7 +352,7 @@ class UpdaterTest {
         val u = updater()
         u.check()
         val ready = u.await { it as? UpdateState.Ready }
-        // Android doesn't let Chompy install apps yet.
+        // Android doesn't let xer install apps yet.
         shadowOf(context.packageManager).setCanRequestPackageInstalls(false)
         untilAway = 0
         u.onAway()

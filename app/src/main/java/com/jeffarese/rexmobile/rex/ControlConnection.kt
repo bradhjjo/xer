@@ -69,7 +69,7 @@ class ControlConnection(
                     putJsonObject("client") {
                         put("kind", "app")
                         put("platform", "other")
-                        put("name", "Chompy")
+                        put("name", "xer")
                         put("version", BuildConfig.VERSION_NAME)
                     }
                     if (reconnectToken != null) put("reconnect_token", reconnectToken)

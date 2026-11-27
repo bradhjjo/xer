@@ -1,13 +1,13 @@
-# Chompy's privacy policy
+# xer's privacy policy
 
 Last updated: 30 October 2026
 
-Chompy is an Android client for Rex servers you run yourself. It has no servers, accounts, analytics,
+xer is an Android client for Rex servers you run yourself. It has no servers, accounts, analytics,
 ads or crash reporting of its own. Its developer receives nothing from the app.
 
-## What Chompy talks to
+## What xer talks to
 
-- **The Rex servers you add.** Chompy connects only to the addresses you type in or scan from a
+- **The Rex servers you add.** xer connects only to the addresses you type in or scan from a
   pairing code. What you see and type in a terminal, and your agents' status, go between your phone
   and your server, and nowhere else.
 - **Google's code scanner, if you scan a pairing code.** The scanner is part of Google Play services.
@@ -16,19 +16,19 @@ ads or crash reporting of its own. Its developer receives nothing from the app.
   version, how long a scan took, and an identifier for the installation that isn't meant to identify
   you or the phone. Google describes this in [ML Kit's data disclosure](https://developers.google.com/ml-kit/android-data-disclosure).
   You can type an address instead and never open the scanner.
-- **GitHub, in the version from GitHub only.** That version checks Chompy's releases on GitHub every
+- **GitHub, in the version from GitHub only.** That version checks xer's releases on GitHub every
   few hours, also while the app is closed, and downloads its updates from there. GitHub sees the request as it sees any
   visit, under [GitHub's privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement).
   The version from Google Play makes no such checks: Play updates it.
 
 Notifications are made on the phone, from what your servers report. No push service is involved.
 
-## What Chompy keeps on your phone
+## What xer keeps on your phone
 
 The hosts you added, your settings, which finished results you've already seen, a log of how the app
 reconnected after it was away, and the last crash report, which Settings shows you and nothing sends.
 They stay in the app's private storage, aren't included in Android's backups, and go when you
-uninstall Chompy.
+uninstall xer.
 
 ## Permissions
 
@@ -39,19 +39,19 @@ uninstall Chompy.
 | Foreground service | To keep connected to your servers while the app is away, if you turn on Notify when away |
 | Run in the background (battery) | Asked for when you turn on Notify when away, so Android doesn't close that connection |
 | Vibrate | For alerts while the app is open |
-| Install apps, update without asking (GitHub version only) | To install Chompy's own updates, from Android 12 without asking each time. The Google Play version has neither |
+| Install apps, update without asking (GitHub version only) | To install xer's own updates, from Android 12 without asking each time. The Google Play version has neither |
 
-Chompy doesn't use the camera itself: Google's scanner does, for the moment it is open.
+xer doesn't use the camera itself: Google's scanner does, for the moment it is open.
 
 ## Children
 
-Chompy is a tool for software developers and isn't directed at children.
+xer is a tool for software developers and isn't directed at children.
 
 ## Changes
 
 Changes to this policy are made in this file, with the date above.
-[Its history](https://github.com/jeffarese/chompy/commits/main/PRIVACY.md) shows every earlier version.
+[Its history](https://github.com/bradhjjo/xer/commits/main/PRIVACY.md) shows every earlier version.
 
 ## Contact
 
-Jeff Arese, [jeffarese@gmail.com](mailto:jeffarese@gmail.com)
+The maintainers of xer, through [its issues on GitHub](https://github.com/bradhjjo/xer/issues).

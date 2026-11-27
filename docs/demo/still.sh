@@ -7,7 +7,7 @@ set -e
 D=${0:A:h}
 OUT=${D:h:h}/build/demo
 ADB=${ANDROID_SDK_ROOT:-/opt/homebrew/share/android-commandlinetools}/platform-tools/adb
-APP=com.jeffarese.chompy
+APP=io.github.bradhjjo.xer
 R=(rex -S 127.0.0.1:47321 --autostart=false)
 mkdir -p $OUT
 rm -f $OUT/start
@@ -18,7 +18,7 @@ still() { $R new $1 --window $2 --shell none -- /usr/bin/python3 -I $D/agent.py 
 still billing "retries" claude blocked "Add retries to the webhook sender" "Which queue should the retries use?"
 still vt-parser "tests" cargo error "Test the parser" "2 of 148 tests failed"
 still infra "staging" terraform done "Plan staging" "Plan: 3 to add, 1 to change, 0 to destroy"
-still chompy "reconnect" claude working "Fix reconnect after a network change" "Editing NetworkWatch.kt"
+still xer "reconnect" claude working "Fix reconnect after a network change" "Editing NetworkWatch.kt"
 still deploy-tool "cobra" codex working "Port the CLI flags to cobra" "Mapping 23 flags"
 still site "notes" gemini working "Draft the release notes" "Polishing the wording"
 

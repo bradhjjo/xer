@@ -18,7 +18,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class PaletteContrastTest {
     private val themes = Themes(ApplicationProvider.getApplicationContext()).all
-    private val palettes = listOf("Chompy" to Palette.Default) + themes.map { it.name to paletteOf(it) }
+    private val palettes = listOf("xer" to Palette.Default) + themes.map { it.name to paletteOf(it) }
 
     @After
     fun tearDown() = Rex.wear(Palette.Default)

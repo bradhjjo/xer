@@ -15,7 +15,7 @@ enum class Appearance(val label: String) {
 }
 
 /**
- * One of Chompy's themes, from art/themes/themes.py: its UI colors by token name, and its terminal
+ * One of xer's themes, from art/themes/themes.py: its UI colors by token name, and its terminal
  * colors.
  */
 @Serializable
@@ -48,7 +48,7 @@ data class RexTheme(
 }
 
 /**
- * Chompy's themes, read once from the app's assets, and its own look beside them. Reading them all
+ * xer's themes, read once from the app's assets, and its own look beside them. Reading them all
  * takes a while, so the ones the app last wore, a dark one and a light one, are also kept in a small
  * file: a launch in one of them wears it without reading the rest.
  */
@@ -79,7 +79,7 @@ class Themes(private val context: Context) {
         return all.firstOrNull { it.id == id }
     }
 
-    /** "Chompy" for the app's own look, else the theme's name. */
+    /** "xer" for the app's own look, else the theme's name. */
     fun name(id: String): String = byId(id)?.name ?: DEFAULT_NAME
 
     /** Keep [theme], which the app now wears, for the next launch, in place of the last one as dark or as light. */
@@ -100,7 +100,7 @@ class Themes(private val context: Context) {
         const val WORN_FILE = "worn-themes.json"
         /** The app's own dark look, from before it had themes. */
         const val DEFAULT = "rex"
-        const val DEFAULT_NAME = "Chompy"
+        const val DEFAULT_NAME = "xer"
         const val DEFAULT_LIGHT = "sandstone"
     }
 }

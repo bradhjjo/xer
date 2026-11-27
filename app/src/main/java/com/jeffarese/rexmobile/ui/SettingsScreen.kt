@@ -124,7 +124,7 @@ private val ALERT_CHANNELS = listOf(
 
 private enum class Page { LICENSES, CRASH, RETURNS, KEYS, STRIP, THEMES }
 
-private const val PRIVACY_POLICY = "https://github.com/jeffarese/chompy/blob/main/PRIVACY.md"
+private const val PRIVACY_POLICY = "https://github.com/bradhjjo/xer/blob/main/PRIVACY.md"
 
 /**
  * The app's settings, and the way to the hosts. [onShowWelcome], when there is a welcome to show,
@@ -150,11 +150,11 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
             return
         }
         Page.CRASH -> {
-            ReportPage("Last crash report", crash.orEmpty(), "Chompy crash", "Copy report", onBack = { page = null })
+            ReportPage("Last crash report", crash.orEmpty(), "xer crash", "Copy report", onBack = { page = null })
             return
         }
         Page.RETURNS -> {
-            ReportPage("Coming back to the app", returns.orEmpty(), "Chompy returns", "Copy log", onBack = { page = null })
+            ReportPage("Coming back to the app", returns.orEmpty(), "xer returns", "Copy log", onBack = { page = null })
             return
         }
         Page.KEYS -> {
@@ -255,7 +255,7 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
                     Divider()
                     SwitchRow(
                         "Terminals in the theme's colors",
-                        "Off, they keep the colors the Mac sends. The Chompy look always does.",
+                        "Off, they keep the colors the Mac sends. The xer look always does.",
                         terminalColors,
                     ) { settings.terminalColorsFromTheme.value = it }
                 }
@@ -343,7 +343,7 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
                     SwitchRow(
                         "Notify when away",
                         "Stay connected after you leave, so a notification says when an agent needs you, finishes or fails. " +
-                            "Android shows that Chompy is running.",
+                            "Android shows that xer is running.",
                         watching,
                     ) { on ->
                         settings.watchInBackground.value = on
@@ -376,7 +376,7 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
                     }
                     if (watching && !notificationsOn) {
                         Divider()
-                        SettingRow("Notifications are off for Chompy", "Turn them on to hear from your agents", onClick = {
+                        SettingRow("Notifications are off for xer", "Turn them on to hear from your agents", onClick = {
                             runCatching {
                                 context.startActivity(
                                     Intent(SystemSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(SystemSettings.EXTRA_APP_PACKAGE, context.packageName),
@@ -387,7 +387,7 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
                     if (watching && !batteryFree) {
                         Divider()
                         SettingRow(
-                            "Let Chompy run in the background",
+                            "Let xer run in the background",
                             "Otherwise the phone may close it to save battery, and the notifications stop",
                             onClick = {
                                 runCatching {
@@ -460,7 +460,7 @@ private fun VersionRows(updater: Updater, onOpen: () -> Unit) {
     val state by updater.state.collectAsState()
     val version = "Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
     if (!updater.enabled) {
-        SettingRow("Chompy", version)
+        SettingRow("xer", version)
         return
     }
     val checked = updater.lastChecked
@@ -473,7 +473,7 @@ private fun VersionRows(updater: Updater, onOpen: () -> Unit) {
                 .toString().replaceFirstChar { it.lowercase() }
         } else null
     }
-    SettingRow("Chompy", listOfNotNull(version, status).joinToString(" · ")) {
+    SettingRow("xer", listOfNotNull(version, status).joinToString(" · ")) {
         if (state == UpdateState.Checking) {
             CircularProgressIndicator(Modifier.padding(end = 12.dp).size(18.dp), strokeWidth = 2.dp, color = Rex.accent)
         } else if (state !is UpdateState.WithRelease) {
@@ -843,7 +843,6 @@ private val NOTICES = listOf(
     "AndroidX, Jetpack Compose and Material icons" to "Apache License 2.0.",
     "Program logos in tabs" to "Simple Icons and Iconify's logos (CC0), Lobe Icons (MIT), Lucide (ISC), and some projects' own logos under their licenses, below. Each logo belongs to its owner.",
     "Jujutsu's logo" to "Copyright 2025 J. Jennings, SVG by Lucas Garron. CC BY 4.0.",
-    "Chompy" to "Its style borrows from the Android robot, reproduced or modified from work created and shared by Google and used according to the Creative Commons 3.0 Attribution License.",
 )
 
 @Composable

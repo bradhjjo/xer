@@ -22,7 +22,7 @@ import com.jeffarese.rexmobile.terminal.ScreenPrompt
 
 /**
  * The phone's own notifications: one per pane for what an agent or program did while the app was
- * away, the quiet one Android needs while [WatchService] keeps the hosts connected, and one when Chompy
+ * away, the quiet one Android needs while [WatchService] keeps the hosts connected, and one when xer
  * has updated itself.
  *
  * Each kind of alert has a channel of its own, so Android's settings can quiet one and not the
@@ -58,13 +58,13 @@ class Notifier(private val context: Context, now: () -> Long = SystemClock::elap
         system?.deleteNotificationChannel(OLD_CHANNEL_ALERTS)
         system?.createNotificationChannel(
             NotificationChannel(CHANNEL_WATCHING, "Watching in the background", NotificationManager.IMPORTANCE_MIN).apply {
-                description = "Shown while Chompy stays connected to tell you about your agents"
+                description = "Shown while xer stays connected to tell you about your agents"
                 setShowBadge(false)
             },
         )
         system?.createNotificationChannel(
             NotificationChannel(CHANNEL_UPDATES, "App updates", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                description = "When Chompy has updated itself"
+                description = "When xer has updated itself"
             },
         )
     }
@@ -195,13 +195,13 @@ class Notifier(private val context: Context, now: () -> Long = SystemClock::elap
             .build()
 
     /**
-     * Chompy closed to update itself to [version]: one tap opens it again. [quietly]: it updated while the
+     * xer closed to update itself to [version]: one tap opens it again. [quietly]: it updated while the
      * user was away, which needs no sound.
      */
     fun updated(version: String, quietly: Boolean = false) {
         val notification = NotificationCompat.Builder(context, CHANNEL_UPDATES)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(if (quietly) "Chompy updated itself to $version" else "Chompy is updated to $version")
+            .setContentTitle(if (quietly) "xer updated itself to $version" else "xer is updated to $version")
             .setContentText(if (quietly) "Tap to see what's new" else "Tap to open it again")
             .setSilent(quietly)
             .setAutoCancel(true)

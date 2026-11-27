@@ -1,6 +1,6 @@
-# Chompy on Google Play
+# xer on Google Play
 
-Chompy ships two ways: on Google Play, and as an APK on [GitHub's releases](https://github.com/jeffarese/chompy/releases).
+xer ships two ways: on Google Play, and as an APK on [GitHub's releases](https://github.com/bradhjjo/xer/releases).
 This page is how a version gets to Play, and what Play Console's forms are answered with.
 
 ## One app, two builds
@@ -13,7 +13,7 @@ This page is how a version gets to Play, and what Play Console's forms are answe
 | Updates | From GitHub, by the app's own updater | From Play. No updater, and no permission to install apps |
 | Published by | `scripts/publish-release.sh` | Uploading the bundle to Play Console |
 
-Both are `com.jeffarese.chompy`, with the same version, and what reaches a phone from either is signed with
+Both are `io.github.bradhjjo.xer`, with the same version, and what reaches a phone from either is signed with
 the same key. So an install from GitHub takes an update from Play, and the other way round. Play
 doesn't let an app on it update itself, which is why `play` leaves the updater out
 ([`src/play/AndroidManifest.xml`](../../app/src/play/AndroidManifest.xml) drops `REQUEST_INSTALL_PACKAGES`).
@@ -23,11 +23,11 @@ named hosts with `-P` is versioned `<version>-hosts`, and `publish-release.sh` r
 The keys and their passwords live in `keystore.properties`, which isn't committed:
 
 ```properties
-storeFile=/path/to/chompy-release.jks
+storeFile=/path/to/xer-release.jks
 storePassword=...
-keyAlias=chompy
+keyAlias=xer
 keyPassword=...
-uploadStoreFile=/path/to/chompy-upload.jks
+uploadStoreFile=/path/to/xer-upload.jks
 uploadStorePassword=...
 uploadKeyAlias=upload
 uploadKeyPassword=...
@@ -45,9 +45,9 @@ file somewhere safe.
    there, and run:
 
    ```sh
-   java -jar pepk.jar --keystore=chompy-release.jks --alias=chompy --output=chompy-release-key.zip \
+   java -jar pepk.jar --keystore=xer-release.jks --alias=xer --output=xer-release-key.zip \
      --include-cert --rsa-aes-encryption --encryption-key-path=encryption_public_key.pem
-   keytool -export -rfc -keystore chompy-upload.jks -alias upload -file upload_certificate.pem
+   keytool -export -rfc -keystore xer-upload.jks -alias upload -file upload_certificate.pem
    ```
 
    Upload the zip as the app signing key and `upload_certificate.pem` as the upload key. Check the app
@@ -55,7 +55,7 @@ file somewhere safe.
 2. **Outside Play.** Android's developer verification asks that apps installed from anywhere be
    registered to a verified developer: from 30 September 2026 in Brazil, Indonesia, Singapore and
    Thailand, and everywhere from 2027. Play Console registers apps distributed outside Play too, by
-   package name and key. Register `com.jeffarese.chompy` with the release key there, so the APKs from
+   package name and key. Register `io.github.bradhjjo.xer` with the release key there, so the APKs from
    GitHub keep installing.
 3. **Testing first.** A personal developer account created after 13 November 2023 can only publish to
    production after a closed test of the app with at least 12 testers, each opted in for the last 14
@@ -80,6 +80,9 @@ with `fastlane supply`:
 | What's new (500) | `changelogs/<versionCode>.txt`, or `default.txt` |
 | Video | A YouTube link to the promo video ([how it's made](../demo/README.md#for-google-play)) |
 
+> **xer:** `store-art.py`, `shots/` and the store images were Chompy's, built from its mascot, and
+> are removed. Write a new `store-art.py` around `art/logo/make_logo.py` before listing xer.
+
 [`store-art.py`](store-art.py) makes the icon from the art in `art/`; the feature graphic from it and the
 board in `shots/feature_board.png`, again at 1280×640 as GitHub's social preview (`docs/media/social-preview.png`,
 uploaded by hand in the repository's Settings › Social preview); and the screenshots from the raw captures in
@@ -100,20 +103,20 @@ recording, put the captures in `shots/` under the same names, check the boxes of
 lifts out of the phone, and run it again. Elsewhere in the listing:
 
 - **Category:** Tools. **Tags:** developer tools, productivity.
-- **Contact email:** jeffarese@gmail.com. **Website:** https://github.com/jeffarese/chompy
-- **Privacy policy:** https://github.com/jeffarese/chompy/blob/main/PRIVACY.md
+- **Contact email:** TODO, the address the Play listing shows. **Website:** https://github.com/bradhjjo/xer
+- **Privacy policy:** https://github.com/bradhjjo/xer/blob/main/PRIVACY.md
 
 ## App content
 
 What each of *Policy and programs › App content* takes.
 
-**Privacy policy.** https://github.com/jeffarese/chompy/blob/main/PRIVACY.md
+**Privacy policy.** https://github.com/bradhjjo/xer/blob/main/PRIVACY.md
 
 **Ads.** No, the app has no ads.
 
 **App access.** *All or some functionality in my app is restricted*, with these instructions:
 
-> Chompy is a client for Rex, a terminal multiplexer that runs on the user's own Mac. The app has no
+> xer is a client for Rex, a terminal multiplexer that runs on the user's own Mac. The app has no
 > accounts and no server of its own: after the welcome, the user adds the address of their own Rex server,
 > or scans the code that `rex server tailscale pair` shows. Without one, the app shows its welcome and
 > the screen to add a host. This video shows it connected to a Rex server: the board of agents, a
@@ -121,7 +124,7 @@ What each of *Policy and programs › App content* takes.
 
 **Content rating.** The questionnaire's *All other app types* category, and No to every question: no
 violence, sexual content, language, drugs, gambling or crude humour; users don't interact or share content
-with other users (Chompy connects only to the user's own servers); no location is shared; nothing is for
+with other users (xer connects only to the user's own servers); no location is shared; nothing is for
 sale; it isn't a web browser. Expect Everyone and PEGI 3.
 
 **Target audience and content.** 18 and over. The listing isn't meant to appeal to children.

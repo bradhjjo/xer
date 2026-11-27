@@ -74,7 +74,7 @@ class UpdatesTest {
         val u = updater(current = "0.3.1", metered = true).apply { check(manual = false) }
         u.await { it as? UpdateState.Available }
         rule.setContent { RexTheme { UpdateSheet(u, onDismiss = {}) } }
-        rule.onNodeWithText("Chompy 0.3.2").assertExists()
+        rule.onNodeWithText("xer 0.3.2").assertExists()
         rule.onNodeWithText("New in 0.3.2").assertExists()
     }
 

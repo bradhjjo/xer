@@ -15,7 +15,7 @@ object CrashLog {
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             runCatching {
                 file(app).writeText(
-                    "Chompy ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) on Android ${Build.VERSION.RELEASE}, " +
+                    "xer ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) on Android ${Build.VERSION.RELEASE}, " +
                         "${Build.MANUFACTURER} ${Build.MODEL}\nThread: ${thread.name}\n\n${Log.getStackTraceString(error)}",
                 )
             }

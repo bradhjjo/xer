@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- A dark plum under Chompy's sunset head. -->
+<!-- A deep navy under the mark (art/logo/make_logo.py). -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android">
-    <solid android:color="#FF17121F" />
+    <solid android:color="#FF0E1A24" />
 </shape>

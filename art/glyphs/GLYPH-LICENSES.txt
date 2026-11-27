@@ -1,4 +1,4 @@
-The logos and glyphs in Chompy's tabs come from the sets and projects below. manifest.json says
+The logos and glyphs in xer's tabs come from the sets and projects below. manifest.json says
 which one each glyph is from, and sources/<name>/SOURCE.md where each project's logo was taken. Each
 logo belongs to its owner and is used only to show which program a tab runs.
 

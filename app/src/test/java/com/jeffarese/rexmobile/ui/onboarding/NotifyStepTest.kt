@@ -39,7 +39,7 @@ class NotifyStepTest {
         assertTrue(model.settings.watchInBackground.value)
         rule.onNodeWithText("Notify when away is on").assertExists()
         assertEquals(0, done)
-        rule.onNodeWithText("Open Chompy").performClick()
+        rule.onNodeWithText("Open xer").performClick()
         assertEquals(1, done)
     }
 

@@ -299,10 +299,10 @@ def story_asks():
 def story_permit():
     """Studio: fixes a bug, asks to run the tests when cued, passes them, and leaves a note."""
     app, title = "claude-code", "Fix reconnect after a network change"
-    pwd("/Users/dev/src/chompy")
+    pwd("/Users/dev/src/xer")
     status("idle", app=app, title=title)
     wait_start()
-    c = Claude(app, title, "chompy")
+    c = Claude(app, title, "xer")
     c.say("❯ ", "The app doesn't reconnect after switching from wifi to LTE", pause=0.4)
     keep_working(c, app, title, [
         ("Read(app/src/main/java/…/HostConnection.kt)", "Reading HostConnection.kt"),

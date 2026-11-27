@@ -40,7 +40,7 @@ fun CrashScreen(report: String, onDismiss: () -> Unit) {
         Modifier.fillMaxSize().background(Rex.bg).statusBarsPadding().navigationBarsPadding().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Chompy crashed", style = MaterialTheme.typography.titleLarge, color = Rex.text)
+        Text("xer crashed", style = MaterialTheme.typography.titleLarge, color = Rex.text)
         Text("Copy the report and send it over so it can be fixed.", color = Rex.textDim)
         Text(
             report, color = Rex.text, fontFamily = Rex.mono, fontSize = 11.sp,
@@ -51,7 +51,7 @@ fun CrashScreen(report: String, onDismiss: () -> Unit) {
             Button(
                 onClick = {
                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(ClipData.newPlainText("Chompy crash", report))
+                    cm.setPrimaryClip(ClipData.newPlainText("xer crash", report))
                     copied = true
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = Rex.accent),

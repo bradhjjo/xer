@@ -22,7 +22,7 @@ DM=${2:-}
 : "${ANDROID_SERIAL:?set ANDROID_SERIAL to a booted emulator}"
 SDK=${ANDROID_SDK_ROOT:-/opt/homebrew/share/android-commandlinetools}
 ADB="$SDK/platform-tools/adb"
-PKG=com.jeffarese.chompy
+PKG=io.github.bradhjjo.xer
 RUNS=${BENCH_RUNS:-8}
 MODES=${BENCH_MODES:-verify speed-profile speed}
 OUT=app/build/bench

@@ -1,4 +1,4 @@
-"""Chompy's themes, written to app/src/main/assets/themes.json.
+"""xer's themes, written to app/src/main/assets/themes.json.
 
     python3 art/themes/themes.py        # from the repository's root; needs nothing beyond Python
 

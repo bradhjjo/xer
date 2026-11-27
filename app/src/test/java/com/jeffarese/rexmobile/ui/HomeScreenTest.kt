@@ -53,7 +53,7 @@ class HomeScreenTest {
         repeat(12) { model.hostStore.add("Host $it", "127.0.0.1:${9000 + it}") }
         show()
         rule.onNode(hasScrollToIndexAction()).performScrollToIndex(12)
-        rule.onNodeWithText("Chompy").assertDoesNotExist()
+        rule.onNodeWithText("xer").assertDoesNotExist()
 
         rule.onNodeWithContentDescription("Search").performClick()
         rule.onNode(hasSetTextAction()).assertIsDisplayed().assertIsFocused()

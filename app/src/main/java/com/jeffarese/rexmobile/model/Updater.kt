@@ -56,8 +56,8 @@ sealed interface UpdateState {
  * through [UpdateJob], while it is closed, downloads a new version by itself on Wi-Fi, and installs it
  * when the user says so or, once they have been away a while, by itself.
  *
- * Android asks the user once to let Chompy install apps. From then on, on Android 12 and later, it
- * installs Chompy's updates without asking, as Chompy declares UPDATE_PACKAGES_WITHOUT_USER_ACTION;
+ * Android asks the user once to let xer install apps. From then on, on Android 12 and later, it
+ * installs xer's updates without asking, as xer declares UPDATE_PACKAGES_WITHOUT_USER_ACTION;
  * before 12 it asks each time, so updates wait for the user there.
  */
 class Updater(
@@ -99,17 +99,17 @@ class Updater(
     /** When a check last reached GitHub, in milliseconds since the epoch, or 0. */
     val lastChecked: Long get() = prefs.getLong(CHECKED_AT, 0)
 
-    /** Install once Android lets Chompy, after sending the user to allow it. */
+    /** Install once Android lets xer, after sending the user to allow it. */
     @Volatile private var installWhenAllowed = false
     @Volatile private var session: Int? = null
     /** Android's confirmation for [session], to show again if the user left the app while it was up. */
     @Volatile private var confirm: Intent? = null
     /** Whether [session] carries the APK's profile. */
     @Volatile private var profiled = false
-    /** Whether [session] is an update Chompy started by itself, which waits for the user if Android asks them after all. */
+    /** Whether [session] is an update xer started by itself, which waits for the user if Android asks them after all. */
     @Volatile private var quietly = false
 
-    /** Whether Android installs an update without asking the user: from Android 12, once Chompy may install apps. */
+    /** Whether Android installs an update without asking the user: from Android 12, once xer may install apps. */
     val installsByItself: Boolean get() = enabled && Build.VERSION.SDK_INT >= 31 && canInstall()
 
     init {
@@ -180,7 +180,7 @@ class Updater(
         }
     }
 
-    /** Download [release] and check it is Chompy, newer, and signed with Chompy's key. */
+    /** Download [release] and check it is xer, newer, and signed with xer's key. */
     fun download(release: Release) {
         val feed = feed ?: return
         val now = _state.value
@@ -219,7 +219,7 @@ class Updater(
     }
 
     /**
-     * Whether to install [ready] now without the user: Android lets Chompy, and the app has been left
+     * Whether to install [ready] now without the user: Android lets xer, and the app has been left
      * long enough that its closing costs them nothing. Left only just now, [installLater] comes back for
      * it. A version the user put off, or whose last install failed, waits for them. Decided before the
      * update shows as ready, so [updateQuietly] never sees it ready on its way to installing.
@@ -245,16 +245,16 @@ class Updater(
         }
     }
 
-    /** Whether Android lets Chompy install apps. Without it, [permissionIntent] asks. */
+    /** Whether Android lets xer install apps. Without it, [permissionIntent] asks. */
     fun canInstall(): Boolean = context.packageManager.canRequestPackageInstalls()
 
-    /** Android's page for letting Chompy install apps. [install] runs on coming back once it is allowed. */
+    /** Android's page for letting xer install apps. [install] runs on coming back once it is allowed. */
     fun permissionIntent(): Intent {
         installWhenAllowed = true
         return Intent(SystemSettings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
     }
 
-    /** Hand the downloaded version to Android. Chompy closes when it is installed. */
+    /** Hand the downloaded version to Android. xer closes when it is installed. */
     fun install() {
         (_state.value as? UpdateState.Ready)?.let { install(it, quietly = false) }
     }
@@ -326,7 +326,7 @@ class Updater(
     fun onInstallStatus(status: Int, message: String?, confirmIntent: Intent?) {
         val installing = _state.value as? UpdateState.Installing ?: return
         when (status) {
-            // Android wants the user after all, such as where another app owns Chompy's updates. Not while
+            // Android wants the user after all, such as where another app owns xer's updates. Not while
             // they are away: the update waits for them, and doesn't go by itself again.
             PackageInstaller.STATUS_PENDING_USER_ACTION -> if (quietly) {
                 session?.let { runCatching { context.packageManager.packageInstaller.abandonSession(it) } }
@@ -337,7 +337,7 @@ class Updater(
                 confirm = it
                 showConfirm(it)
             }
-            // Chompy is replaced and this process ends; the new version tells the user it is there.
+            // xer is replaced and this process ends; the new version tells the user it is there.
             PackageInstaller.STATUS_SUCCESS -> Unit
             else -> {
                 session = null
@@ -401,7 +401,7 @@ class Updater(
         private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
         /**
-         * Chompy has just been replaced. If it replaced itself, say so: the old one closed under the user,
+         * xer has just been replaced. If it replaced itself, say so: the old one closed under the user,
          * or updated while they were away.
          */
         fun onReplaced(context: Context) {
@@ -423,7 +423,7 @@ class Updater(
         private fun isMetered(context: Context) =
             context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered ?: true
 
-        /** Why [apk] can't update this app, or null if it can: it must be Chompy, newer, and signed with the same key. */
+        /** Why [apk] can't update this app, or null if it can: it must be xer, newer, and signed with the same key. */
         fun checkApk(context: Context, apk: File): String? {
             val pm = context.packageManager
             @Suppress("DEPRECATION")
@@ -436,7 +436,7 @@ class Updater(
             }
             val theirs = signers(archive)
             val ours = signers(installed)
-            if (theirs != null && ours != null && theirs != ours) return "The download isn't signed with Chompy's key"
+            if (theirs != null && ours != null && theirs != ours) return "The download isn't signed with xer's key"
             return null
         }
 
