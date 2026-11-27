@@ -11,6 +11,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -69,6 +71,24 @@ class HiddenTerminalTest {
         assertFalse(screen().contains("hidden-2"))
         t.view = shown.terminalView
         assertTrue("fed as soon as it shows", screen().contains("hidden-2"))
+    }
+
+    @Test
+    fun outputNobodySeesIsDrawnAtTheSizeItCameAtBeforeAResize() {
+        val t = start()
+        showOnScreen(t)
+        waitFor("the first screen") { !t.syncing.value && screen().contains("shell") }
+
+        t.view = null
+        // Written at 80 columns: X in column 30. Drawn after the resize instead, X would go to the last
+        // of 20 columns, on the first row.
+        rex.datas.last().output("\u001b[2J\u001b[1;30HX".toByteArray())
+        rex.datas.last().message(buildJsonObject { put("type", "resize"); put("cols", 20); put("rows", 24) })
+        pump(100)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RemoteTerminal.HIDDEN_FLUSH_MS))
+        waitFor("the resize") { t.session.emulator?.mColumns == 20 }
+        val first = ScreenReader.visibleLines(t.session.emulator!!).first()
+        assertFalse("X drawn after the resize: '$first'", first.trimEnd() == " ".repeat(19) + "X")
     }
 
     @Test

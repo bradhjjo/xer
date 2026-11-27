@@ -167,80 +167,89 @@ class BlockStream(
             .header("Sec-WebSocket-Protocol", TERMINAL_SUBPROTOCOL)
             .build()
         var welcomed = false
-        val socket = client.newWebSocket(request, object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) {
-                listener.onOpened(response.header("Sec-WebSocket-Extensions")?.contains("permessage-deflate", ignoreCase = true) == true)
-                handshake(webSocket)
-            }
+        // Opened under the lock, so the socket is this stream's before any of its callbacks can ask:
+        // one that fails at once is still told apart from a socket already replaced (see forget).
+        synchronized(lock) {
+            val socket = client.newWebSocket(request, object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    listener.onOpened(response.header("Sec-WebSocket-Extensions")?.contains("permessage-deflate", ignoreCase = true) == true)
+                    handshake(webSocket)
+                }
 
-            // Under the lock, so a socket being replaced can't count bytes the next one asks for again.
-            override fun onMessage(webSocket: WebSocket, bytes: ByteString) = synchronized(lock) { receive(webSocket, bytes) }
+                // Under the lock, so a socket being replaced can't count bytes the next one asks for again.
+                override fun onMessage(webSocket: WebSocket, bytes: ByteString) = synchronized(lock) { receive(webSocket, bytes) }
 
-            private fun receive(webSocket: WebSocket, bytes: ByteString) {
-                if (ws !== webSocket) return
-                lastMessageAt = SystemClock.elapsedRealtime()
-                val data = bytes.toByteArray()
-                if (!welcomed) {
-                    when (val reply = DataHandshake.decode(data)) {
-                        null -> return
-                        is DataHandshake.Reject -> {
-                            welcomed = true
-                            val detail = DataHandshake.rejectReasons[reply.reason] ?: "rejected (${reply.reason})"
-                            if (reply.reason != 2) token = null
-                            forget(webSocket)
-                            // A handshake the server can't read fails the same way every time.
-                            if (reply.reason in DataHandshake.PERMANENT_REJECTS) setState(StreamState.FAILED, detail)
-                            else scheduleRetry(detail) { resumeOrFresh() }
-                        }
-                        is DataHandshake.Welcome -> {
-                            welcomed = true
-                            token = reply.token
-                            keepMs = reply.keepMs
-                            if (isFresh) {
-                                received = 0
-                                parser = TerminalStreamParser(reply.nonce, object : StreamSink {
-                                    override fun snapshot(bytes: ByteArray, offset: Int, length: Int) =
-                                        listener.onSnapshot(bytes, offset, length)
-
-                                    override fun output(bytes: ByteArray, offset: Int, length: Int) =
-                                        listener.onOutput(bytes, offset, length)
-
-                                    override fun message(msg: JsonObject) = listener.onMessage(msg)
-                                })
-                                listener.onFresh()
-                            } else {
-                                // Resumed. A fresh stream works once its screen has come: one can be welcomed and dropped each time.
-                                attempts = 0
+                private fun receive(webSocket: WebSocket, bytes: ByteString) {
+                    if (ws !== webSocket) return
+                    lastMessageAt = SystemClock.elapsedRealtime()
+                    val data = bytes.toByteArray()
+                    if (!welcomed) {
+                        when (val reply = DataHandshake.decode(data)) {
+                            null -> return
+                            is DataHandshake.Reject -> {
+                                welcomed = true
+                                val detail = DataHandshake.rejectReasons[reply.reason] ?: "rejected (${reply.reason})"
+                                if (reply.reason != 2) token = null
+                                forget(webSocket)
+                                // A handshake the server can't read fails the same way every time.
+                                if (reply.reason in DataHandshake.PERMANENT_REJECTS) setState(StreamState.FAILED, detail)
+                                else scheduleRetry(detail) { resumeOrFresh() }
                             }
-                            setState(StreamState.LIVE)
+                            is DataHandshake.Welcome -> {
+                                welcomed = true
+                                token = reply.token
+                                keepMs = reply.keepMs
+                                if (isFresh) {
+                                    received = 0
+                                    parser = TerminalStreamParser(reply.nonce, object : StreamSink {
+                                        override fun snapshot(bytes: ByteArray, offset: Int, length: Int) =
+                                            listener.onSnapshot(bytes, offset, length)
+
+                                        override fun output(bytes: ByteArray, offset: Int, length: Int) =
+                                            listener.onOutput(bytes, offset, length)
+
+                                        override fun message(msg: JsonObject) = listener.onMessage(msg)
+                                    })
+                                    listener.onFresh()
+                                } else {
+                                    // Resumed. A fresh stream works once its screen has come: one can be welcomed and dropped each time.
+                                    attempts = 0
+                                }
+                                setState(StreamState.LIVE)
+                            }
                         }
+                        return
                     }
-                    return
+                    received += data.size
+                    val p = parser ?: return
+                    val wasPast = p.pastSnapshot
+                    p.push(data)
+                    if (!wasPast && p.pastSnapshot) {
+                        attempts = 0
+                        listener.onReady(received)
+                    }
                 }
-                received += data.size
-                val p = parser ?: return
-                val wasPast = p.pastSnapshot
-                p.push(data)
-                if (!wasPast && p.pastSnapshot) {
-                    attempts = 0
-                    listener.onReady(received)
+
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(1000, null)
+                    if (forget(webSocket)) handleClose(code, reason, welcomed)
                 }
-            }
 
-            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                webSocket.close(1000, null)
-                if (forget(webSocket)) handleClose(code, reason, welcomed)
-            }
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    if (forget(webSocket)) handleClose(code, reason, welcomed)
+                }
 
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                if (forget(webSocket)) handleClose(code, reason, welcomed)
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    if (forget(webSocket)) handleClose(1006, t.message ?: "connection lost", welcomed)
+                }
+            })
+            ws = socket
+            // Stopped meanwhile: stop() closed the socket before this one, so nothing else would close it.
+            if (stopped) {
+                socket.close(1000, null)
+                ws = null
             }
-
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                if (forget(webSocket)) handleClose(1006, t.message ?: "connection lost", welcomed)
-            }
-        })
-        synchronized(lock) { ws = socket }
+        }
     }
 
     /** Stop tracking a socket. Returns false if it was already replaced. */

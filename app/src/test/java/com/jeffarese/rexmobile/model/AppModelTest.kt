@@ -8,6 +8,11 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Looper
 import com.jeffarese.rexmobile.WatchService
+import com.jeffarese.rexmobile.ui.importHosts
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.putJsonArray
+import java.util.concurrent.CompletableFuture
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
@@ -93,10 +98,43 @@ class AppModelTest {
     }
 
     @Test
-    fun anEditedHostsTerminalsAreClosed() {
+    fun importedHostsGetTheChecksATypedAddressDoes() {
+        val host = host()
+        model.onForeground()
+        waitFor("online") { host.state.value.status == ConnStatus.ONLINE }
+        val reported = listOf("ftp://odd.example", "http://203.0.113.5:7297", "http://mini-rex.tail1234.ts.net", "https://studio-rex.tail1234.ts.net")
+        rex.handle = { method, payload ->
+            if (method != "hosts.list") rex.answer(method, payload)
+            else CompletableFuture.completedFuture(buildJsonObject {
+                putJsonArray("hosts") {
+                    reported.forEachIndexed { i, e -> add(buildJsonObject { put("label", "h$i"); putJsonArray("endpoints") { add(JsonPrimitive(e)) } }) }
+                }
+            })
+        }
+        runBlocking { importHosts(model) }
+        val urls = model.hostStore.hosts.value.map { it.url }
+        // Not a scheme to open, and plain http:// off a tailnet or this network.
+        assertFalse(urls.toString(), urls.any { it.startsWith("ftp:") || "203.0.113.5" in it })
+        assertTrue(urls.toString(), "http://mini-rex.tail1234.ts.net" in urls)
+        assertTrue(urls.toString(), "https://studio-rex.tail1234.ts.net" in urls)
+    }
+
+    @Test
+    fun aRenamedHostKeepsItsConnectionAndTerminals() {
         val host = host()
         val t = model.terminal(host, "s1", "b1")
-        model.hostStore.update(config.copy(label = "renamed"))
+        model.hostStore.update(config.copy(label = "renamed", icon = "desktop"))
+        waitFor("the new name") { host.config.label == "renamed" }
+        assertEquals("desktop", host.config.icon)
+        assertSame(host, model.connection(config.id))
+        assertSame(t, model.terminal(host, "s1", "b1"))
+    }
+
+    @Test
+    fun aHostAtANewAddressHasItsTerminalsClosed() {
+        val host = host()
+        val t = model.terminal(host, "s1", "b1")
+        model.hostStore.update(config.copy(url = "https://other.test"))
         waitFor("the new connection") { model.connection(config.id).let { it != null && it !== host } }
         // Forgotten, so asking again for the old connection's starts another. The model closes them on the main
         // thread a moment after the new connection is in, which a busy machine can draw out.

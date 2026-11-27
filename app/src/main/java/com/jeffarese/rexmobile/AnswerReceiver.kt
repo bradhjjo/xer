@@ -6,9 +6,12 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import com.jeffarese.rexmobile.model.AppModel
+import com.jeffarese.rexmobile.model.ConnStatus
 import com.jeffarese.rexmobile.model.Notifier
 import com.jeffarese.rexmobile.model.PanePrompts
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * A tap on one of the answers a Needs you notification offers for Claude's prompt. The answer is
@@ -40,15 +43,32 @@ class AnswerReceiver : BroadcastReceiver() {
         /** Answer [tap] in its pane, saying in its notification how that went. */
         suspend fun answer(context: Context, model: AppModel, tap: Notifier.AnswerTap) {
             model.notifier.answering(tap)
-            val host = model.connection(tap.prompt.hostId)
-            val result = host?.let { model.prompts.answer(it, tap.prompt, tap.option) } ?: PanePrompts.Answer.UNREACHABLE
+            val id = tap.prompt.hostId
+            // A model started for this tap lists its hosts a moment after it starts.
+            val host = model.connection(id)
+                ?: withTimeoutOrNull(HOST_MS) { model.connections.first { list -> list.any { it.id == id } } }?.let { model.connection(id) }
+            // Away long enough, the connections are closed: open this one for the answer, and close it after.
+            val connectedHere = host != null && host.state.value.status == ConnStatus.IDLE
+            if (connectedHere) host!!.connect()
+            val result = try {
+                host?.takeIf { h -> withTimeoutOrNull(CONNECT_MS) { h.state.first { it.status == ConnStatus.ONLINE } } != null }
+                    ?.let { model.prompts.answer(it, tap.prompt, tap.option) }
+                    ?: PanePrompts.Answer.UNREACHABLE
+            } finally {
+                if (connectedHere) model.releaseIfAway(host!!)
+            }
             model.notifier.answered(tap, result)
             // From Android 12 a notification's button can't open an app through here, so the
             // notification asks for a tap instead.
             if (Build.VERSION.SDK_INT < 31 && result in NOT_ANSWERED) openPane(context, tap)
         }
 
-        private val NOT_ANSWERED = setOf(PanePrompts.Answer.UNCONFIRMED, PanePrompts.Answer.CHANGED, PanePrompts.Answer.UNREACHABLE)
+        /** How long a model started for the tap has to list its hosts. */
+        private const val HOST_MS = 1_000L
+        /** How long a host has to come online for the answer. Inside the broadcast's time with the answer's own reads. */
+        private const val CONNECT_MS = 3_000L
+
+        private val NOT_ANSWERED =setOf(PanePrompts.Answer.UNCONFIRMED, PanePrompts.Answer.CHANGED, PanePrompts.Answer.UNREACHABLE)
 
         private fun openPane(context: Context, tap: Notifier.AnswerTap) {
             val p = tap.prompt

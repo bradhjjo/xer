@@ -42,6 +42,17 @@ class HostConnectionTest {
     private fun states(bid: String) = host.state.value.blocks[bid]?.statuses?.map { it.state }
 
     @Test
+    fun anAddressThatCantBeOpenedLeavesTheHostOffline() {
+        // As kept before imported addresses were checked: OkHttp opens only http(s) and ws(s).
+        val odd = HostConnection(HostConfig(label = "odd", url = "ftp://odd.example"), rex, scope) {}
+        odd.connect()
+        waitFor("offline") { odd.state.value.status == ConnStatus.OFFLINE }
+        assertTrue(odd.state.value.error.orEmpty().contains("ftp://odd.example"))
+        assertEquals(emptyList<Throwable>(), errors)
+        odd.disconnect()
+    }
+
+    @Test
     fun statusesAreReadAgainAfterAReconnect() {
         rex.block("b1").statuses = listOf(status("claude", "working", "Fix the tests"))
         host.connect()

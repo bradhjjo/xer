@@ -207,11 +207,13 @@ class RemoteTerminal(
     private val flushOutput = Runnable { flush() }
     /** What `pending` holds is a fresh stream's, kept for [startFresh] to take: it hasn't run yet. */
     private var freshPending = false
+    /** Resizes on their way to the main thread: output after one waits in `pending` until it is applied. Guarded by `pending`. */
+    private var resizesQueued = 0
     @Volatile private var lastByteAt = 0L
 
     private enum class Phase { WAITING, SETTLING, LIVE }
     private var phase = Phase.WAITING // main thread only
-    private val held = ByteArrayOutputStream() // main thread only
+    private val held = HeldOutput() // main thread only
     private var syncJob: Job? = null
     /** Reads the screen while a fresh stream's snapshot is on its way. Main thread only. */
     private var earlyJob: Job? = null
@@ -294,7 +296,21 @@ class RemoteTerminal(
                 }
             }
 
-            override fun onMessage(msg: JsonObject) = main.post { handleMessage(msg) }.let { }
+            override fun onMessage(msg: JsonObject) {
+                if (msg.str("type") != "resize") return main.post { handleMessage(msg) }.let { }
+                // A resize comes between the output before it and the output after, which were drawn at
+                // different sizes: what came before goes first, and what comes after waits for it (see flush).
+                val before = synchronized(pending) {
+                    resizesQueued++
+                    if (freshPending || pending.size() == 0) null else pending.toByteArray().also { pending.reset() }
+                }
+                main.post {
+                    if (before != null) take(before)
+                    handleMessage(msg)
+                    synchronized(pending) { resizesQueued-- }
+                    flush()
+                }
+            }
             override fun onOpened(compressed: Boolean) = host.noteDataCompression(compressed)
             override fun onState(state: StreamState, detail: String?) {
                 _streamState.value = state
@@ -480,7 +496,8 @@ class RemoteTerminal(
         phase = Phase.WAITING
         // Its snapshot's end asks for the redraw.
         redrawOwed = false
-        held.reset()
+        // The held output is the old stream's, but a resize held with it is the terminal's size still.
+        held.drain(Int.MAX_VALUE, session::setRemoteSize)
         synchronized(pending) { freshPending = false }
         syncJob?.cancel()
         _syncing.value = true
@@ -569,9 +586,7 @@ class RemoteTerminal(
         snapshot = null
         // Output that arrived since joins what was held, after it, before any of it is drawn.
         flush()
-        val after = held.toByteArray()
-        held.reset()
-        if (after.isNotEmpty()) feed(after)
+        held.drain(0, session::setRemoteSize, ::feed)
         phase = Phase.LIVE
         lastLoad = Load(snapshotBytes, SystemClock.uptimeMillis() - freshAt, 0, 0, 0, 0, shownEarlyIn, restored = true, screenBytes = screenBytes)
         _syncing.value = false
@@ -613,11 +628,16 @@ class RemoteTerminal(
         val bytes: ByteArray
         synchronized(pending) {
             flushPosted = false
-            // A fresh stream's output waits for startFresh, which takes it.
-            if (freshPending || pending.size() == 0) return
+            // A fresh stream's output waits for startFresh, which takes it; output after a resize, for the resize.
+            if (freshPending || resizesQueued > 0 || pending.size() == 0) return
             bytes = pending.toByteArray()
             pending.reset()
         }
+        take(bytes)
+    }
+
+    /** Draw output, or hold it while a snapshot or a redraw is on its way. Main thread only. */
+    private fun take(bytes: ByteArray) {
         when (phase) {
             Phase.LIVE -> {
                 feed(bytes)
@@ -702,7 +722,7 @@ class RemoteTerminal(
                 awaitQuiet()
                 flush()
                 // Output so far is in the redraw; kept only in case it never comes.
-                val mark = held.size()
+                val mark = held.mark()
                 val asked = SystemClock.uptimeMillis()
                 val content = try {
                     readScreen(_remoteSize.value?.columns)
@@ -734,14 +754,11 @@ class RemoteTerminal(
     private fun draw(content: String, started: Long, asked: Long, mark: Int) {
         val read = SystemClock.uptimeMillis()
         flush()
-        val all = held.toByteArray()
-        val after = all.copyOfRange(mark, all.size)
-        held.reset()
         session.clearForFreshStream()
         main.removeCallbacks(releaseHeldFrame)
         colors()?.let { applyTheme(it) }
-        feed(content.toByteArray())
-        if (after.isNotEmpty()) feed(after)
+        // The redraw is at the size held up to the mark; what was held after it follows it, in order.
+        held.drain(mark, session::setRemoteSize, ::feed) { feed(content.toByteArray()) }
         phase = Phase.LIVE
         lastLoad = Load(
             snapshotBytes, started - freshAt, asked - started, content.length, read - asked, SystemClock.uptimeMillis() - read, shownEarlyIn,
@@ -758,9 +775,7 @@ class RemoteTerminal(
      */
     private fun goLiveWithoutRedraw() {
         flush()
-        val all = held.toByteArray()
-        held.reset()
-        if (all.isNotEmpty()) feed(all)
+        held.drain(0, session::setRemoteSize, ::feed)
         phase = Phase.LIVE
         redrawOwed = true
         _syncing.value = false
@@ -851,7 +866,8 @@ class RemoteTerminal(
     }
 
     private fun setRemoteSize(cols: Int, rows: Int) {
-        session.setRemoteSize(cols, rows)
+        // Output held for a snapshot or a redraw came at the size before: the terminal takes this one after it.
+        if (phase != Phase.LIVE && held.hasOutput) held.resize(cols, rows) else session.setRemoteSize(cols, rows)
         _remoteSize.value = RemoteSize(cols, rows)
         view?.onScreenUpdated()
         if (phase == Phase.LIVE) scheduleScreenRead()
@@ -1689,6 +1705,57 @@ private class SessionClient(private val view: () -> TerminalView?) : TerminalSes
     override fun logVerbose(tag: String?, message: String?) = Unit
     override fun logStackTraceWithMessage(tag: String?, message: String?, e: Exception?) = Unit
     override fun logStackTrace(tag: String?, e: Exception?) = Unit
+}
+
+/**
+ * Output held back while a snapshot or a redraw is on its way, with the resizes that came between
+ * it, in stream order: output is drawn at the size it was written for. Main thread only.
+ */
+internal class HeldOutput {
+    private sealed interface Part
+    private class Bytes : Part { val out = ByteArrayOutputStream() }
+    private class Resize(val columns: Int, val rows: Int) : Part
+
+    private val parts = ArrayList<Part>()
+    /** The part output is added to, until a resize or a [mark] starts another. */
+    private var open: Bytes? = null
+
+    val hasOutput get() = parts.any { it is Bytes && it.out.size() > 0 }
+
+    fun write(bytes: ByteArray) {
+        if (bytes.isEmpty()) return
+        val part = open ?: Bytes().also { parts += it; open = it }
+        part.out.write(bytes)
+    }
+
+    fun resize(columns: Int, rows: Int) {
+        open = null
+        parts += Resize(columns, rows)
+    }
+
+    /** Where the held output is now, for [drain] to start from. */
+    fun mark(): Int {
+        open = null
+        return parts.size
+    }
+
+    /**
+     * Hand all of it over and empty it. Before [from] only the last size counts, for what replaces that
+     * output, which [atFrom] draws; from there it goes in order.
+     */
+    fun drain(from: Int, resize: (Int, Int) -> Unit, feed: (ByteArray) -> Unit = {}, atFrom: () -> Unit = {}) {
+        val split = from.coerceIn(0, parts.size)
+        (parts.subList(0, split).lastOrNull { it is Resize } as Resize?)?.let { resize(it.columns, it.rows) }
+        atFrom()
+        for (part in parts.subList(split, parts.size)) {
+            when (part) {
+                is Resize -> resize(part.columns, part.rows)
+                is Bytes -> if (part.out.size() > 0) feed(part.out.toByteArray())
+            }
+        }
+        parts.clear()
+        open = null
+    }
 }
 
 /** The question a program in the pane says it waits on, as Claude Code tells Rex: see [AskedQuestion]. */

@@ -87,6 +87,23 @@ class AnswerReceiverTest {
     }
 
     @Test
+    fun anAnswerAfterTheConnectionsClosedConnectsForIt() {
+        val posted = awayWhileClaudeAsks()
+        // Away past stay connected, not watching: the connections are closed.
+        model.settings.watchInBackground.value = false
+        val host = host()
+        host.disconnect()
+        waitFor("closed") { host.state.value.status == ConnStatus.IDLE }
+
+        pressKeys { rex.block("b1").screen = "\u001b[H⏺ Done." }
+        runBlocking { AnswerReceiver.answer(context, model, tap(posted, "No")) }
+        assertEquals(listOf("digit_4 press", "digit_4 release"), pressed)
+        assertEquals("Answered: No", text())
+        // And closed again, as away has it.
+        waitFor("closed again") { host.state.value.status == ConnStatus.IDLE }
+    }
+
+    @Test
     fun aTapWithTheHostGoneSaysToOpenThePane() {
         // As Android delivers it, to the app's own model, which has no such host.
         val prompt = PanePrompt("gone", "s1", "b1", PanePrompts.screenOf(vt("claude-permission-bash-staged"), 46, 30).prompt!!, seenAt = 7)

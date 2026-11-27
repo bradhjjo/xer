@@ -50,6 +50,7 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import com.jeffarese.rexmobile.rex.ControlConnection
 import com.jeffarese.rexmobile.rex.StreamState
 import com.jeffarese.rexmobile.terminal.RemoteTerminal
 import okhttp3.OkHttpClient
@@ -284,6 +285,11 @@ class AppModel(
 
     fun connection(hostId: String): HostConnection? = _connections.value.firstOrNull { it.id == hostId }
 
+    /** Close [host] again after a connection made only to answer a notification, if away would have it closed. */
+    fun releaseIfAway(host: HostConnection) {
+        if (!foreground && !settings.watchInBackground.value) host.disconnect()
+    }
+
     /**
      * Where a pane is, as a terminal screen opens it, once its host has said: opened from a
      * notification, the app may still be connecting. Null if it doesn't turn up in [timeoutMs].
@@ -369,11 +375,16 @@ class AppModel(
         val current = _connections.value.associateBy { it.id }
         val next = hosts.map { cfg ->
             val existing = current[cfg.id]
-            if (existing != null && existing.config == cfg) existing
-            else {
+            // Only where the host is reached makes another connection: a new name or icon keeps this one, and
+            // its terminals, as does the host kept at the other address it answered on.
+            if (existing != null && ControlConnection.urlsToTry(existing.config.url).any { it.equals(cfg.url, ignoreCase = true) }) {
+                existing.also { it.config = cfg }
+            } else {
                 existing?.disconnect()
                 HostConnection(
-                    cfg, http, scope, onMoved = { url -> hostStore.update(cfg.copy(url = url)) },
+                    cfg, http, scope,
+                    // As the host is kept by then, which may have a new name since.
+                    onMoved = { url -> hostStore.hosts.value.firstOrNull { it.id == cfg.id }?.let { hostStore.update(it.copy(url = url)) } },
                     reviewed = Reviewed(reviewedPrefs, cfg.id),
                     away = { !foreground }, hasNetwork = { networkWatch.connected }, onAlert = ::onAlert,
                 )

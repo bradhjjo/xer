@@ -128,7 +128,7 @@ data class Alert(
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class HostConnection(
-    val config: HostConfig,
+    config: HostConfig,
     private val client: OkHttpClient,
     private val scope: CoroutineScope,
     /** The host answered on another of [ControlConnection.urlsToTry] than its own URL, which should be kept. */
@@ -144,6 +144,9 @@ class HostConnection(
     private val hasNetwork: () -> Boolean = { true },
     private val onAlert: (Alert) -> Unit,
 ) {
+    /** The host as kept: a new name or icon is taken as it is, while a new address is another connection (see AppModel). */
+    @Volatile var config: HostConfig = config
+        internal set
     private val serial = Dispatchers.Default.limitedParallelism(1)
     private val _state = MutableStateFlow(HostState())
     val state: StateFlow<HostState> = _state
@@ -249,7 +252,9 @@ class HostConnection(
         }
         _state.update { it.copy(status = ConnStatus.CONNECTING) }
         lateinit var c: ControlConnection
-        c = ControlConnection(client, urls[urlIndex], object : ControlListener {
+        // A URL OkHttp can't open, such as one kept from before addresses were checked, leaves the host
+        // offline rather than ending the app at every start.
+        c = try { ControlConnection(client, urls[urlIndex], object : ControlListener {
             override fun onWelcome(welcome: Welcome) {
                 scope.launch(serial) { if (conn === c) onWelcome(c, welcome) }
             }
@@ -270,7 +275,11 @@ class HostConnection(
             override fun onClosed(code: Int, reason: String) {
                 scope.launch(serial) { if (conn === c) onClosed(reason) }
             }
-        }, reconnectToken)
+        }, reconnectToken) } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "can't open ${urls[urlIndex]}", e)
+            _state.update { it.copy(status = ConnStatus.OFFLINE, error = "Not an address Rex can be reached at: ${urls[urlIndex]}") }
+            return
+        }
         conn = c
         scope.launch(serial) {
             delay(12_000)

@@ -59,7 +59,6 @@ import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.ConnStatus
 import com.jeffarese.rexmobile.model.HostConfig
 import com.jeffarese.rexmobile.model.HostStore
-import com.jeffarese.rexmobile.rex.ControlConnection
 import com.jeffarese.rexmobile.ui.onboarding.AddressCheck
 import com.jeffarese.rexmobile.ui.onboarding.AddressKeyboard
 import com.jeffarese.rexmobile.ui.onboarding.checkAddress
@@ -262,9 +261,10 @@ internal suspend fun importHosts(model: AppModel): String = coroutineScope {
     for (list in lists) {
         for (h in list.hosts) {
             val endpoint = h.endpoints.firstOrNull() ?: continue
-            val url = runCatching { ControlConnection.normalizeHostUrl(endpoint) }.getOrNull() ?: continue
+            // A host's report gets the checks a typed address does: https://, or http:// only on a tailnet or this network.
+            val url = (checkAddress(endpoint) as? AddressCheck.Ok)?.url ?: continue
             if (model.hostStore.hosts.value.any { it.url.equals(url, ignoreCase = true) }) continue
-            model.hostStore.add(h.label, endpoint, h.icon)
+            model.hostStore.add(h.label, url, h.icon)
             added += h.label
         }
     }
