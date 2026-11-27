@@ -1,8 +1,8 @@
 import java.util.Properties
+import com.android.build.api.variant.HasUnitTestBuilder
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
     id("androidx.baselineprofile")
@@ -107,7 +107,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
     buildFeatures {
         compose = true
         buildConfig = true
@@ -132,8 +131,8 @@ android {
 // The benchmark build type is for instrumented benchmarks only, and play differs from release only in
 // what it leaves out: no unit test run of their own.
 androidComponents {
-    beforeVariants(selector().withBuildType("benchmark")) { it.enableUnitTest = false }
-    beforeVariants(selector().withBuildType("play")) { it.enableUnitTest = false }
+    beforeVariants(selector().withBuildType("benchmark")) { (it as HasUnitTestBuilder).enableUnitTest = false }
+    beforeVariants(selector().withBuildType("play")) { (it as HasUnitTestBuilder).enableUnitTest = false }
 }
 
 // The app's baseline profile, from the generator in :baselineprofile (scripts/generate-baseline-profile.sh).
@@ -146,13 +145,13 @@ baselineProfile {
 
 // The fonts', the terminal engine's and the tab logos' licenses ship inside the app, for Settings' open-source licenses page.
 val licenseAssets = layout.buildDirectory.dir("generated/licenseAssets")
-val copyLicenses by tasks.registering(Copy::class) {
+val copyLicenses = tasks.register<Copy>("copyLicenses") {
     from("FONT-LICENSE-OFL.txt")
     from(rootProject.file("terminal/native/ENGINE-LICENSES.txt"))
     from(rootProject.file("art/glyphs/GLYPH-LICENSES.txt"))
     into(licenseAssets.map { it.dir("licenses") })
 }
-android.sourceSets.getByName("main").assets.srcDir(licenseAssets)
+android.sourceSets.getByName("main").assets.directories += licenseAssets.get().asFile.path
 tasks.named("preBuild") { dependsOn(copyLicenses) }
 
 dependencies {
