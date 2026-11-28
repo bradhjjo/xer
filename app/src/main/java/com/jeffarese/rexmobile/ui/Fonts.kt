@@ -11,9 +11,13 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.core.content.res.ResourcesCompat
 import com.jeffarese.rexmobile.R
+import com.jeffarese.rexmobile.model.TerminalFont
+import android.graphics.fonts.Font as PlatformFont
+import android.graphics.fonts.FontFamily as PlatformFontFamily
 
 /**
- * The terminal uses D2Coding with JetBrainsMono Nerd Font Mono and Noto's symbol fonts as fallbacks.
+ * The terminal uses D2Coding with JetBrainsMono Nerd Font Mono as a fallback, or Jetendard.
+ * Both terminal fonts fall back to Noto's symbol fonts.
  * Compose text uses the Nerd Font and Noto's symbol fonts.
  *
  * Custom fallback families need Android 10. Earlier versions use Android's system fallback.
@@ -25,14 +29,16 @@ object RexFonts {
 
     @Volatile private var app: Context? = null
     /** The shared font files, loaded on first use. */
-    private val files by lazy { if (Build.VERSION.SDK_INT >= 29) loadFiles() else null }
-    private val terminal by lazy {
-        build { terminal(FontStyle.FONT_WEIGHT_NORMAL) } ?: plain(R.font.d2coding_regular) ?: Typeface.MONOSPACE
+    private val files by lazy { if (Build.VERSION.SDK_INT >= 29) app?.resources?.let(::Files) else null }
+    private val d2coding by lazy {
+        loadTerminal(TerminalFont.D2CODING, R.font.d2coding_regular, R.font.d2coding_bold)
     }
-    private val terminalBold by lazy {
-        build { terminal(FontStyle.FONT_WEIGHT_BOLD) } ?: plain(R.font.d2coding_bold)
+    private val jetendard by lazy {
+        loadTerminal(TerminalFont.JETENDARD, R.font.jetendard_regular, R.font.jetendard_bold)
     }
     private val mono by lazy { build { mono() } }
+
+    data class TerminalTypefaces(val regular: Typeface, val bold: Typeface?)
 
     /** Remember the app, to load the fonts from when they are first wanted. */
     fun init(context: Context) {
@@ -40,20 +46,21 @@ object RexFonts {
     }
 
     /** Build the fonts now, off the main thread, so the first terminal or screen of them doesn't wait. */
-    fun prewarm() {
-        terminal
-        terminalBold
+    fun prewarm(choice: TerminalFont) {
+        terminal(choice)
         mono
     }
 
-    fun terminal(context: Context): Typeface {
+    fun terminal(context: Context, choice: TerminalFont): TerminalTypefaces {
         if (app == null) init(context)
-        return terminal
+        return terminal(choice)
     }
 
-    fun terminalBold(context: Context): Typeface? {
-        if (app == null) init(context)
-        return terminalBold
+    fun terminalFamily(context: Context, choice: TerminalFont): FontFamily = FontFamily(terminal(context, choice).regular)
+
+    private fun terminal(choice: TerminalFont): TerminalTypefaces = when (choice) {
+        TerminalFont.D2CODING -> d2coding
+        TerminalFont.JETENDARD -> jetendard
     }
 
     /** For Compose: regular and bold, with the symbol fonts when there are custom fallbacks. */
@@ -62,7 +69,10 @@ object RexFonts {
 
     private fun plain(id: Int): Typeface? = app?.let { ctx -> runCatching { ResourcesCompat.getFont(ctx, id) }.getOrNull() }
 
-    private fun build(typeface: Files.() -> Typeface): Typeface? {
+    private fun loadTerminal(choice: TerminalFont, regular: Int, bold: Int): TerminalTypefaces =
+        build { terminal(choice, regular, bold) } ?: TerminalTypefaces(plain(regular) ?: Typeface.MONOSPACE, plain(bold))
+
+    private fun <T> build(typeface: Files.() -> T): T? {
         if (Build.VERSION.SDK_INT < 29) return null
         // Throwable: some environments, such as unit tests, can't load fonts at all.
         return try {
@@ -72,38 +82,42 @@ object RexFonts {
         }
     }
 
-    @RequiresApi(29)
-    private fun loadFiles(): Files? {
-        val res = app?.resources ?: return null
-        return try {
-            Files(res)
-        } catch (e: Throwable) {
-            null
-        }
-    }
-
     /** The fonts, shared by the typefaces built from them. */
     @RequiresApi(29)
-    private class Files(res: Resources) {
-        private fun font(res: Resources, id: Int, weight: Int = 400) = android.graphics.fonts.Font.Builder(res, id).setWeight(weight).build()
+    private class Files(private val res: Resources) {
+        private fun font(id: Int, weight: Int = FontStyle.FONT_WEIGHT_NORMAL) =
+            PlatformFont.Builder(res, id).setWeight(weight).build()
 
-        // Unmodified standard TTFs from https://github.com/naver/d2-coding-font/releases/tag/VER1.4.0.
-        private val d2codingRegular = font(res, R.font.d2coding_regular)
-        private val d2codingBold = font(res, R.font.d2coding_bold, FontStyle.FONT_WEIGHT_BOLD)
-        private val nerdRegular = font(res, R.font.jetbrains_mono)
-        private val nerdBold = font(res, R.font.jetbrains_mono_bold, FontStyle.FONT_WEIGHT_BOLD)
+        private val nerdFonts by lazy { font(R.font.jetbrains_mono) to font(R.font.jetbrains_mono_bold, FontStyle.FONT_WEIGHT_BOLD) }
+        private val symbolFonts by lazy { SYMBOLS.map { font(it) } }
+        private val nerd by lazy { family(nerdFonts) }
+        private val symbols by lazy { symbolFonts.map { PlatformFontFamily.Builder(it).build() } }
 
-        // The fonts are made before any family: `new FontFamily.Builder(font(…))` loads the Builder class before
-        // its argument, and where its natives aren't there yet, as in unit tests, that breaks Typeface for good.
-        private val d2coding = android.graphics.fonts.FontFamily.Builder(d2codingRegular).addFont(d2codingBold).build()
-        private val nerd = android.graphics.fonts.FontFamily.Builder(nerdRegular).addFont(nerdBold).build()
-        private val symbols = SYMBOLS.map { android.graphics.fonts.FontFamily.Builder(font(res, it)).build() }
+        private fun family(fonts: Pair<PlatformFont, PlatformFont>): PlatformFontFamily =
+            PlatformFontFamily.Builder(fonts.first).addFont(fonts.second).build()
 
-        fun terminal(weight: Int): Typeface = withSymbols(Typeface.CustomFallbackBuilder(d2coding)
-            .addCustomFallback(nerd)
-            .setStyle(FontStyle(weight, FontStyle.FONT_SLANT_UPRIGHT)))
+        // Load the fonts for each chain before building any families. `FontFamily.Builder(font(…))`
+        // initializes the Builder class before its argument, which can break Typeface in Robolectric.
+        fun terminal(choice: TerminalFont, regular: Int, bold: Int): TerminalTypefaces {
+            val primaryFonts = font(regular) to font(bold, FontStyle.FONT_WEIGHT_BOLD)
+            val needsNerd = choice == TerminalFont.D2CODING
+            if (needsNerd) nerdFonts
+            symbolFonts
 
-        fun mono(): Typeface = withSymbols(Typeface.CustomFallbackBuilder(nerd))
+            val primary = family(primaryFonts)
+            fun typeface(weight: Int): Typeface {
+                val builder = Typeface.CustomFallbackBuilder(primary)
+                if (needsNerd) builder.addCustomFallback(nerd)
+                return withSymbols(builder.setStyle(FontStyle(weight, FontStyle.FONT_SLANT_UPRIGHT)))
+            }
+            return TerminalTypefaces(typeface(FontStyle.FONT_WEIGHT_NORMAL), typeface(FontStyle.FONT_WEIGHT_BOLD))
+        }
+
+        fun mono(): Typeface {
+            nerdFonts
+            symbolFonts
+            return withSymbols(Typeface.CustomFallbackBuilder(nerd))
+        }
 
         private fun withSymbols(builder: Typeface.CustomFallbackBuilder): Typeface {
             for (family in symbols) builder.addCustomFallback(family)

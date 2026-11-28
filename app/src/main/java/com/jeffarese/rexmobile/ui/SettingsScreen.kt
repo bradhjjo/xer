@@ -98,6 +98,7 @@ import com.jeffarese.rexmobile.model.RexTheme
 import com.jeffarese.rexmobile.model.Themes
 import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.KeepScreenOn
+import com.jeffarese.rexmobile.model.TerminalFont
 import com.jeffarese.rexmobile.model.Notifier
 import com.jeffarese.rexmobile.model.Settings
 import com.jeffarese.rexmobile.model.UpdateState
@@ -193,6 +194,7 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
 
     val hosts by model.hostStore.hosts.collectAsState()
     val textPx by settings.textSizePx.flow.collectAsState()
+    val terminalFont by settings.terminalFont.flow.collectAsState()
     val phoneMode by settings.phoneMode.flow.collectAsState()
     val keepScreenOn by settings.keepScreenOn.flow.collectAsState()
     val haptics by settings.haptics.flow.collectAsState()
@@ -273,12 +275,17 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
                         )
                     }
                     val previewSize = with(LocalDensity.current) { textPx.toSp() }
+                    val previewFont = remember(context, terminalFont) { RexFonts.terminalFamily(context, terminalFont) }
                     Text(
-                        "~/code $ claude --continue", color = Rex.text, fontFamily = Rex.mono, fontSize = previewSize, maxLines = 1,
+                        "~/code $ claude --continue", color = Rex.text, fontFamily = previewFont, fontSize = previewSize, maxLines = 1,
                         overflow = TextOverflow.Clip,
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp).fillMaxWidth()
                             .clip(RoundedCornerShape(9.dp)).background(Rex.bg).padding(horizontal = 10.dp, vertical = 8.dp),
                     )
+                    Divider()
+                    ChoiceRow("Terminal font", terminalFont, TerminalFont.entries, label = { it.label }) {
+                        settings.terminalFont.value = it
+                    }
                     Divider()
                     SwitchRow(
                         "Fit to this phone", if (phoneMode) "Terminals resize to this screen" else "Terminals keep the desktop's size; pinch to zoom",
@@ -835,6 +842,7 @@ private fun ThemeRow(name: String, detail: String?, bg: Color, accent: Color, do
 /** What the app is built from, with each one's license. */
 private val NOTICES = listOf(
     "D2Coding" to "Copyright 2015 NAVER Corporation. SIL Open Font License 1.1, below.",
+    "Jetendard" to "Copyright 2026 Jung Woong Park, from JetBrains Mono, Nerd Fonts and Pretendard. SIL Open Font License 1.1, below.",
     "JetBrains Mono, as JetBrainsMono Nerd Font Mono" to "SIL Open Font License 1.1, below. Nerd Fonts' patching is MIT licensed.",
     "Noto Sans Symbols, Symbols 2 and Math" to "SIL Open Font License 1.1. Copyright The Noto Project Authors.",
     "libghostty-vt, from Ghostty" to "MIT License, below, with what is built into it.",
@@ -850,7 +858,10 @@ private val NOTICES = listOf(
 private fun LicensesPage(onBack: () -> Unit) {
     val context = LocalContext.current
     val texts = remember {
-        listOf("licenses/ENGINE-LICENSES.txt", "licenses/GLYPH-LICENSES.txt", "licenses/FONT-LICENSE-OFL.txt", "licenses/D2CODING-OFL.txt").mapNotNull { name ->
+        listOf(
+            "licenses/ENGINE-LICENSES.txt", "licenses/GLYPH-LICENSES.txt", "licenses/FONT-LICENSE-OFL.txt",
+            "licenses/D2CODING-OFL.txt", "licenses/JETENDARD-OFL.txt",
+        ).mapNotNull { name ->
             runCatching { context.assets.open(name).bufferedReader().use { it.readText() } }.getOrNull()?.let(::reflow)
         }
     }

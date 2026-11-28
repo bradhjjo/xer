@@ -15,6 +15,11 @@ enum class KeepScreenOn(val label: String) {
     NEVER("Never"),
 }
 
+enum class TerminalFont(val label: String) {
+    D2CODING("D2Coding"),
+    JETENDARD("Jetendard"),
+}
+
 /** One setting: its current value, which screens can watch, and what saves it. */
 class Setting<T>(initial: T, private val save: (T) -> Unit) {
     private val _flow = MutableStateFlow(initial)
@@ -40,6 +45,10 @@ class Settings(context: Context, private val prefs: SharedPreferences) {
     /** Phone-mode text size in pixels. Pinching a terminal changes it too. */
     val textSizePx = Setting(prefs.getInt(TEXT_SIZE, defaultTextPx).coerceIn(minTextPx, maxTextPx)) {
         prefs.edit().putInt(TEXT_SIZE, it).apply()
+    }
+
+    val terminalFont = Setting(readTerminalFont(prefs)) {
+        prefs.edit().putString(TERMINAL_FONT, it.name).apply()
     }
 
     /** Resize terminals to this phone (true), or mirror the desktop's size. The terminal's top bar toggles it too. */
@@ -161,6 +170,7 @@ class Settings(context: Context, private val prefs: SharedPreferences) {
 
     companion object {
         const val TEXT_SIZE = "phone_text_px"
+        private const val TERMINAL_FONT = "terminal_font"
         const val PHONE_MODE = "phone_mode"
         const val TERMINAL_HEADER_COLLAPSED = "terminal_header_collapsed"
         const val CLAUDE_STRIP_SHOWN = "claude_strip_shown"
@@ -189,6 +199,11 @@ class Settings(context: Context, private val prefs: SharedPreferences) {
 
         /** The choices Settings offers for [stayConnectedSeconds]. */
         val STAY_CONNECTED_CHOICES = listOf(0, DEFAULT_STAY_CONNECTED, 5 * 60, 15 * 60)
+
+        internal fun readTerminalFont(prefs: SharedPreferences): TerminalFont {
+            val name = prefs.getString(TERMINAL_FONT, null)
+            return TerminalFont.entries.firstOrNull { it.name == name } ?: TerminalFont.D2CODING
+        }
 
         /** [all] in [order], with what [order] leaves out after it in its own order; ids no longer in [all] drop out. */
         fun arrange(order: List<String>, all: List<String>): List<String> =

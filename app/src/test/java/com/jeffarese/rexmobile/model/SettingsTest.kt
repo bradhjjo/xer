@@ -24,6 +24,7 @@ class SettingsTest {
         val s = Settings(context, prefs)
         assertEquals(px(13f), s.textSizePx.value)
         assertEquals(13, s.textSizeSp())
+        assertEquals(TerminalFont.D2CODING, s.terminalFont.value)
         assertTrue(s.phoneMode.value)
         assertEquals(KeepScreenOn.WORKING, s.keepScreenOn.value)
         assertTrue(s.haptics.value)
@@ -46,6 +47,7 @@ class SettingsTest {
     fun changesAreSavedForTheNextLaunch() {
         val s = Settings(context, prefs)
         s.keepScreenOn.value = KeepScreenOn.ALWAYS
+        s.terminalFont.value = TerminalFont.JETENDARD
         s.haptics.value = false
         s.hiddenKeys.value = setOf("pgup", "~")
         s.mutedAlerts.value = setOf(Alert.Kind.BELL, Alert.Kind.DONE)
@@ -54,6 +56,7 @@ class SettingsTest {
 
         val again = Settings(context, prefs)
         assertEquals(KeepScreenOn.ALWAYS, again.keepScreenOn.value)
+        assertEquals(TerminalFont.JETENDARD, again.terminalFont.value)
         assertFalse(again.haptics.value)
         assertEquals(setOf("pgup", "~"), again.hiddenKeys.value)
         assertFalse(again.alertShown(Alert.Kind.BELL))
@@ -84,9 +87,11 @@ class SettingsTest {
 
     @Test
     fun unknownSavedValuesFallBackToTheDefault() {
-        prefs.edit().putString("keep_screen_on", "SOMETIMES").putStringSet("alerts_muted", setOf("BELL", "GONE")).apply()
+        prefs.edit().putString("keep_screen_on", "SOMETIMES").putString("terminal_font", "GONE")
+            .putStringSet("alerts_muted", setOf("BELL", "GONE")).apply()
         val s = Settings(context, prefs)
         assertEquals(KeepScreenOn.WORKING, s.keepScreenOn.value)
+        assertEquals(TerminalFont.D2CODING, s.terminalFont.value)
         assertEquals(setOf(Alert.Kind.BELL), s.mutedAlerts.value)
     }
 
