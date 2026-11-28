@@ -57,11 +57,11 @@ sealed interface AddressCheck {
  * a tailnet or this network, as in Rex's own apps: a tailnet's traffic is encrypted underneath.
  */
 fun checkAddress(input: String): AddressCheck {
-    if (input.isBlank()) return AddressCheck.Invalid("Enter your Mac's Rex address")
+    if (input.isBlank()) return AddressCheck.Invalid("Enter your Rex server's address")
     val url = runCatching { ControlConnection.normalizeHostUrl(input) }.getOrNull()
-        ?: return AddressCheck.Invalid("That isn't an address. It looks like mac-rex.tail1234.ts.net")
+        ?: return AddressCheck.Invalid("That isn't an address. Use an address like studio-rex.tail1234.ts.net")
     if (!url.startsWith("https://", ignoreCase = true) && !url.startsWith("http://", ignoreCase = true)) {
-        return AddressCheck.Invalid("Use an https:// address, such as https://mac-rex.tail1234.ts.net")
+        return AddressCheck.Invalid("Use an https:// address, such as https://studio-rex.tail1234.ts.net")
     }
     if (url.startsWith("http://", ignoreCase = true) && !isPrivateHost(hostOf(url))) {
         return AddressCheck.Invalid("Plain http:// works only for a Tailscale or local address. Use https:// for this one.")
@@ -172,15 +172,15 @@ fun hint(problem: Problem, url: String, reason: String?): String {
     val host = url.substringAfter("://").substringBefore(':')
     return when (problem) {
         Problem.NOT_FOUND -> "Can't find $host. Check the address, and that Tailscale is connected on this phone."
-        Problem.NO_ANSWER -> "$host didn't answer. Check that Tailscale is connected on this phone, and that Rex on your Mac is serving over Tailscale."
-        Problem.TURNED_AWAY -> "Rex turned this phone away. Sign in to Tailscale here with the Mac's account, " +
-            "or on the Mac turn off Limit access to your Tailscale account in Rex's Server settings."
+        Problem.NO_ANSWER -> "$host didn't answer. Check that Tailscale is connected on this phone, and that your Rex server is serving over Tailscale."
+        Problem.TURNED_AWAY -> "Rex turned this phone away. Sign in to Tailscale here with the server's account, " +
+            "or turn off Limit access to your Tailscale account in Rex's Server settings."
         Problem.NOT_SECURE ->
             if ('.' !in host) "Use the full address, ending in .ts.net."
             else "Couldn't make a secure connection. If you just turned on serving, Rex may still be getting its certificate: try again in a minute."
         Problem.NOT_REX -> "Something answered at $host" + (httpStatus(reason)?.let { " ($it)" } ?: "") +
             ", but it isn't a Rex server. Check the address."
-        Problem.PROXY_ERROR -> "$host answered ${httpStatus(reason)} from in front of Rex. Check that Rex is running on the Mac, " +
+        Problem.PROXY_ERROR -> "$host answered ${httpStatus(reason)} from in front of Rex. Check that Rex is running on the server, " +
             "then try again."
         Problem.OTHER -> "Couldn't connect" + (reason?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ".")
     }

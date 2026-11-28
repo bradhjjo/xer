@@ -1393,7 +1393,7 @@ private fun EmptyState(onHosts: () -> Unit) {
         Text("Connect to a Rex server", style = MaterialTheme.typography.titleMedium, color = Rex.text)
         Spacer(Modifier.height(6.dp))
         Text(
-            "Turn on Tailscale serving on your Mac (rex server tailscale on), then add its address, such as studio-rex.tail1234.ts.net.",
+            "Turn on Tailscale serving on your Rex server (rex server tailscale on), then add its address, such as studio-rex.tail1234.ts.net.",
             color = Rex.textDim, fontSize = 14.sp,
         )
         Spacer(Modifier.height(12.dp))

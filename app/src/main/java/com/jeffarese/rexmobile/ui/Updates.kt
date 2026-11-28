@@ -276,7 +276,7 @@ fun UpdateSheet(updater: Updater, onDismiss: () -> Unit) {
                     Hint(
                         "xer closes to update and is back in a few seconds" +
                             (if (byItself) ", or updates itself once you've been away a little while" else "") +
-                            ". Your sessions keep running on the Mac.",
+                            ". Your sessions keep running on the server.",
                     )
                 }
                 is UpdateState.Installing -> Progress("Installing… Android may ask you to confirm.", null)

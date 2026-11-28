@@ -177,14 +177,14 @@ private fun WelcomeStep(onNext: () -> Unit) {
         Spacer(Modifier.height(4.dp))
         Text("xer", style = MaterialTheme.typography.headlineMedium, color = Rex.text)
         Text(
-            "A client for Rex: watch and drive the terminals and agents running in Rex on your Mac.",
+            "A client for Rex: watch and drive the terminals and agents running in Rex on your server.",
             color = Rex.textDim, style = MaterialTheme.typography.bodyLarge,
         )
         Spacer(Modifier.height(8.dp))
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Rex.surface).padding(vertical = 6.dp)) {
             Feature(Icons.Outlined.Terminal, "Every session and tab", "Open any terminal, type, and answer prompts.")
             Feature(Icons.Outlined.NotificationsActive, "Know when you're needed", "A banner when an agent finishes or waits for you.")
-            Feature(Icons.Outlined.Lock, "Private to your tailnet", "Your phone reaches the Mac over Tailscale, nowhere else.")
+            Feature(Icons.Outlined.Lock, "Private to your tailnet", "Your phone reaches the server only over Tailscale.")
         }
     }
 }
@@ -205,18 +205,18 @@ private fun Feature(icon: ImageVector, title: String, body: String) {
 private fun MacStep(onNext: () -> Unit) {
     val context = LocalContext.current
     StepLayout("I've done this", onNext) {
-        Text("Set up your Mac", style = MaterialTheme.typography.headlineMedium, color = Rex.text)
-        Text("Your phone reaches Rex over Tailscale. Rex has it built in, so the Mac needs nothing else installed.", color = Rex.textDim)
+        Text("Set up your Rex server", style = MaterialTheme.typography.headlineMedium, color = Rex.text)
+        Text("Your phone reaches Rex over Tailscale. Rex has it built in, so the server needs nothing else installed.", color = Rex.textDim)
         SetupCard(1, "Turn on Serve over Tailscale") {
             Text(
-                "In Rex on your Mac, open Settings, then Server. The first time, finish signing in to Tailscale in your browser.",
+                "In Rex on your computer, open Settings, then Server. The first time, finish signing in to Tailscale in your browser.",
                 color = Rex.textDim, fontSize = 14.sp, lineHeight = 20.sp,
             )
             Command("rex server tailscale on", "also works, until the server restarts")
         }
         SetupCard(2, "Connect this phone to Tailscale") {
             Text(
-                "Install Tailscale here and sign in to the same tailnet. Use the Mac's Tailscale account, " +
+                "Install Tailscale here and sign in to the same tailnet. Use the server's Tailscale account, " +
                     "unless Limit access to your Tailscale account is off in Rex.",
                 color = Rex.textDim, fontSize = 14.sp, lineHeight = 20.sp,
             )
@@ -226,9 +226,9 @@ private fun MacStep(onNext: () -> Unit) {
                 modifier = Modifier.height(32.dp),
             ) { Text("Get Tailscale", color = Rex.accent) }
         }
-        SetupCard(3, "Find the Mac's address") {
+        SetupCard(3, "Find the server's address") {
             Text(
-                "Rex's Server settings show it once HTTPS is ready, such as mac-rex.tail1234.ts.net. Or on the Mac run",
+                "Rex's Server settings show it once HTTPS is ready, such as studio-rex.tail1234.ts.net. Or run this on the server",
                 color = Rex.textDim, fontSize = 14.sp, lineHeight = 20.sp,
             )
             Command("rex server tailscale pair", "prints it, with a QR code")
@@ -317,8 +317,8 @@ private fun ConnectStep(model: AppModel, onAdded: () -> Unit) {
         onAction = { if (connected != null) onAdded() else connect() },
         enabled = probe != Probe.Testing,
     ) {
-        Text("Add your Mac", style = MaterialTheme.typography.headlineMedium, color = Rex.text)
-        Text("Scan the Mac's pairing code, from rex server tailscale pair, or enter the address from Rex's Server settings. " +
+        Text("Add your Rex server", style = MaterialTheme.typography.headlineMedium, color = Rex.text)
+        Text("Scan the server's pairing code from rex server tailscale pair or enter the address from Rex's Server settings. " +
             "The app checks it can connect before adding it.", color = Rex.textDim)
         val editable = connected == null && probe != Probe.Testing
         OutlinedButton(onClick = ::scan, enabled = editable, modifier = Modifier.fillMaxWidth()) {
@@ -328,7 +328,7 @@ private fun ConnectStep(model: AppModel, onAdded: () -> Unit) {
         }
         OutlinedTextField(
             address, { address = it; probe = Probe.Idle },
-            label = { Text("Address") }, placeholder = { Text("mac-rex.tail1234.ts.net") },
+            label = { Text("Address") }, placeholder = { Text("studio-rex.tail1234.ts.net") },
             singleLine = true, enabled = editable,
             keyboardOptions = AddressKeyboard,
             modifier = Modifier.fillMaxWidth(),
@@ -356,7 +356,7 @@ private fun ConnectStep(model: AppModel, onAdded: () -> Unit) {
                     Text(if (missing) "This phone needs Tailscale" else "Tailscale is off", color = Rex.text, fontWeight = FontWeight.Medium)
                     Text(
                         "${hostOf(p.url)} is on a tailnet. " +
-                            (if (missing) "Install Tailscale and sign in to the Mac's tailnet" else "Turn Tailscale on") +
+                            (if (missing) "Install Tailscale and sign in to the server's tailnet" else "Turn Tailscale on") +
                             ", and xer connects by itself.",
                         color = Rex.textDim, fontSize = 13.sp, lineHeight = 18.sp,
                     )

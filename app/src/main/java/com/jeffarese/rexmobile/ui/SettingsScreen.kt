@@ -255,7 +255,7 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
                     Divider()
                     SwitchRow(
                         "Terminals in the theme's colors",
-                        "Off, they keep the colors the Mac sends. The xer look always does.",
+                        "Off, they keep the colors the server sends. The xer look always does.",
                         terminalColors,
                     ) { settings.terminalColorsFromTheme.value = it }
                 }
