@@ -834,6 +834,7 @@ private fun ThemeRow(name: String, detail: String?, bg: Color, accent: Color, do
 
 /** What the app is built from, with each one's license. */
 private val NOTICES = listOf(
+    "D2Coding" to "Copyright 2015 NAVER Corporation. SIL Open Font License 1.1, below.",
     "JetBrains Mono, as JetBrainsMono Nerd Font Mono" to "SIL Open Font License 1.1, below. Nerd Fonts' patching is MIT licensed.",
     "Noto Sans Symbols, Symbols 2 and Math" to "SIL Open Font License 1.1. Copyright The Noto Project Authors.",
     "libghostty-vt, from Ghostty" to "MIT License, below, with what is built into it.",
@@ -849,7 +850,7 @@ private val NOTICES = listOf(
 private fun LicensesPage(onBack: () -> Unit) {
     val context = LocalContext.current
     val texts = remember {
-        listOf("licenses/ENGINE-LICENSES.txt", "licenses/GLYPH-LICENSES.txt", "licenses/FONT-LICENSE-OFL.txt").mapNotNull { name ->
+        listOf("licenses/ENGINE-LICENSES.txt", "licenses/GLYPH-LICENSES.txt", "licenses/FONT-LICENSE-OFL.txt", "licenses/D2CODING-OFL.txt").mapNotNull { name ->
             runCatching { context.assets.open(name).bufferedReader().use { it.readText() } }.getOrNull()?.let(::reflow)
         }
     }

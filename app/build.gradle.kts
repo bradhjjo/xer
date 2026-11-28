@@ -147,6 +147,7 @@ baselineProfile {
 val licenseAssets = layout.buildDirectory.dir("generated/licenseAssets")
 val copyLicenses = tasks.register<Copy>("copyLicenses") {
     from("FONT-LICENSE-OFL.txt")
+    from("D2CODING-OFL.txt")
     from(rootProject.file("terminal/native/ENGINE-LICENSES.txt"))
     from(rootProject.file("art/glyphs/GLYPH-LICENSES.txt"))
     into(licenseAssets.map { it.dir("licenses") })

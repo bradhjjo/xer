@@ -205,7 +205,7 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
     fun newTab() = open("Opening a tab…", "open a tab", { conn.newWindow(sid) }) { windowId = it }
 
     val viewport = remember {
-        TerminalViewport(context, RexFonts.terminal(context)).apply {
+        TerminalViewport(context, RexFonts.terminal(context), RexFonts.terminalBold(context)).apply {
             phoneTextSize = settings.textSizePx.value
             onPhoneTextSizeChanged = { settings.textSizePx.value = it }
         }
