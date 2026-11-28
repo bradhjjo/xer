@@ -47,8 +47,8 @@ class PaneShortcutsTest {
         shortcuts.opened(Target("h1", "s1", "w-b1", "b1"), host("b1", metas = mapOf("b1" to claude)))
 
         val s = dynamic().single()
-        assertEquals("Fix the login test", s.shortLabel)
-        assertEquals("Fix the login test · api", s.longLabel)
+        assertEquals("Tab b1", s.shortLabel)
+        assertEquals("Tab b1 · api", s.longLabel)
         assertEquals(Notifier.ACTION_OPEN_PANE, s.intent.action)
         assertEquals("h1", s.intent.getStringExtra(Notifier.EXTRA_HOST))
         assertEquals("s1", s.intent.getStringExtra(Notifier.EXTRA_SESSION))

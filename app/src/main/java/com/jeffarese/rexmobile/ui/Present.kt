@@ -90,9 +90,9 @@ fun windowTitle(win: WindowView, meta: BlockMeta?): String {
     val label = win.label?.takeIf { it.isNotBlank() && !DEFAULT_WINDOW_LABEL.matches(it) }
     val fromBlock = blockTitle(meta, "")
     return when {
-        meta?.taskTitle != null -> fromBlock
-        label != null && (fromBlock.isBlank() || fromBlock == displayProgram(meta)) -> label
-        else -> fromBlock.ifBlank { label ?: "Terminal" }
+        // A name someone gave the tab stays, as on the desktop; what runs in it shows on the board and in the path.
+        label != null -> label
+        else -> fromBlock.ifBlank { "Terminal" }
     }
 }
 
