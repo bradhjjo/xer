@@ -7,6 +7,7 @@ import android.os.Debug
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.jeffarese.rexmobile.model.TerminalFont
 import com.jeffarese.rexmobile.ui.RexFonts
 import org.json.JSONArray
 import org.json.JSONObject
@@ -57,7 +58,7 @@ class EngineBench {
 
     @Test
     fun renderTime() {
-        val typeface = RexFonts.terminal(context)
+        val typeface = RexFonts.terminal(context, TerminalFont.D2CODING).regular
         val results = JSONObject()
         for (screen in listOf("styled", "plain")) {
             val session = BenchEngine.newSession(RENDER_COLUMNS, RENDER_ROWS, 100)
