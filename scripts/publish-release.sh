@@ -21,7 +21,7 @@ key="${XER_RELEASE_CERT_SHA256:?set XER_RELEASE_CERT_SHA256 to the release key c
 [[ -f "$meta" ]] || { echo "No release build: run ./gradlew :app:assembleRelease first" >&2; exit 1; }
 [[ -f "$notes" ]] || { echo "No notes file at $notes" >&2; exit 1; }
 
-sdk=$(sed -n 's/^sdk.dir=//p' local.properties 2>/dev/null)
+sdk=$(sed -n 's/^sdk.dir=//p' local.properties 2>/dev/null || true)
 apksigner=$(ls -d "${sdk:-${ANDROID_SDK_ROOT:-}}"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
 [[ -x "$apksigner" ]] || { echo "No apksigner in the Android SDK's build-tools" >&2; exit 1; }
 # "Signer #1 certificate SHA-256 digest: …", or "V2 Signer: certificate SHA-256 digest: …" from newer build-tools.
