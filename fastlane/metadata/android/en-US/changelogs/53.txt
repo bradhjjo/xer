@@ -1,0 +1,1 @@
+A command palette, opened by pulling down on Home or a terminal's title bar. Swipe between a tab's panes. Rename and close tabs and sessions, with Undo. A named tab keeps its name, and program logos match Rex's.
