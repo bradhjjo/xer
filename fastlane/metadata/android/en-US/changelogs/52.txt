@@ -1,0 +1,1 @@
+Choose the terminal's font in Settings: D2Coding, as before, or Jetendard, JetBrains Mono with Pretendard's Hangul fitted to two cells.
