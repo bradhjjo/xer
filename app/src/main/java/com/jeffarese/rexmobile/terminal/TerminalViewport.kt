@@ -28,7 +28,7 @@ import kotlin.math.roundToInt
  * - Phone: the remote terminal is resized to this screen, and pinching changes the font size.
  */
 @SuppressLint("ViewConstructor")
-class TerminalViewport(context: Context, typeface: Typeface) : FrameLayout(context) {
+class TerminalViewport(context: Context, typeface: Typeface, boldTypeface: Typeface? = null) : FrameLayout(context) {
     enum class Mode { MIRROR, PHONE }
 
     val terminalView = TerminalView(context, null)
@@ -153,7 +153,7 @@ class TerminalViewport(context: Context, typeface: Typeface) : FrameLayout(conte
         clipChildren = true
         terminalView.setTerminalViewClient(client)
         terminalView.setTextSize(phoneTextSize)
-        terminalView.setTypeface(typeface)
+        terminalView.setTypeface(typeface, boldTypeface)
         terminalView.isFocusable = true
         terminalView.isFocusableInTouchMode = true
         addView(terminalView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))

@@ -23,6 +23,7 @@ public final class TerminalRenderer {
 
     final int mTextSize;
     final Typeface mTypeface;
+    final Typeface mBoldTypeface;
     private final Paint mTextPaint = new Paint();
 
     /** The width of a single mono spaced character obtained by {@link Paint#measureText(String)} on a single 'X'. */
@@ -34,12 +35,8 @@ public final class TerminalRenderer {
     /** The {@link #mFontLineSpacing} + {@link #mFontAscent}. */
     final int mFontLineSpacingAndAscent;
 
-    private final float[] asciiMeasures = new float[127];
-    /**
-     * Widths of other BMP code points, measured once each in pages of 256 made on demand. Box drawing, bullets and
-     * spinner glyphs fill most screens, and measuring them again on every frame is a native call per cell.
-     */
-    private final float[][] bmpMeasures = new float[256][];
+    private final CellMeasures mRegularMeasures;
+    private final CellMeasures mBoldMeasures;
 
     /** Draws the underlines a font can't (double, curly, dotted and dashed) and overlines. */
     private final Paint mLinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -48,12 +45,19 @@ public final class TerminalRenderer {
     private final Path mCurl = new Path();
 
     public TerminalRenderer(int textSize, Typeface typeface) {
+        this(textSize, typeface, null);
+    }
+
+    public TerminalRenderer(int textSize, Typeface typeface, Typeface boldTypeface) {
         mTextSize = textSize;
         mTypeface = typeface;
+        mBoldTypeface = boldTypeface;
 
         mTextPaint.setTypeface(typeface);
         mTextPaint.setAntiAlias(true);
         mTextPaint.setTextSize(textSize);
+        mRegularMeasures = new CellMeasures(mTextPaint, typeface);
+        mBoldMeasures = boldTypeface == null ? mRegularMeasures : new CellMeasures(mTextPaint, boldTypeface);
 
         mFontLineSpacing = (int) Math.ceil(mTextPaint.getFontSpacing());
         mFontAscent = (int) Math.ceil(mTextPaint.ascent());
@@ -65,12 +69,6 @@ public final class TerminalRenderer {
         mLinePaint.setStrokeWidth(mLineThickness);
         mDotted = new DashPathEffect(new float[]{mLineThickness, mLineThickness}, 0);
         mDashed = new DashPathEffect(new float[]{mLineThickness * 3, mLineThickness * 2}, 0);
-
-        StringBuilder sb = new StringBuilder(" ");
-        for (int i = 0; i < asciiMeasures.length; i++) {
-            sb.setCharAt(0, (char) i);
-            asciiMeasures[i] = mTextPaint.measureText(sb, 0, 1);
-        }
     }
 
     /** Render the terminal to a canvas with at a specified row scroll, and an optional rectangular selection. */
@@ -142,9 +140,6 @@ public final class TerminalRenderer {
             final int cellWidth = Math.max(1, lineObject.getWidth(column));
             currentCharIndex = lineObject.findStartOfColumn(column);
             final int charsForCell = lineObject.findStartOfColumn(Math.min(columns, column + cellWidth)) - currentCharIndex;
-            final char charAtIndex = charsForCell > 0 ? line[currentCharIndex] : ' ';
-            final int codePoint = charsForCell > 1 && Character.isHighSurrogate(charAtIndex)
-                ? Character.toCodePoint(charAtIndex, line[currentCharIndex + 1]) : charAtIndex;
             final boolean insideCursor = (cursorX == column || (cellWidth == 2 && cursorX == column + 1));
             final boolean insideSelection = column >= selx1 && column <= selx2;
             final long style = lineObject.getStyle(column);
@@ -153,8 +148,8 @@ public final class TerminalRenderer {
             // This could happen for some fonts which are not truly monospace, or for more exotic characters such as
             // smileys which android font renders as wide.
             // If this is detected, we draw this cell scaled to match the width the terminal expects.
-            final float measuredCodePointWidth = (charsForCell == 1 && codePoint < asciiMeasures.length) ? asciiMeasures[codePoint] :
-                measureCell(line, currentCharIndex, charsForCell);
+            final CellMeasures measures = isBold(TextStyle.decodeEffect(style)) ? mBoldMeasures : mRegularMeasures;
+            final float measuredCodePointWidth = measures.measureCell(line, currentCharIndex, charsForCell);
             final boolean fontWidthMismatch = Math.abs(measuredCodePointWidth / mFontWidth - cellWidth) > 0.01;
 
             if (style != lastRunStyle || insideCursor != lastRunInsideCursor || insideSelection != lastRunInsideSelection || fontWidthMismatch || lastRunFontWidthMismatch) {
@@ -197,29 +192,45 @@ public final class TerminalRenderer {
             measuredWidthForRun, cursorColor, cursorShape, lastRunStyle, reverseVideo || invertCursorTextColor || lastRunInsideSelection);
     }
 
-    /** The width of a cell's text: one character, or a whole grapheme cluster such as an emoji sequence. */
-    private float measureCell(char[] line, int index, int chars) {
-        if (chars <= 0) return 0f;
-        if (chars == 1) return measureCodePoint(line[index], line, index, 1);
-        if (chars == 2 && Character.isHighSurrogate(line[index]))
-            return measureCodePoint(Character.toCodePoint(line[index], line[index + 1]), line, index, 2);
-        return mTextPaint.measureText(line, index, chars);
+    private static boolean isBold(int effect) {
+        return (effect & (TextStyle.CHARACTER_ATTRIBUTE_BOLD | TextStyle.CHARACTER_ATTRIBUTE_BLINK)) != 0;
     }
 
-    private float measureCodePoint(int codePoint, char[] line, int index, int chars) {
-        if (codePoint > 0xFFFF) return mTextPaint.measureText(line, index, chars);
-        float[] page = bmpMeasures[codePoint >> 8];
-        if (page == null) {
-            page = new float[256];
-            Arrays.fill(page, -1f);
-            bmpMeasures[codePoint >> 8] = page;
+    /** Cache BMP glyph advances per typeface. Measure multi-character clusters together. */
+    private static final class CellMeasures {
+        private final Paint paint;
+        private final float[] asciiMeasures = new float[127];
+        private final float[][] bmpMeasures = new float[256][];
+
+        CellMeasures(Paint basePaint, Typeface typeface) {
+            paint = new Paint(basePaint);
+            paint.setTypeface(typeface);
+            char[] glyph = new char[1];
+            for (int i = 0; i < asciiMeasures.length; i++) {
+                glyph[0] = (char) i;
+                asciiMeasures[i] = paint.measureText(glyph, 0, 1);
+            }
         }
-        float width = page[codePoint & 0xFF];
-        if (width < 0) {
-            width = mTextPaint.measureText(line, index, chars);
-            page[codePoint & 0xFF] = width;
+
+        float measureCell(char[] line, int index, int chars) {
+            if (chars <= 0) return 0f;
+            if (chars > 1) return paint.measureText(line, index, chars);
+            int codePoint = line[index];
+            if (codePoint < asciiMeasures.length) return asciiMeasures[codePoint];
+
+            float[] page = bmpMeasures[codePoint >> 8];
+            if (page == null) {
+                page = new float[256];
+                Arrays.fill(page, -1f);
+                bmpMeasures[codePoint >> 8] = page;
+            }
+            float width = page[codePoint & 0xFF];
+            if (width < 0) {
+                width = paint.measureText(line, index, 1);
+                page[codePoint & 0xFF] = width;
+            }
+            return width;
         }
-        return width;
     }
 
     private void drawTextRun(Canvas canvas, char[] text, int[] palette, float y, int startColumn, int runWidthColumns,
@@ -228,7 +239,7 @@ public final class TerminalRenderer {
         int foreColor = TextStyle.decodeForeColor(textStyle);
         final int effect = TextStyle.decodeEffect(textStyle);
         int backColor = TextStyle.decodeBackColor(textStyle);
-        final boolean bold = (effect & (TextStyle.CHARACTER_ATTRIBUTE_BOLD | TextStyle.CHARACTER_ATTRIBUTE_BLINK)) != 0;
+        final boolean bold = isBold(effect);
         final int underline = TextStyle.decodeUnderlineStyle(effect);
         final boolean overline = (effect & TextStyle.CHARACTER_ATTRIBUTE_OVERLINE) != 0;
         final boolean italic = (effect & TextStyle.CHARACTER_ATTRIBUTE_ITALIC) != 0;
@@ -293,7 +304,8 @@ public final class TerminalRenderer {
                 foreColor = 0xFF000000 + (red << 16) + (green << 8) + blue;
             }
 
-            mTextPaint.setFakeBoldText(bold);
+            mTextPaint.setTypeface(bold && mBoldTypeface != null ? mBoldTypeface : mTypeface);
+            mTextPaint.setFakeBoldText(bold && mBoldTypeface == null);
             mTextPaint.setUnderlineText(underline == TextStyle.UNDERLINE_SINGLE);
             mTextPaint.setTextSkewX(italic ? -0.35f : 0.f);
             mTextPaint.setStrikeThruText(strikeThrough);
