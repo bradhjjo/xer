@@ -112,6 +112,23 @@ class HomeScreenTest {
     }
 
     @Test
+    fun anInvalidSavedAddressAsksForAnEdit() {
+        clearHosts()
+        val host = model.hostStore.add("Local", "127.0.0.1")
+        val invalid = host.copy(url = "https://127.0.0.1:65536")
+        model.hostStore.update(invalid)
+        show()
+
+        rule.waitUntil(5_000) { model.connection(host.id)?.config == invalid }
+        model.connection(host.id)!!.connect()
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText("Edit it in Hosts.", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithText("Trying again…").assertDoesNotExist()
+        rule.onNodeWithText("Retry").assertDoesNotExist()
+    }
+
+    @Test
     fun theSearchBoxsClearButtonIsAFingersWidth() {
         show()
         rule.onNodeWithContentDescription("Search").performClick()

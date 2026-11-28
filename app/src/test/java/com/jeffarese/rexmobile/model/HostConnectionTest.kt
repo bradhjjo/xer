@@ -47,7 +47,7 @@ class HostConnectionTest {
         val odd = HostConnection(HostConfig(label = "odd", url = "ftp://odd.example"), rex, scope) {}
         odd.connect()
         waitFor("offline") { odd.state.value.status == ConnStatus.OFFLINE }
-        assertTrue(odd.state.value.error.orEmpty().contains("ftp://odd.example"))
+        assertEquals("Invalid host address: ftp://odd.example. Edit it in Hosts.", odd.state.value.error)
         assertEquals(emptyList<Throwable>(), errors)
         odd.disconnect()
     }

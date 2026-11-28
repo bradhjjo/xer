@@ -58,6 +58,9 @@ import okhttp3.OkHttpClient
 
 enum class ConnStatus { IDLE, CONNECTING, ONLINE, OFFLINE }
 
+/** How the error of a host whose address can't be opened starts: trying again can't help, only an edit. */
+internal const val INVALID_HOST_ADDRESS = "Invalid host address"
+
 /** What the app knows about one terminal block beyond the session view. */
 data class BlockMeta(
     val sessionId: String,
@@ -277,7 +280,7 @@ class HostConnection(
             }
         }, reconnectToken) } catch (e: IllegalArgumentException) {
             Log.w(TAG, "can't open ${urls[urlIndex]}", e)
-            _state.update { it.copy(status = ConnStatus.OFFLINE, error = "Not an address Rex can be reached at: ${urls[urlIndex]}") }
+            _state.update { it.copy(status = ConnStatus.OFFLINE, error = "$INVALID_HOST_ADDRESS: ${urls[urlIndex]}. Edit it in Hosts.") }
             return
         }
         conn = c

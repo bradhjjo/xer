@@ -139,6 +139,7 @@ import com.jeffarese.rexmobile.model.ConnStatus
 import com.jeffarese.rexmobile.model.HostConfig
 import com.jeffarese.rexmobile.model.HostConnection
 import com.jeffarese.rexmobile.model.HostState
+import com.jeffarese.rexmobile.model.INVALID_HOST_ADDRESS
 import com.jeffarese.rexmobile.model.Liveness
 import com.jeffarese.rexmobile.model.PanePrompt
 import com.jeffarese.rexmobile.model.PanePrompts
@@ -1116,11 +1117,14 @@ private fun HostStatusCard(conn: HostConnection, state: HostState) {
                 Spacer(Modifier.height(4.dp))
                 if (error != null) HostProblem(error, conn.config.url)
                 else Text("Is Tailscale on, and Rex running there?", color = Rex.textDim, fontSize = 14.sp)
-                Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = Rex.textFaint)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Trying again…", color = Rex.textFaint, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { conn.connect(); conn.ensureAlive(force = true) }) { Text("Retry", color = Rex.accent) }
+                // An address that can't be opened isn't tried again, and a retry would fail the same way.
+                if (error?.startsWith(INVALID_HOST_ADDRESS) != true) {
+                    Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = Rex.textFaint)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Trying again…", color = Rex.textFaint, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { conn.connect(); conn.ensureAlive(force = true) }) { Text("Retry", color = Rex.accent) }
+                    }
                 }
             }
             state.status == ConnStatus.CONNECTING -> Row(verticalAlignment = Alignment.CenterVertically) {
