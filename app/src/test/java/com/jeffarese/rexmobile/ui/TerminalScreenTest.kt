@@ -1,12 +1,18 @@
 package com.jeffarese.rexmobile.ui
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.jeffarese.rexmobile.RexMobileApp
 import org.junit.Assert.assertEquals
@@ -78,6 +84,28 @@ class TerminalScreenTest {
         rule.onNodeWithContentDescription("More").performClick()
         rule.onNodeWithText("Fit to this phone").performClick()
         assertEquals(!fit, model.settings.phoneMode.value)
+    }
+
+    @Test
+    fun pullingEitherHeaderOpensThePaletteWithoutTappingTheHeader() {
+        val model = ApplicationProvider.getApplicationContext<RexMobileApp>().model
+        val host = model.hostStore.add("nowhere", "127.0.0.1:1")
+        rule.waitUntil(5_000) { model.connection(host.id) != null }
+        var back = false
+        rule.setContent { RexTheme { TerminalScreen(model, Target(host.id, "session", "window", null), onBack = { back = true }) } }
+
+        val fit = model.settings.phoneMode.value
+        rule.onNodeWithContentDescription("Back").performTouchInput { swipe(center, center + Offset(0f, 110.dp.toPx())) }
+        rule.onNodeWithText("Fit to this phone").performClick()
+        assertEquals(!fit, model.settings.phoneMode.value)
+        assertFalse(back)
+
+        rule.onNodeWithContentDescription("Hide the header").performClick()
+        rule.onNodeWithContentDescription("Show the header").performTouchInput { swipe(center, center + Offset(0f, 110.dp.toPx())) }
+        rule.onNodeWithText("Search commands and places").assertIsDisplayed()
+        rule.onNode(isDialog()).performTouchInput { click(bottomCenter - Offset(0f, 4.dp.toPx())) }
+        rule.onNodeWithText("Search commands and places").assertDoesNotExist()
+        assertTrue(model.settings.terminalHeaderCollapsed.value)
     }
 
     @Test

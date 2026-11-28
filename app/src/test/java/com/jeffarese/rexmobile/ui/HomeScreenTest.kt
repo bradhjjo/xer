@@ -23,6 +23,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.test.core.app.ApplicationProvider
 import com.jeffarese.rexmobile.RexMobileApp
 import com.jeffarese.rexmobile.model.ConnStatus
@@ -47,12 +49,38 @@ class HomeScreenTest {
     private fun show() = rule.setContent { RexTheme { HomeScreen(model, onOpen = {}, onHosts = {}) } }
 
     @Test
+    fun pullingAtTheTopOpensThePaletteAndRunsSettings() {
+        clearHosts()
+        var openedSettings = false
+        rule.setContent {
+            RexTheme { HomeScreen(model, onOpen = {}, onHosts = {}, onSettings = { openedSettings = true }) }
+        }
+        val list = rule.onNode(hasScrollToIndexAction())
+        list.performTouchInput { swipeDown(startY = 80.dp.toPx(), endY = 105.dp.toPx()) }
+        rule.onNodeWithText("Search commands and places").assertDoesNotExist()
+
+        list.performTouchInput { swipeDown(startY = 80.dp.toPx(), endY = 195.dp.toPx()) }
+        rule.onNodeWithText("Reconnect hosts").assertIsDisplayed()
+        rule.onNode(hasSetTextAction()).assertIsFocused().performTextInput("pref")
+        rule.onNodeWithText("Reconnect hosts").assertDoesNotExist()
+        rule.onNodeWithText("Settings").performClick()
+
+        assertEquals(true, openedSettings)
+        rule.onNode(hasSetTextAction()).assertDoesNotExist()
+    }
+
+    @Test
     fun searchOpenedFarDownTheListShowsItsBox() {
         clearHosts()
         // Enough hosts that the list scrolls; none of them answers.
         repeat(12) { model.hostStore.add("Host $it", "127.0.0.1:${9000 + it}") }
         show()
-        rule.onNode(hasScrollToIndexAction()).performScrollToIndex(12)
+        val list = rule.onNode(hasScrollToIndexAction())
+        list.performScrollToIndex(12)
+        rule.onNodeWithText("xer").assertDoesNotExist()
+
+        list.performTouchInput { swipeDown(startY = 80.dp.toPx(), endY = 195.dp.toPx(), durationMillis = 400) }
+        rule.onNodeWithText("Search commands and places").assertDoesNotExist()
         rule.onNodeWithText("xer").assertDoesNotExist()
 
         rule.onNodeWithContentDescription("Search").performClick()

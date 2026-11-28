@@ -85,9 +85,6 @@ import androidx.compose.material3.SwipeToDismissBoxState
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
-import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -168,7 +165,7 @@ data class Target(val hostId: String, val sessionId: String, val windowId: Strin
 /** How long a host with sessions may be away before Home shows them as out of date. */
 private const val STALE_AFTER_MS = 1000L
 
-/** The longest a pull to refresh waits for the hosts to be back before it names those that aren't. */
+/** The longest Reconnect hosts waits for the hosts to be back before it names those that aren't. */
 internal const val REFRESH_MS = 6_000L
 
 /** How wide Home's content grows: on a tablet, an unfolded phone or in landscape, a column in the middle. */
@@ -186,7 +183,8 @@ fun HomeScreen(model: AppModel, onOpen: (Target) -> Unit, onHosts: () -> Unit, o
     // Set when the user opens search, so the keyboard comes up then, not when Home comes back with it open.
     var focusSearch by remember { mutableStateOf(false) }
     var collapsed by rememberSaveable { mutableStateOf(setOf<String>()) }
-    var refreshing by remember { mutableStateOf(false) }
+    var paletteShown by remember { mutableStateOf(false) }
+    var palettePull by remember { mutableStateOf(0f) }
     // Sessions a new tab is being opened in, so a second tap on "+" doesn't open another.
     var addingTab by remember { mutableStateOf(setOf<String>()) }
     val scope = rememberCoroutineScope()
@@ -208,6 +206,20 @@ fun HomeScreen(model: AppModel, onOpen: (Target) -> Unit, onHosts: () -> Unit, o
     // Claude's prompts on the Needs you cards, read while Home shows them, and the answers under way.
     val prompts = remember { BoardPrompts() }
     val haptics = rememberViewHaptics()
+
+    fun newTab(conn: HostConnection, sessionId: String) {
+        val key = "${conn.id}/$sessionId"
+        if (key in addingTab) return
+        addingTab = addingTab + key
+        scope.launch {
+            val wid = try {
+                attempt(context, conn, "open a tab") { conn.newWindow(sessionId) }
+            } finally {
+                addingTab = addingTab - key
+            }
+            if (wid != null) onOpen(Target(conn.id, sessionId, wid, null))
+        }
+    }
 
     fun setWatchOnly(on: Boolean) {
         watchOnly = on
@@ -304,35 +316,17 @@ fun HomeScreen(model: AppModel, onOpen: (Target) -> Unit, onHosts: () -> Unit, o
     val nothingShown = filtering && board.isEmpty() && shown.any { it.state.sessions.isNotEmpty() } &&
         shown.all { h -> h.sessions.all { it.second.isEmpty() } }
 
-    val pullState = rememberPullToRefreshState()
     BoxWithConstraints(Modifier.fillMaxSize().background(Rex.bg)) {
         // Wider than a phone, the list keeps a phone's measure in the middle, and scrolls from anywhere across.
         val side = ((maxWidth - MAX_CONTENT_WIDTH) / 2).coerceAtLeast(0.dp)
-        PullToRefreshBox(
-            isRefreshing = refreshing,
-            onRefresh = {
-                refreshing = true
-                scope.launch {
-                    val away = refreshHosts(model.connections.value)
-                    refreshing = false
-                    if (away.isNotEmpty()) {
-                        Toast.makeText(context, "Still away: ${away.joinToString(", ")}", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            },
-            state = pullState,
-            // Below the status bar, which the list scrolls under.
-            indicator = {
-                PullToRefreshDefaults.Indicator(
-                    state = pullState, isRefreshing = refreshing,
-                    modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding(),
-                )
-            },
-            modifier = Modifier.fillMaxSize(),
-        ) {
+        Box(Modifier.fillMaxSize()) {
             LazyColumn(
                 state = list,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().pullForPalette(
+                    canStart = { !list.canScrollBackward },
+                    onProgress = { palettePull = it },
+                    onOpen = { paletteShown = true },
+                ),
                 // The end clears the bottom bar, and the keyboard when search has it up.
                 contentPadding = PaddingValues(
                     start = side, end = side,
@@ -407,19 +401,7 @@ fun HomeScreen(model: AppModel, onOpen: (Target) -> Unit, onHosts: () -> Unit, o
                                 onBoard = allOnBoard,
                                 adding = key in addingTab,
                                 onToggle = { collapsed = if (key in collapsed) collapsed - key else collapsed + key },
-                                onAdd = {
-                                    if (key !in addingTab) {
-                                        addingTab = addingTab + key
-                                        scope.launch {
-                                            val wid = try {
-                                                attempt(context, conn, "open a tab") { conn.newWindow(s.sessionId) }
-                                            } finally {
-                                                addingTab = addingTab - key
-                                            }
-                                            if (wid != null) onOpen(Target(conn.id, s.sessionId, wid, null))
-                                        }
-                                    }
-                                },
+                                onAdd = { newTab(conn, s.sessionId) },
                                 modifier = Modifier.animateItem().dimmed(isStale),
                             )
                         }
@@ -434,6 +416,14 @@ fun HomeScreen(model: AppModel, onOpen: (Target) -> Unit, onHosts: () -> Unit, o
                         }
                     }
                 }
+            }
+            if (palettePull > 0f) {
+                LinearProgressIndicator(
+                    progress = { palettePull },
+                    modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 4.dp).width(52.dp),
+                    color = Rex.accent,
+                    trackColor = Rex.accentSoft,
+                )
             }
         }
 
@@ -466,6 +456,7 @@ fun HomeScreen(model: AppModel, onOpen: (Target) -> Unit, onHosts: () -> Unit, o
         ) { Snackbar(it, containerColor = Rex.surfaceHigh, contentColor = Rex.text, actionColor = Rex.accent) }
     }
     if (updateSheet) UpdateSheet(model.updater, onDismiss = { updateSheet = false })
+    ScreenCommandPalette(paletteShown, { paletteShown = false }, model, onOpen, onSettings, onNewTab = ::newTab)
 }
 
 /** A card cleared from the board, and the results it showed, so that a newer one shows again. */
@@ -485,7 +476,7 @@ private class Cleared(val hostId: String, val blockId: String, val statuses: Lis
 }
 
 /**
- * At the user's asking, a pull to refresh: checks every host's connection, replacing one that doesn't answer,
+ * Reconnect hosts checks every host's connection, replacing one that doesn't answer,
  * and waits until all are online again, or [REFRESH_MS] at most. Returns the names of those that aren't.
  */
 internal suspend fun refreshHosts(connections: List<HostConnection>, timeoutMs: Long = REFRESH_MS): List<String> {
@@ -1026,7 +1017,7 @@ private fun StaleLine(conn: HostConnection, state: HostState) {
 }
 
 @Composable
-private fun NewSessionDialog(conn: HostConnection, onClose: () -> Unit) {
+internal fun NewSessionDialog(conn: HostConnection, onClose: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var label by remember { mutableStateOf("") }

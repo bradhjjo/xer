@@ -19,7 +19,7 @@ import org.junit.Test
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** A pull to refresh lasts until the hosts are back, or names those that aren't. */
+/** Reconnect hosts waits until the hosts are back, or names those that aren't. */
 class HomeRefreshTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val hosts = mutableListOf<HostConnection>()
@@ -32,6 +32,11 @@ class HomeRefreshTest {
 
     private fun host(label: String, rex: FakeRex) =
         HostConnection(HostConfig(label = label, url = "https://${label.lowercase()}.test"), rex, scope) {}.also { hosts += it }
+
+    @Test
+    fun itHasNoHostsToWaitForBeforeAnyAreAdded() = runBlocking {
+        assertEquals(emptyList<String>(), refreshHosts(emptyList()))
+    }
 
     @Test
     fun itEndsOnceEveryHostIsOnline() = runBlocking {

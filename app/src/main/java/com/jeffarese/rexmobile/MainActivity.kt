@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.PredictiveBackHandler
@@ -76,6 +77,23 @@ private fun Intent.paneRequest(): PaneRequest? {
 
 class MainActivity : ComponentActivity() {
     private var paneRequest by mutableStateOf<PaneRequest?>(null)
+    private var openTerminalPalette: (() -> Unit)? = null
+
+    private fun registerPaletteShortcut(open: (() -> Unit)?) {
+        openTerminalPalette = open
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val open = openTerminalPalette
+        if (open != null && event.keyCode == KeyEvent.KEYCODE_P && event.isShiftPressed &&
+            (event.isCtrlPressed || event.isMetaPressed) && !event.isAltPressed
+        ) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) open()
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -241,7 +259,13 @@ class MainActivity : ComponentActivity() {
                                 stack = listOf(Screen.Home)
                             })
                             // A new target is a new screen: its tab, pane and terminal view start fresh.
-                            is Screen.Terminal -> key(s.target) { TerminalScreen(model, s.target, onBack = ::pop) }
+                            is Screen.Terminal -> key(s.target) {
+                                TerminalScreen(
+                                    model, s.target, onBack = ::pop, onOpen = { push(Screen.Terminal(it)) },
+                                    onSettings = { push(Screen.Settings) },
+                                    registerPaletteShortcut = if (s == screen) ::registerPaletteShortcut else null,
+                                )
+                            }
                         }
                     }
                     AlertBanner(model, onOpen = { target ->

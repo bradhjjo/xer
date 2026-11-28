@@ -128,6 +128,7 @@ import androidx.compose.ui.zIndex
 import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.BlockMeta
 import com.jeffarese.rexmobile.model.ConnStatus
+import com.jeffarese.rexmobile.model.HostConnection
 import com.jeffarese.rexmobile.model.KeepScreenOn
 import com.jeffarese.rexmobile.rex.ProgramStatus
 import com.jeffarese.rexmobile.rex.StreamState
@@ -156,7 +157,14 @@ private val NOT_LAGGED = MutableStateFlow(false)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
+fun TerminalScreen(
+    model: AppModel,
+    target: Target,
+    onBack: () -> Unit,
+    onOpen: (Target) -> Unit = {},
+    onSettings: () -> Unit = {},
+    registerPaletteShortcut: (((() -> Unit)?) -> Unit)? = null,
+) {
     val conn = model.connection(target.hostId)
     if (conn == null) {
         LaunchedEffect(Unit) { onBack() }
@@ -181,6 +189,11 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
     val phoneMode by settings.phoneMode.flow.collectAsState()
     val headerCollapsed by settings.terminalHeaderCollapsed.flow.collectAsState()
     var directTyping by rememberSaveable { mutableStateOf(false) }
+    var paletteShown by remember { mutableStateOf(false) }
+    DisposableEffect(registerPaletteShortcut) {
+        registerPaletteShortcut?.invoke { paletteShown = true }
+        onDispose { registerPaletteShortcut?.invoke(null) }
+    }
     var menu by remember { mutableStateOf(false) }
     var menuLinks by remember { mutableStateOf(emptyList<String>()) }
     var linksDialog by remember { mutableStateOf<List<String>?>(null) }
@@ -190,19 +203,31 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
     // A new tab or split on its way, as the pill says it: one at a time, so a second tap doesn't make two.
     var opening by remember { mutableStateOf<String?>(null) }
     /** Asks the host for a tab or a split, saying what is on its way, and why if it didn't come. */
-    fun <T : Any> open(working: String, what: String, call: suspend () -> T?, then: (T) -> Unit = {}) {
+    fun <T : Any> open(
+        working: String, what: String, call: suspend () -> T?, host: HostConnection = conn, then: (T) -> Unit = {},
+    ) {
         if (opening != null) return
         opening = working
         scope.launch {
             val made = try {
-                attempt(context, conn, what, call)
+                attempt(context, host, what, call)
             } finally {
                 opening = null
             }
             made?.let(then)
         }
     }
-    fun newTab() = open("Opening a tab…", "open a tab", { conn.newWindow(sid) }) { windowId = it }
+    fun openTarget(next: Target) {
+        if (next.hostId == conn.id && next.sessionId == sid) windowId = next.windowId
+        else onOpen(next)
+    }
+
+    fun newTab(host: HostConnection, sessionId: String) =
+        open("Opening a tab…", "open a tab", { host.newWindow(sessionId) }, host) {
+            openTarget(Target(host.id, sessionId, it, null))
+        }
+
+    fun newTab() = newTab(conn, sid)
 
     val viewport = remember {
         val typefaces = RexFonts.terminal(context, settings.terminalFont.value)
@@ -362,6 +387,42 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
     }
     val agentPane = programOf(meta).startsWith("claude") || meta?.statuses?.isNotEmpty() == true
 
+    fun copy(text: String) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("terminal", text))
+        // Android 13 and later confirm a copy themselves.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+    }
+
+    val sessionLabel = view?.label ?: state.sessions.firstOrNull { it.sessionId == sid }?.label
+    val addTab = PaletteCommand("new-tab-current", "New tab", "Current session", listOfNotNull(sessionLabel, conn.config.label)) {
+        newTab()
+    }
+    val splitRight = blockId?.let {
+        PaletteCommand("split-right", "Split right", keywords = listOf("horizontal", "pane")) {
+            open("Splitting the pane…", "split the pane", { conn.splitBlock(sid, it, "horizontal") })
+        }
+    }
+    val splitDown = blockId?.let {
+        PaletteCommand("split-down", "Split down", keywords = listOf("vertical", "pane")) {
+            open("Splitting the pane…", "split the pane", { conn.splitBlock(sid, it, "vertical") })
+        }
+    }
+    val fit = PaletteCommand("fit", "Fit to this phone", if (phoneMode) "On" else "Off", listOf("resize")) {
+        settings.phoneMode.value = !phoneMode
+    }
+    val copyScreen = PaletteCommand("copy-screen", "Copy screen", keywords = listOf("clipboard")) {
+        copy(terminal?.let { visibleText(it, viewport.terminalView.topRow) }.orEmpty())
+    }
+    val copyAll = PaletteCommand("copy-all", "Copy all text", keywords = listOf("clipboard", "history")) {
+        copy(terminal?.session?.emulator?.screen?.transcriptTextWithFullLinesJoined.orEmpty())
+    }
+    val reconnect = PaletteCommand("reconnect", "Reconnect", "Current terminal") {
+        conn.ensureAlive(force = true)
+        terminal?.reconnectNow()
+    }
+    val closePane = PaletteCommand("close-pane", "Close pane") { confirmClosePane = true }
+
     Column(
         // Any touch on the screen counts, the terminal's included: seen on its way down, and left for what it lands on.
         Modifier.pointerInput(Unit) {
@@ -387,8 +448,12 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
                     else -> null
                 },
                 onExpand = { if (landscape) landscapeHeader = true else settings.terminalHeaderCollapsed.value = false },
+                onPalette = { paletteShown = true },
             )
-        } else Row(Modifier.fillMaxWidth().height(52.dp).padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        } else Row(
+            Modifier.fillMaxWidth().height(52.dp).pullForPalette { paletteShown = true }.padding(end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = Rex.text) }
             Column(Modifier.weight(1f)) {
                 Text(
@@ -417,50 +482,37 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
                     menu = true
                 }) { Icon(Icons.Outlined.MoreVert, "More", tint = Rex.text) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text("New tab") }, enabled = opening == null, onClick = {
+                    DropdownMenuItem(text = { Text(addTab.title) }, enabled = opening == null, onClick = {
                         menu = false
-                        newTab()
+                        addTab.run()
                     })
-                    if (blockId != null) {
-                        DropdownMenuItem(text = { Text("Split right") }, enabled = opening == null, onClick = {
+                    listOfNotNull(splitRight, splitDown).forEach { split ->
+                        DropdownMenuItem(text = { Text(split.title) }, enabled = opening == null, onClick = {
                             menu = false
-                            open("Splitting the pane…", "split the pane", { conn.splitBlock(sid, blockId, "horizontal") })
-                        })
-                        DropdownMenuItem(text = { Text("Split down") }, enabled = opening == null, onClick = {
-                            menu = false
-                            open("Splitting the pane…", "split the pane", { conn.splitBlock(sid, blockId, "vertical") })
+                            split.run()
                         })
                     }
                     DropdownMenuItem(
-                        text = { Text("Fit to this phone") },
+                        text = { Text(fit.title) },
                         trailingIcon = { if (phoneMode) Icon(Icons.Outlined.Check, "On", tint = Rex.accent) },
-                        onClick = { menu = false; settings.phoneMode.value = !phoneMode },
+                        onClick = { menu = false; fit.run() },
                     )
                     if (!phoneMode) DropdownMenuItem(text = { Text("Reset zoom") }, onClick = { menu = false; viewport.resetZoom() })
                     if (menuLinks.isNotEmpty()) DropdownMenuItem(text = { Text("Open link…") }, onClick = {
                         menu = false
                         linksDialog = menuLinks
                     })
-                    fun copy(text: String) {
-                        menu = false
-                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cm.setPrimaryClip(ClipData.newPlainText("terminal", text))
-                        // Android 13 and later confirm a copy themselves.
-                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                    listOf(copyScreen, copyAll, reconnect).forEach { command ->
+                        DropdownMenuItem(text = { Text(command.title) }, onClick = {
+                            menu = false
+                            command.run()
+                        })
                     }
-                    DropdownMenuItem(text = { Text("Copy screen") }, onClick = {
-                        copy(terminal?.let { visibleText(it, viewport.terminalView.topRow) }.orEmpty())
-                    })
-                    DropdownMenuItem(text = { Text("Copy all text") }, onClick = {
-                        copy(terminal?.session?.emulator?.screen?.transcriptTextWithFullLinesJoined.orEmpty())
-                    })
-                    DropdownMenuItem(text = { Text("Reconnect") }, onClick = {
-                        menu = false
-                        conn.ensureAlive(force = true)
-                        terminal?.reconnectNow()
-                    })
                     HorizontalDivider(color = Rex.divider)
-                    DropdownMenuItem(text = { Text("Close pane", color = Rex.error) }, onClick = { menu = false; confirmClosePane = true })
+                    DropdownMenuItem(text = { Text(closePane.title, color = Rex.error) }, enabled = blockId != null, onClick = {
+                        menu = false
+                        closePane.run()
+                    })
                 }
             }
         }
@@ -569,6 +621,16 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
             onTyped = touched,
         )
     }
+
+    LaunchedEffect(paletteShown) { if (paletteShown) touched() }
+    ScreenCommandPalette(
+        paletteShown, { paletteShown = false }, model, ::openTarget, onSettings, ::newTab, current = target,
+        actions = if (paletteShown) buildList {
+            if (opening == null) addAll(listOfNotNull(addTab, splitRight, splitDown))
+            addAll(listOf(fit, copyScreen, copyAll, reconnect))
+            if (blockId != null) add(closePane)
+        } else emptyList(),
+    )
 
     linksDialog?.let { links -> LinksDialog(links, context, onDismiss = { linksDialog = null }) }
 
@@ -1199,10 +1261,14 @@ private fun StatusOverlay(text: String?, spinning: Boolean, modifier: Modifier =
 
 /** The top bar folded to one line: the tab's title and state, and a tap anywhere on it to unfold it. */
 @Composable
-private fun CollapsedHeader(title: String, status: ConnStatus, agent: Pair<String, Color>?, elsewhere: Color?, onExpand: () -> Unit) {
+private fun CollapsedHeader(
+    title: String, status: ConnStatus, agent: Pair<String, Color>?, elsewhere: Color?,
+    onExpand: () -> Unit, onPalette: () -> Unit,
+) {
     // A thin line to look at, with a tap target as tall as a button's.
     Row(
-        Modifier.fillMaxWidth().reachingTap(drawn = 28.dp, onClickLabel = "Show the header", onClick = onExpand)
+        Modifier.fillMaxWidth().pullForPalette(onOpen = onPalette)
+            .reachingTap(drawn = 28.dp, onClickLabel = "Show the header", onClick = onExpand)
             .padding(start = 16.dp, end = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
