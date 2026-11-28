@@ -66,6 +66,16 @@ llama.cpp: MIT License, Copyright (c) 2023-2026 The ggml authors
 Yazi: MIT License, Copyright (c) 2023 - sxyazi
 Hunk: MIT License, Copyright (c) Modem Labs Inc.
 proto: MIT License, Copyright (c) 2021 moonrepo, Inc.
+Buck2: MIT License, Copyright (c) Meta Platforms, Inc. and affiliates.
+Cua: MIT License, Copyright (c) 2025 Cua AI, Inc.
+mise: MIT License, Copyright (c) 2025 Jeff Dickey
+Modal: MIT License, Copyright (c) 2022 Modal Labs
+Oh My Pi: MIT License, Copyright (c) 2025 Mario Zechner, Copyright (c) 2025-2026 Can Bölük,
+  Copyright (c) 2026 Stencil Labs, Inc.
+Vite+: MIT License, Copyright (c) 2026-present, VoidZero Inc.
+E2B: Apache License 2.0, Copyright 2023 FoundryLabs, Inc.
+Mastra: Apache License 2.0, Copyright (c) 2025 Kepler Software, Inc.
+Helix: Mozilla Public License 2.0. The SVG source is in sources/hx/logo.svg.
 Homey CLI: ISC License, Copyright (c) Athom B.V.
 btop++: Apache License 2.0
 K9s: Apache License 2.0

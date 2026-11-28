@@ -1,14 +1,24 @@
 {
- "_about": "Each glyph: its source set and icon, and the card it sits on. bg 'auto' takes the brand colour from the source's colour variant. colored glyphs keep their own colours on the card.",
+ "_about": "Each glyph: its source set and icon, and the card it sits on. Version pins the source package (simple-icons, @lobehub/icons-static-svg, @iconify-json/logos, or lucide-static). bg 'auto' takes the brand colour from the source's colour variant. colored glyphs keep their own colours on the card.",
  "amp": {
   "src": "lobe",
-  "id": "amp",
-  "bg": "auto:amp-color"
+  "id": "amp-text",
+  "version": "1.106.0",
+  "bg": "#F04838"
+ },
+ "android": {
+  "src": "si",
+  "id": "android",
+  "version": "16.38.1",
+  "bg": "#00A646"
  },
  "antigravity": {
   "src": "lobe",
-  "id": "antigravity",
-  "bg": "auto:antigravity-color"
+  "id": "antigravity-color",
+  "version": "1.106.0",
+  "bg": "#F1F1F1",
+  "fg": "#000000",
+  "colored": true
  },
  "apple-container": {
   "src": "lucide",
@@ -29,8 +39,10 @@
   "id": "bat"
  },
  "bazel": {
-  "src": "si",
-  "id": "bazel"
+  "src": "logos",
+  "id": "bazel-icon",
+  "version": "1.2.21",
+  "bg": "#37C654"
  },
  "boundary": {
   "src": "lucide",
@@ -53,22 +65,34 @@
   "colored": true
  },
  "buck": {
-  "src": "logos",
-  "id": "buck",
-  "bg": "#FFFFFF",
-  "colored": true
+  "src": "project",
+  "file": "sources/buck/buck.svg",
+  "bg": "#DC740B"
  },
  "buildkite": {
-  "src": "si",
-  "id": "buildkite"
+  "src": "logos",
+  "id": "buildkite-icon",
+  "version": "1.2.21",
+  "bg": "#009E59"
  },
  "bun": {
-  "src": "si",
-  "id": "bun"
+  "src": "logos",
+  "id": "bun",
+  "version": "1.2.21",
+  "bg": "#FBF0DF",
+  "fg": "#000000",
+  "render": "Map darker details to higher opacity; drop the face fill."
  },
  "butler": {
   "src": "si",
   "id": "itchdotio"
+ },
+ "caddy": {
+  "src": "si",
+  "id": "caddy",
+  "version": "16.38.1",
+  "bg": "#113E4C",
+  "fg": "#25E1A7"
  },
  "caffeinate": {
   "src": "lucide",
@@ -93,8 +117,10 @@
  },
  "codex": {
   "src": "lobe",
-  "id": "codex",
-  "bg": "#111111"
+  "id": "openai",
+  "version": "1.106.0",
+  "bg": "#F1F1F1",
+  "fg": "#000000"
  },
  "consul": {
   "src": "si",
@@ -109,6 +135,12 @@
   "id": "heart",
   "bg": "#6B50FF"
  },
+ "cua": {
+  "src": "project",
+  "file": "sources/cua/cua.svg",
+  "bg": "#E6FBF9",
+  "fg": "#122B32"
+ },
  "cursor": {
   "src": "si",
   "id": "cursor"
@@ -120,8 +152,10 @@
   "colored": true
  },
  "dart": {
-  "src": "si",
-  "id": "dart"
+  "src": "logos",
+  "id": "dart",
+  "version": "1.2.21",
+  "bg": "#00A8DF"
  },
  "datadog": {
   "src": "si",
@@ -145,13 +179,32 @@
   "id": "factory",
   "bg": "#000000"
  },
+ "duckdb": {
+  "src": "logos",
+  "id": "duckdb-icon",
+  "version": "1.2.21",
+  "bg": "#FFF100",
+  "fg": "#1A1A1A",
+  "render": "Keep the disc-and-dot mark, not its round backing."
+ },
+ "e2b": {
+  "src": "project",
+  "file": "sources/e2b/logo-black.png",
+  "bg": "#FF894A",
+  "fg": "#121212"
+ },
  "elixir": {
-  "src": "si",
-  "id": "elixir"
+  "src": "logos",
+  "id": "elixir-icon",
+  "version": "1.2.21",
+  "bg": "#8247A5"
  },
  "emacs": {
-  "src": "si",
-  "id": "gnuemacs"
+  "src": "logos",
+  "id": "emacs",
+  "version": "1.2.21",
+  "bg": "#7F5AB6",
+  "render": "Keep the white mark only."
  },
  "expo": {
   "src": "si",
@@ -162,8 +215,10 @@
   "id": "fishshell"
  },
  "flutter": {
-  "src": "si",
-  "id": "flutter"
+  "src": "logos",
+  "id": "flutter-icon",
+  "version": "1.2.21",
+  "bg": "#258FB8"
  },
  "fx": {
   "src": "lucide",
@@ -172,8 +227,12 @@
   "fg": "#F5C542"
  },
  "gemini": {
-  "src": "si",
-  "id": "googlegemini"
+  "src": "lobe",
+  "id": "gemini-color",
+  "version": "1.106.0",
+  "bg": "#F1F1F1",
+  "fg": "#000000",
+  "colored": true
  },
  "git": {
   "src": "si",
@@ -189,8 +248,10 @@
   "id": "github"
  },
  "gitlab": {
-  "src": "si",
-  "id": "gitlab"
+  "src": "logos",
+  "id": "gitlab-icon",
+  "version": "1.2.21",
+  "bg": "#ED5A2A"
  },
  "gnu": {
   "src": "si",
@@ -200,16 +261,36 @@
   "src": "si",
   "id": "go"
  },
+ "goose": {
+  "src": "lobe",
+  "id": "goose",
+  "version": "1.106.0",
+  "bg": "#F1F1F1",
+  "fg": "#000000"
+ },
+ "gradle": {
+  "src": "si",
+  "id": "gradle",
+  "version": "16.38.1",
+  "bg": "#087680"
+ },
  "grok": {
   "src": "lobe",
   "id": "grok",
   "bg": "#000000"
  },
+ "hermes": {
+  "src": "lobe",
+  "id": "hermesagent",
+  "version": "1.106.0",
+  "bg": "#F1F1F1",
+  "fg": "#0000FF"
+ },
  "heroku": {
   "src": "logos",
   "id": "heroku-icon",
-  "bg": "#FFFFFF",
-  "colored": true
+  "version": "1.2.21",
+  "bg": "#430098"
  },
  "homey": {
   "src": "project",
@@ -231,8 +312,9 @@
   "bg": "#2B2D31"
  },
  "hx": {
-  "src": "si",
-  "id": "helix"
+  "src": "project",
+  "file": "sources/hx/logo.svg",
+  "bg": "#281733"
  },
  "inspector": {
   "src": "lucide",
@@ -244,6 +326,20 @@
   "file": "sources/jj/jj-logo.svg",
   "bg": "#A9BEDD",
   "colored": true
+ },
+ "julia": {
+  "src": "logos",
+  "id": "julia",
+  "version": "1.2.21",
+  "bg": "#884680",
+  "render": "Keep the three circles above the wordmark."
+ },
+ "junie": {
+  "src": "lobe",
+  "id": "junie",
+  "version": "1.106.0",
+  "bg": "#111111",
+  "fg": "#00DF18"
  },
  "jupyter": {
   "src": "si",
@@ -260,6 +356,13 @@
   "file": "sources/kakoune/kakoune_logo.svg",
   "bg": "#1E1E1E",
   "colored": true
+ },
+ "kimi": {
+  "src": "lobe",
+  "id": "kimi",
+  "version": "1.106.0",
+  "bg": "#111111",
+  "render": "Tint the dot at lower opacity than the letter."
  },
  "kiro": {
   "src": "lobe",
@@ -281,27 +384,46 @@
   "bg": "#5B6770"
  },
  "mastra": {
-  "src": "lobe",
-  "id": "mastra",
-  "bg": "#000000"
+  "src": "project",
+  "file": "sources/mastra/mastra.svg",
+  "bg": "#1B1B1B"
  },
  "meta": {
+  "src": "logos",
+  "id": "meta-icon",
+  "version": "1.2.21",
+  "bg": "#F1F1F1",
+  "fg": "#000000",
+  "colored": true
+ },
+ "micro": {
   "src": "si",
-  "id": "meta"
+  "id": "microeditor",
+  "version": "16.38.1",
+  "bg": "#303481"
  },
  "minimal": {
   "src": "lucide",
   "id": "square-terminal",
   "bg": "#2B2D31"
  },
+ "mise": {
+  "src": "project",
+  "file": "sources/mise/mise.svg",
+  "bg": "#F1F1F1",
+  "fg": "#A2175A"
+ },
  "mistral": {
   "src": "lobe",
-  "id": "mistral",
-  "bg": "#FA520F"
+  "id": "mistral-color",
+  "version": "1.106.0",
+  "bg": "#F05B1C"
  },
  "modal": {
-  "src": "si",
-  "id": "modal"
+  "src": "project",
+  "file": "sources/modal/modal.svg",
+  "bg": "#171717",
+  "colored": true
  },
  "mole": {
   "src": "lucide",
@@ -325,12 +447,21 @@
   "id": "nixos"
  },
  "node": {
-  "src": "si",
-  "id": "nodedotjs"
+  "src": "logos",
+  "id": "nodejs-icon-alt",
+  "version": "1.2.21",
+  "bg": "#417E3B"
  },
  "nomad": {
   "src": "si",
   "id": "nomad"
+ },
+ "notion": {
+  "src": "si",
+  "id": "notion",
+  "version": "16.38.1",
+  "bg": "#F1F1F1",
+  "fg": "#000000"
  },
  "nushell": {
   "src": "si",
@@ -340,10 +471,16 @@
   "src": "si",
   "id": "ollama"
  },
+ "omp": {
+  "src": "project",
+  "file": "sources/omp/omp.svg",
+  "bg": "#0F0A14"
+ },
  "openclaw": {
   "src": "lobe",
-  "id": "openclaw",
-  "bg": "auto:openclaw-color"
+  "id": "openclaw-color",
+  "version": "1.106.0",
+  "bg": "#C83030"
  },
  "opencode": {
   "src": "si",
@@ -360,16 +497,21 @@
   "id": "packer"
  },
  "php": {
-  "src": "si",
-  "id": "php"
+  "src": "logos",
+  "id": "php-alt",
+  "version": "1.2.21",
+  "bg": "#777BB4"
  },
  "pi": {
   "src": "si",
   "id": "pi"
  },
  "pnpm": {
-  "src": "si",
-  "id": "pnpm"
+  "src": "logos",
+  "id": "pnpm",
+  "version": "1.2.21",
+  "bg": "#D08400",
+  "render": "Keep the squares, not the lettering."
  },
  "podman": {
   "src": "si",
@@ -404,8 +546,10 @@
   "bg": "#6D4AFF"
  },
  "python": {
-  "src": "si",
-  "id": "python"
+  "src": "logos",
+  "id": "python",
+  "version": "1.2.21",
+  "bg": "#3776AB"
  },
  "railway": {
   "src": "si",
@@ -414,6 +558,12 @@
  "rclone": {
   "src": "si",
   "id": "rclone"
+ },
+ "redis": {
+  "src": "si",
+  "id": "redis",
+  "version": "16.38.1",
+  "bg": "#D82C20"
  },
  "render": {
   "src": "si",
@@ -425,8 +575,10 @@
   "bg": "#2B2D31"
  },
  "ruby": {
-  "src": "si",
-  "id": "ruby"
+  "src": "logos",
+  "id": "ruby",
+  "version": "1.2.21",
+  "bg": "#C7191B"
  },
  "rust": {
   "src": "si",
@@ -437,13 +589,22 @@
   "id": "sanity"
  },
  "shopify": {
-  "src": "si",
-  "id": "shopify"
+  "src": "logos",
+  "id": "shopify",
+  "version": "1.2.21",
+  "bg": "#609329",
+  "render": "The white S is a cutout in the white template."
  },
  "sleep": {
   "src": "lucide",
   "id": "moon-star",
   "bg": "#3C3F8F"
+ },
+ "snowflake": {
+  "src": "logos",
+  "id": "snowflake-icon",
+  "version": "1.2.21",
+  "bg": "#187BA9"
  },
  "sqlite": {
   "src": "si",
@@ -453,13 +614,26 @@
   "src": "si",
   "id": "stripe"
  },
+ "sublime": {
+  "src": "logos",
+  "id": "sublimetext-icon",
+  "version": "1.2.21",
+  "bg": "#454545",
+  "fg": "#FF9800"
+ },
  "swift": {
-  "src": "si",
-  "id": "swift"
+  "src": "logos",
+  "id": "swift",
+  "version": "1.2.21",
+  "bg": "#F05138",
+  "render": "Keep the bird path only."
  },
  "tailscale": {
-  "src": "si",
-  "id": "tailscale"
+  "src": "logos",
+  "id": "tailscale",
+  "version": "1.2.21",
+  "bg": "#242424",
+  "render": "Render the corners as solid dots at lower opacity."
  },
  "task": {
   "src": "si",
@@ -476,17 +650,33 @@
  },
  "top": {
   "src": "lucide",
-  "id": "activity",
+  "id": "square-activity",
+  "version": "1.83.0",
   "bg": "#2B2D31",
   "fg": "#98E491"
+ },
+ "turborepo": {
+  "src": "si",
+  "id": "turborepo",
+  "version": "16.38.1",
+  "bg": "#9D23CC"
+ },
+ "unreal-engine": {
+  "src": "logos",
+  "id": "unrealengine-icon",
+  "version": "1.2.21",
+  "bg": "#111111",
+  "render": "Fill the outer ring and render the U as a cutout."
  },
  "uv": {
   "src": "si",
   "id": "uv"
  },
  "vagrant": {
-  "src": "si",
-  "id": "vagrant"
+  "src": "logos",
+  "id": "vagrant-icon",
+  "version": "1.2.21",
+  "bg": "#1868F2"
  },
  "vakna": {
   "src": "lucide",
@@ -506,12 +696,16 @@
   "id": "vim"
  },
  "vite": {
-  "src": "si",
-  "id": "vite"
+  "src": "logos",
+  "id": "vite-icon-dark",
+  "version": "1.2.21",
+  "bg": "#7139DB",
+  "render": "Keep the bolt and translucent parentheses without color overlays."
  },
  "vite-plus": {
-  "src": "si",
-  "id": "vite"
+  "src": "project",
+  "file": "sources/vite-plus/icon.svg",
+  "bg": "#4C62D3"
  },
  "waypoint": {
   "src": "logos",

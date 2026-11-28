@@ -4,14 +4,21 @@
   "fg": "#FFFFFF",
   "colored": false,
   "src": "lobe",
-  "id": "amp"
+  "id": "amp-text"
  },
- "antigravity": {
-  "bg": "#3888F8",
+ "android": {
+  "bg": "#00A646",
   "fg": "#FFFFFF",
   "colored": false,
+  "src": "si",
+  "id": "android"
+ },
+ "antigravity": {
+  "bg": "#F1F1F1",
+  "fg": "#000000",
+  "colored": true,
   "src": "lobe",
-  "id": "antigravity"
+  "id": "antigravity-color"
  },
  "apple-container": {
   "bg": "#777B8F",
@@ -42,11 +49,11 @@
   "id": "bat"
  },
  "bazel": {
-  "bg": "#43A047",
+  "bg": "#37C654",
   "fg": "#FFFFFF",
   "colored": false,
-  "src": "si",
-  "id": "bazel"
+  "src": "logos",
+  "id": "bazel-icon"
  },
  "boundary": {
   "bg": "#EC585D",
@@ -77,24 +84,24 @@
   "id": "sources/btop/icon.svg"
  },
  "buck": {
-  "bg": "#FFFFFF",
-  "fg": "#000000",
-  "colored": true,
-  "src": "logos",
-  "id": "buck"
+  "bg": "#DC740B",
+  "fg": "#FFFFFF",
+  "colored": false,
+  "src": "project",
+  "id": "sources/buck/buck.svg"
  },
  "buildkite": {
-  "bg": "#14CC80",
+  "bg": "#009E59",
   "fg": "#FFFFFF",
   "colored": false,
-  "src": "si",
-  "id": "buildkite"
+  "src": "logos",
+  "id": "buildkite-icon"
  },
  "bun": {
-  "bg": "#000000",
-  "fg": "#FFFFFF",
+  "bg": "#FBF0DF",
+  "fg": "#000000",
   "colored": false,
-  "src": "si",
+  "src": "logos",
   "id": "bun"
  },
  "butler": {
@@ -103,6 +110,13 @@
   "colored": false,
   "src": "si",
   "id": "itchdotio"
+ },
+ "caddy": {
+  "bg": "#113E4C",
+  "fg": "#25E1A7",
+  "colored": false,
+  "src": "si",
+  "id": "caddy"
  },
  "caffeinate": {
   "bg": "#8B5A3C",
@@ -140,11 +154,11 @@
   "id": "coder"
  },
  "codex": {
-  "bg": "#111111",
-  "fg": "#FFFFFF",
+  "bg": "#F1F1F1",
+  "fg": "#000000",
   "colored": false,
   "src": "lobe",
-  "id": "codex"
+  "id": "openai"
  },
  "consul": {
   "bg": "#F24C53",
@@ -167,6 +181,13 @@
   "src": "lucide",
   "id": "heart"
  },
+ "cua": {
+  "bg": "#E6FBF9",
+  "fg": "#122B32",
+  "colored": false,
+  "src": "project",
+  "id": "sources/cua/cua.svg"
+ },
  "cursor": {
   "bg": "#000000",
   "fg": "#FFFFFF",
@@ -182,10 +203,10 @@
   "id": "sources/d2/logo.svg"
  },
  "dart": {
-  "bg": "#0175C2",
+  "bg": "#00A8DF",
   "fg": "#FFFFFF",
   "colored": false,
-  "src": "si",
+  "src": "logos",
   "id": "dart"
  },
  "datadog": {
@@ -223,19 +244,33 @@
   "src": "lucide",
   "id": "factory"
  },
+ "duckdb": {
+  "bg": "#FFF100",
+  "fg": "#1A1A1A",
+  "colored": false,
+  "src": "logos",
+  "id": "duckdb-icon"
+ },
+ "e2b": {
+  "bg": "#FF894A",
+  "fg": "#121212",
+  "colored": false,
+  "src": "project",
+  "id": "sources/e2b/logo-black.png"
+ },
  "elixir": {
-  "bg": "#8847B9",
+  "bg": "#8247A5",
   "fg": "#FFFFFF",
   "colored": false,
-  "src": "si",
-  "id": "elixir"
+  "src": "logos",
+  "id": "elixir-icon"
  },
  "emacs": {
   "bg": "#7F5AB6",
   "fg": "#FFFFFF",
   "colored": false,
-  "src": "si",
-  "id": "gnuemacs"
+  "src": "logos",
+  "id": "emacs"
  },
  "expo": {
   "bg": "#1C2024",
@@ -252,11 +287,11 @@
   "id": "fishshell"
  },
  "flutter": {
-  "bg": "#02569B",
+  "bg": "#258FB8",
   "fg": "#FFFFFF",
   "colored": false,
-  "src": "si",
-  "id": "flutter"
+  "src": "logos",
+  "id": "flutter-icon"
  },
  "fx": {
   "bg": "#1E1E1E",
@@ -266,11 +301,11 @@
   "id": "braces"
  },
  "gemini": {
-  "bg": "#8E75B2",
-  "fg": "#FFFFFF",
-  "colored": false,
-  "src": "si",
-  "id": "googlegemini"
+  "bg": "#F1F1F1",
+  "fg": "#000000",
+  "colored": true,
+  "src": "lobe",
+  "id": "gemini-color"
  },
  "git": {
   "bg": "#F03C2E",
@@ -294,11 +329,11 @@
   "id": "github"
  },
  "gitlab": {
-  "bg": "#FC6D26",
+  "bg": "#ED5A2A",
   "fg": "#FFFFFF",
   "colored": false,
-  "src": "si",
-  "id": "gitlab"
+  "src": "logos",
+  "id": "gitlab-icon"
  },
  "gnu": {
   "bg": "#A42E2B",
@@ -314,6 +349,20 @@
   "src": "si",
   "id": "go"
  },
+ "goose": {
+  "bg": "#F1F1F1",
+  "fg": "#000000",
+  "colored": false,
+  "src": "lobe",
+  "id": "goose"
+ },
+ "gradle": {
+  "bg": "#087680",
+  "fg": "#FFFFFF",
+  "colored": false,
+  "src": "si",
+  "id": "gradle"
+ },
  "grok": {
   "bg": "#000000",
   "fg": "#FFFFFF",
@@ -321,10 +370,17 @@
   "src": "lobe",
   "id": "grok"
  },
+ "hermes": {
+  "bg": "#F1F1F1",
+  "fg": "#0000FF",
+  "colored": false,
+  "src": "lobe",
+  "id": "hermesagent"
+ },
  "heroku": {
-  "bg": "#FFFFFF",
-  "fg": "#000000",
-  "colored": true,
+  "bg": "#430098",
+  "fg": "#FFFFFF",
+  "colored": false,
   "src": "logos",
   "id": "heroku-icon"
  },
@@ -360,8 +416,8 @@
   "bg": "#281733",
   "fg": "#FFFFFF",
   "colored": false,
-  "src": "si",
-  "id": "helix"
+  "src": "project",
+  "id": "sources/hx/logo.svg"
  },
  "inspector": {
   "bg": "#366FFF",
@@ -376,6 +432,20 @@
   "colored": true,
   "src": "project",
   "id": "sources/jj/jj-logo.svg"
+ },
+ "julia": {
+  "bg": "#884680",
+  "fg": "#FFFFFF",
+  "colored": false,
+  "src": "logos",
+  "id": "julia"
+ },
+ "junie": {
+  "bg": "#111111",
+  "fg": "#00DF18",
+  "colored": false,
+  "src": "lobe",
+  "id": "junie"
  },
  "jupyter": {
   "bg": "#F37626",
@@ -397,6 +467,13 @@
   "colored": true,
   "src": "project",
   "id": "sources/kakoune/kakoune_logo.svg"
+ },
+ "kimi": {
+  "bg": "#111111",
+  "fg": "#FFFFFF",
+  "colored": false,
+  "src": "lobe",
+  "id": "kimi"
  },
  "kiro": {
   "bg": "#9040F8",
@@ -427,18 +504,25 @@
   "id": "scroll-text"
  },
  "mastra": {
-  "bg": "#000000",
+  "bg": "#1B1B1B",
   "fg": "#FFFFFF",
   "colored": false,
-  "src": "lobe",
-  "id": "mastra"
+  "src": "project",
+  "id": "sources/mastra/mastra.svg"
  },
  "meta": {
-  "bg": "#0467DF",
+  "bg": "#F1F1F1",
+  "fg": "#000000",
+  "colored": true,
+  "src": "logos",
+  "id": "meta-icon"
+ },
+ "micro": {
+  "bg": "#303481",
   "fg": "#FFFFFF",
   "colored": false,
   "src": "si",
-  "id": "meta"
+  "id": "microeditor"
  },
  "minimal": {
   "bg": "#2B2D31",
@@ -447,19 +531,26 @@
   "src": "lucide",
   "id": "square-terminal"
  },
+ "mise": {
+  "bg": "#F1F1F1",
+  "fg": "#A2175A",
+  "colored": false,
+  "src": "project",
+  "id": "sources/mise/mise.svg"
+ },
  "mistral": {
-  "bg": "#FA520F",
+  "bg": "#F05B1C",
   "fg": "#FFFFFF",
   "colored": false,
   "src": "lobe",
-  "id": "mistral"
+  "id": "mistral-color"
  },
  "modal": {
-  "bg": "#7FEE64",
-  "fg": "#000000",
-  "colored": false,
-  "src": "si",
-  "id": "modal"
+  "bg": "#171717",
+  "fg": "#FFFFFF",
+  "colored": true,
+  "src": "project",
+  "id": "sources/modal/modal.svg"
  },
  "mole": {
   "bg": "#8B6F47",
@@ -497,11 +588,11 @@
   "id": "nixos"
  },
  "node": {
-  "bg": "#5FA04E",
+  "bg": "#417E3B",
   "fg": "#FFFFFF",
   "colored": false,
-  "src": "si",
-  "id": "nodedotjs"
+  "src": "logos",
+  "id": "nodejs-icon-alt"
  },
  "nomad": {
   "bg": "#00CA8E",
@@ -509,6 +600,13 @@
   "colored": false,
   "src": "si",
   "id": "nomad"
+ },
+ "notion": {
+  "bg": "#F1F1F1",
+  "fg": "#000000",
+  "colored": false,
+  "src": "si",
+  "id": "notion"
  },
  "nushell": {
   "bg": "#4E9A06",
@@ -524,12 +622,19 @@
   "src": "si",
   "id": "ollama"
  },
+ "omp": {
+  "bg": "#0F0A14",
+  "fg": "#FFFFFF",
+  "colored": false,
+  "src": "project",
+  "id": "sources/omp/omp.svg"
+ },
  "openclaw": {
   "bg": "#C83030",
   "fg": "#FFFFFF",
   "colored": false,
   "src": "lobe",
-  "id": "openclaw"
+  "id": "openclaw-color"
  },
  "opencode": {
   "bg": "#000000",
@@ -556,8 +661,8 @@
   "bg": "#777BB4",
   "fg": "#FFFFFF",
   "colored": false,
-  "src": "si",
-  "id": "php"
+  "src": "logos",
+  "id": "php-alt"
  },
  "pi": {
   "bg": "#000000",
@@ -567,10 +672,10 @@
   "id": "pi"
  },
  "pnpm": {
-  "bg": "#F69220",
+  "bg": "#D08400",
   "fg": "#FFFFFF",
   "colored": false,
-  "src": "si",
+  "src": "logos",
   "id": "pnpm"
  },
  "podman": {
@@ -626,7 +731,7 @@
   "bg": "#3776AB",
   "fg": "#FFFFFF",
   "colored": false,
-  "src": "si",
+  "src": "logos",
   "id": "python"
  },
  "railway": {
@@ -643,6 +748,13 @@
   "src": "si",
   "id": "rclone"
  },
+ "redis": {
+  "bg": "#D82C20",
+  "fg": "#FFFFFF",
+  "colored": false,
+  "src": "si",
+  "id": "redis"
+ },
  "render": {
   "bg": "#000000",
   "fg": "#FFFFFF",
@@ -658,10 +770,10 @@
   "id": "panels-top-left"
  },
  "ruby": {
-  "bg": "#CC342D",
+  "bg": "#C7191B",
   "fg": "#FFFFFF",
   "colored": false,
-  "src": "si",
+  "src": "logos",
   "id": "ruby"
  },
  "rust": {
@@ -679,10 +791,10 @@
   "id": "sanity"
  },
  "shopify": {
-  "bg": "#7AB55C",
+  "bg": "#609329",
   "fg": "#FFFFFF",
   "colored": false,
-  "src": "si",
+  "src": "logos",
   "id": "shopify"
  },
  "sleep": {
@@ -691,6 +803,13 @@
   "colored": false,
   "src": "lucide",
   "id": "moon-star"
+ },
+ "snowflake": {
+  "bg": "#187BA9",
+  "fg": "#FFFFFF",
+  "colored": false,
+  "src": "logos",
+  "id": "snowflake-icon"
  },
  "sqlite": {
   "bg": "#003B57",
@@ -706,18 +825,25 @@
   "src": "si",
   "id": "stripe"
  },
+ "sublime": {
+  "bg": "#454545",
+  "fg": "#FF9800",
+  "colored": false,
+  "src": "logos",
+  "id": "sublimetext-icon"
+ },
  "swift": {
   "bg": "#F05138",
   "fg": "#FFFFFF",
   "colored": false,
-  "src": "si",
+  "src": "logos",
   "id": "swift"
  },
  "tailscale": {
   "bg": "#242424",
   "fg": "#FFFFFF",
   "colored": false,
-  "src": "si",
+  "src": "logos",
   "id": "tailscale"
  },
  "task": {
@@ -746,7 +872,21 @@
   "fg": "#98E491",
   "colored": false,
   "src": "lucide",
-  "id": "activity"
+  "id": "square-activity"
+ },
+ "turborepo": {
+  "bg": "#9D23CC",
+  "fg": "#FFFFFF",
+  "colored": false,
+  "src": "si",
+  "id": "turborepo"
+ },
+ "unreal-engine": {
+  "bg": "#111111",
+  "fg": "#FFFFFF",
+  "colored": false,
+  "src": "logos",
+  "id": "unrealengine-icon"
  },
  "uv": {
   "bg": "#DE5FE9",
@@ -759,8 +899,8 @@
   "bg": "#1868F2",
   "fg": "#FFFFFF",
   "colored": false,
-  "src": "si",
-  "id": "vagrant"
+  "src": "logos",
+  "id": "vagrant-icon"
  },
  "vakna": {
   "bg": "#F59E0B",
@@ -791,18 +931,18 @@
   "id": "vim"
  },
  "vite": {
-  "bg": "#9135FF",
+  "bg": "#7139DB",
   "fg": "#FFFFFF",
   "colored": false,
-  "src": "si",
-  "id": "vite"
+  "src": "logos",
+  "id": "vite-icon-dark"
  },
  "vite-plus": {
-  "bg": "#9135FF",
+  "bg": "#4C62D3",
   "fg": "#FFFFFF",
   "colored": false,
-  "src": "si",
-  "id": "vite"
+  "src": "project",
+  "id": "sources/vite-plus/icon.svg"
  },
  "waypoint": {
   "bg": "#FFFFFF",
