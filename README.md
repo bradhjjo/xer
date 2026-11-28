@@ -27,7 +27,7 @@ To check an APK is xer's, `apksigner verify --print-certs xer-<version>.apk` sho
 SHA-256 for the certificate:
 
 ```
-TODO: the xer release key's certificate SHA-256, once the key exists
+31:21:A0:17:DD:EC:DF:6E:DF:FC:D7:89:25:49:62:FA:43:48:56:FE:70:32:1D:40:FA:01:DB:B5:19:F6:00:D7
 ```
 
 ### Connect to your Mac

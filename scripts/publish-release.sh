@@ -24,7 +24,8 @@ key="${XER_RELEASE_CERT_SHA256:?set XER_RELEASE_CERT_SHA256 to the release key c
 sdk=$(sed -n 's/^sdk.dir=//p' local.properties 2>/dev/null)
 apksigner=$(ls -d "${sdk:-${ANDROID_SDK_ROOT:-}}"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
 [[ -x "$apksigner" ]] || { echo "No apksigner in the Android SDK's build-tools" >&2; exit 1; }
-signer=$("$apksigner" verify --print-certs "$built" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+# "Signer #1 certificate SHA-256 digest: …", or "V2 Signer: certificate SHA-256 digest: …" from newer build-tools.
+signer=$("$apksigner" verify --print-certs "$built" | sed -n -E 's/^(Signer #1|V2 Signer): certificate SHA-256 digest: //p; s/^Signer #1 certificate SHA-256 digest: //p' | head -1)
 [[ "$signer" == "$key" ]] || { echo "The APK isn't signed with xer's release key (it has $signer)" >&2; exit 1; }
 
 version=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["elements"][0]["versionName"])' "$meta")

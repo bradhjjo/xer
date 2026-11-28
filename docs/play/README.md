@@ -34,7 +34,7 @@ uploadKeyPassword=...
 ```
 
 The release key's certificate has the SHA-256 fingerprint
-`64:03:CD:23:09:07:AF:16:1F:18:22:B7:1B:DA:99:31:64:A5:C2:CB:84:7C:08:C1:84:F0:36:C3:89:2A:59:4A`.
+`31:21:A0:17:DD:EC:DF:6E:DF:FC:D7:89:25:49:62:FA:43:48:56:FE:70:32:1D:40:FA:01:DB:B5:19:F6:00:D7`.
 A lost release key can sign no further update for GitHub installs, so keep a copy of both keys and the
 file somewhere safe.
 
