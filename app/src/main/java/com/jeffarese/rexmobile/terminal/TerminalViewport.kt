@@ -62,6 +62,7 @@ class TerminalViewport(context: Context, typeface: Typeface, boldTypeface: Typef
 
     var onPhoneTextSizeChanged: (Int) -> Unit = {}
     var onTap: () -> Unit = {}
+    var onHorizontalFling: (step: Int) -> Boolean = { false }
 
     /** Called for each key or character typed into the terminal, from a keyboard of either kind. */
     var onTyped: () -> Unit = {}
@@ -307,6 +308,7 @@ class TerminalViewport(context: Context, typeface: Typeface, boldTypeface: Typef
 
     private inner class ViewClient : TerminalViewClient {
         override fun onScale(scale: Float): Float = 1f
+        override fun onHorizontalFling(step: Int) = this@TerminalViewport.onHorizontalFling(step)
         override fun onSingleTapUp(e: MotionEvent) = onTap()
         override fun shouldBackButtonBeMappedToEscape() = false
         override fun shouldEnforceCharBasedInput() = false

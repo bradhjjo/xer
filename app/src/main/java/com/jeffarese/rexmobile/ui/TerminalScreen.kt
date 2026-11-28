@@ -251,6 +251,13 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
     val modifiers = remember { StickyModifiers() }
     viewport.onModifiersConsumed = { modifiers.clear() }
     viewport.onTap = { if (directTyping) viewport.showKeyboard() }
+    viewport.onHorizontalFling = { step ->
+        val placed = win?.placedBlocks.orEmpty().filter { it.first in blockIds }
+        if (placed.size < 2) false else {
+            neighbourPane(placed, blockId, step)?.let { chosenBlock = it }
+            true // At the edge, don't turn a pane swipe into a history fling.
+        }
+    }
     // Esc from a hardware keyboard goes to the server as a key, encoded for the program's keyboard mode.
     viewport.onRemoteKey = terminal?.let { t -> { key: RemoteKey -> t.sendKey(key) } }
     LaunchedEffect(modifiers) {

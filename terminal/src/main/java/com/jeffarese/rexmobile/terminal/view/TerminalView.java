@@ -104,6 +104,8 @@ public final class TerminalView extends View {
     /** The first scroll of a drag also carries the touch slop, which would make the text jump as it starts moving. */
     private boolean mFirstScrollOfGesture;
     private final int mTouchSlop;
+    private final int mMinHorizontalFlingVelocity;
+    private boolean mHadMultiplePointers;
     /** Whether the finger has scrolled since it went down, so lifting it is not a tap. */
     private boolean mScrolledWithFinger;
     /** Whether the finger went down on a scroll still under way, to stop it: lifting it is not a tap either. */
@@ -251,6 +253,11 @@ public final class TerminalView extends View {
             @Override
             public boolean onFling(final MotionEvent e2, float velocityX, float velocityY) {
                 if (mEmulator == null) return true;
+                float speedX = Math.abs(velocityX);
+                if (speedX > mMinHorizontalFlingVelocity && speedX > 2 * Math.abs(velocityY)
+                    && e2.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER && !isSelectingText()
+                    && !mHadMultiplePointers && !mGestureRecognizer.isInProgress()
+                    && mClient.onHorizontalFling(velocityX < 0 ? 1 : -1)) return true;
                 startFling(e2, velocityY);
                 return true;
             }
@@ -283,7 +290,9 @@ public final class TerminalView extends View {
             }
         });
         mScroller = new OverScroller(context);
-        mTouchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+        ViewConfiguration viewConfiguration = ViewConfiguration.get(context);
+        mTouchSlop = viewConfiguration.getScaledTouchSlop();
+        mMinHorizontalFlingVelocity = 8 * viewConfiguration.getScaledMinimumFlingVelocity();
         mAccessibilityManager = (AccessibilityManager) context.getSystemService(Context.ACCESSIBILITY_SERVICE);
     }
 
@@ -912,7 +921,10 @@ public final class TerminalView extends View {
         if (mEmulator == null) return true;
         final int action = event.getAction();
 
+        // Lifting one finger after a pinch must not turn the remaining motion into a pane swipe.
+        if (event.getPointerCount() > 1) mHadMultiplePointers = true;
         if (action == MotionEvent.ACTION_DOWN) {
+            mHadMultiplePointers = false;
             // A finger on the screen stops a fling, like any Android list, and lifting it is then no tap.
             boolean scrolling = mAnimation != ANIMATION_NONE;
             if (mWheelSink != null && mWheelSink.stopScrolling()) scrolling = true;

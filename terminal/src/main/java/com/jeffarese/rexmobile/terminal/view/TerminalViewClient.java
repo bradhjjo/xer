@@ -21,6 +21,11 @@ public interface TerminalViewClient {
      */
     float onScale(float scale);
 
+    /** A one-finger fling: {@code step} is +1 for left (next), -1 for right (previous). */
+    default boolean onHorizontalFling(int step) {
+        return false;
+    }
+
 
 
     /**
