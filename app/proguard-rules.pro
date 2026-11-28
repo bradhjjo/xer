@@ -11,3 +11,7 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
+# ML Kit (the pairing-code scanner) finds its components by reflection: ComponentDiscovery makes each
+# registrar the manifest names with its no-argument constructor. Without this, R8 drops the constructor,
+# ML Kit starts with no components, and GmsBarcodeScanning.getClient fails with a NullPointerException.
+-keep class * implements com.google.firebase.components.ComponentRegistrar { <init>(); }

@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.net.ConnectivityManager
+import android.util.Log
 import android.net.NetworkCapabilities
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
@@ -132,6 +133,7 @@ suspend fun scanPairingCode(
         val activity = generateSequence(context) { (it as? ContextWrapper)?.baseContext }
             .filterIsInstance<Activity>().firstOrNull()
         if (activity == null || activity.isFinishing || activity.isDestroyed) {
+            Log.w(SCAN_TAG, "no live Activity in $context")
             onProblem(failureMessage)
             return
         }
@@ -182,6 +184,7 @@ suspend fun scanPairingCode(
         throw e
     } catch (e: MlKitException) {
         if (e.errorCode == MlKitException.CODE_SCANNER_CANCELLED) return
+        Log.w(SCAN_TAG, "scanner failed with ML Kit code ${e.errorCode}", e)
         onProblem(when (e.errorCode) {
             MlKitException.CODE_SCANNER_GOOGLE_PLAY_SERVICES_VERSION_TOO_OLD ->
                 "Update Google Play services to scan, or enter the address."
@@ -191,12 +194,15 @@ suspend fun scanPairingCode(
                 "The scanner isn't ready yet. Try again or enter the address."
             MlKitException.CODE_SCANNER_TASK_IN_PROGRESS ->
                 "A scan is already in progress. Enter the address or try again."
-            else -> failureMessage
+            else -> "$failureMessage (code ${e.errorCode})"
         })
     } catch (e: Exception) {
-        onProblem(failureMessage)
+        Log.w(SCAN_TAG, "scanner failed", e)
+        onProblem("$failureMessage (${e.javaClass.simpleName})")
     }
 }
+
+private const val SCAN_TAG = "PairingScan"
 
 private suspend fun ModuleInstallClient.installScanner(scanner: GmsBarcodeScanner): Boolean {
     val installed = CompletableDeferred<Boolean>()
