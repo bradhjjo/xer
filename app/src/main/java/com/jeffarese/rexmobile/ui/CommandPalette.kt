@@ -147,6 +147,10 @@ internal fun ScreenCommandPalette(
     val scope = rememberCoroutineScope()
     var reconnecting by remember { mutableStateOf(false) }
     var sessionHost by remember { mutableStateOf<HostConnection?>(null) }
+    // A session to rename or close, kept here so either screen's palette can ask, as Home's session menu does.
+    var sessionToRename by remember { mutableStateOf<Triple<HostConnection, String, String>?>(null) }
+    var sessionToClose by remember { mutableStateOf<Pair<HostConnection, String>?>(null) }
+    val feedback = LocalManagementFeedback.current ?: remember(scope) { ManagementFeedback(scope) }
     if (shown) {
         val hosts by model.hostStates.collectAsState()
         val commands = buildList {
@@ -187,6 +191,12 @@ internal fun ScreenCommandPalette(
                             onOpen(Target(host.id, sid, window.windowId, null))
                         })
                     }
+                    add(PaletteCommand("rename-session/$sessionKey", "Rename session", location, listOf(label, hostLabel, "name")) {
+                        sessionToRename = Triple(host, sid, label)
+                    })
+                    add(PaletteCommand("close-session/$sessionKey", "Close session", location, listOf(label, hostLabel)) {
+                        sessionToClose = host to sid
+                    })
                     if (host.id != current?.hostId || sid != current.sessionId) {
                         add(PaletteCommand("new-tab/$sessionKey", "New tab", location, listOf(label, hostLabel)) {
                             onNewTab(host, sid)
@@ -198,6 +208,18 @@ internal fun ScreenCommandPalette(
         CommandPalette(commands, onDismiss)
     }
     sessionHost?.let { host -> NewSessionDialog(host) { sessionHost = null } }
+    sessionToRename?.let { (host, sid, label) ->
+        RenameDialog("Rename session", label, onDismiss = { sessionToRename = null }) { name ->
+            sessionToRename = null
+            scope.launch { renameSession(context, host, sid, name) }
+        }
+    }
+    sessionToClose?.let { (host, sid) ->
+        CloseManagementDialog("session", host.config.label, onDismiss = { sessionToClose = null }) {
+            sessionToClose = null
+            feedback.scope.launch { closeSession(context, model, feedback, host, sid) }
+        }
+    }
 }
 
 @Composable

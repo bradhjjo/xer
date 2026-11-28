@@ -658,19 +658,46 @@ class HostConnection(
         })
     }
 
-    suspend fun closeWindow(sid: String, windowId: String) {
-        call("session.close_window", buildJsonObject {
+    suspend fun setWindowLabel(sid: String, windowId: String, label: String) {
+        call("session.set_window_label", buildJsonObject {
             put("session_id", sid)
             put("window_id", windowId)
+            put("label", label)
         })
     }
 
-    suspend fun closeBlock(sid: String, bid: String) {
+    suspend fun setSessionLabel(sid: String, label: String) {
+        call("session.set_label", buildJsonObject {
+            put("session_id", sid)
+            put("label", label)
+        })
+    }
+
+    suspend fun closeWindow(sid: String, windowId: String, undoable: Boolean) {
+        call("session.close_window", buildJsonObject {
+            put("session_id", sid)
+            put("window_id", windowId)
+            put("undoable", undoable)
+        })
+    }
+
+    suspend fun closeBlock(sid: String, bid: String, undoable: Boolean) {
         call("block.close", buildJsonObject {
             put("session_id", sid)
             put("block_id", bid)
+            put("undoable", undoable)
         })
     }
+
+    suspend fun destroySession(sid: String, undoable: Boolean) {
+        call("session.destroy", buildJsonObject {
+            put("session_id", sid)
+            put("undoable", undoable)
+        })
+    }
+
+    suspend fun undoClose(): JsonObject =
+        call("client.undo_close", buildJsonObject {}) as JsonObject
 
     suspend fun newSession(label: String?): String? {
         val r = call("session.create", buildJsonObject {

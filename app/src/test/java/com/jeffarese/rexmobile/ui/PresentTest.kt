@@ -1,10 +1,20 @@
 package com.jeffarese.rexmobile.ui
 
+import com.jeffarese.rexmobile.model.BlockMeta
+import com.jeffarese.rexmobile.rex.WindowView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PresentTest {
+    @Test
+    fun aNamedTabShowsItsLabelInsteadOfTheProgramTitle() {
+        val meta = BlockMeta(sessionId = "s", title = "Running tests", process = "zsh")
+        val window = WindowView(windowId = "w", label = "Build")
+        assertEquals("Build", windowTitle(window, meta))
+        assertEquals("Running tests", windowTitle(window.copy(label = "Window abcdef12"), meta))
+    }
+
     @Test
     fun fileUrlsBecomeHomeRelativePaths() {
         assertEquals("~/src/app", prettyPath("file://studio/Users/alex/src/app"))

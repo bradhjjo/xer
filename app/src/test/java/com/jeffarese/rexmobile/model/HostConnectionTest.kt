@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -279,6 +280,42 @@ class HostConnectionTest {
         assertEquals(BuildConfig.VERSION_NAME, rex.controls.single().hello?.obj("client")?.str("version"))
         // Every session is attached, so its blocks' events still come.
         assertEquals("session", bootstraps.single().str("event_scope"))
+    }
+
+    @Test
+    fun managementCallsSendLabelsTargetsAndUndoFlags() = runBlocking {
+        val requests = CopyOnWriteArrayList<Pair<String, JsonObject>>()
+        val reopened = buildJsonObject {
+            put("session_id", "s1")
+            put("window_id", "w1")
+            put("block_id", "b1")
+        }
+        val methods = setOf("session.set_window_label", "session.set_label", "session.close_window", "session.destroy", "block.close", "client.undo_close")
+        val answer = rex.handle
+        rex.handle = { method, payload ->
+            if (method in methods) requests += method to payload
+            if (method == "client.undo_close") CompletableFuture.completedFuture(reopened) else answer(method, payload)
+        }
+        host.connect()
+
+        host.setWindowLabel("s1", "w1", "logs")
+        host.setSessionLabel("s1", "")
+        host.closeWindow("s1", "w1", undoable = true)
+        host.destroySession("s1", undoable = true)
+        host.closeBlock("s1", "b1", undoable = true)
+        assertEquals(reopened, host.undoClose())
+
+        assertEquals(
+            listOf(
+                "session.set_window_label" to buildJsonObject { put("session_id", "s1"); put("window_id", "w1"); put("label", "logs") },
+                "session.set_label" to buildJsonObject { put("session_id", "s1"); put("label", "") },
+                "session.close_window" to buildJsonObject { put("session_id", "s1"); put("window_id", "w1"); put("undoable", true) },
+                "session.destroy" to buildJsonObject { put("session_id", "s1"); put("undoable", true) },
+                "block.close" to buildJsonObject { put("session_id", "s1"); put("block_id", "b1"); put("undoable", true) },
+                "client.undo_close" to buildJsonObject {},
+            ),
+            requests,
+        )
     }
 
     @Test

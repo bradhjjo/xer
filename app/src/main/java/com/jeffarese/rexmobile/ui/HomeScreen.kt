@@ -86,6 +86,7 @@ import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -150,6 +151,7 @@ import com.jeffarese.rexmobile.ui.onboarding.Problem
 import com.jeffarese.rexmobile.ui.onboarding.classify
 import com.jeffarese.rexmobile.ui.onboarding.hint
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
@@ -191,7 +193,14 @@ fun HomeScreen(model: AppModel, onOpen: (Target) -> Unit, onHosts: () -> Unit, o
     val list = rememberLazyListState()
     val context = LocalContext.current
     var updateSheet by remember { mutableStateOf(false) }
-    val snackbar = remember { SnackbarHostState() }
+    val rootFeedback = LocalManagementFeedback.current
+    val feedback = rootFeedback ?: remember(scope) { ManagementFeedback(scope) }
+    val snackbar = feedback.snackbar
+    var sessionToRename by remember { mutableStateOf<SessionManagementTarget?>(null) }
+    var sessionToClose by remember { mutableStateOf<SessionManagementTarget?>(null) }
+
+    fun requestRenameSession(target: SessionManagementTarget) { sessionToRename = target }
+    fun requestCloseSession(target: SessionManagementTarget) { sessionToClose = target }
     // Done and failed cards cleared with a swipe or their group's Clear. They hide at once but are marked seen only
     // when the snackbar goes without an Undo, or Home does, so Undo has nothing to take back.
     val cleared = remember { mutableStateMapOf<String, Cleared>() }
@@ -394,14 +403,17 @@ fun HomeScreen(model: AppModel, onOpen: (Target) -> Unit, onHosts: () -> Unit, o
                         // Every tab is on the board: the session is a line, there to open a new tab in.
                         val allOnBoard = windows.isEmpty() && view?.windows.orEmpty().any { (conn.id to it.windowId) in onBoard }
                         item("session-$key") {
+                            val managementTarget = SessionManagementTarget(conn, s.sessionId, view?.label ?: s.label)
                             SessionHeader(
-                                label = view?.label ?: s.label,
+                                label = managementTarget.label,
                                 collapsed = isCollapsed,
                                 count = windows.size,
                                 onBoard = allOnBoard,
                                 adding = key in addingTab,
                                 onToggle = { collapsed = if (key in collapsed) collapsed - key else collapsed + key },
                                 onAdd = { newTab(conn, s.sessionId) },
+                                onRename = { requestRenameSession(managementTarget) },
+                                onClose = { requestCloseSession(managementTarget) },
                                 modifier = Modifier.animateItem().dimmed(isStale),
                             )
                         }
@@ -411,7 +423,7 @@ fun HomeScreen(model: AppModel, onOpen: (Target) -> Unit, onHosts: () -> Unit, o
                                 modifier = Modifier.animateItem().dimmed(isStale),
                             ) {
                                 if (windows.isEmpty()) EmptySession(loaded = view != null)
-                                else WindowGroup(conn, s.sessionId, windows, state.blocks, live = !isStale, onOpen)
+                                else WindowGroup(model, feedback, conn, s.sessionId, windows, state.blocks, live = !isStale, onOpen)
                             }
                         }
                     }
@@ -449,14 +461,79 @@ fun HomeScreen(model: AppModel, onOpen: (Target) -> Unit, onHosts: () -> Unit, o
         )
 
         // Just above the bottom bar, which is 80dp tall.
-        SnackbarHost(
-            snackbar,
-            Modifier.align(Alignment.BottomCenter).widthIn(max = MAX_CONTENT_WIDTH)
-                .navigationBarsPadding().imePadding().padding(start = 16.dp, end = 16.dp, bottom = 80.dp),
-        ) { Snackbar(it, containerColor = Rex.surfaceHigh, contentColor = Rex.text, actionColor = Rex.accent) }
+        if (rootFeedback == null) {
+            ManagementSnackbarHost(
+                feedback,
+                Modifier.align(Alignment.BottomCenter).widthIn(max = MAX_CONTENT_WIDTH)
+                    .navigationBarsPadding().imePadding().padding(start = 16.dp, end = 16.dp, bottom = 80.dp),
+            )
+        }
     }
     if (updateSheet) UpdateSheet(model.updater, onDismiss = { updateSheet = false })
     ScreenCommandPalette(paletteShown, { paletteShown = false }, model, onOpen, onSettings, onNewTab = ::newTab)
+    sessionToRename?.let { target ->
+        RenameDialog("Rename session", target.label, onDismiss = { sessionToRename = null }) { label ->
+            sessionToRename = null
+            scope.launch { renameSession(context, target.conn, target.sessionId, label) }
+        }
+    }
+    sessionToClose?.let { target ->
+        CloseManagementDialog("session", target.conn.config.label, onDismiss = { sessionToClose = null }) {
+            sessionToClose = null
+            feedback.scope.launch { closeSession(context, model, feedback, target.conn, target.sessionId) }
+        }
+    }
+}
+
+private data class SessionManagementTarget(val conn: HostConnection, val sessionId: String, val label: String)
+
+// Close can remove its own row or screen before Rex answers. Keep the work and its Undo above navigation.
+internal class ManagementFeedback(val scope: CoroutineScope) {
+    val snackbar = SnackbarHostState()
+
+    fun showClose(context: Context, message: String, undoOn: HostConnection?) {
+        scope.launch {
+            // Rex undoes the latest close for this client, not the one named in an older snackbar.
+            snackbar.currentSnackbarData?.dismiss()
+            val result = snackbar.showSnackbar(message, actionLabel = undoOn?.let { "Undo" }, duration = SnackbarDuration.Short)
+            if (undoOn != null && result == SnackbarResult.ActionPerformed) {
+                attempt(context, undoOn, "undo the close") { undoOn.undoClose() }
+            }
+        }
+    }
+}
+
+internal val LocalManagementFeedback = compositionLocalOf<ManagementFeedback?> { null }
+
+@Composable
+internal fun ManagementSnackbarHost(feedback: ManagementFeedback, modifier: Modifier = Modifier) {
+    SnackbarHost(feedback.snackbar, modifier) {
+        Snackbar(it, containerColor = Rex.surfaceHigh, contentColor = Rex.text, actionColor = Rex.accent)
+    }
+}
+
+internal suspend fun renameSession(context: Context, conn: HostConnection, sessionId: String, label: String) {
+    attempt(context, conn, "rename the session") { conn.setSessionLabel(sessionId, label) }
+}
+
+internal suspend fun closeSession(context: Context, model: AppModel, feedback: ManagementFeedback, conn: HostConnection, sessionId: String) {
+    val windows = conn.state.value.views[sessionId]?.windows
+    if (attempt(context, conn, "close the session") { conn.destroySession(sessionId, undoable = true) } != null) {
+        windows.orEmpty().forEach { w -> w.terminalBlocks.forEach { model.dropTerminal(it.blockId) } }
+        // Rex can't undo destroying a session with no windows.
+        feedback.showClose(context, "Session closed", undoOn = conn.takeUnless { windows?.isEmpty() == true })
+    }
+}
+
+@Composable
+internal fun CloseManagementDialog(kind: String, host: String, onDismiss: () -> Unit, onClose: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Close this $kind?") },
+        text = { Text("Its programs will be ended on $host.") },
+        confirmButton = { TextButton(onClick = onClose) { Text("Close", color = Rex.error) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 /** A card cleared from the board, and the results it showed, so that a newer one shows again. */
@@ -1137,8 +1214,11 @@ private fun SessionHeader(
     adding: Boolean,
     onToggle: () -> Unit,
     onAdd: () -> Unit,
+    onRename: () -> Unit,
+    onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var menu by remember { mutableStateOf(false) }
     // A session whose tabs are all on the board has nothing here to fold away.
     Row(
         modifier.fillMaxWidth().clickable(enabled = !onBoard, onClick = onToggle).padding(start = 20.dp, end = 8.dp, top = 4.dp),
@@ -1154,6 +1234,15 @@ private fun SessionHeader(
         IconButton(onClick = onAdd, enabled = !adding, modifier = Modifier.size(40.dp)) {
             if (adding) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 1.5.dp, color = Rex.textDim)
             else Icon(Icons.Outlined.Add, "New tab", tint = Rex.textDim, modifier = Modifier.size(20.dp))
+        }
+        Box {
+            IconButton(onClick = { menu = true }, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Outlined.MoreHoriz, "Session menu", tint = Rex.textDim)
+            }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text("Rename session") }, onClick = { menu = false; onRename() })
+                DropdownMenuItem(text = { Text("Close session", color = Rex.error) }, onClick = { menu = false; onClose() })
+            }
         }
         // Without the chevron, its room keeps "+" in line with the other sessions'.
         if (onBoard) Spacer(Modifier.width(30.dp))
@@ -1176,6 +1265,8 @@ private fun EmptySession(loaded: Boolean) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun WindowGroup(
+    model: AppModel,
+    feedback: ManagementFeedback,
     conn: HostConnection,
     sessionId: String,
     windows: List<WindowView>,
@@ -1184,11 +1275,21 @@ private fun WindowGroup(
     onOpen: (Target) -> Unit,
 ) {
     if (windows.isEmpty()) return
-    val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var confirmClose by remember { mutableStateOf<WindowView?>(null) }
     // Tabs asked to close: they stay, faded, until the host's event removes them.
     var closing by remember { mutableStateOf(setOf<String>()) }
+    LaunchedEffect(windows) {
+        if (closing.isNotEmpty()) closing = closing.filterTo(mutableSetOf()) { id -> windows.any { it.windowId == id } }
+    }
+
+    fun confirmCloseTab(w: WindowView) {
+        confirmClose = null
+        closing = closing + w.windowId
+        feedback.scope.launch {
+            if (!closeTab(context, model, feedback, conn, sessionId, w)) closing = closing - w.windowId
+        }
+    }
     Column(
         Modifier.padding(horizontal = 16.dp, vertical = 2.dp).fillMaxWidth()
             .clip(RoundedCornerShape(18.dp)).background(Rex.surface).animateContentSize(),
@@ -1214,23 +1315,7 @@ private fun WindowGroup(
         }
     }
     confirmClose?.let { w ->
-        AlertDialog(
-            onDismissRequest = { confirmClose = null },
-            title = { Text("Close this tab?") },
-            text = { Text("Its programs will be ended on ${conn.config.label}.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmClose = null
-                    closing = closing + w.windowId
-                    scope.launch {
-                        if (attempt(context, conn, "close the tab") { conn.closeWindow(sessionId, w.windowId) } == null) {
-                            closing = closing - w.windowId
-                        }
-                    }
-                }) { Text("Close", color = Rex.error) }
-            },
-            dismissButton = { TextButton(onClick = { confirmClose = null }) { Text("Cancel") } },
-        )
+        CloseManagementDialog("tab", conn.config.label, onDismiss = { confirmClose = null }) { confirmCloseTab(w) }
     }
 }
 

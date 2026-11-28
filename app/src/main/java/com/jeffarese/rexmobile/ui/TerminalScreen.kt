@@ -143,10 +143,8 @@ import com.jeffarese.rexmobile.terminal.ScreenInfo
 import com.jeffarese.rexmobile.terminal.ScreenPrompt
 import com.jeffarese.rexmobile.terminal.SurveyAnswer
 import com.jeffarese.rexmobile.terminal.TerminalViewport
-import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.max
 import kotlin.math.min
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -197,9 +195,31 @@ fun TerminalScreen(
     var menu by remember { mutableStateOf(false) }
     var menuLinks by remember { mutableStateOf(emptyList<String>()) }
     var linksDialog by remember { mutableStateOf<List<String>?>(null) }
-    var confirmClosePane by remember { mutableStateOf(false) }
+    var paneToClose by remember { mutableStateOf<String?>(null) }
+    var tabToRename by remember { mutableStateOf<WindowView?>(null) }
+    var tabToClose by remember { mutableStateOf<WindowView?>(null) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val rootFeedback = LocalManagementFeedback.current
+    val feedback = rootFeedback ?: remember(scope) { ManagementFeedback(scope) }
+
+    fun requestRenameTab() { tabToRename = win }
+    fun requestCloseTab() { tabToClose = win }
+
+    fun confirmCloseTab(tab: WindowView) {
+        tabToClose = null
+        feedback.scope.launch { closeTab(context, model, feedback, conn, sid, tab, onClosed = onBack) }
+    }
+
+    fun confirmClosePane(bid: String) {
+        paneToClose = null
+        feedback.scope.launch {
+            if (attempt(context, conn, "close the pane") { conn.closeBlock(sid, bid, undoable = true) } != null) {
+                model.dropTerminal(bid)
+                feedback.showClose(context, "Pane closed", undoOn = conn)
+            }
+        }
+    }
     // A new tab or split on its way, as the pill says it: one at a time, so a second tap doesn't make two.
     var opening by remember { mutableStateOf<String?>(null) }
     /** Asks the host for a tab or a split, saying what is on its way, and why if it didn't come. */
@@ -421,7 +441,9 @@ fun TerminalScreen(
         conn.ensureAlive(force = true)
         terminal?.reconnectNow()
     }
-    val closePane = PaletteCommand("close-pane", "Close pane") { confirmClosePane = true }
+    val closePane = PaletteCommand("close-pane", "Close pane") { paneToClose = blockId }
+    val renameTabCommand = PaletteCommand("rename-tab", "Rename tab", keywords = listOf("label", "name")) { requestRenameTab() }
+    val closeTabCommand = PaletteCommand("close-tab", "Close tab", keywords = listOf("window")) { requestCloseTab() }
 
     Column(
         // Any touch on the screen counts, the terminal's included: seen on its way down, and left for what it lands on.
@@ -486,6 +508,10 @@ fun TerminalScreen(
                         menu = false
                         addTab.run()
                     })
+                    DropdownMenuItem(text = { Text(renameTabCommand.title) }, enabled = win != null, onClick = {
+                        menu = false
+                        renameTabCommand.run()
+                    })
                     listOfNotNull(splitRight, splitDown).forEach { split ->
                         DropdownMenuItem(text = { Text(split.title) }, enabled = opening == null, onClick = {
                             menu = false
@@ -512,6 +538,10 @@ fun TerminalScreen(
                     DropdownMenuItem(text = { Text(closePane.title, color = Rex.error) }, enabled = blockId != null, onClick = {
                         menu = false
                         closePane.run()
+                    })
+                    DropdownMenuItem(text = { Text(closeTabCommand.title, color = Rex.error) }, enabled = win != null, onClick = {
+                        menu = false
+                        closeTabCommand.run()
                     })
                 }
             }
@@ -620,6 +650,7 @@ fun TerminalScreen(
             composerFocus = composerFocus,
             onTyped = touched,
         )
+        if (rootFeedback == null) ManagementSnackbarHost(feedback)
     }
 
     LaunchedEffect(paletteShown) { if (paletteShown) touched() }
@@ -628,36 +659,53 @@ fun TerminalScreen(
         actions = if (paletteShown) buildList {
             if (opening == null) addAll(listOfNotNull(addTab, splitRight, splitDown))
             addAll(listOf(fit, copyScreen, copyAll, reconnect))
+            if (win != null) add(renameTabCommand)
             if (blockId != null) add(closePane)
+            if (win != null) add(closeTabCommand)
         } else emptyList(),
     )
 
     linksDialog?.let { links -> LinksDialog(links, context, onDismiss = { linksDialog = null }) }
 
-    if (confirmClosePane && blockId != null) {
+    tabToRename?.let { tab ->
+        val name = tab.label?.takeIf { it.isNotBlank() } ?: windowTitle(tab, meta)
+        RenameDialog("Rename tab", name, onDismiss = { tabToRename = null }) { label ->
+            tabToRename = null
+            scope.launch { renameTab(context, conn, sid, tab.windowId, label) }
+        }
+    }
+    tabToClose?.let { tab ->
+        CloseManagementDialog("tab", conn.config.label, onDismiss = { tabToClose = null }) { confirmCloseTab(tab) }
+    }
+    paneToClose?.let { bid ->
         AlertDialog(
-            onDismissRequest = { confirmClosePane = false },
+            onDismissRequest = { paneToClose = null },
             title = { Text("Close this pane?") },
             text = { Text("The program running in it will be ended.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmClosePane = false
-                    scope.launch {
-                        // A pane that didn't close keeps its terminal, rather than a frozen one cut off from it.
-                        runCatching { conn.closeBlock(sid, blockId) }
-                            .onSuccess { model.dropTerminal(blockId) }
-                            .onFailure { e ->
-                                // Gone from the screen meanwhile; a call that ran out of time is a failure to tell about.
-                                if (e is CancellationException && e !is TimeoutCancellationException) return@launch
-                                val reason = failureReason(e, conn.state.value.status) ?: "the server didn't answer"
-                                Toast.makeText(context, "Couldn't close the pane: $reason", Toast.LENGTH_LONG).show()
-                            }
-                    }
-                }) { Text("Close", color = Rex.error) }
-            },
-            dismissButton = { TextButton(onClick = { confirmClosePane = false }) { Text("Cancel") } },
+            confirmButton = { TextButton(onClick = { confirmClosePane(bid) }) { Text("Close", color = Rex.error) } },
+            dismissButton = { TextButton(onClick = { paneToClose = null }) { Text("Cancel") } },
         )
     }
+}
+
+internal suspend fun renameTab(context: Context, conn: HostConnection, sessionId: String, windowId: String, label: String) {
+    attempt(context, conn, "rename the tab") { conn.setWindowLabel(sessionId, windowId, label) }
+}
+
+internal suspend fun closeTab(
+    context: Context,
+    model: AppModel,
+    feedback: ManagementFeedback,
+    conn: HostConnection,
+    sessionId: String,
+    tab: WindowView,
+    onClosed: () -> Unit = {},
+): Boolean {
+    if (attempt(context, conn, "close the tab") { conn.closeWindow(sessionId, tab.windowId, undoable = true) } == null) return false
+    tab.terminalBlocks.forEach { model.dropTerminal(it.blockId) }
+    onClosed()
+    feedback.showClose(context, "Tab closed", undoOn = conn)
+    return true
 }
 
 /** Input from the screen's controls goes to the terminal, which then shows its live screen again. */

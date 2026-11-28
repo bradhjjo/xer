@@ -25,16 +25,24 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.dp
 import android.graphics.Color as AndroidColor
 import com.jeffarese.rexmobile.model.Appearance
 import com.jeffarese.rexmobile.model.Notifier
@@ -43,6 +51,9 @@ import com.jeffarese.rexmobile.ui.CrashScreen
 import com.jeffarese.rexmobile.ui.HomeScreen
 import com.jeffarese.rexmobile.ui.HapticsFromSettings
 import com.jeffarese.rexmobile.ui.HostsScreen
+import com.jeffarese.rexmobile.ui.LocalManagementFeedback
+import com.jeffarese.rexmobile.ui.ManagementFeedback
+import com.jeffarese.rexmobile.ui.ManagementSnackbarHost
 import com.jeffarese.rexmobile.ui.Rex
 import com.jeffarese.rexmobile.ui.RexTheme
 import com.jeffarese.rexmobile.ui.SettingsScreen
@@ -226,6 +237,9 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                val feedbackScope = rememberCoroutineScope()
+                val feedback = remember(feedbackScope) { ManagementFeedback(feedbackScope) }
+                CompositionLocalProvider(LocalManagementFeedback provides feedback) {
                 HapticsFromSettings(model.settings) { Box(Modifier.fillMaxSize().background(Rex.bg)) {
                     nav.AnimatedContent(
                         transitionSpec = {
@@ -261,13 +275,18 @@ class MainActivity : ComponentActivity() {
                             // A new target is a new screen: its tab, pane and terminal view start fresh.
                             is Screen.Terminal -> key(s.target) {
                                 TerminalScreen(
-                                    model, s.target, onBack = ::pop, onOpen = { push(Screen.Terminal(it)) },
+                                    model, s.target, onBack = { if (stack.last() == s) pop() }, onOpen = { push(Screen.Terminal(it)) },
                                     onSettings = { push(Screen.Settings) },
                                     registerPaletteShortcut = if (s == screen) ::registerPaletteShortcut else null,
                                 )
                             }
                         }
                     }
+                    ManagementSnackbarHost(
+                        feedback,
+                        Modifier.align(Alignment.BottomCenter).widthIn(max = 640.dp)
+                            .navigationBarsPadding().imePadding().padding(start = 16.dp, end = 16.dp, bottom = 80.dp),
+                    )
                     AlertBanner(model, onOpen = { target ->
                         back = false
                         stack = listOf(Screen.Home, Screen.Terminal(target))
@@ -282,7 +301,7 @@ class MainActivity : ComponentActivity() {
                             paneRequest = null
                         }
                     }
-                } }
+                } } }
             }
         }
     }
