@@ -1,0 +1,1 @@
+Scan a pairing code now works on a first try: if Google Play services doesn't have the scanner yet, xer downloads it, shows what it's doing on the button, and says what went wrong if the scanner can't open. The app also speaks of your Rex server instead of a Mac, since Rex runs on Linux too.
