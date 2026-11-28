@@ -24,6 +24,17 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v6
+      # Robolectric downloads its Android runtimes (android-all-instrumented, about 335 MB) from Maven at
+      # test time, outside Gradle's cache; a failed download fails every Robolectric test. Keep them,
+      # keyed on Robolectric's version and the SDKs the tests run on.
+      - id: robolectric
+        run: |
+          echo "version=$(grep -o 'org.robolectric:robolectric:[0-9.]*' app/build.gradle.kts | cut -d: -f3)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-${{ steps.robolectric.outputs.version }}-${{ hashFiles('app/src/test/resources/robolectric.properties') }}
+          restore-keys: robolectric-
       - run: ./gradlew :app:testDebugUnitTest --stacktrace
       - if: failure()
         uses: actions/upload-artifact@v7
