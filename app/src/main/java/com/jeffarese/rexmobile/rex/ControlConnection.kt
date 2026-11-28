@@ -201,8 +201,9 @@ class ControlConnection(
             val uri = java.net.URI(s)
             // URI leaves the host out, rather than failing, for names such as my_mac.ts.net.
             val host = uri.host ?: throw IllegalArgumentException("not a host name: $input")
-            val port = if (uri.port > 0) ":${uri.port}" else ""
-            return "${uri.scheme}://$host$port"
+            val port = uri.port
+            require(port == -1 || port in 1..65535) { "Port must be between 1 and 65535" }
+            return "${uri.scheme}://$host" + if (port == -1) "" else ":$port"
         }
 
         /**

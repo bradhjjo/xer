@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
@@ -105,5 +106,13 @@ class TerminalStreamParserTest {
         assertEquals("https://studio-rex.tail1.ts.net", ControlConnection.normalizeHostUrl("studio-rex.tail1.ts.net"))
         assertEquals("https://studio-rex.tail1.ts.net", ControlConnection.normalizeHostUrl(" https://studio-rex.tail1.ts.net/ "))
         assertEquals("http://box:7297", ControlConnection.normalizeHostUrl("ws://box:7297"))
+    }
+
+    @Test
+    fun hostAddressRequiresAValidPort() {
+        assertEquals("https://fake.test:1", ControlConnection.normalizeHostUrl("fake.test:1"))
+        assertEquals("https://[::1]:65535", ControlConnection.normalizeHostUrl("https://[::1]:65535"))
+        assertThrows(IllegalArgumentException::class.java) { ControlConnection.normalizeHostUrl("fake.test:0") }
+        assertThrows(IllegalArgumentException::class.java) { ControlConnection.normalizeHostUrl("fake.test:65536") }
     }
 }
