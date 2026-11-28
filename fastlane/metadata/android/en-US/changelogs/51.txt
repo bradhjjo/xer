@@ -1,0 +1,1 @@
+Scan a pairing code opens the camera again: the release build had broken the scanner's setup, so it only said it couldn't open the scanner. And when Tailscale is on but leaves xer out of its app-based split tunneling, setup now says so and asks you to add xer, instead of only saying it can't find the server.
