@@ -137,6 +137,25 @@ class OnboardingTest {
     }
 
     @Test
+    fun aTailnetAddressWaitsUntilTailscaleIncludesXer() = runBlocking {
+        val address = "studio-rex.tail1234.ts.net"
+        val url = "https://$address"
+        var tailscale = Tailscale.EXCLUDED
+        var tried = false
+        val step = AddHostStep(HostStore(context), { tailscale }) { candidate ->
+            tried = true
+            Probe.Connected(HostConfig(label = "Studio", url = candidate), null, 0)
+        }
+
+        assertEquals(Probe.NeedsTailscale(url, Tailscale.EXCLUDED), step.connect(address, ""))
+        assertFalse(tried)
+
+        tailscale = Tailscale.ON
+        assertEquals(url, (step.connect(address, "") as Probe.Connected).host.url)
+        assertTrue(tried)
+    }
+
+    @Test
     fun aHostAlreadyAddedSaysSo() = runBlocking {
         val store = HostStore(context)
         store.add("Studio", "https://mac-rex.ts.net:7297")

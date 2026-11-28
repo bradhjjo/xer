@@ -370,11 +370,20 @@ private fun ConnectStep(model: AppModel, onAdded: () -> Unit) {
                 CircularProgressIndicator(Modifier.padding(top = 3.dp).size(14.dp), strokeWidth = 1.5.dp, color = Rex.textDim)
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     val missing = p.state == Tailscale.MISSING
-                    Text(if (missing) "This phone needs Tailscale" else "Tailscale is off", color = Rex.text, fontWeight = FontWeight.Medium)
+                    val title = when (p.state) {
+                        Tailscale.MISSING -> "This phone needs Tailscale"
+                        Tailscale.EXCLUDED -> "Tailscale leaves xer out"
+                        else -> "Tailscale is off"
+                    }
+                    Text(title, color = Rex.text, fontWeight = FontWeight.Medium)
                     Text(
-                        "${hostOf(p.url)} is on a tailnet. " +
-                            (if (missing) "Install Tailscale and sign in to the server's tailnet" else "Turn Tailscale on") +
-                            ", and xer connects by itself.",
+                        if (p.state == Tailscale.EXCLUDED) {
+                            "In Tailscale's settings, add xer under App-based split tunneling, and xer connects by itself."
+                        } else {
+                            "${hostOf(p.url)} is on a tailnet. " +
+                                (if (missing) "Install Tailscale and sign in to the server's tailnet" else "Turn Tailscale on") +
+                                ", and xer connects by itself."
+                        },
                         color = Rex.textDim, fontSize = 13.sp, lineHeight = 18.sp,
                     )
                     TextButton(

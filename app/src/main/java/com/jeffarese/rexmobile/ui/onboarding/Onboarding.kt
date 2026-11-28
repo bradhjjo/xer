@@ -240,20 +240,23 @@ fun isTailnetAddress(url: String): Boolean {
     return host.endsWith(".ts.net") || host.startsWith("fd7a:115c:a1e0:") || (ip != null && ip.groupValues[1].toInt() in 64..127)
 }
 
-/** Whether Tailscale can carry this phone's connections. */
-enum class Tailscale { MISSING, OFF, ON }
+/** Whether Tailscale can carry this app's connections. */
+enum class Tailscale { MISSING, OFF, EXCLUDED, ON }
 
 const val TAILSCALE_PACKAGE = "com.tailscale.ipn"
 
-/** Installed, and with a VPN up, which on a phone with Tailscale is as good as saying it is connected. */
+/** Uses the app's default network to tell whether the VPN applies to xer. */
 fun tailscaleState(context: Context): Tailscale {
     val installed = runCatching { context.packageManager.getPackageInfo(TAILSCALE_PACKAGE, 0) }.isSuccess
     if (!installed) return Tailscale.MISSING
-    val connectivity = context.getSystemService(ConnectivityManager::class.java)
-    val vpn = connectivity?.allNetworks.orEmpty().any {
-        connectivity?.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+    val connectivity = context.getSystemService(ConnectivityManager::class.java) ?: return Tailscale.OFF
+    if (connectivity.getNetworkCapabilities(connectivity.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) {
+        return Tailscale.ON
     }
-    return if (vpn) Tailscale.ON else Tailscale.OFF
+    val vpn = connectivity.allNetworks.any {
+        connectivity.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+    }
+    return if (vpn) Tailscale.EXCLUDED else Tailscale.OFF
 }
 
 /** Why a connection test failed, as far as the error says. */
@@ -286,7 +289,7 @@ fun classify(reason: String?): Problem {
 fun hint(problem: Problem, url: String, reason: String?): String {
     val host = url.substringAfter("://").substringBefore(':')
     return when (problem) {
-        Problem.NOT_FOUND -> "Can't find $host. Check the address, and that Tailscale is connected on this phone."
+        Problem.NOT_FOUND -> "Can't find $host. Check the address, and that Tailscale is connected on this phone and includes xer."
         Problem.NO_ANSWER -> "$host didn't answer. Check that Tailscale is connected on this phone, and that your Rex server is serving over Tailscale."
         Problem.TURNED_AWAY -> "Rex turned this phone away. Sign in to Tailscale here with the server's account, " +
             "or turn off Limit access to your Tailscale account in Rex's Server settings."
