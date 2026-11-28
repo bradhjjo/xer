@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasClickAction
@@ -13,6 +14,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
 import com.jeffarese.rexmobile.FakeRex
@@ -130,6 +132,25 @@ class HomeAnswersTest {
     private fun offers(label: String) = rule.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
     private fun shows(text: String) = rule.onAllNodesWithText(text, substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
+    /** What the snackbar says of an answer, or null while it says nothing of one. */
+    private fun outcome(): String? = rule.onAllNodes(
+        SemanticsMatcher("an answer's outcome") { node -> outcomeIn(node.config.getOrElseNullable(SemanticsProperties.Text) { null }) != null },
+        useUnmergedTree = true,
+    ).fetchSemanticsNodes().firstNotNullOfOrNull { outcomeIn(it.config.getOrElseNullable(SemanticsProperties.Text) { null }) }
+
+    private fun outcomeIn(texts: List<AnnotatedString>?) =
+        texts?.map { it.text }?.firstOrNull { t -> listOf("Answered: ", "Not answered: ", "Sent ").any { t.startsWith(it) } }
+
+    /** The answer comes to [expected]; a failure says what it came to instead, or that it said nothing. */
+    private fun assertOutcome(expected: String) {
+        try {
+            rule.waitUntil(10_000) { outcome() != null }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("Nothing said of the answer in 10 s, expecting \"$expected\" (pressed $pressed, read $read)", e)
+        }
+        assertEquals(expected, outcome())
+    }
+
     private fun statusChanged(bid: String, record: JsonObject) =
         rex.controls.last().blockEvent(bid, "program_status_changed", buildJsonObject { put("record", record) })
 
@@ -148,7 +169,7 @@ class HomeAnswersTest {
         // Taken, Claude goes on and the prompt goes.
         onPress = { rex.block("b1").screen = "\u001b[H⏺ Done." }
         rule.onNodeWithText("No").performClick()
-        rule.waitUntil(10_000) { offers("Answered: No") }
+        assertOutcome("Answered: No")
         assertEquals(listOf("digit_4 press", "digit_4 release"), pressed.toList())
         // Not offered again for a prompt that has gone.
         assertFalse(offers("Yes"))
@@ -197,7 +218,7 @@ class HomeAnswersTest {
         show()
         rex.block("b1").screen = vt("claude-permission-bash-staged").replace("date > out2.txt", "rm -rf build")
         rule.onNodeWithText("Yes").performClick()
-        rule.waitUntil(10_000) { offers("Not answered: the screen has changed since") }
+        assertOutcome("Not answered: the screen has changed since")
         assertEquals(emptyList<String>(), pressed.toList())
         // What it asks now, offered in place of what it asked.
         rule.waitUntil(10_000) { shows("rm -rf build") && offers("Yes") }
@@ -213,7 +234,7 @@ class HomeAnswersTest {
         show()
         fail = { method -> if (method == "$TERMINAL_CREATOR.size") CompletableFuture.failedFuture(FakeRex.Fail("internal", "gone")) else null }
         rule.onNodeWithText("Yes").performClick()
-        rule.waitUntil(10_000) { offers("Not answered: couldn't reach Studio") }
+        assertOutcome("Not answered: couldn't reach Studio")
         assertEquals(emptyList<String>(), pressed.toList())
         rule.onNodeWithText("Open").assertHasClickAction()
         // Read again, it can't be: the card is as it would be without answers.
@@ -227,7 +248,7 @@ class HomeAnswersTest {
         // Under way: the others take no taps, and the one tapped says so.
         rule.onNodeWithText("Yes").assertIsNotEnabled()
         rule.onNodeWithText("No").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Answering"))
-        rule.waitUntil(10_000) { offers("Sent No, but Claude didn't seem to take it") }
+        assertOutcome("Sent No, but Claude didn't seem to take it")
         assertEquals(listOf("digit_4 press", "digit_4 release"), pressed.toList())
         rule.onNodeWithText("Open").assertHasClickAction()
     }
