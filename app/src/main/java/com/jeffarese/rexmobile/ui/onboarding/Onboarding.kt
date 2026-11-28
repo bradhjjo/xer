@@ -1,9 +1,21 @@
 package com.jeffarese.rexmobile.ui.onboarding
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
+import com.google.android.gms.common.moduleinstall.InstallStatusListener
+import com.google.android.gms.common.moduleinstall.ModuleInstall
+import com.google.android.gms.common.moduleinstall.ModuleInstallClient
+import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
+import com.google.android.gms.common.moduleinstall.ModuleInstallStatusUpdate.InstallState
+import com.google.android.gms.tasks.Task
+import com.google.mlkit.common.MlKitException
 import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanner
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.jeffarese.rexmobile.model.HostConfig
@@ -20,10 +32,13 @@ import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import okhttp3.OkHttpClient
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /** Whether this phone has been through the welcome. */
 class FirstRun(context: Context) {
@@ -101,21 +116,115 @@ fun addressFromCode(text: String): String? {
 }
 
 /**
- * Scan a pairing code with Play services' scanner, which needs no camera permission. [onAddress] gets
- * the address in it, from [addressFromCode]; [onProblem] what to tell the user when there is none.
- * Cancelling the scan calls neither.
+ * Scan a pairing code with Play services' scanner, which needs no camera permission, downloading the scanner
+ * first if Play services doesn't have it yet. [onProgress] tells what it is doing, [onAddress] gets the address
+ * from [addressFromCode], and [onProblem] what to tell the user. Cancelling the scan calls neither.
  */
-fun scanPairingCode(context: Context, onAddress: (url: String) -> Unit, onProblem: (message: String) -> Unit) {
-    val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
-    runCatching {
-        GmsBarcodeScanning.getClient(context, options).startScan()
-            .addOnSuccessListener { code ->
-                val scanned = code.rawValue?.let(::addressFromCode)
-                if (scanned == null) onProblem("That code has no Rex address in it. Use the one rex server tailscale pair shows.")
-                else onAddress(scanned)
+suspend fun scanPairingCode(
+    context: Context,
+    onProgress: (message: String) -> Unit,
+    onAddress: (url: String) -> Unit,
+    onProblem: (message: String) -> Unit,
+) {
+    var failureMessage = "Couldn't open the scanner. Try again or enter the address."
+    try {
+        onProgress("Checking scanner…")
+        val activity = generateSequence(context) { (it as? ContextWrapper)?.baseContext }
+            .filterIsInstance<Activity>().firstOrNull()
+        if (activity == null || activity.isFinishing || activity.isDestroyed) {
+            onProblem(failureMessage)
+            return
+        }
+        when (GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(activity)) {
+            ConnectionResult.SUCCESS -> Unit
+            ConnectionResult.SERVICE_VERSION_UPDATE_REQUIRED -> {
+                onProblem("Update Google Play services to scan, or enter the address.")
+                return
             }
-            .addOnFailureListener { onProblem("Couldn't open the scanner: ${it.message}") }
-    }.onFailure { onProblem("Couldn't open the scanner on this phone") }
+            else -> {
+                onProblem("Scanning needs Google Play services. Enter the address instead.")
+                return
+            }
+        }
+
+        val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
+        val scanner = GmsBarcodeScanning.getClient(activity, options)
+        val installer = ModuleInstall.getClient(activity)
+        val availability = withTimeoutOrNull(15_000) {
+            installer.areModulesAvailable(scanner).awaitScannerTask()
+        }
+        if (availability == null) {
+            onProblem("Couldn't check the scanner. Try again or enter the address.")
+            return
+        }
+        if (!availability.areModulesAvailable()) {
+            onProgress("Downloading scanner…")
+            failureMessage = "Couldn't download the scanner. Check your connection and try again."
+            if (withTimeoutOrNull(60_000) { installer.installScanner(scanner) } != true) {
+                onProblem(failureMessage)
+                return
+            }
+            failureMessage = "Couldn't open the scanner. Try again or enter the address."
+        }
+        if (activity.isFinishing || activity.isDestroyed) return
+
+        onProgress("Opening scanner…")
+        // The task covers the whole scan. Bound the wait in case Play services never responds.
+        withTimeoutOrNull(120_000) {
+            val code = scanner.startScan().awaitScannerTask()
+            if (code != null) {
+                val address = code.rawValue?.let(::addressFromCode)
+                if (address == null) onProblem("That code has no Rex server address. Use rex server tailscale pair.")
+                else onAddress(address)
+            }
+        } ?: onProblem("The scanner didn't respond. Try again or enter the address.")
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: MlKitException) {
+        if (e.errorCode == MlKitException.CODE_SCANNER_CANCELLED) return
+        onProblem(when (e.errorCode) {
+            MlKitException.CODE_SCANNER_GOOGLE_PLAY_SERVICES_VERSION_TOO_OLD ->
+                "Update Google Play services to scan, or enter the address."
+            MlKitException.CODE_SCANNER_CAMERA_PERMISSION_NOT_GRANTED ->
+                "Allow camera access for Google Play services, or enter the address."
+            MlKitException.CODE_SCANNER_UNAVAILABLE ->
+                "The scanner isn't ready yet. Try again or enter the address."
+            MlKitException.CODE_SCANNER_TASK_IN_PROGRESS ->
+                "A scan is already in progress. Enter the address or try again."
+            else -> failureMessage
+        })
+    } catch (e: Exception) {
+        onProblem(failureMessage)
+    }
+}
+
+private suspend fun ModuleInstallClient.installScanner(scanner: GmsBarcodeScanner): Boolean {
+    val installed = CompletableDeferred<Boolean>()
+    val listener = InstallStatusListener { update ->
+        when (update.installState) {
+            InstallState.STATE_COMPLETED -> installed.complete(true)
+            InstallState.STATE_FAILED, InstallState.STATE_CANCELED -> installed.complete(false)
+        }
+    }
+    val request = ModuleInstallRequest.newBuilder().addApi(scanner).setListener(listener).build()
+    try {
+        // The response acknowledges the request. The listener reports when installation finishes.
+        val response = installModules(request).awaitScannerTask() ?: return false
+        return response.areModulesAlreadyInstalled() || installed.await()
+    } finally {
+        unregisterListener(listener)
+    }
+}
+
+private suspend fun <T> Task<T>.awaitScannerTask(): T? = suspendCancellableCoroutine { continuation ->
+    addOnCompleteListener { task ->
+        val failure = task.exception
+        when {
+            task.isCanceled -> continuation.resume(null)
+            failure != null -> continuation.resumeWithException(failure)
+            else -> continuation.resume(task.result)
+        }
+    }
 }
 
 /** A Tailscale address, which needs Tailscale on this phone to reach. */

@@ -272,24 +272,40 @@ private fun ConnectStep(model: AppModel, onAdded: () -> Unit) {
     var address by rememberSaveable { mutableStateOf("") }
     var label by rememberSaveable { mutableStateOf("") }
     var probe by remember { mutableStateOf<Probe>(Probe.Idle) }
+    var scanProgress by remember { mutableStateOf<String?>(null) }
+    var scanProblem by remember { mutableStateOf<String?>(null) }
     val connected = probe as? Probe.Connected
 
     fun connect() {
-        if (probe == Probe.Testing) return
+        if (probe == Probe.Testing || scanProgress != null) return
         focus.clearFocus()
+        scanProblem = null
         probe = Probe.Testing
         scope.launch { probe = step.connect(address, label) }
     }
 
-    fun scan() = scanPairingCode(
-        context,
-        onAddress = { scanned ->
-            address = scanned.removePrefix("https://")
+    fun scan() {
+        focus.clearFocus()
+        scope.launch {
+            if (scanProgress != null || probe == Probe.Testing || probe is Probe.Connected) return@launch
             probe = Probe.Idle
-            connect()
-        },
-        onProblem = { probe = Probe.Invalid(it) },
-    )
+            scanProblem = null
+            try {
+                scanPairingCode(
+                    context,
+                    onProgress = { scanProgress = it },
+                    onAddress = { scanned ->
+                        address = scanned.removePrefix("https://")
+                        scanProgress = null
+                        connect()
+                    },
+                    onProblem = { scanProblem = it },
+                )
+            } finally {
+                scanProgress = null
+            }
+        }
+    }
 
     // Waiting for Tailscale: carry on by itself once it connects, which shows as a change of network,
     // or when the user comes back from its app.
@@ -315,17 +331,18 @@ private fun ConnectStep(model: AppModel, onAdded: () -> Unit) {
             else -> "Connect"
         },
         onAction = { if (connected != null) onAdded() else connect() },
-        enabled = probe != Probe.Testing,
+        enabled = probe != Probe.Testing && scanProgress == null,
     ) {
         Text("Add your Rex server", style = MaterialTheme.typography.headlineMedium, color = Rex.text)
         Text("Scan the server's pairing code from rex server tailscale pair or enter the address from Rex's Server settings. " +
             "The app checks it can connect before adding it.", color = Rex.textDim)
-        val editable = connected == null && probe != Probe.Testing
+        val editable = connected == null && probe != Probe.Testing && scanProgress == null
         OutlinedButton(onClick = ::scan, enabled = editable, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Outlined.QrCodeScanner, null, tint = Rex.accent)
             Spacer(Modifier.width(8.dp))
-            Text("Scan a pairing code", color = Rex.text)
+            Text(scanProgress ?: "Scan a pairing code", color = Rex.text)
         }
+        scanProblem?.let { Text(it, color = Rex.error, fontSize = 13.sp) }
         OutlinedTextField(
             address, { address = it; probe = Probe.Idle },
             label = { Text("Address") }, placeholder = { Text("studio-rex.tail1234.ts.net") },

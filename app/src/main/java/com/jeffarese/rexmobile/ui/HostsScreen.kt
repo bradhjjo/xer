@@ -50,6 +50,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -188,6 +189,8 @@ private fun HostDialog(store: HostStore, host: HostConfig?, onClose: () -> Unit)
     var label by remember(host) { mutableStateOf(host?.label ?: "") }
     var address by remember(host) { mutableStateOf(host?.url?.removePrefix("https://") ?: "") }
     var error by remember(host) { mutableStateOf<String?>(null) }
+    var scanProgress by remember(host) { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
     val context = LocalContext.current
 
@@ -208,24 +211,35 @@ private fun HostDialog(store: HostStore, host: HostConfig?, onClose: () -> Unit)
         onDismissRequest = onClose,
         title = { Text(if (host == null) "Add a host" else "Edit host") },
         text = {
+            val focusManager = LocalFocusManager.current
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                // The Mac's pairing code, as in the welcome: the scanned address fills the field, to name and save.
                 OutlinedButton(
                     onClick = {
-                        scanPairingCode(
-                            context,
-                            onAddress = { scanned ->
-                                address = scanned.removePrefix("https://")
-                                error = null
-                            },
-                            onProblem = { error = it },
-                        )
+                        focusManager.clearFocus()
+                        scope.launch {
+                            if (scanProgress != null) return@launch
+                            error = null
+                            try {
+                                scanPairingCode(
+                                    context,
+                                    onProgress = { scanProgress = it },
+                                    onAddress = {
+                                        address = it.removePrefix("https://")
+                                        error = null
+                                    },
+                                    onProblem = { error = it },
+                                )
+                            } finally {
+                                scanProgress = null
+                            }
+                        }
                     },
+                    enabled = scanProgress == null,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Icon(Icons.Outlined.QrCodeScanner, null, tint = Rex.accent)
                     Spacer(Modifier.width(8.dp))
-                    Text("Scan pairing code", color = Rex.text)
+                    Text(scanProgress ?: "Scan pairing code", color = Rex.text)
                 }
                 OutlinedTextField(
                     address, { address = it; error = null },
