@@ -238,7 +238,7 @@ fun HomeScreen(model: AppModel, onOpen: (Target) -> Unit, onHosts: () -> Unit, o
     fun clear(entries: List<BoardEntry>) {
         val batch = entries.map { Cleared(it.hostId, it.blockId, it.meta.statuses) }
         batch.forEach { cleared[it.key] = it }
-        val message = entries.singleOrNull()?.let { "Cleared “${blockTitle(it.meta)}”" }
+        val message = entries.singleOrNull()?.let { "Cleared “${boardTitle(it)}”" }
             ?: "Cleared ${entries.size} ${entries.first().group.label.lowercase()}"
         // One still up for an earlier clear goes, which settles that one.
         snackbar.currentSnackbarData?.dismiss()
@@ -842,8 +842,12 @@ private fun AgentCard(
 ) {
     val status = e.meta.status
     val color = e.group.color()
-    val title = blockTitle(e.meta)
-    val detail = agentDetail(e.meta, title)
+    // The tab's own name leads when someone gave it one, as in the tab list; what the agent says it's doing
+    // follows. Its subtasks and message are still told apart from the agent's task, not from the tab's name.
+    val task = blockTitle(e.meta)
+    val title = boardTitle(e)
+    val taskLine = task.takeUnless { it.equals(title, ignoreCase = true) }
+    val detail = agentDetail(e.meta, task)
     val shape = RoundedCornerShape(
         topStart = if (first) 18.dp else 0.dp, topEnd = if (first) 18.dp else 0.dp,
         bottomStart = if (last) 18.dp else 0.dp, bottomEnd = if (last) 18.dp else 0.dp,
@@ -856,7 +860,7 @@ private fun AgentCard(
                 .testTag("agent:${e.blockId}")
                 .clickable { onOpen(Target(e.hostId, e.sessionId, e.window.windowId, e.blockId)) }
                 .semantics {
-                    stateDescription = boardState(e, title, now)
+                    stateDescription = boardState(e, task, now)
                     if (onClear != null) customActions = listOf(CustomAccessibilityAction("Clear") { onClear(); true })
                 },
         ) {
@@ -875,6 +879,9 @@ private fun AgentCard(
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(title, color = Rex.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (taskLine != null) {
+                            Text(taskLine, color = Rex.textDim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                         if (detail != null) {
                             Text(
                                 detail, color = if (e.group == BoardGroup.NEEDS_YOU) Rex.blocked else Rex.textDim, fontSize = 13.sp,
@@ -901,7 +908,7 @@ private fun AgentCard(
                         modifier = Modifier.padding(start = 38.dp, top = 8.dp).fillMaxWidth().height(3.dp),
                     )
                 }
-                Subtasks(e.meta, status, title)
+                Subtasks(e.meta, status, task)
                 if (prompt != null) {
                     BoardAnswers(prompt, detail, answering, onAnswer = { onAnswer(prompt, it) }, Modifier.padding(start = 38.dp, top = 10.dp))
                 }
@@ -955,6 +962,9 @@ private fun SwipeToClear(onClear: (() -> Unit)?, modifier: Modifier, content: @C
  * as a notification often starts with it, or the group's name, as "Finished" would under Done. What it said
  * may come from the record the title came from, which [subtasks] leaves out.
  */
+/** A card's main line: the tab's name when someone gave it one, else what the agent is doing. */
+internal fun boardTitle(e: BoardEntry): String = windowTitle(e.window, e.meta)
+
 internal fun agentDetail(meta: BlockMeta, title: String): String? {
     val status = meta.status
     val waitingFor = kindText(status).takeIf { status?.state == "blocked" && status.kind in setOf("permission", "question", "auth") }

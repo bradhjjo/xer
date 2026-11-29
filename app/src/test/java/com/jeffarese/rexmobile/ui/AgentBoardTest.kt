@@ -114,6 +114,17 @@ class AgentBoardTest {
     }
 
     @Test
+    fun aNamedTabLeadsTheCardAndTheTaskFollows() {
+        // Claude Code reports a background task as its own record; the tab keeps the name it was given.
+        val m = meta(status("working"), ProgramStatus(id = "b49v7428z", state = "working", app = "claude-code", title = "Rerun the failed CI job"))
+        val e = board("a" to m).single()
+        assertEquals("Rerun the failed CI job", boardTitle(e))
+        val named = e.copy(window = e.window.copy(label = "Xer 앱 개발"))
+        assertEquals("Xer 앱 개발", boardTitle(named))
+        assertEquals("Rerun the failed CI job", blockTitle(named.meta))
+    }
+
+    @Test
     fun theTaskRecordIsTheTitleNotASubtask() {
         // As Claude Code reports when an orchestrator runs it as a lane: a bare working record, and the task as its own record.
         val task = "Checkout v3 round 4, lane retries: the payment retries after a dropped connection"
