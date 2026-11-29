@@ -44,9 +44,6 @@ import kotlinx.coroutines.delay
 
 internal val PANE_HANDLE_HEIGHT = 36.dp
 
-// Light enough to sit quietly under the terminal.
-private const val HANDLE_FILL_ALPHA = 0.55f
-
 @Composable
 internal fun PaneHandle(
     panes: List<String>,
@@ -70,8 +67,7 @@ internal fun PaneHandle(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         LazyRow(
-            modifier = Modifier.weight(1f, fill = false).clip(CircleShape).background(Rex.surfaceHigh.copy(alpha = HANDLE_FILL_ALPHA))
-                .selectableGroup(),
+            modifier = Modifier.weight(1f, fill = false).clip(CircleShape).selectableGroup(),
             state = listState,
         ) {
             itemsIndexed(panes, key = { _, id -> id }) { index, id ->
@@ -82,7 +78,7 @@ internal fun PaneHandle(
                     Modifier.size(width = 38.dp, height = 26.dp).clip(CircleShape)
                         .selectable(selected = active, role = Role.Tab) { onSelect(id) }
                         .semantics { contentDescription = "Pane ${index + 1}, $title" }
-                        .then(if (active) Modifier.background(Rex.accentSoft.copy(alpha = HANDLE_FILL_ALPHA)) else Modifier),
+                        .then(if (active) Modifier.background(Rex.accentSoft) else Modifier),
                     contentAlignment = Alignment.Center,
                 ) {
                     ProgramIcon(programOf(meta), size = 17.dp)
@@ -94,12 +90,10 @@ internal fun PaneHandle(
                 .clickable(enabled = canSplit, role = Role.Button, onClick = onSplit),
             contentAlignment = Alignment.Center,
         ) {
-            Box(Modifier.size(26.dp).background(Rex.surfaceHigh.copy(alpha = HANDLE_FILL_ALPHA), CircleShape), contentAlignment = Alignment.Center) {
-                Icon(
-                    Icons.Outlined.Add, "Split pane", modifier = Modifier.size(16.dp),
-                    tint = if (canSplit) Rex.text else Rex.textDim,
-                )
-            }
+            Icon(
+                Icons.Outlined.Add, "Split pane", modifier = Modifier.size(16.dp),
+                tint = if (canSplit) Rex.text else Rex.textDim,
+            )
         }
     }
 }
