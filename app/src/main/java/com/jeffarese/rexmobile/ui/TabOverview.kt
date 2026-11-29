@@ -183,10 +183,11 @@ internal fun TabOverview(
             fun paneFor(sid: String, window: WindowView): String? =
                 if (host?.id == current.hostId && sid == current.sessionId && window.windowId == current.windowId) currentBlock
                 else shownBlock(window)
-            val backgroundPanes = state?.views?.get(settledSession)?.windows.orEmpty().mapNotNull { window ->
-                if (host?.id == current.hostId && settledSession == current.sessionId && window.windowId == current.windowId) null
-                else shownBlock(window)
-            }
+            val settledPanes = settledSession?.let { sid ->
+                state?.views?.get(sid)?.windows.orEmpty()
+                    .filter { it.terminalBlocks.isNotEmpty() }
+                    .mapNotNull { paneFor(sid, it) }
+            }.orEmpty()
             val online = state?.status == ConnStatus.ONLINE
             val leaving = exit != null
             val interactive = entered && !leaving
@@ -194,55 +195,32 @@ internal fun TabOverview(
                 currentOnPage = host?.id == current.hostId && session?.sessionId == current.sessionId
             }
             val pageReady = initialPage < 0 || positioned
-            LaunchedEffect(host, settledSession, backgroundPanes, online, leaving, pageReady) {
-                if (host != null && settledSession != null && online && !leaving && pageReady) {
-                    model.tabThumbnails.request(host, settledSession, backgroundPanes)
-                }
-            }
-            LaunchedEffect(host, settledSession, currentBlock, liveTerminal, leaving) {
-                val live = liveTerminal ?: return@LaunchedEffect
-                if (leaving || host !== live.host || host.id != current.hostId || settledSession != current.sessionId ||
-                    live.sessionId != current.sessionId || live.blockId != currentBlock
-                ) return@LaunchedEffect
-                val cacheKey = ThumbnailKey(host.id, live.sessionId, live.blockId)
-                live.session.emulator?.let { model.tabThumbnails.captureLive(cacheKey, it) }
-                if (live.syncing.value) {
-                    live.syncing.first { !it }
-                    live.session.emulator?.let { model.tabThumbnails.captureLive(cacheKey, it) }
-                }
+            if (host != null && settledSession != null) {
+                KeepTabScreensLive(
+                    model, host, settledSession, settledPanes, active = online && !leaving && pageReady,
+                    live = liveTerminal?.takeIf { host.id == current.hostId && it.blockId == currentBlock },
+                )
             }
 
             var hostMenu by remember { mutableStateOf(false) }
             var sessionMenu by remember { mutableStateOf(false) }
             val scope = rememberCoroutineScope()
             Column(Modifier.fillMaxSize().graphicsLayer { alpha = progress.value }.then(modifier)) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = requestDismiss, modifier = Modifier.background(Rex.surfaceHigh, CircleShape)) {
-                        Icon(Icons.Outlined.Close, "Dismiss tab overview", tint = Rex.text)
-                    }
-                    Row(
-                        Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                            .clickable(role = Role.Button, onClickLabel = "Dismiss tab overview", onClick = requestDismiss)
-                            .padding(vertical = 4.dp, horizontal = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        ProgramIcon(programOf(currentMeta), 32.dp)
-                        Column(Modifier.weight(1f, fill = false)) {
-                            Text(currentTitle, color = Rex.text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(currentState?.sessions?.firstOrNull { it.sessionId == current.sessionId }?.label
-                                ?.ifBlank { current.sessionId } ?: current.sessionId,
-                                color = Rex.textDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                    IconButton(onClick = onMore, modifier = Modifier.background(Rex.surfaceHigh, CircleShape), enabled = interactive) {
-                        Icon(Icons.Outlined.MoreHoriz, "More", tint = Rex.text)
-                    }
-                }
+                // The terminal's own bar with ✕ for ‹, so the title and ⋯ don't move when the overview opens.
+                TerminalTopBar(
+                    title = currentTitle,
+                    session = currentState?.sessions?.firstOrNull { it.sessionId == current.sessionId }?.label
+                        ?.ifBlank { current.sessionId } ?: current.sessionId,
+                    program = programOf(currentMeta),
+                    onBack = requestDismiss,
+                    onOverview = requestDismiss,
+                    onPalette = null,
+                    onMore = onMore,
+                    backIcon = Icons.Outlined.Close,
+                    backLabel = "Dismiss tab overview",
+                    titleLabel = "Dismiss tab overview",
+                    moreEnabled = interactive,
+                )
                 if (host == null || state == null || sessions.isEmpty()) {
                     Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                         Text(if (host != null && !online) "Host unavailable" else "No sessions", color = Rex.textDim)

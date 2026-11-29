@@ -9,6 +9,7 @@ import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.HostConnection
 import com.jeffarese.rexmobile.model.TabThumbnail
 import com.jeffarese.rexmobile.model.ThumbnailKey
+import com.jeffarese.rexmobile.terminal.RemoteTerminal
 import com.jeffarese.rexmobile.terminal.emulator.TerminalEmulator
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -21,14 +22,15 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun KeepTabScreensLive(
     model: AppModel, host: HostConnection, sessionId: String, blockIds: List<String>, active: Boolean,
+    live: RemoteTerminal? = null,
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(model, host, sessionId, blockIds, active, lifecycle) {
+    LaunchedEffect(model, host, sessionId, blockIds, active, lifecycle, live) {
         if (!active || blockIds.isEmpty()) return@LaunchedEffect
         val panes = blockIds.distinct()
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             host.dataCompressed.map { it == true }.distinctUntilChanged().collectLatest { compressed ->
-                refreshTabScreens(model, host, sessionId, panes, compressed)
+                refreshTabScreens(model, host, sessionId, panes, compressed, live)
             }
         }
     }
@@ -36,6 +38,7 @@ internal fun KeepTabScreensLive(
 
 private suspend fun refreshTabScreens(
     model: AppModel, host: HostConnection, sessionId: String, blockIds: List<String>, compressed: Boolean,
+    live: RemoteTerminal?,
 ) = coroutineScope {
     // Once per page, not once per tick: warming a large page repeatedly would evict its own streams.
     if (compressed) blockIds.forEach { model.prewarm(host, sessionId, it) }
@@ -45,8 +48,10 @@ private suspend fun refreshTabScreens(
         val pane = listOf(id)
         var initialRead = true
         while (isActive) {
-            val terminal = model.cachedTerminal(host, sessionId, id)?.takeUnless { it.paused }
-            val emulator = terminal?.takeUnless { it.syncing.value }?.session?.emulator
+            // The pane on screen shows its emulator even while it catches up, as the user sees it.
+            val shown = live?.takeIf { it.host === host && it.sessionId == sessionId && it.blockId == id }
+            val terminal = shown ?: model.cachedTerminal(host, sessionId, id)?.takeUnless { it.paused }
+            val emulator = terminal?.takeUnless { it !== shown && it.syncing.value }?.session?.emulator
             val previous = cache.screens.value[key]
             when {
                 emulator != null -> {

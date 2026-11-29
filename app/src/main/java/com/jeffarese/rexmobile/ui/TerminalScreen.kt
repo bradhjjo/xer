@@ -79,6 +79,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
@@ -686,32 +687,41 @@ fun TerminalScreen(
 
 private val TERMINAL_BAR_HEIGHT = 56.dp
 
+/**
+ * The terminal's top bar. The tab overview shows the same bar, with ✕ in place of ‹, so its title
+ * and ⋯ stay exactly where they were when it opens.
+ */
 @Composable
-private fun TerminalTopBar(
+internal fun TerminalTopBar(
     title: String,
     session: String,
     program: String,
     onBack: () -> Unit,
     onOverview: () -> Unit,
-    onPalette: () -> Unit,
+    onPalette: (() -> Unit)?,
     onMore: () -> Unit,
     modifier: Modifier = Modifier,
-    menu: @Composable () -> Unit,
+    backIcon: ImageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
+    backLabel: String = "Back",
+    titleLabel: String = "Open tab overview",
+    moreEnabled: Boolean = true,
+    menu: @Composable () -> Unit = {},
 ) {
     Row(
-        modifier.fillMaxWidth().height(TERMINAL_BAR_HEIGHT).pullForPalette(onOpen = onPalette)
+        modifier.fillMaxWidth().height(TERMINAL_BAR_HEIGHT)
+            .then(if (onPalette != null) Modifier.pullForPalette(onOpen = onPalette) else Modifier)
             .padding(horizontal = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onBack) {
             Box(Modifier.size(40.dp).background(Rex.surfaceHigh, CircleShape), contentAlignment = Alignment.Center) {
-                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "Back", tint = Rex.text)
+                Icon(backIcon, backLabel, tint = Rex.text)
             }
         }
         Row(
             Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(12.dp)).background(Rex.bg)
-                .clickable(role = Role.Button, onClickLabel = "Open tab overview", onClick = onOverview)
+                .clickable(role = Role.Button, onClickLabel = titleLabel, onClick = onOverview)
                 .padding(horizontal = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -732,7 +742,7 @@ private fun TerminalTopBar(
             }
         }
         Box {
-            IconButton(onClick = onMore) {
+            IconButton(onClick = onMore, enabled = moreEnabled) {
                 Box(Modifier.size(40.dp).background(Rex.surfaceHigh, CircleShape), contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.MoreHoriz, "More", tint = Rex.text)
                 }
