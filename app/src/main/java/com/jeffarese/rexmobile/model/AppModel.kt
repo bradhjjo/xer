@@ -309,6 +309,10 @@ class AppModel(
     // Recently viewed terminals stay streaming, so moving between panes and tabs is instant.
     private val terminals = LinkedHashMap<String, RemoteTerminal>(16, 0.75f, true)
 
+    /** Look at a kept terminal without starting a stream or counting it as a visit. Main thread only. */
+    internal fun cachedTerminal(host: HostConnection, sessionId: String, blockId: String): RemoteTerminal? =
+        terminals.values.firstOrNull { it.host === host && it.sessionId == sessionId && it.blockId == blockId }
+
     /** The live terminal for a block, started if needed, and streaming again if it was paused. Main thread only. */
     fun terminal(host: HostConnection, sessionId: String, blockId: String): RemoteTerminal {
         terminals[blockId]?.let { t ->

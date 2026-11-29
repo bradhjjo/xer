@@ -1,6 +1,11 @@
 package com.jeffarese.rexmobile.ui
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -11,6 +16,7 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
@@ -18,23 +24,30 @@ import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.jeffarese.rexmobile.RexMobileApp
+import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.BlockMeta
 import com.jeffarese.rexmobile.model.HostState
+import com.jeffarese.rexmobile.model.ThumbnailKey
 import com.jeffarese.rexmobile.rex.BlockInfo
 import com.jeffarese.rexmobile.rex.Layer
 import com.jeffarese.rexmobile.rex.LayoutNode
 import com.jeffarese.rexmobile.rex.SessionView
 import com.jeffarese.rexmobile.rex.WindowView
+import com.jeffarese.rexmobile.terminal.emulator.TextStyle
+import com.jeffarese.rexmobile.terminal.view.TestSession
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowToast
 
 /** Opens the terminal screen for a host that isn't connected, so a crash in its layout fails here. */
@@ -42,6 +55,7 @@ import org.robolectric.shadows.ShadowToast
 @Config(sdk = [34], qualifiers = "w411dp-h914dp-xxhdpi")
 class TerminalScreenTest {
     @get:Rule val rule = createComposeRule()
+    private lateinit var terminalComposeView: View
 
     @Test
     fun opensWithoutAServer() {
@@ -158,6 +172,110 @@ class TerminalScreenTest {
     }
 
     @Test
+    fun draggingHalfwaySwitchesPaneAndShowsTheMapOnRelease() {
+        openTwoPaneTab()
+        val first = rule.onNodeWithContentDescription("Pane 1, bash")
+        val second = rule.onNodeWithContentDescription("Pane 2, Claude")
+        val map = rule.onNodeWithContentDescription("Pane map")
+        val viewport = rule.onNodeWithTag("terminal-viewport")
+        viewport.performTouchInput {
+            down(Offset(width * 0.75f, centerY))
+            for (i in 1..10) moveTo(Offset(width * (0.75f - i * 0.05f), centerY), delayMillis = 45)
+        }
+        first.assertIsSelected()
+        map.assertDoesNotExist()
+        rule.mainClock.autoAdvance = false
+        viewport.performTouchInput { up() }
+        rule.mainClock.advanceTimeBy(650)
+        second.assertIsSelected()
+        map.assertIsDisplayed()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun capturedNeighbourIsDrawnBesideTheTerminalAndSmallDragSpringsBack() {
+        val previewColor = 0xff11663b.toInt()
+        openTwoPaneTab(seed = { model, key ->
+            val neighbour = TestSession(80, 24)
+            neighbour.print("Neighbour pane")
+            neighbour.emulator.mColors.mCurrentColors[TextStyle.COLOR_INDEX_BACKGROUND] = previewColor
+            model.tabThumbnails.captureLive(key, neighbour.emulator)
+        })
+        val viewport = rule.onNodeWithTag("terminal-viewport")
+        val before = drawTerminalScreen()
+        val bounds = viewport.fetchSemanticsNode().boundsInRoot
+        val x = (bounds.left + bounds.width * 0.92f).toInt()
+        val y = bounds.center.y.toInt()
+        viewport.performTouchInput {
+            down(Offset(width * 0.75f, centerY))
+            for (i in 1..6) moveTo(Offset(width * (0.75f - i * 0.025f), centerY), delayMillis = 55)
+        }
+        val during = drawTerminalScreen()
+        assertEquals(previewColor, during.getPixel(x, y))
+        assertEquals(before.getPixel(bounds.center.x.toInt(), y), during.getPixel(bounds.center.x.toInt(), y))
+        viewport.performTouchInput { up() }
+        rule.onNodeWithContentDescription("Pane 1, bash").assertIsSelected()
+        rule.onNodeWithContentDescription("Pane map").assertDoesNotExist()
+        assertEquals(before.getPixel(x, y), drawTerminalScreen().getPixel(x, y))
+    }
+
+    private fun drawTerminalScreen(): Bitmap = rule.runOnIdle {
+        Bitmap.createBitmap(terminalComposeView.width, terminalComposeView.height, Bitmap.Config.ARGB_8888).also {
+            terminalComposeView.draw(Canvas(it))
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun thePreviewCoversTheDestinationUntilItsTerminalDraws() {
+        val previewColor = 0xff11663b.toInt()
+        lateinit var appModel: AppModel
+        lateinit var key: ThumbnailKey
+        openTwoPaneTab(seed = { model, thumbnailKey ->
+            appModel = model
+            key = thumbnailKey
+            val neighbour = TestSession(80, 24)
+            neighbour.emulator.mColors.mCurrentColors[TextStyle.COLOR_INDEX_BACKGROUND] = previewColor
+            model.tabThumbnails.captureLive(key, neighbour.emulator)
+        })
+        val viewport = rule.onNodeWithTag("terminal-viewport")
+        val center = viewport.fetchSemanticsNode().boundsInRoot.center
+        val x = center.x.toInt()
+        val y = center.y.toInt()
+        viewport.performTouchInput {
+            down(Offset(width * 0.75f, centerY))
+            for (i in 1..10) moveTo(Offset(width * (0.75f - i * 0.05f), centerY), delayMillis = 45)
+        }
+        val host = appModel.connection(key.hostId)!!
+        rule.runOnIdle { assertNull(appModel.cachedTerminal(host, key.sessionId, key.blockId)) }
+        viewport.performTouchInput { up() }
+        rule.onNodeWithContentDescription("Pane 2, Claude").assertIsSelected()
+        assertEquals(previewColor, drawTerminalScreen().getPixel(x, y))
+
+        rule.runOnIdle {
+            val terminal = checkNotNull(appModel.cachedTerminal(host, key.sessionId, key.blockId))
+            terminal.session.setRemoteSize(80, 24)
+            (terminal.syncing as MutableStateFlow<Boolean>).value = false
+        }
+        // A software draw also exercises the frame callback under Robolectric.
+        drawTerminalScreen().recycle()
+        assertNotEquals(previewColor, drawTerminalScreen().getPixel(x, y))
+    }
+
+    @Test
+    fun aVerticalGestureCannotTurnIntoAPaneSwipe() {
+        openTwoPaneTab()
+        rule.onNodeWithTag("terminal-viewport").performTouchInput {
+            down(Offset(width * 0.75f, centerY))
+            moveTo(Offset(width * 0.74f, centerY + height * 0.1f))
+            moveTo(Offset(width * 0.20f, centerY + height * 0.12f))
+            up()
+        }
+        rule.onNodeWithContentDescription("Pane 1, bash").assertIsSelected()
+        rule.onNodeWithContentDescription("Pane map").assertDoesNotExist()
+    }
+
+    @Test
     fun plusRunsTheSplitActionAndKeepsItOutOfTheMenu() {
         openTwoPaneTab()
         rule.onNodeWithContentDescription("More").performClick()
@@ -178,10 +296,14 @@ class TerminalScreenTest {
         split.assertIsEnabled()
     }
 
-    private fun openTwoPaneTab(onOverview: () -> Unit = {}): MutableStateFlow<HostState> {
+    private fun openTwoPaneTab(
+        onOverview: () -> Unit = {},
+        seed: (AppModel, ThumbnailKey) -> Unit = { _, _ -> },
+    ): MutableStateFlow<HostState> {
         val model = ApplicationProvider.getApplicationContext<RexMobileApp>().model
         val host = model.hostStore.add("nowhere", "127.0.0.1:1")
         rule.waitUntil(5_000) { model.connection(host.id) != null }
+        rule.runOnIdle { seed(model, ThumbnailKey(host.id, "session", "b")) }
         val state = model.connection(host.id)!!.state as MutableStateFlow<HostState>
         val tab = WindowView(
             windowId = "window", label = "Named tab", focusedBlockId = "a",
@@ -201,6 +323,8 @@ class TerminalScreenTest {
             blocks = mapOf("a" to BlockMeta("session", process = "bash"), "b" to BlockMeta("session", process = "claude")),
         ) }
         rule.setContent {
+            val view = LocalView.current
+            SideEffect { terminalComposeView = view }
             RexTheme { TerminalScreen(model, Target(host.id, "session", "window", null), onBack = {}, onOverview = onOverview) }
         }
         return state

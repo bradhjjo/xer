@@ -2,6 +2,7 @@ package com.jeffarese.rexmobile.terminal
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.util.TypedValue
@@ -9,6 +10,8 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
+import android.view.VelocityTracker
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
@@ -16,9 +19,30 @@ import com.jeffarese.rexmobile.terminal.emulator.Keys
 import com.jeffarese.rexmobile.terminal.emulator.TerminalSession
 import com.jeffarese.rexmobile.terminal.view.TerminalView
 import com.jeffarese.rexmobile.terminal.view.TerminalViewClient
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
+
+internal enum class TerminalDragAxis { UNDECIDED, HORIZONTAL, VERTICAL }
+
+internal fun terminalDragAxis(axis: TerminalDragAxis, dx: Float, dy: Float, slop: Float): TerminalDragAxis = when {
+    axis != TerminalDragAxis.UNDECIDED -> axis
+    dx * dx + dy * dy <= slop * slop -> TerminalDragAxis.UNDECIDED
+    abs(dx) > abs(dy) -> TerminalDragAxis.HORIZONTAL
+    else -> TerminalDragAxis.VERTICAL
+}
+
+internal data class TerminalGrid(
+    val typeface: Typeface,
+    val boldTypeface: Typeface?,
+    val textSize: Float,
+    val cellWidth: Float,
+    val rowHeight: Float,
+    val firstRowTop: Float,
+    val sidePadding: Int,
+    val centered: Boolean,
+)
 
 /**
  * Hosts a [TerminalView] and decides how big its text is.
@@ -28,7 +52,7 @@ import kotlin.math.roundToInt
  * - Phone: the remote terminal is resized to this screen, and pinching changes the font size.
  */
 @SuppressLint("ViewConstructor")
-class TerminalViewport(context: Context, typeface: Typeface, boldTypeface: Typeface? = null) : FrameLayout(context) {
+class TerminalViewport(context: Context, private val typeface: Typeface, private val boldTypeface: Typeface? = null) : FrameLayout(context) {
     enum class Mode { MIRROR, PHONE }
 
     val terminalView = TerminalView(context, null)
@@ -62,7 +86,36 @@ class TerminalViewport(context: Context, typeface: Typeface, boldTypeface: Typef
 
     var onPhoneTextSizeChanged: (Int) -> Unit = {}
     var onTap: () -> Unit = {}
-    var onHorizontalFling: (step: Int) -> Boolean = { false }
+    internal var onPaneDragStart: (() -> Boolean)? = null
+    internal var onPaneDrag: (distance: Float) -> Unit = {}
+    internal var onPaneDragEnd: (velocity: Float, cancelled: Boolean) -> Unit = { _, _ -> }
+
+    internal fun paneGrid() = TerminalGrid(
+        typeface, boldTypeface, appliedTextSize.coerceAtLeast(1) * zoom,
+        terminalView.fontWidth * zoom, terminalView.fontLineSpacing * zoom,
+        terminalView.fontLineSpacingAndAscent * zoom, paddingLeft,
+        centered = mode == Mode.MIRROR && remoteSize != null,
+    )
+
+    private var afterDraw: (() -> Unit)? = null
+
+    /** Keep a pane preview over this view until the attached terminal has drawn. */
+    internal fun afterTerminalDraw(session: TerminalSession, callback: () -> Unit): () -> Unit {
+        val listener: () -> Unit = {
+            if (terminalView.currentSession === session && session.emulator != null && !terminalView.isLayoutRequested) {
+                afterDraw = null
+                post { if (terminalView.currentSession === session) callback() }
+            }
+        }
+        afterDraw = listener
+        invalidate()
+        return { if (afterDraw === listener) afterDraw = null }
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        afterDraw?.invoke()
+    }
 
     /** Called for each key or character typed into the terminal, from a keyboard of either kind. */
     var onTyped: () -> Unit = {}
@@ -287,11 +340,79 @@ class TerminalViewport(context: Context, typeface: Typeface, boldTypeface: Typef
         tv.translationY = panY - tv.top
     }
 
-    // Two fingers zoom and pan; one finger belongs to the terminal (history, selection, taps).
-    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean = ev.pointerCount >= 2
+    private val touchConfig = ViewConfiguration.get(context)
+    private var dragAxis = TerminalDragAxis.UNDECIDED
+    private var downX = 0f
+    private var downY = 0f
+    private var draggingPane = false
+    private var velocity: VelocityTracker? = null
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        val action = ev.actionMasked
+        if (action == MotionEvent.ACTION_DOWN) {
+            velocity?.recycle()
+            velocity = if (ev.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER && onPaneDragStart != null &&
+                !terminalView.isSelectingText) VelocityTracker.obtain() else null
+            dragAxis = TerminalDragAxis.UNDECIDED
+            downX = ev.rawX
+            downY = ev.rawY
+        }
+        velocity?.let { tracker ->
+            // The view moves during the swipe. Track velocity in screen coordinates.
+            val screenEvent = MotionEvent.obtain(ev)
+            screenEvent.offsetLocation(ev.rawX - ev.x, ev.rawY - ev.y)
+            tracker.addMovement(screenEvent)
+            screenEvent.recycle()
+        }
+        if (ev.pointerCount >= 2 && draggingPane) {
+            draggingPane = false
+            onPaneDragEnd(0f, true)
+        }
+        if (ev.pointerCount >= 2 || terminalView.isSelectingText) dragAxis = TerminalDragAxis.VERTICAL
+        val handled = super.dispatchTouchEvent(ev)
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            velocity?.recycle()
+            velocity = null
+            draggingPane = false
+        }
+        return handled
+    }
+
+    private fun startPaneDrag(ev: MotionEvent): Boolean {
+        if (ev.actionMasked != MotionEvent.ACTION_MOVE || velocity == null ||
+            dragAxis != TerminalDragAxis.UNDECIDED || terminalView.isSelectingText) return false
+        val dx = ev.rawX - downX
+        dragAxis = terminalDragAxis(dragAxis, dx, ev.rawY - downY, touchConfig.scaledTouchSlop.toFloat())
+        if (dragAxis != TerminalDragAxis.HORIZONTAL || onPaneDragStart?.invoke() != true) return false
+        draggingPane = true
+        onPaneDrag(dx)
+        return true
+    }
+
+    // Intercept only once a pane swipe wins; the terminal receives a cancel for its tap/scroll detector.
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean = ev.pointerCount >= 2 || startPaneDrag(ev)
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(ev: MotionEvent): Boolean {
+        // Touches in the padding or outside a fitted grid can start directly on this view.
+        if (startPaneDrag(ev)) return true
+        if (draggingPane) {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_MOVE -> onPaneDrag(ev.rawX - downX)
+                MotionEvent.ACTION_UP -> {
+                    val tracker = velocity
+                    tracker?.computeCurrentVelocity(1000, touchConfig.scaledMaximumFlingVelocity.toFloat())
+                    onPaneDrag(ev.rawX - downX)
+                    draggingPane = false
+                    onPaneDragEnd(tracker?.xVelocity ?: 0f, false)
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    draggingPane = false
+                    onPaneDragEnd(0f, true)
+                }
+            }
+            return true
+        }
         scaleDetector.onTouchEvent(ev)
         return true
     }
@@ -308,7 +429,6 @@ class TerminalViewport(context: Context, typeface: Typeface, boldTypeface: Typef
 
     private inner class ViewClient : TerminalViewClient {
         override fun onScale(scale: Float): Float = 1f
-        override fun onHorizontalFling(step: Int) = this@TerminalViewport.onHorizontalFling(step)
         override fun onSingleTapUp(e: MotionEvent) = onTap()
         override fun shouldBackButtonBeMappedToEscape() = false
         override fun shouldEnforceCharBasedInput() = false

@@ -8,21 +8,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.nativeCanvas
 import com.jeffarese.rexmobile.model.TabThumbnail
+import com.jeffarese.rexmobile.terminal.TerminalGrid
 import com.jeffarese.rexmobile.terminal.emulator.TextStyle
 
 @Composable
-internal fun TabThumbnailCanvas(screen: TabThumbnail, modifier: Modifier = Modifier) {
-    val paint = remember {
+internal fun TabThumbnailCanvas(screen: TabThumbnail, modifier: Modifier = Modifier, grid: TerminalGrid? = null) {
+    val regular = grid?.typeface ?: Typeface.MONOSPACE
+    val paint = remember(grid) {
         Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-            typeface = Typeface.MONOSPACE
-            textSize = 16f
+            typeface = regular
+            textSize = grid?.textSize ?: 16f
         }
     }
-    val cellWidth = remember(paint) { paint.measureText("X") }
-    val rowHeight = remember(paint) { paint.fontSpacing }
-    val baseline = remember(paint) { -paint.ascent() }
+    val cellWidth = grid?.cellWidth ?: remember(paint) { paint.measureText("X") }
+    val rowHeight = grid?.rowHeight ?: remember(paint) { paint.fontSpacing }
+    val baseline = if (grid == null) remember(paint) { -paint.ascent() } else rowHeight - grid.firstRowTop
     Canvas(modifier) {
-        val scale = maxOf(size.width / (screen.columns * cellWidth), size.height / (screen.rows * rowHeight))
+        val scale = if (grid == null) {
+            maxOf(size.width / (screen.columns * cellWidth), size.height / (screen.rows * rowHeight))
+        } else 1f
         if (scale <= 0f) return@Canvas
         val canvas = drawContext.canvas.nativeCanvas
         val bg = screen.palette[if (screen.reverseVideo) TextStyle.COLOR_INDEX_FOREGROUND else TextStyle.COLOR_INDEX_BACKGROUND]
@@ -30,9 +34,15 @@ internal fun TabThumbnailCanvas(screen: TabThumbnail, modifier: Modifier = Modif
         canvas.clipRect(0f, 0f, size.width, size.height)
         canvas.drawColor(bg)
         canvas.scale(scale, scale)
+        if (grid != null) {
+            val left = if (grid.centered) {
+                ((size.width - screen.columns * cellWidth - 2) / 2).toInt().coerceAtLeast(grid.sidePadding)
+            } else grid.sidePadding
+            canvas.translate(left.toFloat(), grid.firstRowTop)
+        }
         screen.lines.forEachIndexed { y, line ->
             val top = y * rowHeight
-            if (top * scale >= size.height) return@forEachIndexed
+            if (top * scale + (grid?.firstRowTop ?: 0f) >= size.height) return@forEachIndexed
             for (run in line) {
                 val left = run.column * cellWidth
                 if (left * scale >= size.width) break
@@ -60,7 +70,9 @@ internal fun TabThumbnailCanvas(screen: TabThumbnail, modifier: Modifier = Modif
                 if (!underline && !overline && !strike && run.text.isBlank()) continue
                 paint.color = fg
                 if (effect has TextStyle.CHARACTER_ATTRIBUTE_DIM) paint.alpha = 170
-                paint.isFakeBoldText = bold
+                val boldFace = grid?.boldTypeface?.takeIf { bold }
+                paint.typeface = boldFace ?: regular
+                paint.isFakeBoldText = bold && boldFace == null
                 paint.textSkewX = if (effect has TextStyle.CHARACTER_ATTRIBUTE_ITALIC) -0.35f else 0f
                 paint.isUnderlineText = underline
                 paint.isStrikeThruText = strike

@@ -82,7 +82,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -101,7 +100,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.ConnStatus
@@ -159,6 +157,9 @@ fun TerminalScreen(
     val blockId = chosenBlock?.takeIf { it in blockIds } ?: win?.let(::shownBlock)
     val placedPanes = win?.placedBlocks.orEmpty().filter { it.first in blockIds }
     val paneIds = paneOrder(placedPanes) + blockIds.filter { id -> placedPanes.none { it.first == id } }
+    val paneIndex = paneIds.indexOf(blockId)
+    val swipePrevious = paneIds.getOrNull(paneIndex - 1)
+    val swipeNext = paneIds.getOrNull(paneIndex + 1).takeIf { paneIndex >= 0 }
     var paneChange by remember(win?.windowId) { mutableIntStateOf(0) }
     val selectPane: (String) -> Unit = { id ->
         if (id != blockId) {
@@ -269,6 +270,9 @@ fun TerminalScreen(
     val streamState = terminal?.streamState?.collectAsState()?.value
     val syncing = terminal?.syncing?.collectAsState()?.value ?: true
     val catchingUp = terminal?.catchingUp?.collectAsState()?.value ?: false
+    key(conn, sid, win?.windowId) {
+        PrefetchPaneNeighbours(model, conn, sid, swipePrevious, swipeNext, state.status == ConnStatus.ONLINE)
+    }
     // On a server that compresses streams, the tabs either side start streaming once this one is
     // drawn, so swiping or tapping to them shows them at once. Uncompressed, they'd cost too much.
     val compressed by conn.dataCompressed.collectAsState()
@@ -283,12 +287,6 @@ fun TerminalScreen(
     val modifiers = remember { StickyModifiers() }
     viewport.onModifiersConsumed = { modifiers.clear() }
     viewport.onTap = { if (directTyping) viewport.showKeyboard() }
-    viewport.onHorizontalFling = { step ->
-        if (placedPanes.size < 2) false else {
-            neighbourPane(placedPanes, blockId, step)?.let(selectPane)
-            true // At the edge, don't turn a pane swipe into a history fling.
-        }
-    }
     // Esc from a hardware keyboard goes to the server as a key, encoded for the program's keyboard mode.
     viewport.onRemoteKey = terminal?.let { t -> { key: RemoteKey -> t.sendKey(key) } }
     LaunchedEffect(modifiers) {
@@ -436,16 +434,16 @@ fun TerminalScreen(
     ) {
         // Terminal
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            // Its background shows beside a fitted grid, so it is the theme's.
-            val bg = Rex.bg.toArgb()
             // In landscape the rows matter more than the handle; the palette still switches panes.
             val handleShown = paneIds.isNotEmpty() &&
                 LocalConfiguration.current.orientation != Configuration.ORIENTATION_LANDSCAPE
             val handleHeight = if (handleShown) PANE_HANDLE_HEIGHT else 0.dp
             // Keep the first and last terminal rows clear of the floating controls.
-            AndroidView(
-                factory = { viewport },
-                update = { it.setBackgroundColor(bg) },
+            PaneSwipe(
+                viewport = viewport, windowId = win?.windowId, blockId = blockId,
+                previous = swipePrevious, next = swipeNext, metas = state.blocks,
+                model = model, host = conn, sessionId = sid,
+                readySession = terminal?.session?.takeUnless { syncing }, selectPane = selectPane,
                 modifier = Modifier.fillMaxSize().padding(top = TERMINAL_BAR_HEIGHT, bottom = handleHeight),
             )
             // The last screen stays while it reconnects, faded so it doesn't pass for current. Not at
