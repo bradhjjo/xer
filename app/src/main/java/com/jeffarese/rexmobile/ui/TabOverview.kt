@@ -93,7 +93,6 @@ import com.jeffarese.rexmobile.model.TabThumbnail
 import com.jeffarese.rexmobile.model.ThumbnailKey
 import com.jeffarese.rexmobile.rex.WindowView
 import com.jeffarese.rexmobile.terminal.RemoteTerminal
-import com.jeffarese.rexmobile.terminal.RemoteSize
 import com.jeffarese.rexmobile.terminal.TerminalGrid
 import com.jeffarese.rexmobile.terminal.TerminalViewport
 import kotlinx.coroutines.flow.filterNotNull
@@ -269,11 +268,8 @@ internal fun TabOverview(
                                         onClick = { bounds ->
                                             if (exit == null) {
                                                 val preview = if (target != current && block != null) {
-                                                    val remoteSize = model.cachedTerminal(host, sid, block)?.remoteSize?.value
-                                                        ?: screen?.let { RemoteSize(it.columns, it.rows) }
-                                                    val grid = terminalViewport.previewGrid(remoteSize)
-                                                    PanePreview(block, screen, grid, programOf(meta),
-                                                        screen?.background ?: terminalViewport.terminalBackground, remoteSize = remoteSize)
+                                                    terminalViewport.panePreview(block, model.cachedTerminal(host, sid, block),
+                                                        screen, programOf(meta), screen?.background ?: terminalViewport.terminalBackground)
                                                 } else null
                                                 exit = OverviewExit(target, bounds, screen, preview)
                                             }
@@ -492,6 +488,8 @@ private fun OverviewZoomLayer(zoom: OverviewZoom, grid: TerminalGrid, progress: 
                     scaleY = scale
                     val fraction = progress()
                     alpha = when {
+                        // Leave the desktop thumbnail behind early when the destination is neutral.
+                        index == 1 && zoom.preview?.screen == null -> ((1f - fraction) * 3f).coerceIn(0f, 1f)
                         index == 1 -> (1f - fraction * 3f).coerceIn(0f, 1f)
                         zoom.selecting || zoom.card == null -> 1f
                         else -> ((1f - fraction) * 4f).coerceAtMost(1f)

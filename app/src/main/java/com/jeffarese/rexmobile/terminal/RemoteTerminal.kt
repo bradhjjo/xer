@@ -211,6 +211,23 @@ class RemoteTerminal(
     private var resizesQueued = 0
     @Volatile private var lastByteAt = 0L
 
+    private var streamSize: RemoteSize? = null
+    private var waitingForResizeOutput = false
+    private var resizeOutputDeadline = Long.MAX_VALUE
+    // An idle shell may send nothing to trigger another draw after the resize.
+    private val recheckResizeDraw = Runnable { view?.invalidate() }
+    private var frameRevision = 0L
+
+    /** Null while a switch would reveal a partial frame or just the emulator's reflow. Main thread only. */
+    internal val switchFrame: Long?
+        get() = frameRevision.takeIf {
+            !paused && phase == Phase.LIVE && !syncing.value && !catchingUp.value &&
+                !session.isUpdateHeld && (!waitingForResizeOutput || SystemClock.uptimeMillis() >= resizeOutputDeadline) &&
+                synchronized(pending) {
+                    !freshPending && resizesQueued == 0 && pending.size() == 0
+                }
+        }
+
     private enum class Phase { WAITING, SETTLING, LIVE }
     private var phase = Phase.WAITING // main thread only
     private val held = HeldOutput() // main thread only
@@ -459,6 +476,7 @@ class RemoteTerminal(
         main.removeCallbacks(readScreenInfo)
         main.removeCallbacks(compressHistory)
         main.removeCallbacks(flushOutput)
+        main.removeCallbacks(recheckResizeDraw)
         main.post {
             snapshot?.close()
             snapshot = null
@@ -503,10 +521,13 @@ class RemoteTerminal(
         lastLoad = null
         wheelPacer.clear()
         phase = Phase.WAITING
+        streamSize = null
+        clearResizeOutputWait()
+        frameRevision++
         // Its snapshot's end asks for the redraw.
         redrawOwed = false
         // The held output is the old stream's, but a resize held with it is the terminal's size still.
-        held.drain(Int.MAX_VALUE, session::setRemoteSize)
+        held.drain(Int.MAX_VALUE, ::applyRemoteSize)
         synchronized(pending) { freshPending = false }
         syncJob?.cancel()
         _syncing.value = true
@@ -545,6 +566,7 @@ class RemoteTerminal(
     private fun showSnapshot(decoder: SnapshotDecoder) {
         if (!session.showSnapshot(decoder)) return snapshotUnreadable()
         snapshotShown = true
+        if (streamSize == null) session.emulator?.let { streamSize = RemoteSize(it.mColumns, it.mRows) }
         screenBytes = decoder.readyBytes()
         earlyJob?.cancel()
         main.removeCallbacks(releaseHeldFrame)
@@ -595,7 +617,7 @@ class RemoteTerminal(
         snapshot = null
         // Output that arrived since joins what was held, after it, before any of it is drawn.
         flush()
-        held.drain(0, session::setRemoteSize, ::feed)
+        held.drain(0, ::applyRemoteSize, ::feed)
         phase = Phase.LIVE
         lastLoad = Load(snapshotBytes, SystemClock.uptimeMillis() - freshAt, 0, 0, 0, 0, shownEarlyIn, restored = true, screenBytes = screenBytes)
         _syncing.value = false
@@ -647,6 +669,9 @@ class RemoteTerminal(
 
     /** Draw output, or hold it while a snapshot or a redraw is on its way. Main thread only. */
     private fun take(bytes: ByteArray) {
+        // Only ordered stream output counts, not a resize invalidation or a control read.
+        clearResizeOutputWait()
+        frameRevision++
         when (phase) {
             Phase.LIVE -> {
                 feed(bytes)
@@ -767,7 +792,7 @@ class RemoteTerminal(
         main.removeCallbacks(releaseHeldFrame)
         colors()?.let { applyTheme(it) }
         // The redraw is at the size held up to the mark; what was held after it follows it, in order.
-        held.drain(mark, session::setRemoteSize, ::feed) { feed(content.toByteArray()) }
+        held.drain(mark, ::applyRemoteSize, ::feed) { feed(content.toByteArray()) }
         phase = Phase.LIVE
         lastLoad = Load(
             snapshotBytes, started - freshAt, asked - started, content.length, read - asked, SystemClock.uptimeMillis() - read, shownEarlyIn,
@@ -784,7 +809,7 @@ class RemoteTerminal(
      */
     private fun goLiveWithoutRedraw() {
         flush()
-        held.drain(0, session::setRemoteSize, ::feed)
+        held.drain(0, ::applyRemoteSize, ::feed)
         phase = Phase.LIVE
         redrawOwed = true
         _syncing.value = false
@@ -875,11 +900,34 @@ class RemoteTerminal(
     }
 
     private fun setRemoteSize(cols: Int, rows: Int) {
+        val size = RemoteSize(cols, rows)
+        val before = streamSize
+        streamSize = size
+        if (before != null && before != size) {
+            clearResizeOutputWait()
+            waitingForResizeOutput = true
+            frameRevision++
+        }
         // Output held for a snapshot or a redraw came at the size before: the terminal takes this one after it.
-        if (phase != Phase.LIVE && held.hasOutput) held.resize(cols, rows) else session.setRemoteSize(cols, rows)
-        _remoteSize.value = RemoteSize(cols, rows)
+        if (phase != Phase.LIVE && held.hasOutput) held.resize(cols, rows) else applyRemoteSize(cols, rows)
+        _remoteSize.value = size
         view?.onScreenUpdated()
         if (phase == Phase.LIVE) scheduleScreenRead()
+    }
+
+    private fun applyRemoteSize(cols: Int, rows: Int) {
+        session.setRemoteSize(cols, rows)
+        if (waitingForResizeOutput && resizeOutputDeadline == Long.MAX_VALUE && streamSize == RemoteSize(cols, rows)) {
+            resizeOutputDeadline = SystemClock.uptimeMillis() + RESIZE_OUTPUT_WAIT_MS
+            main.postAtTime(recheckResizeDraw, resizeOutputDeadline)
+        }
+    }
+
+    private fun clearResizeOutputWait() {
+        if (!waitingForResizeOutput) return
+        waitingForResizeOutput = false
+        resizeOutputDeadline = Long.MAX_VALUE
+        main.removeCallbacks(recheckResizeDraw)
     }
 
     /** The colors to show: the app theme's, else the Mac's, else null for the emulator's own. Main thread only. */
@@ -1415,6 +1463,7 @@ class RemoteTerminal(
 
         /** How long a synchronized update may hold the screen before it is drawn anyway. */
         const val SYNC_UPDATE_TIMEOUT_MS = 250L
+        private const val RESIZE_OUTPUT_WAIT_MS = 400L
 
         /**
          * Claude Code ignores digits typed within 600 ms of a note's buttons showing, or keys within

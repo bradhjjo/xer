@@ -39,7 +39,6 @@ import com.jeffarese.rexmobile.rex.LayoutNode
 import com.jeffarese.rexmobile.rex.SessionSummary
 import com.jeffarese.rexmobile.rex.SessionView
 import com.jeffarese.rexmobile.rex.WindowView
-import com.jeffarese.rexmobile.terminal.RemoteSize
 import com.jeffarese.rexmobile.terminal.emulator.TextStyle
 import com.jeffarese.rexmobile.terminal.view.TestSession
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -260,6 +259,7 @@ class TerminalScreenTest {
     fun capturedNeighbourIsDrawnBesideTheTerminalAndSmallDragSpringsBack() {
         val previewColor = 0xff11663b.toInt()
         openTwoPaneTab(seed = { model, key ->
+            model.settings.phoneMode.value = false
             val neighbour = TestSession(80, 24)
             neighbour.print("Neighbour pane")
             neighbour.emulator.mColors.mCurrentColors[TextStyle.COLOR_INDEX_BACKGROUND] = previewColor
@@ -291,58 +291,28 @@ class TerminalScreenTest {
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun thePreviewCoversTheDestinationUntilItsPhoneSizedTerminalDraws() {
-        val previewColor = 0xff11663b.toInt()
-        lateinit var appModel: AppModel
-        lateinit var key: ThumbnailKey
-        openTwoPaneTab(seed = { model, thumbnailKey ->
-            appModel = model
-            key = thumbnailKey
+    fun aPhoneSwipeKeepsTheDesktopThumbnailOffTheMovingPaneAndCover() {
+        val desktopColor = 0xff11663b.toInt()
+        openTwoPaneTab(seed = { model, key ->
             model.settings.phoneMode.value = true
-            val neighbour = TestSession(80, 24)
-            neighbour.emulator.mColors.mCurrentColors[TextStyle.COLOR_INDEX_BACKGROUND] = previewColor
+            val neighbour = TestSession(200, 100)
+            neighbour.print("Desktop conversation")
+            neighbour.emulator.mColors.mCurrentColors[TextStyle.COLOR_INDEX_BACKGROUND] = desktopColor
             model.tabThumbnails.captureLive(key, neighbour.emulator)
         })
         val viewport = rule.onNodeWithTag("terminal-viewport")
-        val center = viewport.fetchSemanticsNode().boundsInRoot.center
-        val x = center.x.toInt()
-        val y = center.y.toInt()
+        val bounds = viewport.fetchSemanticsNode().boundsInRoot
+        val x = (bounds.left + bounds.width * 0.92f).toInt()
+        val y = bounds.center.y.toInt()
         viewport.performTouchInput {
             down(Offset(width * 0.75f, centerY))
             for (i in 1..10) moveTo(Offset(width * (0.75f - i * 0.05f), centerY), delayMillis = 45)
         }
-        val host = appModel.connection(key.hostId)!!
-        rule.runOnIdle { assertNull(appModel.cachedTerminal(host, key.sessionId, key.blockId)) }
+        val neutral = drawTerminalScreen().getPixel(x, y)
+        assertNotEquals(desktopColor, neutral)
         viewport.performTouchInput { up() }
         rule.onNodeWithContentDescription("Pane 2, Claude").assertIsSelected()
-        assertEquals(previewColor, drawTerminalScreen().getPixel(x, y))
-
-        val terminal = checkNotNull(appModel.cachedTerminal(host, key.sessionId, key.blockId))
-        val remote = terminal.remoteSize as MutableStateFlow<RemoteSize?>
-        rule.mainClock.autoAdvance = false
-        rule.runOnIdle {
-            terminal.session.setRemoteSize(200, 100)
-            remote.value = RemoteSize(200, 100)
-            (terminal.syncing as MutableStateFlow<Boolean>).value = false
-        }
-        assertEquals(previewColor, drawTerminalScreen().getPixel(x, y))
-
-        rule.runOnIdle {
-            val view = checkNotNull(terminal.view)
-            val columns = (view.width / view.fontWidth).toInt()
-            val rows = (view.height - view.fontLineSpacingAndAscent) / view.fontLineSpacing
-            terminal.session.setRemoteSize(columns, rows)
-            remote.value = RemoteSize(columns, rows)
-            assertTrue(terminal.atRequestedPhoneSize)
-        }
-        // A software draw also exercises the frame callback under Robolectric.
-        drawTerminalScreen().recycle()
-        shadowOf(Looper.getMainLooper()).idle()
-        rule.mainClock.advanceTimeBy(100)
-        drawTerminalScreen().recycle()
-        shadowOf(Looper.getMainLooper()).idle()
-        rule.mainClock.advanceTimeBy(180)
-        assertNotEquals(previewColor, drawTerminalScreen().getPixel(x, y))
+        assertEquals(neutral, drawTerminalScreen().getPixel(x, y))
     }
 
     @Test

@@ -48,7 +48,6 @@ private const val COMMIT_FRACTION = 1f / 3f
 private const val FLING_WIDTHS_PER_SECOND = 1.5f
 private const val EDGE_RESISTANCE = 0.28f
 private const val SWITCH_TIMEOUT_MS = 1_500L
-private const val RESIZE_REDRAW_MS = 80L
 private const val COVER_FADE_MS = 120
 
 internal fun paneDragOffset(distance: Float, width: Float, previous: Boolean, next: Boolean): Float {
@@ -69,7 +68,7 @@ internal fun paneSettleStep(distance: Float, velocity: Float, width: Float, prev
 }
 
 private val RemoteTerminal.previewEmulator
-    get() = session.emulator.takeUnless { syncing.value || catchingUp.value || session.isUpdateHeld }
+    get() = session.emulator.takeIf { switchFrame != null }
 
 @Composable
 internal fun PrefetchPaneNeighbours(
@@ -93,6 +92,23 @@ internal data class PanePreview(
     val cursorColumn: Int? = null, val cursorRow: Int? = null,
     val remoteSize: RemoteSize? = null,
 )
+
+internal fun TerminalViewport.panePreview(
+    id: String, cached: RemoteTerminal?, thumbnail: TabThumbnail?, program: String, fallbackBackground: Int,
+): PanePreview {
+    val emulator = cached?.previewEmulator
+    val size = emulator?.let { RemoteSize(it.mColumns, it.mRows) }
+        ?: thumbnail?.let { RemoteSize(it.columns, it.rows) } ?: cached?.remoteSize?.value
+    val grid = previewGrid(size)
+    val screen = when (mode) {
+        // Only a settled phone-grid emulator can show the result without cropping a desktop layout.
+        TerminalViewport.Mode.PHONE -> emulator?.takeIf { size == phoneGridSize(grid) }?.let(TabThumbnail::capture)
+        TerminalViewport.Mode.MIRROR -> emulator?.let(TabThumbnail::capture) ?: thumbnail
+    }
+    val cursor = emulator?.takeIf { screen != null && it.isCursorEnabled }
+    return PanePreview(id, screen, grid, program, screen?.background ?: fallbackBackground,
+        cursor?.cursorCol, cursor?.cursorRow, size)
+}
 
 private class PaneDrag(
     val from: String, val previous: String?, val next: String?, val width: Float, val background: Int,
@@ -136,14 +152,8 @@ internal fun PaneSwipe(
         val theme = cached?.themePalette()
             ?: blockId?.let { model.cachedTerminal(host, sessionId, it)?.themePalette() }
             ?: RemoteTerminal.themeColors ?: TerminalColors.COLOR_SCHEME.mDefaultColors
-        val emulator = cached?.previewEmulator
-        val screen = emulator?.let(TabThumbnail::capture)
-            ?: model.tabThumbnails.screens.value[ThumbnailKey(host.id, sessionId, id)]?.withTheme(theme)
-        val size = cached?.remoteSize?.value ?: screen?.let { RemoteSize(it.columns, it.rows) }
-        val grid = viewport.previewGrid(size)
-        val cursor = emulator?.takeIf { it.isCursorEnabled }
-        return PanePreview(id, screen, grid, programOf(metas[id]), screen?.background ?: theme[TextStyle.COLOR_INDEX_BACKGROUND],
-            cursor?.cursorCol, cursor?.cursorRow, size)
+        val thumbnail = model.tabThumbnails.screens.value[ThumbnailKey(host.id, sessionId, id)]?.withTheme(theme)
+        return viewport.panePreview(id, cached, thumbnail, programOf(metas[id]), theme[TextStyle.COLOR_INDEX_BACKGROUND])
     }
 
     SideEffect {
@@ -208,11 +218,6 @@ internal fun PaneSwipe(
         if (cover == null) return@LaunchedEffect
         if (terminal == null) delay(SWITCH_TIMEOUT_MS) else withTimeoutOrNull(SWITCH_TIMEOUT_MS) {
             viewport.awaitSettledDraw(terminal, phoneMode)
-            // The resize message can arrive a frame before the program's redraw.
-            if (phoneMode) {
-                delay(RESIZE_REDRAW_MS)
-                viewport.awaitSettledDraw(terminal, phoneMode)
-            }
         }
         coverAlpha.animateTo(0f, tween(COVER_FADE_MS))
         if (switch.cover === cover) switch.cover = null
@@ -248,10 +253,10 @@ internal fun PanePreviewScreen(preview: PanePreview, modifier: Modifier) {
 
 private suspend fun TerminalViewport.awaitSettledDraw(terminal: RemoteTerminal, phoneMode: Boolean) =
     suspendCancellableCoroutine<Unit> { continuation ->
-        val cancel = afterTerminalDraw(terminal.session, ready = {
+        val cancel = afterTerminalDraw(terminal.session, revision = {
             val sizeReady = if (phoneMode) mode == TerminalViewport.Mode.PHONE && terminal.atRequestedPhoneSize
             else mode == TerminalViewport.Mode.MIRROR && remoteSize == terminal.remoteSize.value
-            sizeReady && !terminal.syncing.value && !terminal.catchingUp.value && !terminal.session.isUpdateHeld
+            if (sizeReady) terminal.switchFrame else null
         }) { continuation.resume(Unit) }
         continuation.invokeOnCancellation { cancel() }
     }

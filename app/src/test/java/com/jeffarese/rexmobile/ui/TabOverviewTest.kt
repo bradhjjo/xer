@@ -160,6 +160,23 @@ class TabOverviewTest {
     }
 
     @Test
+    fun selectingADesktopTabInPhoneModeHandsOffANeutralCover() {
+        show(phoneMode = true)
+        val key = ThumbnailKey(current.hostId, "s1", "b2")
+        waitUntil { key in model.tabThumbnails.screens.value }
+        val desktop = model.tabThumbnails.screens.value.getValue(key)
+        assertEquals(80, desktop.columns)
+        assertTrue(desktop.lines.first().any { it.text.startsWith("Actual b2") })
+        card("Second tab").performClick()
+        rule.runOnIdle {
+            assertEquals(Target(current.hostId, "s1", "w2", "b2"), opened)
+            val preview = checkNotNull(openedPreview)
+            assertNull(preview.screen)
+            assertEquals(desktop.background, preview.background)
+        }
+    }
+
+    @Test
     fun openingTheCurrentTabDoesNotHandOffAPreview() {
         show()
         card("First tab").performClick()
@@ -236,7 +253,7 @@ class TabOverviewTest {
 
     private fun selected(value: Boolean) = SemanticsMatcher.expectValue(SemanticsProperties.Selected, value)
 
-    private fun show() {
+    private fun show(phoneMode: Boolean = false) {
         val sessions = listOf(
             session("s1", "Main session", window("w1", "First tab", "b1"), window("w2", "Second tab", "b2"), window("w3", "Third tab", "b3")),
             session("s2", "Other session", window("w4", "Other tab", "b4", "b5")),
@@ -262,7 +279,11 @@ class TabOverviewTest {
         live.session.feed(bytes, bytes.size)
         rule.setContent {
             val view = LocalView.current
-            val viewport = remember { TerminalViewport(context, Typeface.MONOSPACE) }
+            val viewport = remember {
+                TerminalViewport(context, Typeface.MONOSPACE).apply {
+                    if (phoneMode) mode = TerminalViewport.Mode.PHONE
+                }
+            }
             SideEffect { overviewView = view }
             RexTheme {
                 if (visible) TabOverview(model, current, live, onOpen = { target, preview ->

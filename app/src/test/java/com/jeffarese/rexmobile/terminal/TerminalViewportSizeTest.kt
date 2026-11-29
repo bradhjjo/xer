@@ -135,25 +135,27 @@ class TerminalViewportSizeTest {
         val incoming = TestSession(100, 50)
         val bitmap = Bitmap.createBitmap(viewport.width, viewport.height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        var ready = true
+        var revision: Long? = 0
         var draws = 0
-        val cancel = viewport.afterTerminalDraw(incoming.session, { ready }) { draws++ }
+        val cancel = viewport.afterTerminalDraw(incoming.session, { revision }) { draws++ }
         try {
             viewport.draw(canvas)
             idle()
             assertEquals(0, draws)
 
-            ready = false
+            revision = null
             viewport.attach(incoming.session)
             idle()
             viewport.draw(canvas)
             idle()
             assertEquals(0, draws)
 
-            ready = true
+            revision = 1
             viewport.draw(canvas)
-            idle()
-            assertEquals(1, draws)
+            assertEquals(0, draws)
+            revision = 2
+            viewport.draw(canvas)
+            assertEquals(0, draws)
             viewport.draw(canvas)
             idle()
             assertEquals(1, draws)

@@ -107,24 +107,35 @@ class TerminalViewport(context: Context, private val typeface: Typeface, private
             metrics.firstRowTop.toFloat(), paddingLeft, mirrorSize?.columns)
     }
 
+    internal fun phoneGridSize(grid: TerminalGrid): RemoteSize? = if (width <= 0 || height <= 0) null else RemoteSize(
+        ((width - paddingLeft - paddingRight) / grid.cellWidth).toInt().coerceAtLeast(4),
+        ((height - grid.firstRowTop) / grid.rowHeight).toInt().coerceAtLeast(4),
+    )
+
     private var afterDraw: (() -> Unit)? = null
 
-    /** Run after a frame of the requested session meets the switch's readiness checks. */
-    internal fun afterTerminalDraw(session: TerminalSession, ready: () -> Boolean, callback: () -> Unit): () -> Unit {
+    /** Wait for a ready draw followed by a frame with no new terminal output. */
+    internal fun afterTerminalDraw(session: TerminalSession, revision: () -> Long?, callback: () -> Unit): () -> Unit {
         var active = true
-        fun drawable() = terminalView.currentSession === session && session.emulator != null &&
-            !isLayoutRequested && !terminalView.isLayoutRequested && ready()
+        var previous: Long? = null
+        fun drawable() = if (terminalView.currentSession === session && session.emulator != null &&
+            !isLayoutRequested && !terminalView.isLayoutRequested) revision() else null
         lateinit var listener: () -> Unit
         listener = {
-            if (drawable()) {
+            val frame = drawable()
+            if (frame != null && previous == frame) {
                 afterDraw = null
                 post {
-                    if (active && drawable()) callback()
+                    if (active && drawable() == frame) callback()
                     else if (active && afterDraw == null) {
+                        previous = null
                         afterDraw = listener
                         invalidate()
                     }
                 }
+            } else {
+                previous = frame
+                if (frame != null) postInvalidateOnAnimation()
             }
         }
         afterDraw = listener

@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Typeface
+import android.os.Looper
 import android.view.View
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -19,7 +20,10 @@ import androidx.test.core.app.ApplicationProvider
 import com.jeffarese.rexmobile.FakeRex
 import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.ConnStatus
+import com.jeffarese.rexmobile.model.TabThumbnail
 import com.jeffarese.rexmobile.model.ThumbnailKey
+import com.jeffarese.rexmobile.rex.TERMINAL_CREATOR
+import com.jeffarese.rexmobile.terminal.RemoteSize
 import com.jeffarese.rexmobile.terminal.RemoteTerminal
 import com.jeffarese.rexmobile.terminal.TerminalViewport
 import com.jeffarese.rexmobile.terminal.emulator.TerminalColors
@@ -27,15 +31,21 @@ import com.jeffarese.rexmobile.terminal.emulator.TextStyle
 import com.jeffarese.rexmobile.terminal.view.TestSession
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w411dp-h914dp-xxhdpi")
@@ -56,9 +66,14 @@ class PaneSwipeBackgroundTest {
     private lateinit var root: View
     private lateinit var viewport: TerminalViewport
     private var block by mutableStateOf("b1")
+    private var phoneTerminal: RemoteTerminal? = null
+    private val phoneSwitch = PaneSwitchState()
+    private val desktopBackground = 0xff86322a.toInt()
+    private val resultBackground = 0xff256635.toInt()
 
     @After
     fun tearDown() {
+        phoneTerminal?.close()
         model.connections.value.forEach { it.disconnect() }
         model.scope.cancel()
         RemoteTerminal.themeColors = null
@@ -105,6 +120,149 @@ class PaneSwipeBackgroundTest {
         assertPixels(y, left, center)
         node.performTouchInput { cancel() }
         rule.runOnIdle { assertEquals("b1", block) }
+    }
+
+    @Test
+    fun aFreshDesktopCaptureStaysNeutralUntilThePhoneRedrawAndThenFades() {
+        val terminal = showPhoneSwitch()
+        val stream = rex.datas.single()
+        stream.output("\u001b[HDesktop conversation before resize".toByteArray())
+        resizeToPhone(terminal)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(120))
+        assertEquals(tint, phonePixel())
+
+        // Even a late, synchronized redraw must finish before the result can be shown.
+        stream.output("\u001b[?2026h\u001b[2J\u001b[HLatest phone result\u001b]11;#256635\u0007".toByteArray())
+        waitUntil { terminal.session.isUpdateHeld }
+        assertEquals(tint, phonePixel())
+        stream.output("\u001b[?2026l".toByteArray())
+        waitUntil { terminal.switchFrame != null }
+        rule.runOnIdle { assertTrue(terminal.session.emulator!!.screen.transcriptText.contains("Latest phone result")) }
+        assertEquals(tint, phonePixel())
+        rule.mainClock.advanceTimeByFrame()
+        phonePixel() // The second ready draw is quiet.
+        shadowOf(Looper.getMainLooper()).idle()
+        rule.mainClock.advanceTimeBy(64)
+        assertBlended(tint, resultBackground)
+        rule.mainClock.advanceTimeBy(160)
+        assertEquals(resultBackground, phonePixel())
+        rule.runOnIdle {
+            assertNull(phoneSwitch.cover)
+            val preview = viewport.panePreview("b1", terminal, null, "shell", tint)
+            assertTrue(preview.screen!!.lines.first().any { it.text.startsWith("Latest phone result") })
+            assertEquals(0, preview.cursorRow)
+        }
+    }
+
+    @Test
+    fun anIdleShellFadesAfterTheResizeDeadlineWithoutNewOutput() {
+        val terminal = showPhoneSwitch()
+        resizeToPhone(terminal)
+        val looper = shadowOf(Looper.getMainLooper())
+        looper.idleFor(Duration.ofMillis(360))
+        assertEquals(tint, phonePixel())
+        rule.runOnIdle { assertNull(terminal.switchFrame) }
+
+        val view = shadowOf(viewport.terminalView)
+        view.clearWasInvalidated()
+        looper.idleFor(Duration.ofMillis(48))
+        assertTrue("The resize deadline must invalidate the idle view", view.wasInvalidated())
+        assertEquals(tint, phonePixel())
+        rule.mainClock.advanceTimeByFrame()
+        phonePixel()
+        looper.idle()
+        rule.mainClock.advanceTimeBy(64)
+        assertBlended(tint, desktopBackground)
+        rule.mainClock.advanceTimeBy(160)
+        assertEquals(desktopBackground, phonePixel())
+        rule.runOnIdle { assertNull(phoneSwitch.cover) }
+    }
+
+    @Test
+    fun anUnacknowledgedResizeStillHasTheOverallSwitchTimeout() {
+        showPhoneSwitch()
+        rule.mainClock.advanceTimeBy(1_400)
+        assertEquals(tint, phonePixel())
+        rule.mainClock.advanceTimeBy(160)
+        assertBlended(tint, desktopBackground)
+        rule.mainClock.advanceTimeBy(160)
+        assertEquals(desktopBackground, phonePixel())
+        rule.runOnIdle { assertNull(phoneSwitch.cover) }
+    }
+
+    private fun showPhoneSwitch(): RemoteTerminal {
+        rex.columns = 200
+        rex.rows = 100
+        rex.block("b1").screen = "\u001b]11;#86322a\u0007Desktop conversation\u001b[95;1HDesktop footer\u001b[H"
+        val config = model.hostStore.add("Studio", "studio.test")
+        waitUntil { model.connection(config.id) != null }
+        val host = checkNotNull(model.connection(config.id))
+        host.connect()
+        waitUntil { host.state.value.status == ConnStatus.ONLINE }
+        val terminal = RemoteTerminal(host, "s1", "b1", rex).also { phoneTerminal = it; it.start() }
+        waitUntil { terminal.switchFrame != null }
+        rule.runOnIdle {
+            viewport = TerminalViewport(context, Typeface.MONOSPACE).apply {
+                mode = TerminalViewport.Mode.PHONE
+                attach(terminal.session)
+                terminal.view = terminalView
+            }
+        }
+        rule.setContent {
+            val view = LocalView.current
+            SideEffect { root = view }
+            RexTheme {
+                PaneSwipe(viewport, "w1", "b1", previous = null, next = null, metas = emptyMap(),
+                    model = model, host = host, sessionId = "s1", terminal = terminal, phoneMode = true,
+                    switch = phoneSwitch, selectPane = {})
+            }
+        }
+        runBlocking { model.tabThumbnails.request(host, "s1", listOf("b1")) }
+        val thumbnail = model.tabThumbnails.screens.value.getValue(ThumbnailKey(host.id, "s1", "b1"))
+        rule.runOnIdle {
+            val emulator = terminal.session.emulator!!
+            assertEquals(TabThumbnail.capture(emulator).lines, thumbnail.lines)
+            assertNotEquals(RemoteSize(thumbnail.columns, thumbnail.rows), viewport.phoneGridSize(viewport.previewGrid(null)))
+            phoneSwitch.cover = viewport.panePreview("b1", terminal, thumbnail, "shell", tint).also { assertNull(it.screen) }
+            terminal.setPhoneSized(true)
+        }
+        assertEquals(tint, phonePixel())
+        rule.mainClock.autoAdvance = false
+        waitUntil { rex.count("$TERMINAL_CREATOR.resize") == 1 }
+        return terminal
+    }
+
+    private fun resizeToPhone(terminal: RemoteTerminal) {
+        val size = rule.runOnIdle { checkNotNull(viewport.phoneGridSize(viewport.previewGrid(null))) }
+        rex.datas.single().message(buildJsonObject {
+            put("type", "resize")
+            put("cols", size.columns)
+            put("rows", size.rows)
+        })
+        waitUntil { terminal.atRequestedPhoneSize }
+        rule.runOnIdle { assertNull(terminal.switchFrame) }
+    }
+
+    private fun assertBlended(from: Int, to: Int) {
+        val pixel = phonePixel()
+        assertNotEquals(from, pixel)
+        assertNotEquals(to, pixel)
+        assertTrue((pixel and 0xff) in (minOf(from and 0xff, to and 0xff) + 1) until maxOf(from and 0xff, to and 0xff))
+    }
+
+    private fun phonePixel(): Int = rule.runOnIdle {
+        val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+        try {
+            root.draw(Canvas(bitmap))
+            bitmap.getPixel(root.width * 3 / 4, root.height / 2)
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private fun waitUntil(condition: () -> Boolean) = rule.waitUntil(5_000) {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(10))
+        condition()
     }
 
     private fun show(readScreens: Boolean = false) {
