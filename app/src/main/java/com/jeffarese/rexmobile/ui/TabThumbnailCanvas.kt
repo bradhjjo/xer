@@ -1,20 +1,28 @@
 package com.jeffarese.rexmobile.ui
 
+import android.content.Context
 import android.graphics.Paint
-import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.platform.LocalContext
+import com.jeffarese.rexmobile.model.Settings
 import com.jeffarese.rexmobile.model.TabThumbnail
 import com.jeffarese.rexmobile.terminal.TerminalGrid
 import com.jeffarese.rexmobile.terminal.emulator.TextStyle
 
 @Composable
 internal fun TabThumbnailCanvas(screen: TabThumbnail, modifier: Modifier = Modifier, grid: TerminalGrid? = null) {
-    val regular = grid?.typeface ?: Typeface.MONOSPACE
-    val paint = remember(grid) {
+    val fonts = if (grid == null) {
+        val context = LocalContext.current
+        val choice = Settings.readTerminalFont(context.getSharedPreferences("ui", Context.MODE_PRIVATE))
+        remember(context, choice) { RexFonts.terminal(context, choice) }
+    } else null
+    val regular = grid?.typeface ?: checkNotNull(fonts).regular
+    val boldTypeface = grid?.boldTypeface ?: fonts?.bold
+    val paint = remember(grid, regular) {
         Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
             typeface = regular
             textSize = grid?.textSize ?: 16f
@@ -29,7 +37,7 @@ internal fun TabThumbnailCanvas(screen: TabThumbnail, modifier: Modifier = Modif
         } else 1f
         if (scale <= 0f) return@Canvas
         val canvas = drawContext.canvas.nativeCanvas
-        val bg = screen.palette[if (screen.reverseVideo) TextStyle.COLOR_INDEX_FOREGROUND else TextStyle.COLOR_INDEX_BACKGROUND]
+        val bg = screen.background
         canvas.save()
         canvas.clipRect(0f, 0f, size.width, size.height)
         canvas.drawColor(bg)
@@ -70,7 +78,7 @@ internal fun TabThumbnailCanvas(screen: TabThumbnail, modifier: Modifier = Modif
                 if (!underline && !overline && !strike && run.text.isBlank()) continue
                 paint.color = fg
                 if (effect has TextStyle.CHARACTER_ATTRIBUTE_DIM) paint.alpha = 170
-                val boldFace = grid?.boldTypeface?.takeIf { bold }
+                val boldFace = boldTypeface?.takeIf { bold }
                 paint.typeface = boldFace ?: regular
                 paint.isFakeBoldText = bold && boldFace == null
                 paint.textSkewX = if (effect has TextStyle.CHARACTER_ATTRIBUTE_ITALIC) -0.35f else 0f
@@ -78,8 +86,23 @@ internal fun TabThumbnailCanvas(screen: TabThumbnail, modifier: Modifier = Modif
                 paint.isStrikeThruText = strike
                 val measured = paint.measureText(run.text)
                 if (measured > 0f) {
-                    paint.textScaleX = width / measured
-                    canvas.drawText(run.text, left, top + baseline, paint)
+                    val y = top + baseline
+                    if (run.wide) {
+                        // Keep a wide glyph's shape; shrink it uniformly only if it won't fit.
+                        val fit = (width / measured).coerceAtMost(1f)
+                        val x = left + (width - measured * fit) / 2f
+                        if (fit < 1f) {
+                            canvas.save()
+                            canvas.scale(fit, fit, x, y)
+                            canvas.drawText(run.text, x, y, paint)
+                            canvas.restore()
+                        } else {
+                            canvas.drawText(run.text, x, y, paint)
+                        }
+                    } else {
+                        paint.textScaleX = width / measured
+                        canvas.drawText(run.text, left, y, paint)
+                    }
                 }
                 if (overline) canvas.drawRect(left, top + 1f, left + width, top + 2f, paint)
             }

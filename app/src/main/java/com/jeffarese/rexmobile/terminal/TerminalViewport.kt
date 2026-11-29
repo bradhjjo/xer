@@ -11,12 +11,14 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.VelocityTracker
+import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import com.jeffarese.rexmobile.terminal.emulator.Keys
 import com.jeffarese.rexmobile.terminal.emulator.TerminalSession
+import com.jeffarese.rexmobile.terminal.emulator.TextStyle
 import com.jeffarese.rexmobile.terminal.view.TerminalView
 import com.jeffarese.rexmobile.terminal.view.TerminalViewClient
 import kotlin.math.abs
@@ -112,9 +114,29 @@ class TerminalViewport(context: Context, private val typeface: Typeface, private
         return { if (afterDraw === listener) afterDraw = null }
     }
 
+    internal val terminalBackground: Int
+        get() {
+            val emulator = terminalView.currentSession?.emulator
+            val palette = emulator?.mColors?.mCurrentColors ?: RemoteTerminal.themeColors ?: RemoteTerminal.DEFAULT_COLORS
+            return palette[if (emulator?.isReverseVideo == true) TextStyle.COLOR_INDEX_FOREGROUND else TextStyle.COLOR_INDEX_BACKGROUND]
+        }
+
+    private val backgroundPaint = Paint()
+
+    override fun onDescendantInvalidated(child: View, target: View) {
+        super.onDescendantInvalidated(child, target)
+        // A palette change also needs the parent layer to redraw, not just the terminal's cells.
+        if (backgroundPaint.color != terminalBackground) invalidate()
+    }
+
     override fun dispatchDraw(canvas: Canvas) {
-        super.dispatchDraw(canvas)
-        afterDraw?.invoke()
+        backgroundPaint.color = terminalBackground
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), backgroundPaint)
+        // Until there is an emulator, the child would paint black over the theme.
+        if (terminalView.currentSession?.emulator != null) {
+            super.dispatchDraw(canvas)
+            afterDraw?.invoke()
+        }
     }
 
     /** Called for each key or character typed into the terminal, from a keyboard of either kind. */
@@ -197,7 +219,6 @@ class TerminalViewport(context: Context, private val typeface: Typeface, private
     })
 
     init {
-        setBackgroundColor(0xff0e0e12.toInt())
         // A little room at the sides, so text doesn't run into the screen's edges. It shows this view's
         // background, the terminal's own default one, and phone mode fits its columns inside it.
         val side = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, SIDE_PADDING_DP, resources.displayMetrics).toInt()
@@ -217,6 +238,7 @@ class TerminalViewport(context: Context, private val typeface: Typeface, private
         // A zoom into one terminal means nothing for another.
         if (terminalView.currentSession !== session) resetZoom()
         terminalView.attachSession(session)
+        invalidate()
         appliedTextSize = -1
         relayout()
         terminalView.onScreenUpdated()

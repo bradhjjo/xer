@@ -876,6 +876,9 @@ class RemoteTerminal(
     /** The colors to show: the app theme's, else the Mac's, else null for the emulator's own. Main thread only. */
     private fun colors(): IntArray? = themeColors ?: theme
 
+    /** The theme without this pane's program overrides. Main thread only. */
+    internal fun themePalette(): IntArray? = colors()?.copyOf()
+
     /** Show the colors again, as after the app's theme changed. Main thread only. */
     fun refreshColors() {
         val c = colors() ?: DEFAULT_COLORS

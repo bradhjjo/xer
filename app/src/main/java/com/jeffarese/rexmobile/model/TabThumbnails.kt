@@ -1,7 +1,10 @@
 package com.jeffarese.rexmobile.model
 
 import android.os.SystemClock
+import com.jeffarese.rexmobile.terminal.RemoteTerminal
+import com.jeffarese.rexmobile.terminal.emulator.TerminalColors
 import com.jeffarese.rexmobile.terminal.emulator.TerminalEmulator
+import com.jeffarese.rexmobile.terminal.emulator.TextStyle
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -22,11 +25,31 @@ internal class TabThumbnail private constructor(
     val palette: IntArray,
     val reverseVideo: Boolean,
     val readAt: Long,
+    private val programColors: IntArray?,
 ) {
-    data class Run(val column: Int, val width: Int, val text: String, val style: Long)
+    data class Run(val column: Int, val width: Int, val text: String, val style: Long, val wide: Boolean)
+
+    val background: Int get() = palette[if (reverseVideo) TextStyle.COLOR_INDEX_FOREGROUND else TextStyle.COLOR_INDEX_BACKGROUND]
+
+    /** A control read can take the pane's theme later. A live capture already has its full palette. */
+    fun withTheme(theme: IntArray): TabThumbnail {
+        val overrides = programColors ?: return this
+        val colors = IntArray(theme.size) { overrides[it].takeIf { color -> color != 0 } ?: theme[it] }
+        return TabThumbnail(columns, rows, lines, colors, reverseVideo, readAt, overrides)
+    }
 
     companion object {
-        fun capture(emulator: TerminalEmulator): TabThumbnail {
+        fun capture(emulator: TerminalEmulator): TabThumbnail = capture(emulator, null)
+
+        fun captureControl(emulator: TerminalEmulator, theme: IntArray): TabThumbnail {
+            // Save just the colors the redraw set, not defaults from the temporary emulator.
+            emulator.mColors.mCurrentColors.fill(0)
+            emulator.applyProgramColors()
+            val overrides = emulator.mColors.mCurrentColors.copyOf()
+            return capture(emulator, overrides).withTheme(theme)
+        }
+
+        private fun capture(emulator: TerminalEmulator, programColors: IntArray?): TabThumbnail {
             val columns = emulator.mColumns
             val rows = emulator.mRows
             val lines = List(rows) { y ->
@@ -36,7 +59,8 @@ internal class TabThumbnail private constructor(
                     while (column < columns) {
                         val style = row.getStyle(column)
                         val start = row.findStartOfColumn(column)
-                        var endColumn = (column + row.getWidth(column).coerceAtLeast(1)).coerceAtMost(columns)
+                        val glyphWidth = row.getWidth(column).coerceAtLeast(1)
+                        var endColumn = (column + glyphWidth).coerceAtMost(columns)
                         var end = row.findStartOfColumn(endColumn)
                         // Batch ASCII text but leave other graphemes at their emulator cell positions.
                         if (endColumn == column + 1 && end == start + 1 && row.mText[start] in ' '..'~') {
@@ -47,13 +71,13 @@ internal class TabThumbnail private constructor(
                                 end++
                             }
                         }
-                        add(Run(column, endColumn - column, String(row.mText, start, end - start), style))
+                        add(Run(column, endColumn - column, String(row.mText, start, end - start), style, wide = glyphWidth > 1))
                         column = endColumn
                     }
                 }
             }
             return TabThumbnail(columns, rows, lines, emulator.mColors.mCurrentColors.copyOf(), emulator.isReverseVideo,
-                SystemClock.elapsedRealtime())
+                SystemClock.elapsedRealtime(), programColors)
         }
     }
 }
@@ -65,9 +89,12 @@ internal class TabThumbnails(parallelism: Int = 3) {
     val screens = _screens.asStateFlow()
 
     suspend fun request(host: HostConnection, sessionId: String, blockIds: Collection<String>) = coroutineScope {
+        val theme = (RemoteTerminal.themeColors ?: TerminalColors.COLOR_SCHEME.mDefaultColors).copyOf()
         for (id in blockIds.distinct()) launch {
             slots.withPermit {
-                val screen = withTimeoutOrNull(READ_MS) { readPaneScreen(host, sessionId, id, TabThumbnail::capture) }
+                val screen = withTimeoutOrNull(READ_MS) {
+                    readPaneScreen(host, sessionId, id) { TabThumbnail.captureControl(it, theme) }
+                }
                 currentCoroutineContext().ensureActive()
                 if (screen != null) store(ThumbnailKey(host.id, sessionId, id), screen)
             }

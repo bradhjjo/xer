@@ -20,8 +20,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.viewinterop.AndroidView
 import com.jeffarese.rexmobile.model.AppModel
@@ -29,9 +30,12 @@ import com.jeffarese.rexmobile.model.BlockMeta
 import com.jeffarese.rexmobile.model.HostConnection
 import com.jeffarese.rexmobile.model.TabThumbnail
 import com.jeffarese.rexmobile.model.ThumbnailKey
+import com.jeffarese.rexmobile.terminal.RemoteTerminal
 import com.jeffarese.rexmobile.terminal.TerminalGrid
 import com.jeffarese.rexmobile.terminal.TerminalViewport
+import com.jeffarese.rexmobile.terminal.emulator.TerminalColors
 import com.jeffarese.rexmobile.terminal.emulator.TerminalSession
+import com.jeffarese.rexmobile.terminal.emulator.TextStyle
 import kotlin.math.abs
 import kotlinx.coroutines.launch
 
@@ -76,9 +80,13 @@ internal fun PrefetchPaneNeighbours(
     }
 }
 
-private data class PanePreview(val id: String, val screen: TabThumbnail?, val grid: TerminalGrid, val program: String)
+private data class PanePreview(
+    val id: String, val screen: TabThumbnail?, val grid: TerminalGrid, val program: String, val background: Int,
+)
 
-private class PaneDrag(val from: String, val previous: String?, val next: String?, val width: Float, val grid: TerminalGrid) {
+private class PaneDrag(
+    val from: String, val previous: String?, val next: String?, val width: Float, val grid: TerminalGrid, val background: Int,
+) {
     var offset by mutableFloatStateOf(0f)
     var previousPreview by mutableStateOf<PanePreview?>(null)
     var nextPreview by mutableStateOf<PanePreview?>(null)
@@ -113,9 +121,13 @@ internal fun PaneSwipe(
     val select by rememberUpdatedState(selectPane)
 
     fun preview(id: String, grid: TerminalGrid): PanePreview {
-        val screen = livePane(model, host, sessionId, id)?.let(TabThumbnail::capture)
-            ?: model.tabThumbnails.screens.value[ThumbnailKey(host.id, sessionId, id)]
-        return PanePreview(id, screen, grid, programOf(metas[id]))
+        val terminal = model.cachedTerminal(host, sessionId, id)
+        val theme = terminal?.themePalette()
+            ?: blockId?.let { model.cachedTerminal(host, sessionId, it)?.themePalette() }
+            ?: RemoteTerminal.themeColors ?: TerminalColors.COLOR_SCHEME.mDefaultColors
+        val screen = terminal?.takeUnless { it.syncing.value }?.session?.emulator?.let(TabThumbnail::capture)
+            ?: model.tabThumbnails.screens.value[ThumbnailKey(host.id, sessionId, id)]?.withTheme(theme)
+        return PanePreview(id, screen, grid, programOf(metas[id]), screen?.background ?: theme[TextStyle.COLOR_INDEX_BACKGROUND])
     }
 
     SideEffect {
@@ -124,8 +136,10 @@ internal fun PaneSwipe(
         viewport.onPaneDragStart = if (blockId != null && (previous != null || next != null)) {
             {
                 if (state.drag != null || viewport.width <= 0) false else {
-                    val grid = state.cover?.grid ?: viewport.paneGrid()
-                    state.drag = PaneDrag(blockId, previous, next, viewport.width.toFloat(), grid)
+                    val cover = state.cover
+                    val grid = cover?.grid ?: viewport.paneGrid()
+                    val background = cover?.background ?: viewport.terminalBackground
+                    state.drag = PaneDrag(blockId, previous, next, viewport.width.toFloat(), grid, background)
                     true
                 }
             }
@@ -183,10 +197,11 @@ internal fun PaneSwipe(
     }
 
     val drag = state.drag?.takeIf { it.from == blockId }
-    val bg = Rex.bg.toArgb()
-    Box(modifier.clipToBounds().testTag("terminal-viewport")) {
+    Box(modifier.clipToBounds().drawBehind {
+        drawRect(Color(drag?.background ?: cover?.background ?: viewport.terminalBackground))
+    }.testTag("terminal-viewport")) {
         Box(Modifier.fillMaxSize().graphicsLayer { translationX = drag?.offset ?: 0f }) {
-            AndroidView(factory = { viewport }, update = { it.setBackgroundColor(bg) }, modifier = Modifier.fillMaxSize())
+            AndroidView(factory = { viewport }, modifier = Modifier.fillMaxSize())
             if (cover != null) PanePreviewScreen(cover, Modifier.fillMaxSize())
         }
         drag?.previousPreview?.let {
@@ -203,7 +218,7 @@ private fun PanePreviewScreen(preview: PanePreview, modifier: Modifier) {
     if (preview.screen != null) {
         TabThumbnailCanvas(preview.screen, modifier, preview.grid)
     } else {
-        Box(modifier.background(Rex.bg), contentAlignment = Alignment.Center) {
+        Box(modifier.background(Color(preview.background)), contentAlignment = Alignment.Center) {
             ProgramIcon(preview.program)
         }
     }
