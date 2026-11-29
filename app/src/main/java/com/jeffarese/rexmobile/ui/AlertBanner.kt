@@ -1,7 +1,9 @@
 package com.jeffarese.rexmobile.ui
 
 import android.view.accessibility.AccessibilityManager
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -27,8 +29,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -41,6 +45,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.dismiss
+import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -60,7 +65,7 @@ import kotlin.math.roundToInt
 @Composable
 fun AlertBanner(model: AppModel, onOpen: (Target) -> Unit) {
     var current by remember { mutableStateOf<Alert?>(null) }
-    var shownAt by remember { mutableStateOf(0L) }
+    var timer by remember { mutableIntStateOf(0) }
     // How far the banner has been dragged up, in pixels: it follows the finger.
     var dragY by remember { mutableFloatStateOf(0f) }
     val screenReader = LocalContext.current.getSystemService(AccessibilityManager::class.java)
@@ -75,7 +80,7 @@ fun AlertBanner(model: AppModel, onOpen: (Target) -> Unit) {
             if (showing == null) {
                 dragY = 0f
                 current = a
-                shownAt = System.currentTimeMillis()
+                timer++
                 return@collect
             }
             // A bell is too minor to replace another kind of alert or hold the banner up, and a repeat from the
@@ -86,57 +91,70 @@ fun AlertBanner(model: AppModel, onOpen: (Target) -> Unit) {
                 a.blockId == showing.blockId && a.kind == showing.kind -> current = a
                 else -> {
                     current = a
-                    shownAt = System.currentTimeMillis()
+                    timer++
                 }
             }
         }
     }
     val accessibility = LocalAccessibilityManager.current
-    LaunchedEffect(shownAt) {
+    LaunchedEffect(timer) {
         if (current != null) {
             // Longer for someone who has asked Android for more time to act on what shows.
             delay(accessibility?.calculateRecommendedTimeoutMillis(BANNER_MS, containsIcons = true, containsText = true, containsControls = true) ?: BANNER_MS)
             current = null
         }
     }
-    val a = current
-    AnimatedVisibility(
-        visible = a != null,
-        enter = slideInVertically { -it } + fadeIn(),
-        exit = slideOutVertically { -it } + fadeOut(),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        val alert = a ?: return@AnimatedVisibility
+    val dismissAt = with(LocalDensity.current) { 48.dp.toPx() }
+    AlertBannerMotion(current, Modifier.statusBarsPadding()
+        .semantics {
+            if (current != null) {
+                liveRegion = LiveRegionMode.Polite
+                dismiss("Dismiss") { current = null; true }
+            }
+        }
+        .offset { IntOffset(0, dragY.roundToInt()) }
+        .draggable(
+            orientation = Orientation.Vertical, enabled = current != null,
+            // Up freely, and only a little down, so it reads as something to push away.
+            state = rememberDraggableState { d -> dragY = (dragY + d).coerceAtMost(dismissAt / 4) },
+            onDragStopped = { velocity ->
+                if (dragY < -dismissAt || velocity < -1000f) current = null
+                else animate(dragY, 0f) { v, _ -> dragY = v }
+            },
+        ),
+    ) { alert, active ->
         val host = model.connection(alert.hostId)
         val program = programOf(host?.state?.value?.blocks?.get(alert.blockId))
-        val dismissAt = with(LocalDensity.current) { 48.dp.toPx() }
-        AlertCard(
-            alert, host?.config?.label, program,
-            onClick = {
-                current = null
-                val view = host?.state?.value?.views?.get(alert.sessionId)
-                val win = view?.windows?.firstOrNull { w -> w.blocks.any { it.blockId == alert.blockId } }
-                if (win != null) onOpen(Target(alert.hostId, alert.sessionId, win.windowId, alert.blockId))
-            },
-            modifier = Modifier.statusBarsPadding()
-                .semantics {
-                    liveRegion = LiveRegionMode.Polite
-                    dismiss("Dismiss") {
-                        current = null
-                        true
-                    }
+        AlertCard(alert, host?.config?.label, program, enabled = active, onClick = onClick@{
+            if (current != alert) return@onClick
+            current = null
+            val view = host?.state?.value?.views?.get(alert.sessionId)
+            val win = view?.windows?.firstOrNull { w -> w.blocks.any { it.blockId == alert.blockId } }
+            if (win != null) onOpen(Target(alert.hostId, alert.sessionId, win.windowId, alert.blockId))
+        })
+    }
+}
+
+@Composable
+internal fun AlertBannerMotion(alert: Alert?, modifier: Modifier = Modifier, content: @Composable (Alert, Boolean) -> Unit) {
+    // Null starts the exit but must not empty the surface being animated.
+    var last by remember { mutableStateOf(alert) }
+    SideEffect { if (alert != null) last = alert }
+    val retained = alert ?: last
+    AnimatedVisibility(
+        visible = alert != null,
+        enter = slideInVertically(tween(Motion.ENTER_MS)) { -it } + fadeIn(tween(Motion.ENTER_MS)),
+        exit = slideOutVertically(Motion.fade()) { -it } + fadeOut(Motion.fade()),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        if (retained != null) {
+            AnimatedContent(retained, modifier, transitionSpec = { Motion.crossFade() }, label = "Alert replacement") { shown ->
+                val active = shown == alert
+                Box(if (active) Modifier else Modifier.semantics { invisibleToUser() }) {
+                    content(shown, active)
                 }
-                .offset { IntOffset(0, dragY.roundToInt()) }
-                .draggable(
-                    orientation = Orientation.Vertical,
-                    // Up freely, and only a little down, so it reads as something to push away.
-                    state = rememberDraggableState { d -> dragY = (dragY + d).coerceAtMost(dismissAt / 4) },
-                    onDragStopped = { velocity ->
-                        if (dragY < -dismissAt || velocity < -1000f) current = null
-                        else animate(dragY, 0f) { v, _ -> dragY = v }
-                    },
-                ),
-        )
+            }
+        }
     }
 }
 
@@ -149,7 +167,9 @@ private const val BANNER_MS = 6000L
  * lifts it off whatever is under it.
  */
 @Composable
-internal fun AlertCard(alert: Alert, hostLabel: String?, program: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun AlertCard(
+    alert: Alert, hostLabel: String?, program: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
+) {
     val color = when (alert.kind) {
         Alert.Kind.BLOCKED -> Rex.blocked
         Alert.Kind.DONE -> Rex.done
@@ -167,7 +187,7 @@ internal fun AlertCard(alert: Alert, hostLabel: String?, program: String, onClic
         modifier.padding(horizontal = 12.dp, vertical = 6.dp).fillMaxWidth()
             .shadow(16.dp, RoundedCornerShape(18.dp))
             .clip(RoundedCornerShape(18.dp)).background(Rex.surfaceHigh)
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

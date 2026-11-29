@@ -14,7 +14,22 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import android.content.ClipboardManager
 import android.content.Context
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.SeekableTransitionState
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.rememberTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,7 +52,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -67,6 +84,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -75,6 +93,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedback
@@ -84,11 +103,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import com.jeffarese.rexmobile.BuildConfig
 import com.jeffarese.rexmobile.CrashLog
 import com.jeffarese.rexmobile.model.Alert
@@ -133,28 +154,76 @@ private const val PRIVACY_POLICY = "https://github.com/bradhjjo/xer/blob/main/PR
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onShowWelcome: (() -> Unit)? = null) {
-    val settings = model.settings
     val context = LocalContext.current
     var page by rememberSaveable { mutableStateOf<Page?>(null) }
+    var swipe by remember { mutableStateOf<Float?>(null) }
+    val route = remember { SeekableTransitionState(page) }
+    val transition = rememberTransition(route, label = "Settings pages")
     // Read when Settings opens: a crash report only appears on a later launch.
     val crash = remember { CrashLog.last(context) }
     val returns = remember { model.returnLog.read() }
     // Held above the pages, so coming back from one finds the list where it was, rather than at the top
     // with a tap aimed lower landing on whatever row is there now.
     val listState = rememberLazyListState()
-    BackHandler(enabled = page != null) { page = null }
+    val progress = swipe
+    LaunchedEffect(page, progress) {
+        if (progress != null) {
+            if (coroutineContext[MotionDurationScale]?.scaleFactor != 0f) route.seekTo(progress, targetState = null)
+        } else if (route.currentState != page) {
+            route.animateTo(page)
+        } else if (route.targetState != page) {
+            animate(route.fraction, 0f, animationSpec = spring()) { f, _ -> launch { route.seekTo(f) } }
+            route.snapTo(page)
+        }
+    }
+    PredictiveBackHandler(enabled = page != null) { events ->
+        try {
+            events.collect { swipe = it.progress }
+            page = null
+        } finally {
+            swipe = null
+        }
+    }
 
+    transition.AnimatedContent(
+        modifier = Modifier.fillMaxSize().background(Rex.bg),
+        transitionSpec = {
+            if (targetState != null) {
+                (slideInHorizontally(tween(Motion.PUSH_MS)) { it / 3 } + fadeIn(tween(Motion.ENTER_MS))) togetherWith fadeOut(Motion.fade())
+            } else {
+                (fadeIn(tween(Motion.ENTER_MS)) togetherWith
+                    (slideOutHorizontally(tween(Motion.POP_MS)) { it / 3 } + fadeOut(Motion.fade())))
+                    .also { it.targetContentZIndex = -1f }
+            }
+        },
+    ) { shown ->
+        Box(Modifier.fillMaxSize().then(if (shown != page) Modifier.semantics { invisibleToUser() } else Modifier)) {
+            SettingsPage(model, shown, crash, returns, listState, { if (page == null) onBack() }, onHosts, onShowWelcome, onPage = {
+                if (!transition.isRunning && route.currentState == page) page = it
+            }, onClose = { page = null })
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SettingsPage(
+    model: AppModel, page: Page?, crash: String?, returns: String?, listState: LazyListState,
+    onBack: () -> Unit, onHosts: () -> Unit, onShowWelcome: (() -> Unit)?, onPage: (Page) -> Unit, onClose: () -> Unit,
+) {
+    val settings = model.settings
+    val context = LocalContext.current
     when (page) {
         Page.LICENSES -> {
-            LicensesPage(onBack = { page = null })
+            LicensesPage(onBack = onClose)
             return
         }
         Page.CRASH -> {
-            ReportPage("Last crash report", crash.orEmpty(), "xer crash", "Copy report", onBack = { page = null })
+            ReportPage("Last crash report", crash.orEmpty(), "xer crash", "Copy report", onBack = onClose)
             return
         }
         Page.RETURNS -> {
-            ReportPage("Coming back to the app", returns.orEmpty(), "xer returns", "Copy log", onBack = { page = null })
+            ReportPage("Coming back to the app", returns.orEmpty(), "xer returns", "Copy log", onBack = onClose)
             return
         }
         Page.KEYS -> {
@@ -167,12 +236,12 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
                 all = KEY_BAR_IDS, label = ::keyBarLabel, mono = true,
                 onChange = { settings.showKeys(it, KEY_BAR_IDS) },
                 onReset = { settings.showKeys(KEY_BAR_IDS, KEY_BAR_IDS) },
-                onBack = { page = null },
+                onBack = onClose,
             )
             return
         }
         Page.THEMES -> {
-            ThemesPage(model, onBack = { page = null })
+            ThemesPage(model, onBack = onClose)
             return
         }
         Page.STRIP -> {
@@ -184,7 +253,7 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
                 all = STRIP_IDS, label = ::stripLabel, mono = false,
                 onChange = { settings.stripItems.value = it },
                 onReset = { settings.stripItems.value = null },
-                onBack = { page = null },
+                onBack = onClose,
             )
             return
         }
@@ -251,7 +320,7 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
                             Appearance.LIGHT -> model.themes.name(themeLight)
                             Appearance.SYSTEM -> "${model.themes.name(themeDark)} when dark, ${model.themes.name(themeLight)} when light"
                         },
-                        onClick = { page = Page.THEMES },
+                        onClick = { onPage(Page.THEMES) },
                     ) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Rex.textDim) }
                     Divider()
                     SwitchRow(
@@ -273,14 +342,20 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
                             onStep = settings::stepTextSize,
                         )
                     }
-                    val previewSize = with(LocalDensity.current) { textPx.toSp() }
-                    val previewFont = remember(context, terminalFont) { RexFonts.terminalFamily(context, terminalFont) }
-                    Text(
-                        "~/code $ claude --continue", color = Rex.text, fontFamily = previewFont, fontSize = previewSize, maxLines = 1,
-                        overflow = TextOverflow.Clip,
+                    AnimatedContent(
+                        textPx to terminalFont,
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp).fillMaxWidth()
-                            .clip(RoundedCornerShape(9.dp)).background(Rex.bg).padding(horizontal = 10.dp, vertical = 8.dp),
-                    )
+                            .clip(RoundedCornerShape(9.dp)).background(Rex.bg),
+                        transitionSpec = { Motion.crossFade() }, label = "Font preview",
+                    ) { (px, font) ->
+                        val previewSize = with(LocalDensity.current) { px.toSp() }
+                        val previewFont = remember(context, font) { RexFonts.terminalFamily(context, font) }
+                        Text(
+                            "~/code $ claude --continue", color = Rex.text, fontFamily = previewFont, fontSize = previewSize, maxLines = 1,
+                            overflow = TextOverflow.Clip,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                        )
+                    }
                     Divider()
                     ChoiceRow("Terminal font", terminalFont, TerminalFont.entries, label = { it.label }) {
                         settings.terminalFont.value = it
@@ -313,12 +388,12 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
             item {
                 Card {
                     val keys = remember(hiddenKeys, keyOrder) { settings.shownKeys(KEY_BAR_IDS) }
-                    SettingRow("Keys", "${keys.size} of ${KEY_BAR_IDS.size}, in your order: ${keys.take(8).joinToString(" ")}…", onClick = { page = Page.KEYS }) {
+                    SettingRow("Keys", "${keys.size} of ${KEY_BAR_IDS.size}, in your order: ${keys.take(8).joinToString(" ")}…", onClick = { onPage(Page.KEYS) }) {
                         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Rex.textDim)
                     }
                     Divider()
                     val strip = stripItems?.filter { it in STRIP_IDS } ?: DEFAULT_STRIP
-                    SettingRow("Claude's strip", strip.joinToString(", ") { if (it.startsWith("/")) it else stripLabel(it).lowercase() }, onClick = { page = Page.STRIP }) {
+                    SettingRow("Claude's strip", strip.joinToString(", ") { if (it.startsWith("/")) it else stripLabel(it).lowercase() }, onClick = { onPage(Page.STRIP) }) {
                         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Rex.textDim)
                     }
                     Divider()
@@ -357,7 +432,7 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
                             askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
                         }
                     }
-                    if (watching && notificationsOn) {
+                    SettingsVisibility(watching && notificationsOn) {
                         Divider()
                         SettingRow("Sound and pop-up", "Set for each kind in Android's settings")
                         FlowRow(
@@ -380,7 +455,7 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
                             }
                         }
                     }
-                    if (watching && !notificationsOn) {
+                    SettingsVisibility(watching && !notificationsOn) {
                         Divider()
                         SettingRow("Notifications are off for xer", "Turn them on to hear from your agents", onClick = {
                             runCatching {
@@ -390,7 +465,7 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
                             }
                         }) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Rex.textDim) }
                     }
-                    if (watching && !batteryFree) {
+                    SettingsVisibility(watching && !batteryFree) {
                         Divider()
                         SettingRow(
                             "Let xer run in the background",
@@ -418,7 +493,7 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
                     ) { settings.stayConnectedSeconds.value = it }
                     if (returns != null) {
                         Divider()
-                        SettingRow("Coming back to the app", "How each return and network change went, newest first, to copy and send over", onClick = { page = Page.RETURNS }) {
+                        SettingRow("Coming back to the app", "How each return and network change went, newest first, to copy and send over", onClick = { onPage(Page.RETURNS) }) {
                             Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Rex.textDim)
                         }
                     }
@@ -430,7 +505,7 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
                 Card {
                     VersionRows(model.updater, onOpen = { updateSheet = true })
                     Divider()
-                    SettingRow("Open-source licenses", null, onClick = { page = Page.LICENSES }) {
+                    SettingRow("Open-source licenses", null, onClick = { onPage(Page.LICENSES) }) {
                         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Rex.textDim)
                     }
                     Divider()
@@ -441,7 +516,7 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
                     }
                     if (crash != null) {
                         Divider()
-                        SettingRow("Last crash report", "To copy and send over", onClick = { page = Page.CRASH }) {
+                        SettingRow("Last crash report", "To copy and send over", onClick = { onPage(Page.CRASH) }) {
                             Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Rex.textDim)
                         }
                     }
@@ -470,6 +545,13 @@ private fun VersionRows(updater: Updater, onOpen: () -> Unit) {
         return
     }
     val checked = updater.lastChecked
+    AnimatedContent(state, contentKey = { it::class }, transitionSpec = { Motion.crossFade() }, label = "Version status") { shown ->
+        Column { VersionStatus(shown, checked, version, onCheck = { updater.check() }, onOpen = onOpen) }
+    }
+}
+
+@Composable
+private fun VersionStatus(state: UpdateState, checked: Long, version: String, onCheck: () -> Unit, onOpen: () -> Unit) {
     val status = when (val s = state) {
         UpdateState.Checking -> "Checking for updates…"
         is UpdateState.Failed -> "Couldn't check: ${s.message}"
@@ -483,7 +565,7 @@ private fun VersionRows(updater: Updater, onOpen: () -> Unit) {
         if (state == UpdateState.Checking) {
             CircularProgressIndicator(Modifier.padding(end = 12.dp).size(18.dp), strokeWidth = 2.dp, color = Rex.accent)
         } else if (state !is UpdateState.WithRelease) {
-            TextButton(onClick = { updater.check() }) { Text("Check", color = Rex.accent) }
+            TextButton(onClick = onCheck) { Text("Check", color = Rex.accent) }
         }
     }
     (state as? UpdateState.WithRelease)?.let { s ->
@@ -494,7 +576,7 @@ private fun VersionRows(updater: Updater, onOpen: () -> Unit) {
             is UpdateState.Ready -> s.error ?: "Downloaded. See what's new and update"
             is UpdateState.Installing -> "Installing…"
         }
-        SettingRow("Update to ${s.release.version}", detail, onClick = onOpen) {
+        SettingRow("Update to ${s.release.version}", detail, onClick = onOpen, fadeDetail = s !is UpdateState.Downloading) {
             Box(Modifier.padding(end = 12.dp).size(8.dp).clip(CircleShape).background(Rex.accent))
         }
     }
@@ -522,8 +604,26 @@ private fun SectionTitle(text: String) {
 }
 
 @Composable
-private fun Card(content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Rex.surface)) { content() }
+private fun Card(
+    modifier: Modifier = Modifier, shape: RoundedCornerShape = RoundedCornerShape(18.dp), content: @Composable () -> Unit,
+) {
+    Column(modifier.fillMaxWidth().clip(shape).background(Rex.surface)) { content() }
+}
+
+@Composable
+private fun SettingsVisibility(visible: Boolean, content: @Composable ColumnScope.() -> Unit) {
+    AnimatedVisibility(
+        visible,
+        enter = expandVertically(Motion.size()) + fadeIn(Motion.fade()),
+        exit = shrinkVertically(Motion.size()) + fadeOut(Motion.fade()),
+    ) { Column(content = content) }
+}
+
+@Composable
+private fun FadingSettingLabel(text: String?, color: Color) {
+    AnimatedContent(text, transitionSpec = { Motion.crossFade() }, label = "Setting label") { label ->
+        label?.let { Text(it, color = color, fontSize = 13.sp) }
+    }
 }
 
 @Composable
@@ -534,6 +634,7 @@ private fun SettingRow(
     title: String,
     detail: String?,
     onClick: (() -> Unit)? = null,
+    fadeDetail: Boolean = true,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     Row(
@@ -543,7 +644,8 @@ private fun SettingRow(
     ) {
         Column(Modifier.weight(1f)) {
             Text(title, color = Rex.text, fontWeight = FontWeight.Medium)
-            detail?.let { Text(it, color = Rex.textDim, fontSize = 13.sp) }
+            if (fadeDetail) FadingSettingLabel(detail, Rex.textDim)
+            else detail?.let { Text(it, color = Rex.textDim, fontSize = 13.sp) }
         }
         if (trailing != null) {
             Spacer(Modifier.width(8.dp))
@@ -563,7 +665,7 @@ private fun SwitchRow(title: String, detail: String?, checked: Boolean, onChange
     ) {
         Column(Modifier.weight(1f)) {
             Text(title, color = Rex.text, fontWeight = FontWeight.Medium)
-            detail?.let { Text(it, color = Rex.textDim, fontSize = 13.sp) }
+            FadingSettingLabel(detail, Rex.textDim)
         }
         Spacer(Modifier.width(12.dp))
         Switch(
@@ -593,12 +695,14 @@ private fun <T> ChoiceRow(
     ) {
         Column(Modifier.weight(1f)) {
             Text(title, color = Rex.text, fontWeight = FontWeight.Medium)
-            detail?.let { Text(it, color = Rex.textDim, fontSize = 13.sp) }
+            FadingSettingLabel(detail, Rex.textDim)
         }
         Spacer(Modifier.width(12.dp))
         // The menu drops from the value it changes.
         Box {
-            Text(label(value), color = Rex.accent, fontSize = 14.sp, maxLines = 1, modifier = Modifier.widthIn(max = 170.dp))
+            AnimatedContent(label(value), Modifier.widthIn(max = 170.dp), transitionSpec = { Motion.crossFade() }, label = title) {
+                Text(it, color = Rex.accent, fontSize = 14.sp, maxLines = 1)
+            }
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             choices.forEach { c ->
                     DropdownMenuItem(
@@ -621,7 +725,9 @@ private fun Stepper(value: String, canDown: Boolean, canUp: Boolean, onStep: (In
         IconButton(onClick = { onStep(-1) }, enabled = canDown) {
             Icon(Icons.Outlined.Remove, "Smaller", tint = if (canDown) Rex.text else Rex.textFaint)
         }
-        Text(value, color = Rex.text, fontFamily = Rex.mono, fontSize = 15.sp, modifier = Modifier.widthIn(min = 24.dp))
+        AnimatedContent(value, Modifier.widthIn(min = 24.dp), transitionSpec = { Motion.crossFade() }, label = "Text size") {
+            Text(it, color = Rex.text, fontFamily = Rex.mono, fontSize = 15.sp)
+        }
         IconButton(onClick = { onStep(1) }, enabled = canUp) {
             Icon(Icons.Outlined.Add, "Larger", tint = if (canUp) Rex.text else Rex.textFaint)
         }
@@ -632,16 +738,18 @@ private fun Stepper(value: String, canDown: Boolean, canUp: Boolean, onStep: (In
 @Composable
 private fun Chip(label: String, on: Boolean, mono: Boolean = false, onToggle: () -> Unit) {
     val shape = RoundedCornerShape(9.dp)
+    val fill by animateColorAsState(if (on) Rex.keyActive else Color.Transparent, Motion.fade())
+    val border by animateColorAsState(if (on) Rex.accent else Rex.divider, Motion.fade())
+    val ink by animateColorAsState(if (on) Rex.text else Rex.textFaint, Motion.fade())
     Box(
         Modifier.height(36.dp).widthIn(min = 42.dp).clip(shape)
-            .background(if (on) Rex.keyActive else Color.Transparent)
-            .border(0.5.dp, if (on) Rex.accent else Rex.divider, shape)
+            .background(fill).border(0.5.dp, border, shape)
             .toggleable(value = on, role = Role.Checkbox, onValueChange = { onToggle() })
             .padding(horizontal = 11.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            label, color = if (on) Rex.text else Rex.textFaint, fontSize = 13.sp,
+            label, color = ink, fontSize = 13.sp,
             fontFamily = if (mono) Rex.mono else null,
         )
     }
@@ -658,7 +766,7 @@ private fun LinkChip(label: String, onClick: () -> Unit) {
             .padding(start = 11.dp, end = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, color = Rex.text, fontSize = 13.sp)
+        FadingSettingLabel(label, Rex.text)
         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Rex.textDim, modifier = Modifier.size(18.dp))
     }
 }
@@ -687,49 +795,59 @@ private fun ArrangePage(
     }
     fun move(i: Int, by: Int) = change(shown.toMutableList().apply { add(i + by, removeAt(i)) })
     SubPage(title, onBack) {
-        LazyColumn(contentPadding = readableListPadding(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            item { Text(detail, color = Rex.textDim, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)) }
-            item { SectionTitle("Shown") }
-            item {
-                Card {
-                    if (shown.isEmpty()) SettingRow("Nothing", "Add some from below")
-                    shown.forEachIndexed { i, id ->
-                        if (i > 0) Divider()
-                        ArrangeRow(label(id), mono) {
-                            IconButton(onClick = { move(i, -1) }, enabled = i > 0) {
-                                Icon(Icons.Outlined.KeyboardArrowUp, "Move ${label(id)} up", tint = if (i > 0) Rex.text else Rex.textFaint)
-                            }
-                            IconButton(onClick = { move(i, 1) }, enabled = i < shown.lastIndex) {
-                                Icon(Icons.Outlined.KeyboardArrowDown, "Move ${label(id)} down", tint = if (i < shown.lastIndex) Rex.text else Rex.textFaint)
-                            }
-                            IconButton(onClick = { change(shown - id) }) {
-                                Icon(Icons.Outlined.Remove, "Hide ${label(id)}", tint = Rex.error)
-                            }
+        LazyColumn(contentPadding = readableListPadding()) {
+            item("detail") {
+                Text(detail, color = Rex.textDim, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp, bottom = 12.dp))
+            }
+            item("shown") { Box(Modifier.padding(bottom = 8.dp)) { SectionTitle("Shown") } }
+            if (shown.isEmpty()) {
+                item("empty") { Card(Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade())) { SettingRow("Nothing", "Add some from below") } }
+            }
+            itemsIndexed(shown, key = { _, id -> "row:$id" }) { i, id ->
+                ArrangeGroupRow(i, shown.lastIndex, Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade())) {
+                    ArrangeRow(label(id), mono) {
+                        IconButton(onClick = { move(i, -1) }, enabled = i > 0) {
+                            Icon(Icons.Outlined.KeyboardArrowUp, "Move ${label(id)} up", tint = if (i > 0) Rex.text else Rex.textFaint)
+                        }
+                        IconButton(onClick = { move(i, 1) }, enabled = i < shown.lastIndex) {
+                            Icon(Icons.Outlined.KeyboardArrowDown, "Move ${label(id)} down", tint = if (i < shown.lastIndex) Rex.text else Rex.textFaint)
+                        }
+                        IconButton(onClick = { change(shown - id) }) {
+                            Icon(Icons.Outlined.Remove, "Hide ${label(id)}", tint = Rex.error)
                         }
                     }
                 }
             }
             if (off.isNotEmpty()) {
-                item { SectionTitle("Hidden") }
-                item {
-                    Card {
-                        off.forEachIndexed { i, id ->
-                            if (i > 0) Divider()
-                            ArrangeRow(label(id), mono, dim = true) {
-                                IconButton(onClick = { change(shown + id) }) {
-                                    Icon(Icons.Outlined.Add, "Show ${label(id)}", tint = Rex.done)
-                                }
+                item("hidden") {
+                    Box(Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade()).padding(vertical = 8.dp)) { SectionTitle("Hidden") }
+                }
+                itemsIndexed(off, key = { _, id -> "row:$id" }) { i, id ->
+                    ArrangeGroupRow(i, off.lastIndex, Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade())) {
+                        ArrangeRow(label(id), mono, dim = true) {
+                            IconButton(onClick = { change(shown + id) }) {
+                                Icon(Icons.Outlined.Add, "Show ${label(id)}", tint = Rex.done)
                             }
                         }
                     }
                 }
             }
-            item {
-                Card {
+            item("reset") {
+                Card(Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade()).padding(top = 8.dp)) {
                     SettingRow("Reset to the defaults", null, onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onReset() })
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ArrangeGroupRow(index: Int, lastIndex: Int, modifier: Modifier, content: @Composable () -> Unit) {
+    val top = if (index == 0) 18.dp else 0.dp
+    val bottom = if (index == lastIndex) 18.dp else 0.dp
+    Card(modifier, RoundedCornerShape(top, top, bottom, bottom)) {
+        if (index > 0) Divider()
+        content()
     }
 }
 
@@ -834,7 +952,11 @@ private fun ThemeRow(name: String, detail: String?, bg: Color, accent: Color, do
             Text(name, color = Rex.text, fontWeight = FontWeight.Medium)
             detail?.let { Text(it, color = Rex.textDim, fontSize = 13.sp) }
         }
-        if (chosen) Icon(Icons.Outlined.Check, "Chosen", tint = Rex.accent)
+        Box(Modifier.size(24.dp)) {
+            androidx.compose.animation.AnimatedVisibility(chosen, enter = fadeIn(Motion.fade()), exit = fadeOut(Motion.fade())) {
+                Icon(Icons.Outlined.Check, "Chosen", tint = Rex.accent)
+            }
+        }
     }
 }
 
@@ -925,7 +1047,11 @@ private fun ReportPage(title: String, report: String, clipLabel: String, copyLab
                     copied = true
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = Rex.accent),
-            ) { Text(if (copied) "Copied" else copyLabel) }
+            ) {
+                AnimatedContent(copied, transitionSpec = { Motion.crossFade() }, label = "Copy status") {
+                    Text(if (it) "Copied" else copyLabel)
+                }
+            }
         }
     }
 }

@@ -187,6 +187,48 @@ class SettingsScreenTest {
     }
 
     @Test
+    fun settingPagesOverlapDuringPushAndPop() {
+        show()
+        val keys = scrollTo("Keys")
+        val root = rule.onNodeWithText("Settings", useUnmergedTree = true)
+        val page = rule.onNodeWithText("Key bar keys", useUnmergedTree = true)
+        rule.mainClock.autoAdvance = false
+        keys.performClick()
+        advance(96)
+        root.assertExists()
+        page.assertExists()
+        advance(Motion.PUSH_MS.toLong())
+        root.assertDoesNotExist()
+        page.assertExists()
+
+        rule.onNodeWithContentDescription("Back").performClick()
+        advance(96)
+        root.assertExists()
+        page.assertExists()
+        advance(Motion.POP_MS.toLong())
+        root.assertExists()
+        page.assertDoesNotExist()
+    }
+
+    @Test
+    fun fontSizePreviewKeepsBothSizesDuringTheFade() {
+        show()
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithContentDescription("Larger").performClick()
+        advance(80)
+        rule.onNodeWithText("13", useUnmergedTree = true).assertExists()
+        rule.onNodeWithText("14", useUnmergedTree = true).assertExists()
+        advance(Motion.SIZE_MS.toLong())
+        rule.onNodeWithText("13", useUnmergedTree = true).assertDoesNotExist()
+        rule.onNodeWithText("14", useUnmergedTree = true).assertExists()
+    }
+
+    private fun advance(ms: Long) {
+        shadowOf(Looper.getMainLooper()).idle()
+        rule.mainClock.advanceTimeBy(ms)
+    }
+
+    @Test
     fun comingBackFromAPageKeepsTheScrollPosition() {
         show()
         scrollTo("Open-source licenses").performClick()

@@ -3,6 +3,7 @@ package com.jeffarese.rexmobile.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -55,7 +56,11 @@ fun CrashScreen(report: String, onDismiss: () -> Unit) {
                     copied = true
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = Rex.accent),
-            ) { Text(if (copied) "Copied" else "Copy report") }
+            ) {
+                AnimatedContent(copied, transitionSpec = { Motion.crossFade() }, label = "Copy status") {
+                    Text(if (it) "Copied" else "Copy report")
+                }
+            }
             OutlinedButton(onClick = onDismiss) { Text("Open the app") }
         }
     }
