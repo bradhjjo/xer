@@ -95,6 +95,7 @@ import com.jeffarese.rexmobile.rex.WindowView
 import com.jeffarese.rexmobile.terminal.RemoteTerminal
 import com.jeffarese.rexmobile.terminal.TerminalGrid
 import com.jeffarese.rexmobile.terminal.TerminalViewport
+import com.jeffarese.rexmobile.terminal.emulator.TextStyle
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -130,6 +131,7 @@ internal fun TabOverview(
     var currentPreview by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var zoom by remember { mutableStateOf<OverviewZoom?>(null) }
     var exit by remember { mutableStateOf<OverviewExit?>(null) }
+    val selecting = exit?.preview != null
     var entered by remember { mutableStateOf(false) }
     var currentOnPage by remember { mutableStateOf(false) }
     val open by rememberUpdatedState(onOpen)
@@ -139,7 +141,7 @@ internal fun TabOverview(
         val leaving = exit
         val root = snapshotFlow { overlayBounds }.filterNotNull().first()
         if (zoom == null) {
-            val selecting = leaving?.target?.let { it != current } == true
+            val selecting = leaving?.preview != null
             val viewport = terminalViewport.overviewBounds()
             val preview = if (selecting) leaving.bounds else {
                 currentPreview?.takeIf { currentOnPage && it.isAttached }?.boundsInWindow()
@@ -173,7 +175,7 @@ internal fun TabOverview(
     ) {
         Box(Modifier.matchParentSize().graphicsLayer {
             // Cover the underlying terminal while its snapshot or the selected card is in flight.
-            alpha = if (zoom?.let { it.snapshot != null || it.selecting } == true) 1f else progress.value
+            alpha = if (selecting || zoom?.snapshot != null) 1f else progress.value
         }.background(Rex.bg))
         key(host?.id) {
             val sessions = state?.sessions.orEmpty()
@@ -262,14 +264,16 @@ internal fun TabOverview(
                                     val working = window.terminalBlocks.any { state.blocks[it.blockId]?.status?.state == "working" }
                                     val screen = block?.let { screens[ThumbnailKey(host.id, sid, it)] }
                                     OverviewCard(
-                                        windowTitle(window, meta), meta, working, screen, cardGrid, active, interactive,
+                                        windowTitle(window, meta), meta, working,
+                                        screen.takeUnless { active && selecting }, cardGrid, active, interactive,
                                         onPreviewPositioned = { if (active) currentPreview = it },
                                         hidePreview = zoom?.selecting == true && exit?.target == target,
                                         onClick = { bounds ->
                                             if (exit == null) {
                                                 val preview = if (target != current && block != null) {
+                                                    val theme = RemoteTerminal.themeColors ?: RemoteTerminal.DEFAULT_COLORS
                                                     terminalViewport.panePreview(block, model.cachedTerminal(host, sid, block),
-                                                        screen, programOf(meta), screen?.background ?: terminalViewport.terminalBackground)
+                                                        screen, programOf(meta), screen?.background ?: theme[TextStyle.COLOR_INDEX_BACKGROUND])
                                                 } else null
                                                 exit = OverviewExit(target, bounds, screen, preview)
                                             }
@@ -461,7 +465,7 @@ private fun OverviewZoomLayer(zoom: OverviewZoom, grid: TerminalGrid, progress: 
         }.testTag("overview-zoom").graphicsLayer {
             clip = true
             shape = RoundedCornerShape(20.dp * progress())
-            alpha = if (zoom.card == null && zoom.preview == null) 1f - progress() else 1f
+            alpha = if (!zoom.selecting && zoom.card == null) 1f - progress() else 1f
         }.background(Rex.surface),
         content = {
             Box {

@@ -128,8 +128,7 @@ private val NO_INFO = MutableStateFlow(ScreenInfo())
 private val NOT_LAGGED = MutableStateFlow(false)
 
 // Opening a tab in another session replaces this composition.
-private data class OverviewHandoff(val target: Target, val preview: PanePreview, val openedAt: Long)
-private val overviewHandoffs = java.util.WeakHashMap<AppModel, OverviewHandoff>()
+private val overviewHandoffs = java.util.WeakHashMap<AppModel, OverviewCover>()
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -151,11 +150,21 @@ fun TerminalScreen(
     val state by conn.state.collectOnMain()
     val sid = target.sessionId
     val view = state.views[sid]
+    val handoff = remember(model, target) {
+        overviewHandoffs[model]?.takeIf { it.target == target && overviewHandoffFresh(it.openedAt) }
+    }
+    val paneSwitch = remember(model, target) { PaneSwitchState(handoff) }
+    SideEffect {
+        if (handoff != null && overviewHandoffs[model] === handoff) overviewHandoffs.remove(model)
+    }
     var windowId by rememberSaveable { mutableStateOf(target.windowId) }
     val windows = view?.windows.orEmpty()
     val win = windows.firstOrNull { it.windowId == windowId } ?: windows.firstOrNull()
     var chosenBlock by rememberSaveable(win?.windowId) {
-        mutableStateOf(if (win?.windowId == target.windowId) target.blockId else null)
+        val selected = paneSwitch.overviewCover?.target?.takeIf {
+            it.hostId == conn.id && it.sessionId == sid && it.windowId == win?.windowId
+        }
+        mutableStateOf(selected?.blockId ?: target.blockId.takeIf { win?.windowId == target.windowId })
     }
     val blockIds = win?.terminalBlocks?.map { it.blockId }.orEmpty()
     val blockId = chosenBlock?.takeIf { it in blockIds } ?: win?.let(::shownBlock)
@@ -167,6 +176,7 @@ fun TerminalScreen(
     var paneChange by remember(win?.windowId) { mutableIntStateOf(0) }
     val selectPane: (String) -> Unit = { id ->
         if (id != blockId) {
+            paneSwitch.overviewCover = null
             chosenBlock = id
             paneChange++
         }
@@ -177,13 +187,6 @@ fun TerminalScreen(
 
     val settings = model.settings
     val phoneMode by settings.phoneMode.flow.collectOnMain()
-    val handoff = remember(model, target) {
-        overviewHandoffs[model]?.takeIf { it.target == target && SystemClock.elapsedRealtime() - it.openedAt < 1_500 }
-    }
-    val paneSwitch = remember(model, target) { PaneSwitchState(handoff?.preview) }
-    SideEffect {
-        if (handoff != null && overviewHandoffs[model] === handoff) overviewHandoffs.remove(model)
-    }
     var directTyping by rememberSaveable { mutableStateOf(false) }
     var paletteShown by remember { mutableStateOf(false) }
     var overviewShown by remember { mutableStateOf(false) }
@@ -237,8 +240,10 @@ fun TerminalScreen(
         }
     }
     fun openTarget(next: Target) {
-        if (next.hostId == conn.id && next.sessionId == sid) windowId = next.windowId
-        else onOpen(next)
+        if (next.hostId == conn.id && next.sessionId == sid) {
+            if (paneSwitch.overviewCover?.target != next) paneSwitch.overviewCover = null
+            windowId = next.windowId
+        } else onOpen(next)
     }
 
     fun newTab(host: HostConnection, sessionId: String) =
@@ -279,7 +284,7 @@ fun TerminalScreen(
         viewport.invalidate()
     }
     val remoteSize = terminal?.remoteSize?.collectOnMain()?.value
-        ?: paneSwitch.cover?.takeIf { it.id == blockId }?.remoteSize
+        ?: (paneSwitch.overviewCover?.preview ?: paneSwitch.cover)?.takeIf { it.id == blockId }?.remoteSize
     LaunchedEffect(remoteSize) {
         viewport.remoteSize = remoteSize
         viewport.invalidate()
@@ -481,6 +486,9 @@ fun TerminalScreen(
                 // Retries go through connecting and offline in turn: the same words for both keep the pill still.
                 state.status != ConnStatus.ONLINE -> "Reconnecting to ${conn.config.label}…"
                 streamState == StreamState.RECONNECTING -> "Reconnecting…"
+                paneSwitch.overviewCover?.takeIf {
+                    SystemClock.elapsedRealtime() - it.openedAt < OVERVIEW_COVER_TIMEOUT_MS
+                } != null -> null
                 paneSwitch.cover?.id == blockId && blockId != null -> null
                 syncing -> "Loading…"
                 // Shown ahead of a long snapshot, and usable: new output follows once it is in.
@@ -602,7 +610,7 @@ fun TerminalScreen(
                                 leadingIcon = { ProgramIcon(programOf(otherMeta), size = 20.dp) },
                                 onClick = {
                                     menu = false
-                                    windowId = tab.windowId
+                                    openTarget(Target(conn.id, sid, tab.windowId, null))
                                 },
                             )
                         }
@@ -666,10 +674,10 @@ fun TerminalScreen(
         TabOverview(
             model, current = Target(conn.id, sid, win?.windowId ?: target.windowId, blockId), liveTerminal = terminal,
             onOpen = { next, preview ->
-                if (preview != null) {
-                    if (next.hostId == conn.id && next.sessionId == sid) paneSwitch.cover = preview
-                    else overviewHandoffs[model] = OverviewHandoff(next, preview, SystemClock.elapsedRealtime())
-                }
+                val cover = preview?.let { OverviewCover(next, it) }
+                // Keep the same preview on both sides of a screen replacement.
+                paneSwitch.overviewCover = cover
+                if (cover != null && (next.hostId != conn.id || next.sessionId != sid)) overviewHandoffs[model] = cover
                 overviewShown = false
                 openTarget(next)
             },

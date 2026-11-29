@@ -3,12 +3,14 @@ package com.jeffarese.rexmobile.ui
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Looper
 import android.view.View
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
@@ -36,6 +38,7 @@ import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.ConnStatus
 import com.jeffarese.rexmobile.model.ThumbnailKey
 import com.jeffarese.rexmobile.rex.AttachedSession
+import com.jeffarese.rexmobile.rex.TERMINAL_CREATOR
 import com.jeffarese.rexmobile.rex.BlockInfo
 import com.jeffarese.rexmobile.rex.BootstrapResult
 import com.jeffarese.rexmobile.rex.Layer
@@ -47,6 +50,8 @@ import com.jeffarese.rexmobile.rex.WindowView
 import com.jeffarese.rexmobile.terminal.RemoteTerminal
 import com.jeffarese.rexmobile.terminal.TerminalViewport
 import kotlinx.coroutines.cancel
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlinx.serialization.json.encodeToJsonElement
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -61,6 +66,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.util.concurrent.CompletableFuture
+import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w411dp-h914dp-xxhdpi")
@@ -84,6 +90,7 @@ class TabOverviewTest {
     @After
     fun tearDown() {
         if (::live.isInitialized) live.close()
+        listOf("b1", "b2", "b5").forEach(model::dropTerminal)
         model.connections.value.forEach { it.disconnect() }
         model.scope.cancel()
     }
@@ -246,6 +253,151 @@ class TabOverviewTest {
         assertEquals(1f, overviewZoomScale(full, full), 0f)
     }
 
+    @Test
+    fun switchingTabsOnThePhoneNeverShowsTheOldTerminalAndWaitsForTheResize() =
+        assertOverviewFade(phoneMode = true)
+
+    @Test
+    fun switchingSessionsInMirrorModeKeepsThePreviewAcrossNavigation() =
+        assertOverviewFade(phoneMode = false, otherSession = true)
+
+    @Test
+    fun switchingHostsOnThePhoneKeepsThePreviewAcrossNavigation() =
+        assertOverviewFade(phoneMode = true, otherHost = true)
+
+    @Test
+    fun overviewCoverBoundsNeverReadyAndStaleHandoff() {
+        val openedAt = 10_000L
+        assertEquals(3_000L, overviewWaitRemaining(openedAt, openedAt))
+        assertEquals(1_500L, overviewWaitRemaining(openedAt, openedAt + 1_500))
+        assertEquals(0L, overviewWaitRemaining(openedAt, openedAt + 3_000))
+        assertTrue(overviewHandoffFresh(openedAt, openedAt + 2_999))
+        assertTrue(!overviewHandoffFresh(openedAt, openedAt + 3_000))
+        assertTrue(!overviewHandoffFresh(openedAt + 10, openedAt))
+    }
+
+    private fun assertOverviewFade(phoneMode: Boolean, otherSession: Boolean = false, otherHost: Boolean = false) {
+        connectHosts()
+        val old = current
+        val next = when {
+            otherSession -> Target(old.hostId, "s2", "w4", "b5")
+            otherHost -> Target(model.connections.value.first { it.id != old.hostId }.id, "s1", "w2", "b2")
+            else -> old.copy(windowId = "w2", blockId = "b2")
+        }
+        val nextBlock = checkNotNull(next.blockId)
+        val nextHost = checkNotNull(model.connection(next.hostId))
+        val previewColor = 0xff204080.toInt()
+        val liveColor = 0xff20c040.toInt()
+        val oldColor = Color.MAGENTA
+        rex.block(nextBlock).screen = "\u001b]11;#204080\u0007New preview"
+        model.settings.phoneMode.value = phoneMode
+        var route by mutableStateOf(old)
+        var requested: Target? = null
+        rule.setContent {
+            val root = LocalView.current
+            SideEffect { overviewView = root }
+            RexTheme {
+                key(route) {
+                    TerminalScreen(model, route, onBack = {}, onOpen = { requested = it })
+                }
+            }
+        }
+        val oldHost = checkNotNull(model.connection(old.hostId))
+        waitUntil { model.cachedTerminal(oldHost, old.sessionId, "b1")?.switchFrame != null }
+        val oldTerminal = checkNotNull(model.cachedTerminal(oldHost, old.sessionId, "b1"))
+        rex.datas.single().output("\u001b]11;#ff00ff\u0007Old terminal".toByteArray())
+        waitUntil { (oldTerminal.view?.parent as? TerminalViewport)?.terminalBackground == oldColor }
+        val bounds = rule.onNodeWithTag("terminal-viewport").fetchSemanticsNode().boundsInRoot
+        val x = (bounds.left + bounds.width * .75f).toInt()
+        val y = bounds.center.y.toInt()
+        val bitmap = Bitmap.createBitmap(overviewView.width, overviewView.height, Bitmap.Config.ARGB_8888)
+        val row = IntArray(bitmap.width)
+        fun drawFrame(checkForA: Boolean = true): Int = rule.runOnIdle {
+            overviewView.draw(Canvas(bitmap))
+            if (checkForA) {
+                // Detect A in both its native viewport and its partially faded overview card.
+                for (line in 0 until bitmap.height step 12) {
+                    bitmap.getPixels(row, 0, row.size, 0, line, row.size, 1)
+                    assertTrue("Terminal A at y=$line, frame ${rule.mainClock.currentTime}", (row.indices step 12).none { i ->
+                        val color = row[i]
+                        Color.red(color) > Color.green(color) + 50 && Color.blue(color) > Color.green(color) + 50
+                    })
+                }
+            }
+            bitmap.getPixel(x, y)
+        }
+        try {
+            assertEquals(oldColor, drawFrame(checkForA = false))
+            rule.onNode(hasText("First tab") and hasClickAction()).performClick()
+            if (otherSession) card("Second tab").performTouchInput { swipeLeft(startX = right - 10f, endX = -width.toFloat()) }
+            if (otherHost) {
+                rule.onNodeWithContentDescription("Choose host").performClick()
+                rule.onNodeWithText("Laptop").performClick()
+            }
+            val title = if (otherSession) "Other tab" else "Second tab"
+            waitUntil { ThumbnailKey(next.hostId, next.sessionId, nextBlock) in model.tabThumbnails.screens.value }
+            if (!otherSession && !otherHost) {
+                waitUntil { model.tabThumbnails.screens.value[ThumbnailKey(old.hostId, old.sessionId, "b1")]?.background == oldColor }
+            }
+            card(title).assertIsDisplayed()
+            rex.slowSnapshots = true
+            val streams = rex.datas.toSet()
+            rule.mainClock.autoAdvance = false
+            card(title).performClick()
+            repeat(24) {
+                rule.mainClock.advanceTimeByFrame()
+                drawFrame()
+            }
+            assertEquals(previewColor, drawFrame())
+            if (otherSession || otherHost) {
+                rule.runOnIdle {
+                    assertEquals(next, requested)
+                    route = next
+                }
+                repeat(4) {
+                    rule.mainClock.advanceTimeByFrame()
+                    assertEquals(previewColor, drawFrame())
+                }
+                rule.onNode(hasText(title) and hasClickAction()).assertIsDisplayed()
+            }
+            waitUntil { rex.datas.any { it !in streams } }
+            val data = rex.datas.single { it !in streams }
+            val terminal = checkNotNull(model.cachedTerminal(nextHost, next.sessionId, nextBlock))
+            rex.block(nextBlock).screen = "\u001b]11;#20c040\u0007Live terminal B"
+            data.endSnapshot()
+            waitUntil { terminal.switchFrame != null }
+            if (phoneMode) {
+                // Even after a slow resize, a desktop frame must not replace the neutral cover.
+                rule.mainClock.advanceTimeBy(1_680)
+                assertEquals(previewColor, drawFrame())
+                val size = rule.runOnIdle {
+                    val viewport = terminal.view?.parent as TerminalViewport
+                    checkNotNull(viewport.phoneGridSize(viewport.previewGrid(null)))
+                }
+                waitUntil { rex.count("$TERMINAL_CREATOR.resize") >= 2 }
+                data.message(buildJsonObject {
+                    put("type", "resize")
+                    put("cols", size.columns)
+                    put("rows", size.rows)
+                })
+                waitUntil { terminal.atRequestedPhoneSize }
+                data.output(rex.block(nextBlock).screen.toByteArray())
+                waitUntil { terminal.switchFrame != null }
+            }
+            var blended = false
+            repeat(22) {
+                rule.mainClock.advanceTimeByFrame()
+                val pixel = drawFrame()
+                if (Color.green(pixel) in (Color.green(previewColor) + 1) until Color.green(liveColor) &&
+                    Color.blue(pixel) in (Color.blue(liveColor) + 1) until Color.blue(previewColor)) blended = true
+            }
+            assertTrue("No intermediate preview/live blend", blended)
+            assertEquals(liveColor, drawFrame())
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
     private fun card(title: String) = rule.onNode(cardMatcher(title))
 
     private fun cardMatcher(title: String) = hasText(title) and hasClickAction() and
@@ -253,7 +405,7 @@ class TabOverviewTest {
 
     private fun selected(value: Boolean) = SemanticsMatcher.expectValue(SemanticsProperties.Selected, value)
 
-    private fun show(phoneMode: Boolean = false) {
+    private fun connectHosts() {
         val sessions = listOf(
             session("s1", "Main session", window("w1", "First tab", "b1"), window("w2", "Second tab", "b2"), window("w3", "Third tab", "b3")),
             session("s2", "Other session", window("w4", "Other tab", "b4", "b5")),
@@ -272,8 +424,12 @@ class TabOverviewTest {
         model.connections.value.forEach { it.connect() }
         waitUntil { model.hostStates.value.size == 2 && model.hostStates.value.all { it.second.status == ConnStatus.ONLINE } }
         current = Target(studio.id, "s1", "w1", "b1")
+    }
+
+    private fun show(phoneMode: Boolean = false) {
+        connectHosts()
         // Seed the emulator independently of the fake's control screen.
-        live = RemoteTerminal(model.connection(studio.id)!!, "s1", "b1", rex)
+        live = RemoteTerminal(model.connection(current.hostId)!!, "s1", "b1", rex)
         live.session.setRemoteSize(80, 24)
         val bytes = "Already on screen".toByteArray()
         live.session.feed(bytes, bytes.size)
@@ -296,7 +452,7 @@ class TabOverviewTest {
     }
 
     private fun waitUntil(condition: () -> Boolean) = rule.waitUntil(5_000) {
-        shadowOf(Looper.getMainLooper()).idle()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(10))
         condition()
     }
 

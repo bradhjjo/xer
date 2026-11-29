@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.viewinterop.AndroidView
+import android.os.SystemClock
 import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.BlockMeta
 import com.jeffarese.rexmobile.model.HostConnection
@@ -49,6 +50,13 @@ private const val FLING_WIDTHS_PER_SECOND = 1.5f
 private const val EDGE_RESISTANCE = 0.28f
 private const val SWITCH_TIMEOUT_MS = 1_500L
 private const val COVER_FADE_MS = 120
+private const val OVERVIEW_FADE_MS = 180
+internal const val OVERVIEW_COVER_TIMEOUT_MS = 3_000L
+
+internal fun overviewWaitRemaining(openedAt: Long, now: Long = SystemClock.elapsedRealtime()) =
+    (OVERVIEW_COVER_TIMEOUT_MS - (now - openedAt)).coerceIn(0L, OVERVIEW_COVER_TIMEOUT_MS)
+internal fun overviewHandoffFresh(openedAt: Long, now: Long = SystemClock.elapsedRealtime()) =
+    now >= openedAt && now - openedAt < OVERVIEW_COVER_TIMEOUT_MS
 
 internal fun paneDragOffset(distance: Float, width: Float, previous: Boolean, next: Boolean): Float {
     if ((!previous && !next) || width <= 0f) return 0f
@@ -120,8 +128,15 @@ private class PaneDrag(
     fun step(velocity: Float) = paneSettleStep(offset, velocity, width, previous != null, next != null)
 }
 
-internal class PaneSwitchState(initialCover: PanePreview? = null) {
-    var cover by mutableStateOf(initialCover)
+internal data class OverviewCover(
+    val target: Target,
+    val preview: PanePreview,
+    val openedAt: Long = SystemClock.elapsedRealtime(),
+)
+
+internal class PaneSwitchState(initialOverview: OverviewCover? = null) {
+    var cover by mutableStateOf<PanePreview?>(null)
+    var overviewCover by mutableStateOf(initialOverview)
 }
 
 @Composable
@@ -146,6 +161,7 @@ internal fun PaneSwipe(
     val current by rememberUpdatedState(blockId)
     val neighbours by rememberUpdatedState(previous to next)
     val select by rememberUpdatedState(selectPane)
+    val overview = switch.overviewCover
 
     fun preview(id: String): PanePreview {
         val cached = model.cachedTerminal(host, sessionId, id)
@@ -159,7 +175,7 @@ internal fun PaneSwipe(
     SideEffect {
         if (activeDrag?.from != blockId) activeDrag = null
         if (switch.cover?.id != blockId) switch.cover = null
-        viewport.onPaneDragStart = if (blockId != null && (previous != null || next != null)) {
+        viewport.onPaneDragStart = if (overview == null && blockId != null && (previous != null || next != null)) {
             {
                 if (activeDrag != null || viewport.width <= 0) false else {
                     val background = switch.cover?.background ?: viewport.terminalBackground
@@ -212,24 +228,46 @@ internal fun PaneSwipe(
         }
     }
 
-    val cover = switch.cover?.takeIf { it.id == blockId }
-    val coverAlpha = remember(cover) { Animatable(1f) }
-    LaunchedEffect(viewport, cover, terminal, phoneMode) {
+    val cover = overview?.preview ?: switch.cover?.takeIf { it.id == blockId }
+    val selected = overview?.target
+    val overviewTerminal = terminal?.takeIf {
+        selected != null && selected.hostId == host.id && selected.sessionId == sessionId &&
+            selected.windowId == windowId && selected.blockId == blockId
+    }
+    val coverAlpha = if (overview == null) remember(cover) { Animatable(1f) }
+        else remember(overview, overviewTerminal, phoneMode) { Animatable(1f) }
+    LaunchedEffect(viewport, coverAlpha, terminal, phoneMode) {
         if (cover == null) return@LaunchedEffect
-        if (terminal == null) delay(SWITCH_TIMEOUT_MS) else withTimeoutOrNull(SWITCH_TIMEOUT_MS) {
-            viewport.awaitSettledDraw(terminal, phoneMode)
+        if (overview != null) {
+            // A slow route or resize must not uncover the old viewport or an unfinished B.
+            val remaining = overviewWaitRemaining(overview.openedAt)
+            if (remaining > 0) {
+                withTimeoutOrNull(remaining) {
+                    if (overviewTerminal != null) viewport.awaitSettledDraw(overviewTerminal, phoneMode)
+                    else delay(remaining)
+                }
+            }
+            coverAlpha.animateTo(0f, tween(OVERVIEW_FADE_MS))
+            if (switch.overviewCover === overview) switch.overviewCover = null
+        } else {
+            if (terminal == null) delay(SWITCH_TIMEOUT_MS) else withTimeoutOrNull(SWITCH_TIMEOUT_MS) {
+                viewport.awaitSettledDraw(terminal, phoneMode)
+            }
+            coverAlpha.animateTo(0f, tween(COVER_FADE_MS))
+            if (switch.cover === cover) switch.cover = null
         }
-        coverAlpha.animateTo(0f, tween(COVER_FADE_MS))
-        if (switch.cover === cover) switch.cover = null
     }
 
-    val drag = activeDrag?.takeIf { it.from == blockId }
+    val drag = activeDrag?.takeIf { overview == null && it.from == blockId }
     Box(modifier.clipToBounds().drawBehind {
         drawRect(Color(drag?.background ?: cover?.background ?: viewport.terminalBackground))
     }.testTag("terminal-viewport")) {
         Box(Modifier.fillMaxSize().graphicsLayer { translationX = drag?.offset ?: 0f }) {
             AndroidView(factory = { viewport }, modifier = Modifier.fillMaxSize())
-            if (cover != null) PanePreviewScreen(cover, Modifier.fillMaxSize().graphicsLayer { alpha = coverAlpha.value })
+            if (cover != null) {
+                val layer = Modifier.fillMaxSize().graphicsLayer { alpha = coverAlpha.value }
+                PanePreviewScreen(cover, if (overview != null) layer.keepTapsOffTerminal() else layer)
+            }
         }
         drag?.previousPreview?.let {
             PanePreviewScreen(it, Modifier.fillMaxSize().graphicsLayer { translationX = drag.offset - size.width })
