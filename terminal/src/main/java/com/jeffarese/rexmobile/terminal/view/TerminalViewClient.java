@@ -26,7 +26,8 @@ public interface TerminalViewClient {
         return false;
     }
 
-    default boolean canPullAtBottom() {
+    /** Whether a pull is allowed, including whether the program itself is at the bottom. */
+    default boolean canPullAtBottom(boolean programScroll) {
         return false;
     }
 

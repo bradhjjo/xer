@@ -10,7 +10,9 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
+import com.jeffarese.rexmobile.terminal.ScreenReader
 import com.jeffarese.rexmobile.terminal.emulator.TerminalSession
+import com.jeffarese.rexmobile.ui.claudePullBlocked
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -416,6 +418,59 @@ class TerminalViewScrollTest {
         term.typed.reset()
     }
 
+    @Test
+    fun claudeHintKeepsAnUpwardDragSendingWheelEvents() {
+        mouseProgram()
+        enableBottomPull = true
+        val sink = Sink()
+        view.setWheelSink(sink)
+        term.print("\u001b[8;10HJump to bottom (ctrl+End) ↓")
+        pull(MotionEvent.ACTION_DOWN, 240f)
+        pull(MotionEvent.ACTION_MOVE, 180f)
+        val sent = sink.lines.sum()
+        assertTrue(sent > 0)
+        pull(MotionEvent.ACTION_MOVE, 100f)
+        pull(MotionEvent.ACTION_CANCEL, 100f)
+        assertTrue(sink.lines.sum() > sent)
+        assertTrue(pulls.isEmpty())
+        assertTrue(pullEndings.isEmpty())
+    }
+
+    @Test
+    fun aProgramWithoutTheHintCanPullImmediately() {
+        mouseProgram()
+        enableBottomPull = true
+        val sink = Sink()
+        view.setWheelSink(sink)
+        pull(MotionEvent.ACTION_DOWN, 240f)
+        pull(MotionEvent.ACTION_MOVE, 100f)
+        pull(MotionEvent.ACTION_UP, 100f)
+        assertEquals(140f - touchSlop, pulls.last(), 0.01f)
+        assertEquals(listOf(false), pullEndings)
+        assertTrue(sink.lines.isEmpty())
+    }
+
+    @Test
+    fun aProgramPullStartsAtZeroWhenTheHintDisappearsMidDrag() {
+        // Mouse reporting can route scroll to the program even on the main screen.
+        term.print("\u001b[?1000h\u001b[?1006h\u001b[8;5HJump to bottom (End)")
+        enableBottomPull = true
+        pull(MotionEvent.ACTION_DOWN, 260f)
+        pull(MotionEvent.ACTION_MOVE, 170f)
+        assertTrue(term.typed.toString().contains("\u001b[<65;"))
+        assertTrue(pulls.isEmpty())
+        term.typed.reset()
+        term.print("\u001b[8;1H\u001b[2K")
+        pull(MotionEvent.ACTION_MOVE, 120f)
+        assertEquals(0f, pulls.single(), 0f)
+        pull(MotionEvent.ACTION_MOVE, 80f)
+        assertEquals(40f, pulls.last(), 0.01f)
+        pull(MotionEvent.ACTION_UP, 70f)
+        assertEquals(50f, pulls.last(), 0.01f)
+        assertEquals(listOf(false), pullEndings)
+        assertEquals("", term.typed.toString())
+    }
+
     private fun tap(y: Float = 200f) {
         downTime = SystemClock.uptimeMillis()
         time = downTime
@@ -609,7 +664,8 @@ class TerminalViewScrollTest {
     }
 
     private inner class Client : TerminalViewClient {
-        override fun canPullAtBottom() = enableBottomPull
+        override fun canPullAtBottom(programScroll: Boolean) = enableBottomPull &&
+            (!programScroll || !claudePullBlocked(ScreenReader.visibleLines(term.emulator)))
         override fun onBottomPull(distance: Float) { pulls += distance }
         override fun onBottomPullEnd(cancelled: Boolean) { pullEndings += cancelled }
         override fun onScale(scale: Float) = 1f

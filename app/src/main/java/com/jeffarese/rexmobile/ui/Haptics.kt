@@ -26,6 +26,8 @@ internal class ViewHaptics(private val view: View, private val on: Boolean) {
     /** A tap on something dimmed, which does nothing. */
     fun reject() = play(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.REJECT else HapticFeedbackConstants.LONG_PRESS)
 
+    fun pullTick() = play(if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.SEGMENT_FREQUENT_TICK else HapticFeedbackConstants.CLOCK_TICK)
+
     private fun play(constant: Int) {
         if (on) view.performHapticFeedback(constant)
     }

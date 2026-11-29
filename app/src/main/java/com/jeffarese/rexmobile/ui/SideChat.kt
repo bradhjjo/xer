@@ -50,7 +50,6 @@ import com.jeffarese.rexmobile.terminal.RemoteTerminal
 import com.jeffarese.rexmobile.terminal.ScreenReader
 import com.jeffarese.rexmobile.terminal.TerminalViewport
 import com.jeffarese.rexmobile.terminal.askSideQuestion
-import com.jeffarese.rexmobile.terminal.claudeHistoryVisible
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -80,22 +79,33 @@ internal class SideChatState(private val scope: CoroutineScope) {
     }
 }
 
+internal fun claudePullBlocked(lines: List<String>): Boolean =
+    lines.any { it.contains("Jump to bottom", ignoreCase = true) }
+
 @Composable
 internal fun rememberSideChat(viewport: TerminalViewport, terminal: RemoteTerminal?, enabled: Boolean): SideChatState {
     val haptic = LocalHapticFeedback.current
+    val viewHaptics = rememberViewHaptics()
     val state = key(terminal) {
         val scope = rememberCoroutineScope()
         remember { SideChatState(scope) }
     }
-    DisposableEffect(viewport, state, enabled, haptic) {
-        viewport.canPullAtBottom = {
+    DisposableEffect(viewport, state, enabled, haptic, viewHaptics) {
+        var highestStep = 0
+        viewport.canPullAtBottom = { programScroll ->
             val emulator = terminal?.session?.emulator
             enabled && !state.open && emulator != null &&
-                (!emulator.isAlternateBufferActive || !claudeHistoryVisible(ScreenReader.visibleLines(emulator)))
+                (!programScroll || !claudePullBlocked(ScreenReader.visibleLines(emulator)))
         }
         viewport.onBottomPull = { distance ->
             val progress = pullUpProgress(enabled, viewport.scrollbackRows, distance)
-            if (progress == 1f && state.progress < 1f) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            val step = pullUpStep(progress, highestStep)
+            if (step > highestStep) {
+                // A fast move can skip steps; play one cue, with a stronger one at full.
+                if (step == PULL_UP_STEPS) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                else viewHaptics.pullTick()
+                highestStep = step
+            }
             state.progress = progress
         }
         viewport.onBottomPullEnd = { cancelled ->
@@ -104,6 +114,7 @@ internal fun rememberSideChat(viewport: TerminalViewport, terminal: RemoteTermin
                 state.open = true
             }
             state.progress = 0f
+            highestStep = 0
         }
         onDispose {
             viewport.canPullAtBottom = { false }

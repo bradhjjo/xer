@@ -26,7 +26,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 internal fun pullUpProgress(isClaude: Boolean, scrollbackRows: Int, distanceDp: Float): Float =
-    if (isClaude && scrollbackRows == 0) (distanceDp / 88f).coerceIn(0f, 1f) else 0f
+    if (isClaude && scrollbackRows == 0) (distanceDp / 176f).coerceIn(0f, 1f) else 0f
+
+internal const val PULL_UP_STEPS = 10
+
+internal fun pullUpStep(progress: Float, highestStep: Int): Int =
+    maxOf(highestStep, (progress.coerceIn(0f, 1f) * PULL_UP_STEPS).toInt())
 
 internal fun opensSideChat(progress: Float, cancelled: Boolean): Boolean = progress == 1f && !cancelled
 

@@ -92,7 +92,7 @@ class TerminalViewport(context: Context, private val typeface: Typeface, private
     internal var onPaneDrag: (distance: Float) -> Unit = {}
     internal var onPaneDragEnd: (velocity: Float, cancelled: Boolean) -> Unit = { _, _ -> }
     internal var onBottomPull: ((distanceDp: Float) -> Unit)? = null
-    internal var canPullAtBottom: () -> Boolean = { false }
+    internal var canPullAtBottom: (programScroll: Boolean) -> Boolean = { false }
     internal var onBottomPullEnd: (cancelled: Boolean) -> Unit = {}
 
     internal fun previewGrid(size: RemoteSize?): TerminalGrid {
@@ -470,7 +470,7 @@ class TerminalViewport(context: Context, private val typeface: Typeface, private
     }
 
     private inner class ViewClient : TerminalViewClient {
-        override fun canPullAtBottom() = this@TerminalViewport.canPullAtBottom()
+        override fun canPullAtBottom(programScroll: Boolean) = this@TerminalViewport.canPullAtBottom(programScroll)
         override fun onBottomPull(distance: Float) {
             this@TerminalViewport.onBottomPull?.invoke(distance / resources.displayMetrics.density)
         }

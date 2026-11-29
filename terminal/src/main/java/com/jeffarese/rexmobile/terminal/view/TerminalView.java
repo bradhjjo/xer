@@ -175,8 +175,9 @@ public final class TerminalView extends View {
             @Override
             public boolean onUp(MotionEvent event) {
                 if (mPullingAtBottom) {
-                    if (mScroll.isAtBottom()) mClient.onBottomPull(bottomPullDistance(event));
-                    endBottomPull(!mScroll.isAtBottom());
+                    boolean atBottom = mEmulator != null && canStartBottomPull(scrollGoesToProgram());
+                    if (atBottom) mClient.onBottomPull(bottomPullDistance(event));
+                    endBottomPull(!atBottom);
                     mScrolledWithFinger = false;
                     return true;
                 }
@@ -232,10 +233,21 @@ public final class TerminalView extends View {
                     sendMouseEventCode(e, TerminalEmulator.MOUSE_LEFT_BUTTON_MOVED, true);
                 } else {
                     mScrolledWithFinger = true;
-                    if (mFirstScrollOfGesture && mCanPullAtBottom) {
-                        float up = mPullStartY - e.getRawY();
-                        mPullingAtBottom = up > Math.abs(e.getRawX() - mPullStartX) && mScroll.isAtBottom()
-                            && mClient.canPullAtBottom();
+                    boolean programScroll = scrollGoesToProgram();
+                    if (mPullingAtBottom && !canStartBottomPull(programScroll)) endBottomPull(true);
+                    if (mCanPullAtBottom && !mPullingAtBottom) {
+                        if (mFirstScrollOfGesture) {
+                            float up = mPullStartY - e.getRawY();
+                            if (up <= Math.abs(e.getRawX() - mPullStartX)) mCanPullAtBottom = false;
+                        }
+                        if (mCanPullAtBottom && distanceY > 0 && canStartBottomPull(programScroll)) {
+                            mPullingAtBottom = true;
+                            // Movement already sent to the program doesn't fill the ring.
+                            mPullStartY = mFirstScrollOfGesture ? mPullStartY - mTouchSlop : e.getRawY();
+                            mScrollRemainder = 0f;
+                        } else if (!programScroll) {
+                            mCanPullAtBottom = false;
+                        }
                     }
                     if (mFirstScrollOfGesture) {
                         mFirstScrollOfGesture = false;
@@ -243,15 +255,12 @@ public final class TerminalView extends View {
                         if (distance > 0) distanceY *= Math.max(0, distance - mTouchSlop) / distance;
                     }
                     if (mPullingAtBottom) {
-                        if (mScroll.isAtBottom()) {
-                            mClient.onBottomPull(bottomPullDistance(e));
-                            return true;
-                        }
-                        endBottomPull(true);
+                        mClient.onBottomPull(bottomPullDistance(e));
+                        return true;
                     }
                     if (wheelGoesToSink()) {
                         wheelByPixels(distanceY);
-                    } else if (scrollGoesToProgram()) {
+                    } else if (programScroll) {
                         distanceY += mScrollRemainder;
                         int deltaRows = (int) (distanceY / mRenderer.mFontLineSpacing);
                         mScrollRemainder = distanceY - deltaRows * mRenderer.mFontLineSpacing;
@@ -1008,8 +1017,12 @@ public final class TerminalView extends View {
         return true;
     }
 
+    private boolean canStartBottomPull(boolean programScroll) {
+        return mScroll.isAtBottom() && mClient.canPullAtBottom(programScroll);
+    }
+
     private float bottomPullDistance(MotionEvent event) {
-        return Math.max(0, mPullStartY - event.getRawY() - mTouchSlop);
+        return Math.max(0, mPullStartY - event.getRawY());
     }
 
     private void endBottomPull(boolean cancelled) {
