@@ -8,17 +8,21 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
@@ -42,6 +46,7 @@ import kotlinx.serialization.json.encodeToJsonElement
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -118,8 +123,28 @@ class TabOverviewTest {
         rule.waitUntil(5_000) { ThumbnailKey(current.hostId, "s2", "b5") in model.tabThumbnails.screens.value }
         assertTrue(ThumbnailKey(current.hostId, "s2", "b4") !in model.tabThumbnails.screens.value)
         assertEquals(0, rex.count("data.connect"))
-        card("Other tab").performClick()
+        val other = cardMatcher("Other tab")
+        val preview = rule.onNodeWithTag("overview-card-preview", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        val zoom = rule.onNodeWithTag("overview-zoom")
+        rule.mainClock.autoAdvance = false
+        rule.onNode(other).performClick()
+        rule.mainClock.advanceTimeBy(32)
+        val from = zoom.fetchSemanticsNode().boundsInRoot
+        assertEquals(preview.left, from.left, 2f)
+        assertEquals(preview.top, from.top, 2f)
+        assertEquals(preview.width, from.width, 2f)
+        assertEquals(preview.height, from.height, 2f)
+
+        rule.mainClock.advanceTimeBy(112)
+        val expanding = zoom.fetchSemanticsNode().boundsInRoot
+        assertTrue(expanding.width > from.width)
+        assertTrue(expanding.height > from.height)
+        rule.runOnIdle { assertNull(opened) }
+
+        rule.mainClock.advanceTimeBy(200)
         rule.runOnIdle { assertEquals(Target(current.hostId, "s2", "w4", "b5"), opened) }
+        zoom.assertDoesNotExist()
     }
 
     @Test
@@ -134,8 +159,44 @@ class TabOverviewTest {
         rule.runOnIdle { assertTrue(adding) }
     }
 
-    private fun card(title: String) = rule.onNode(hasText(title) and hasClickAction() and
-        SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))
+    @Test
+    fun tappingEmptyGridSpaceDismissesButTappingThePageDotsDoesNot() {
+        show()
+        rule.onNodeWithContentDescription("Page 1 of 2").performTouchInput { click() }
+        rule.onNodeWithContentDescription("Choose host").assertIsDisplayed()
+        val grid = rule.onNodeWithTag("overview-grid")
+        rule.mainClock.autoAdvance = false
+        grid.performTouchInput { click(Offset(width * 0.75f, height * 0.8f)) }
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(112)
+        rule.onNodeWithTag("overview-zoom").assertExists()
+        rule.onNodeWithContentDescription("Choose host").assertExists()
+        rule.mainClock.advanceTimeBy(250)
+        rule.onNodeWithContentDescription("Choose host").assertDoesNotExist()
+        rule.runOnIdle { assertNull(opened) }
+    }
+
+    @Test
+    fun closingOnAnotherPageZoomsAtTheCenter() {
+        show()
+        card("Second tab").performTouchInput { swipeLeft(startX = right - 10f, endX = -width.toFloat()) }
+        rule.onNodeWithContentDescription("Page 2 of 2").assertIsDisplayed()
+        val root = rule.onRoot().fetchSemanticsNode().boundsInRoot
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithContentDescription("Dismiss tab overview").performClick()
+        rule.mainClock.advanceTimeBy(112)
+        val bounds = rule.onNodeWithTag("overview-zoom").fetchSemanticsNode().boundsInRoot
+        assertEquals(root.center.x, bounds.center.x, 1f)
+        assertEquals(root.center.y, bounds.center.y, 1f)
+        assertTrue(bounds.width < root.width)
+        rule.mainClock.advanceTimeBy(250)
+        rule.onNodeWithContentDescription("Choose host").assertDoesNotExist()
+    }
+
+    private fun card(title: String) = rule.onNode(cardMatcher(title))
+
+    private fun cardMatcher(title: String) = hasText(title) and hasClickAction() and
+        SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)
 
     private fun selected(value: Boolean) = SemanticsMatcher.expectValue(SemanticsProperties.Selected, value)
 

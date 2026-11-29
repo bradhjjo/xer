@@ -3,14 +3,18 @@ package com.jeffarese.rexmobile.ui
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -31,6 +35,7 @@ import com.jeffarese.rexmobile.model.ThumbnailKey
 import com.jeffarese.rexmobile.rex.BlockInfo
 import com.jeffarese.rexmobile.rex.Layer
 import com.jeffarese.rexmobile.rex.LayoutNode
+import com.jeffarese.rexmobile.rex.SessionSummary
 import com.jeffarese.rexmobile.rex.SessionView
 import com.jeffarese.rexmobile.rex.WindowView
 import com.jeffarese.rexmobile.terminal.emulator.TextStyle
@@ -117,6 +122,62 @@ class TerminalScreenTest {
         rule.onNodeWithContentDescription("Choose host").assertIsDisplayed()
         rule.onNodeWithContentDescription("Dismiss tab overview").performClick()
         rule.onNodeWithContentDescription("Choose host").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Pane 1, bash").assertIsDisplayed()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun theTerminalZoomsIntoItsCardAndTheOverviewTitleReversesIt() {
+        openTwoPaneTab()
+        val terminal = rule.onNodeWithTag("terminal-viewport").fetchSemanticsNode().boundsInRoot
+        val zoom = rule.onNodeWithTag("overview-zoom")
+        val preview = rule.onNodeWithTag("overview-card-preview", useUnmergedTree = true)
+        val hostChip = rule.onNodeWithContentDescription("Choose host")
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithText("Named tab").performClick()
+        rule.mainClock.advanceTimeBy(96)
+        hostChip.assertExists()
+        val shrinking = zoom.fetchSemanticsNode().boundsInRoot
+        val card = preview.fetchSemanticsNode().boundsInRoot
+        assertTrue(shrinking.width < terminal.width)
+        assertTrue(shrinking.width > card.width)
+
+        rule.mainClock.advanceTimeBy(192)
+        val arriving = zoom.fetchSemanticsNode().boundsInRoot
+        assertEquals(card.left, arriving.left, 12f)
+        assertEquals(card.top, arriving.top, 12f)
+        assertEquals(card.width, arriving.width, 12f)
+        assertEquals(card.height, arriving.height, 12f)
+        rule.mainClock.advanceTimeBy(80)
+        zoom.assertDoesNotExist()
+        preview.assertIsDisplayed()
+
+        rule.onNode(SemanticsMatcher("overview title") {
+            it.config.getOrElseNullable(SemanticsActions.OnClick) { null }?.label == "Dismiss tab overview"
+        }).performTouchInput { click() }
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(112)
+        assertTrue(zoom.fetchSemanticsNode().boundsInRoot.width > card.width)
+        hostChip.assertExists()
+        rule.mainClock.advanceTimeBy(250)
+        hostChip.assertDoesNotExist()
+        rule.onNodeWithContentDescription("Pane 1, bash").assertIsDisplayed()
+    }
+
+    @Test
+    fun backClosesTheOverviewAfterTheZoom() {
+        lateinit var pressBack: () -> Unit
+        openTwoPaneTab(captureBack = { pressBack = it })
+        rule.onNodeWithText("Named tab").performClick()
+        val hostChip = rule.onNodeWithContentDescription("Choose host").assertIsDisplayed()
+        rule.mainClock.autoAdvance = false
+        rule.runOnIdle { pressBack() }
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(112)
+        hostChip.assertExists()
+        rule.onNodeWithTag("overview-zoom").assertExists()
+        rule.mainClock.advanceTimeBy(250)
+        hostChip.assertDoesNotExist()
         rule.onNodeWithContentDescription("Pane 1, bash").assertIsDisplayed()
     }
 
@@ -299,6 +360,7 @@ class TerminalScreenTest {
     private fun openTwoPaneTab(
         onOverview: () -> Unit = {},
         seed: (AppModel, ThumbnailKey) -> Unit = { _, _ -> },
+        captureBack: (() -> Unit) -> Unit = {},
     ): MutableStateFlow<HostState> {
         val model = ApplicationProvider.getApplicationContext<RexMobileApp>().model
         val host = model.hostStore.add("nowhere", "127.0.0.1:1")
@@ -319,12 +381,17 @@ class TerminalScreenTest {
         )
         val session = SessionView(label = "Dev session", windows = listOf(tab, WindowView("other", label = "Other tab")))
         state.update { it.copy(
+            sessions = listOf(SessionSummary("session", "Dev session")),
             views = mapOf("session" to session),
             blocks = mapOf("a" to BlockMeta("session", process = "bash"), "b" to BlockMeta("session", process = "claude")),
         ) }
         rule.setContent {
             val view = LocalView.current
-            SideEffect { terminalComposeView = view }
+            val back = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+            SideEffect {
+                terminalComposeView = view
+                captureBack(back::onBackPressed)
+            }
             RexTheme { TerminalScreen(model, Target(host.id, "session", "window", null), onBack = {}, onOverview = onOverview) }
         }
         return state

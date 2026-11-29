@@ -639,25 +639,26 @@ fun TerminalScreen(
     )
 
     if (overviewShown) {
-        Box(Modifier.fillMaxSize().background(Rex.bg).statusBarsPadding().navigationBarsPadding()) {
-            TabOverview(
-                model, current = Target(conn.id, sid, win?.windowId ?: target.windowId, blockId), liveTerminal = terminal,
-                onOpen = { next ->
-                    overviewShown = false
-                    openTarget(next)
-                },
-                onDismiss = { overviewShown = false },
-                onMore = {
-                    overviewShown = false
-                    menuLinks = terminal?.let(::screenLinks).orEmpty()
-                    menu = true
-                },
-                onAddHost = {
-                    overviewShown = false
-                    onHosts()
-                },
-            )
-        }
+        TabOverview(
+            model, current = Target(conn.id, sid, win?.windowId ?: target.windowId, blockId), liveTerminal = terminal,
+            onOpen = { next ->
+                overviewShown = false
+                openTarget(next)
+            },
+            onDismiss = { overviewShown = false },
+            onMore = {
+                overviewShown = false
+                menuLinks = terminal?.let(::screenLinks).orEmpty()
+                menu = true
+            },
+            onAddHost = {
+                overviewShown = false
+                onHosts()
+            },
+            modifier = Modifier.statusBarsPadding().navigationBarsPadding()
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
+            terminalViewport = viewport,
+        )
     }
 
     linksDialog?.let { links -> LinksDialog(links, context, onDismiss = { linksDialog = null }) }
