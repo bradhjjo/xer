@@ -1,0 +1,1 @@
+A simpler terminal and Home, like the Rex iOS app: one floating line on top of the terminal, a pane handle at the bottom, a tab overview with each tab's real screen, and a Home of hosts, sessions and tabs where only agents that need you get a card.
