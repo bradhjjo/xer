@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -22,7 +23,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,7 +42,10 @@ import androidx.compose.ui.unit.dp
 import com.jeffarese.rexmobile.model.BlockMeta
 import kotlinx.coroutines.delay
 
-internal val PANE_HANDLE_HEIGHT = 48.dp
+internal val PANE_HANDLE_HEIGHT = 36.dp
+
+// Light enough to sit quietly under the terminal.
+private const val HANDLE_FILL_ALPHA = 0.55f
 
 @Composable
 internal fun PaneHandle(
@@ -67,7 +70,8 @@ internal fun PaneHandle(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         LazyRow(
-            modifier = Modifier.weight(1f, fill = false).clip(CircleShape).background(Rex.surfaceHigh).selectableGroup(),
+            modifier = Modifier.weight(1f, fill = false).clip(CircleShape).background(Rex.surfaceHigh.copy(alpha = HANDLE_FILL_ALPHA))
+                .selectableGroup(),
             state = listState,
         ) {
             itemsIndexed(panes, key = { _, id -> id }) { index, id ->
@@ -75,20 +79,24 @@ internal fun PaneHandle(
                 val title = blockTitle(meta)
                 val active = id == selected
                 Box(
-                    Modifier.size(width = 48.dp, height = 32.dp).clip(CircleShape)
+                    Modifier.size(width = 38.dp, height = 26.dp).clip(CircleShape)
                         .selectable(selected = active, role = Role.Tab) { onSelect(id) }
                         .semantics { contentDescription = "Pane ${index + 1}, $title" }
-                        .then(if (active) Modifier.background(Rex.accentSoft) else Modifier),
+                        .then(if (active) Modifier.background(Rex.accentSoft.copy(alpha = HANDLE_FILL_ALPHA)) else Modifier),
                     contentAlignment = Alignment.Center,
                 ) {
-                    ProgramIcon(programOf(meta), size = 22.dp)
+                    ProgramIcon(programOf(meta), size = 17.dp)
                 }
             }
         }
-        IconButton(onClick = onSplit, enabled = canSplit) {
-            Box(Modifier.size(32.dp).background(Rex.surfaceHigh, CircleShape), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.size(PANE_HANDLE_HEIGHT).clip(CircleShape)
+                .clickable(enabled = canSplit, role = Role.Button, onClick = onSplit),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(Modifier.size(26.dp).background(Rex.surfaceHigh.copy(alpha = HANDLE_FILL_ALPHA), CircleShape), contentAlignment = Alignment.Center) {
                 Icon(
-                    Icons.Outlined.Add, "Split pane", modifier = Modifier.size(20.dp),
+                    Icons.Outlined.Add, "Split pane", modifier = Modifier.size(16.dp),
                     tint = if (canSplit) Rex.text else Rex.textDim,
                 )
             }
