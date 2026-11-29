@@ -1,0 +1,1 @@
+A named tab keeps its name on Home's board too, with what the agent is doing beneath it.
