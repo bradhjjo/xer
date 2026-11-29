@@ -19,6 +19,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
+import com.jeffarese.rexmobile.ui.Motion
 import com.jeffarese.rexmobile.model.BlockMeta
 import com.jeffarese.rexmobile.model.ConnStatus
 import com.jeffarese.rexmobile.model.HostState
@@ -97,6 +98,8 @@ class PredictiveBackTest {
 
         rule.mainClock.autoAdvance = false
         pick.performClick()
+        // The palette finishes leaving before it routes.
+        rule.mainClock.advanceTimeBy(Motion.FADE_MS + 32L)
         rule.mainClock.advanceTimeBy(96)
         rule.onAllNodesWithTag("terminal-viewport").assertCountEquals(2)
         assertViewportCount(1)
