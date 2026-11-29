@@ -1,0 +1,1 @@
+Pull up past the bottom of a Claude pane to open a side chat: a ring fills as you pull, and your question goes to that pane's Claude as /btw without adding to the session. Swiping between panes or picking another tab in the overview now previews the part of the screen with the cursor and switches once, with no flicker, after the terminal has drawn at your phone's size.
