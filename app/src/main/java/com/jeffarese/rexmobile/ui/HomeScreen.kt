@@ -1136,11 +1136,12 @@ private fun WindowGroup(
             if (!closeTab(context, model, feedback, conn, sessionId, w)) closing = closing - w.windowId
         }
     }
+    val ordered = remember(windows, metas, live) { windows.sortedBy { tabOrder(it, metas, live) } }
     Column(
         Modifier.padding(horizontal = 16.dp, vertical = 2.dp).fillMaxWidth()
             .clip(RoundedCornerShape(18.dp)).background(Rex.surface).animateContentSize(),
     ) {
-        windows.forEachIndexed { i, w ->
+        ordered.forEachIndexed { i, w ->
             key(w.windowId) {
                 var menu by remember { mutableStateOf(false) }
                 val isClosing = w.windowId in closing
@@ -1160,7 +1161,7 @@ private fun WindowGroup(
                     }
                 }
             }
-            if (i < windows.lastIndex) HorizontalDivider(color = Rex.divider, thickness = 0.5.dp, modifier = Modifier.padding(start = 52.dp))
+            if (i < ordered.lastIndex) HorizontalDivider(color = Rex.divider, thickness = 0.5.dp, modifier = Modifier.padding(start = 52.dp))
         }
     }
     tabToRename?.let { w ->
@@ -1172,6 +1173,22 @@ private fun WindowGroup(
     }
     confirmClose?.let { w ->
         CloseManagementDialog("tab", conn.config.label, onDismiss = { confirmClose = null }) { confirmCloseTab(w) }
+    }
+}
+
+/**
+ * Where a tab goes in its session's list: the ones that need the user first (asking, then failed), then the
+ * working ones, then the rest, and finished ones last. Any pane counts; work isn't claimed on an offline host.
+ * The sort is stable, so tabs in the same state keep the host's order.
+ */
+internal fun tabOrder(w: WindowView, metas: Map<String, BlockMeta>, live: Boolean): Int {
+    val states = w.blocks.flatMapTo(mutableSetOf()) { b -> metas[b.blockId]?.statuses.orEmpty().map { it.state } }
+    return when {
+        "blocked" in states -> 0
+        "error" in states -> 1
+        live && "working" in states -> 2
+        "done" in states -> 4
+        else -> 3
     }
 }
 
