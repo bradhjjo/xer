@@ -1,33 +1,57 @@
 """xer's mark: a bold x with a terminal cursor, drawn here so every size comes from one source.
 
-    python3 art/logo/make_logo.py [repo root]
+    uv run -q --with pillow python -I art/logo/make_logo.py [repo root]
 
-Writes the launcher icon (adaptive foreground and monochrome), the notification icon, the mark the
-app shows in its header and welcome, and the README logo. Needs Pillow.
+Writes the adaptive launcher layers (gradient background, white foreground and monochrome),
+the white notification icon, and the rounded tiles for the app and README.
 """
 import sys
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageColor, ImageDraw
 
 ROOT = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[2]
 RES = ROOT / "app/src/main/res"
 
-BACKGROUND = (14, 26, 36, 255)  # ic_launcher_background.xml: #FF0E1A24
-TOP = (56, 225, 200)  # teal
-BOTTOM = (138, 108, 255)  # violet
 SS = 4  # supersampling
+ADAPTIVE = 108
+VIEWPORT = 72
+
+# Rex's warm upper-right glow and cool lower-left edge, with pink off the white strokes.
+X_STOPS = (0.0, 0.48, 0.74, 1.0)
+Y_STOPS = (0.0, 0.45, 1.0)
+COLORS = (
+    ("#E36CDA", "#FF661C", "#FF8B14", "#FFC500"),
+    ("#B87DFF", "#CA4EB5", "#FDC7DA", "#FF735D"),
+    ("#5FC6FF", "#9661ED", "#BC52CE", "#D76AF3"),
+)
 
 
-def gradient(size):
-    """A top-left to bottom-right blend from TOP to BOTTOM."""
-    g = Image.new("RGBA", (size, size))
-    px = g.load()
-    for y in range(size):
-        for x in range(size):
-            t = (x + y) / (2 * (size - 1))
-            px[x, y] = tuple(round(a + (b - a) * t) for a, b in zip(TOP, BOTTOM)) + (255,)
-    return g
+def blend_positions(size, stops, visible):
+    for i in range(size):
+        # Extend the nearest edge through the adaptive icon's bleed.
+        p = min(1.0, max(0.0, 0.5 + ((i + 0.5) / size - 0.5) / visible))
+        j = next(j for j in range(len(stops) - 1) if p <= stops[j + 1])
+        t = (p - stops[j]) / (stops[j + 1] - stops[j])
+        yield j, t * t * (3 - 2 * t)
+
+
+def lerp(a, b, t):
+    return tuple(v + (w - v) * t for v, w in zip(a, b))
+
+
+def gradient(size, visible=1.0):
+    """Blend horizontally and vertically across the colour mesh."""
+    xs = list(blend_positions(size, X_STOPS, visible))
+    rows = []
+    for colors in COLORS:
+        rgb = [ImageColor.getrgb(color) for color in colors]
+        rows.append([lerp(rgb[j], rgb[j + 1], t) for j, t in xs])
+    pixels = bytearray()
+    for j, t in blend_positions(size, Y_STOPS, visible):
+        for a, b in zip(rows[j], rows[j + 1]):
+            pixels.extend(round(v) for v in lerp(a, b, t))
+    return Image.frombytes("RGB", (size, size), bytes(pixels))
 
 
 def mark_mask(size, inset):
@@ -53,12 +77,6 @@ def mark_mask(size, inset):
     return m.resize((size, size), Image.LANCZOS)
 
 
-def colored(size, inset):
-    img = gradient(size)
-    img.putalpha(mark_mask(size, inset))
-    return img
-
-
 def white(size, inset):
     img = Image.new("RGBA", (size, size), (255, 255, 255, 0))
     img.putalpha(mark_mask(size, inset))
@@ -66,12 +84,13 @@ def white(size, inset):
 
 
 def on_tile(size):
-    """The mark on the launcher background, rounded, for the README."""
+    """The white mark on a rounded tile for the app and README."""
     big = size * SS
-    tile = Image.new("RGBA", (big, big), (0, 0, 0, 0))
-    ImageDraw.Draw(tile).rounded_rectangle([0, 0, big - 1, big - 1], radius=round(big * 0.22), fill=BACKGROUND)
-    tile = tile.resize((size, size), Image.LANCZOS)
-    tile.alpha_composite(colored(size, round(size * 0.22)))
+    mask = Image.new("L", (big, big), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, big - 1, big - 1], radius=round(big * 0.22), fill=255)
+    tile = gradient(size)
+    tile.putalpha(mask.resize((size, size), Image.LANCZOS))
+    tile.alpha_composite(white(size, round(size * 0.18)))
     return tile
 
 
@@ -83,13 +102,15 @@ def save(img, path):
 
 DENSITIES = {"mdpi": 1, "hdpi": 1.5, "xhdpi": 2, "xxhdpi": 3, "xxxhdpi": 4}
 for name, scale in DENSITIES.items():
-    # An adaptive icon is 108dp, of which the middle 66dp always shows.
-    fg = round(108 * scale)
-    save(colored(fg, round(fg * 0.30)), RES / f"drawable-{name}/ic_launcher_foreground.png")
-    save(white(fg, round(fg * 0.30)), RES / f"drawable-{name}/ic_launcher_monochrome.png")
+    # The 108dp layers have a 72dp viewport and a 66dp safe zone for the mark.
+    layer = round(ADAPTIVE * scale)
+    mark = white(layer, round(layer * 0.30))
+    save(gradient(layer, VIEWPORT / ADAPTIVE), RES / f"drawable-{name}/ic_launcher_background.png")
+    save(mark, RES / f"drawable-{name}/ic_launcher_foreground.png")
+    save(mark, RES / f"drawable-{name}/ic_launcher_monochrome.png")
     # A notification icon is 24dp, white on clear, with 2dp around it.
     n = round(24 * scale)
     save(white(n, round(n * 2 / 24)), RES / f"drawable-{name}/ic_notification.png")
-# Shown at up to 72dp in the app.
-save(colored(288, 0), RES / "drawable-nodpi/xer_mark.png")
+# Shown at 21–72dp in the app.
+save(on_tile(288), RES / "drawable-nodpi/xer_mark.png")
 save(on_tile(512), ROOT / "art/preview/logo.png")

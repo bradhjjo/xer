@@ -1,6 +1,6 @@
 # xer, a client for Rex
 
-<p align="center"><img src="art/preview/logo.png" width="128" alt="xer: a bold x in a teal to violet gradient beside a terminal cursor, on deep navy."></p>
+<p align="center"><img src="art/preview/logo.png" width="128" alt="xer: a white x and terminal cursor on a rounded tile blending orange, gold, magenta, violet and sky blue."></p>
 
 An unofficial Android client for [Rex](https://www.superlogical.com), Superlogical's multiplexer.
 It shows what your agents are doing on every machine at once, and opens a real terminal,
