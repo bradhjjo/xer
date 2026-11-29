@@ -1,0 +1,1 @@
+Swiping between panes now follows your finger, with the next pane's screen joined beside the current one like a panorama, and the xer icon takes on the Rex app's warm orange, magenta and violet colours.
