@@ -140,6 +140,8 @@ class AppModel(
     /** Claude's prompts read and answered without opening their panes, as from a notification. */
     val prompts = PanePrompts()
 
+    internal val tabThumbnails = TabThumbnails()
+
     /** The app's themes, for Settings to offer. */
     val themes = Themes(context)
 

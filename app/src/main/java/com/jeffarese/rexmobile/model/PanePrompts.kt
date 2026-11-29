@@ -14,6 +14,7 @@ import com.jeffarese.rexmobile.terminal.RemoteTerminal
 import com.jeffarese.rexmobile.terminal.ScreenInfo
 import com.jeffarese.rexmobile.terminal.ScreenPrompt
 import com.jeffarese.rexmobile.terminal.ScreenReader
+import com.jeffarese.rexmobile.terminal.emulator.TerminalEmulator
 import com.jeffarese.rexmobile.terminal.emulator.TerminalSession
 import com.jeffarese.rexmobile.terminal.emulator.TerminalSessionClient
 import kotlinx.coroutines.CancellationException
@@ -127,56 +128,8 @@ class PanePrompts {
     }
 
     /** The pane's screen as its terminal would read it; null if it can't be read. */
-    private suspend fun screen(host: HostConnection, sessionId: String, blockId: String): ScreenInfo? = quietly {
-        val size = host.blockMethod(sessionId, blockId, "size", timeoutMs = CALL_MS) as? JsonObject
-        val columns = size?.int("columns")
-        val rows = size?.int("rows")
-        if (columns == null || rows == null || columns <= 0 || rows <= 0) return@quietly null
-        val vt = redraw(host, sessionId, blockId, columns, rows)
-        withContext(Dispatchers.Default) { screenOf(vt, columns, rows) }
-    }
-
-    /**
-     * The pane's redraw as escape sequences, as the terminal reads it, but of a long history only
-     * the end: the screen's [rows] lines, each about [columns] wide.
-     */
-    private suspend fun redraw(host: HostConnection, sessionId: String, blockId: String, columns: Int, rows: Int): String {
-        val first = RexJson.decodeFromJsonElement<FormatResult>(
-            host.blockMethod(sessionId, blockId, "format", buildJsonObject {
-                put("format", "vt")
-                put("extra_cursor", true)
-                put("extra_modes", true)
-                put("extra_scrolling_region", true)
-                put("extra_style", true)
-                put("extra_charsets", true)
-                put("extra_tabstops", true)
-                put("max_bytes", HEAD_BYTES)
-            }, timeoutMs = CALL_MS),
-        )
-        val id = first.id ?: return first.content
-        val total = first.total ?: return first.content + readBlob(host, sessionId, blockId, id, first.content.toByteArray().size.toLong(), Long.MAX_VALUE, cut = false)
-        val tail = rows.toLong() * (columns + RemoteTerminal.LINE_OVERHEAD_BYTES)
-        return FormatTail.load(first.content, total, rows, tail) { from, until, cut -> readBlob(host, sessionId, blockId, id, from, until, cut) }
-    }
-
-    /** A format result from byte [from] to at least [until], or to its end. [cut]: [from] may fall inside a character. */
-    private suspend fun readBlob(host: HostConnection, sessionId: String, blockId: String, id: Long, from: Long, until: Long, cut: Boolean): String {
-        val sb = StringBuilder()
-        var at = from
-        while (at < until) {
-            val part = host.blockMethod(sessionId, blockId, "blob_read", buildJsonObject {
-                put("id", id)
-                put("offset", at)
-                // A screen's worth, with room for the escaping the limit counts.
-                put("max_bytes", minOf(until - at, MAX_BLOB_BYTES) * 5 / 4 + 1024)
-            }, timeoutMs = CALL_MS).jsonObject
-            val data = part.str("data").orEmpty()
-            at += FormatTail.bytesRead(data, fromAnyOffset = cut && sb.isEmpty())
-            sb.append(data)
-            if ((part["eof"] as? JsonPrimitive)?.content == "true" || data.isEmpty()) break
-        }
-        return sb.toString()
-    }
+    private suspend fun screen(host: HostConnection, sessionId: String, blockId: String): ScreenInfo? =
+        readPaneScreen(host, sessionId, blockId, ScreenReader::read)
 
     /** Press [keys] in the pane, each pressed and let go in order, as the terminal sends keys. False if one may not have gone. */
     private suspend fun press(host: HostConnection, sessionId: String, blockId: String, keys: List<RemoteKey>): Boolean =
@@ -206,15 +159,8 @@ class PanePrompts {
         /** How long the screen is watched for an answered prompt to go, and how often it is read meanwhile. */
         private const val CONFIRM_MS = 2_500L
         private const val CONFIRM_EVERY_MS = 400L
-        /** The longest a call may take. A screen's redraw is a few KB, but the link may be slow. */
-        private const val CALL_MS = 3_000L
         /** The longest pressing an answer may take, every key's press and release. */
         private const val PRESS_MS = 3_000L
-        /** The first part of a redraw: its opening modes, or a screen with little history whole. */
-        private const val HEAD_BYTES = 8 * 1024
-        private const val MAX_BLOB_BYTES = 192L * 1024
-        /** Rows the emulator a screen is read into keeps above it: only its fewest. */
-        private const val HISTORY_ROWS = 100
 
         /** The options of [prompt] that answer it, each pressed by its number. */
         internal fun answersOf(prompt: ScreenPrompt): List<PromptOption> =
@@ -234,21 +180,86 @@ class PanePrompts {
         }
 
         /** [vt], a pane's redraw, as an emulator [columns] by [rows] reads it. */
-        internal fun screenOf(vt: String, columns: Int, rows: Int): ScreenInfo {
-            // Nothing here goes back to the pane, such as the emulator's answers to queries in the redraw.
-            val session = TerminalSession(HISTORY_ROWS, Unseen, object : TerminalSession.RemoteInput {
-                override fun write(data: ByteArray, offset: Int, count: Int) = Unit
-                override fun onViewSize(columns: Int, rows: Int) = Unit
-            })
-            try {
-                session.setRemoteSize(columns, rows)
-                val bytes = vt.toByteArray()
-                session.feed(bytes, bytes.size)
-                return ScreenReader.read(session.emulator)
-            } finally {
-                session.release()
-            }
-        }
+        internal fun screenOf(vt: String, columns: Int, rows: Int): ScreenInfo =
+            decodePaneScreen(vt, columns, rows, ScreenReader::read)
+    }
+}
+
+/** The longest a call may take. A screen's redraw is a few KB, but the link may be slow. */
+private const val CALL_MS = 3_000L
+/** The first part of a redraw: its opening modes, or a screen with little history whole. */
+private const val HEAD_BYTES = 8 * 1024
+private const val MAX_BLOB_BYTES = 192L * 1024
+/** Rows the emulator a screen is read into keeps above it: only its fewest. */
+private const val HISTORY_ROWS = 100
+
+/** Read a screen without opening a data stream. [capture] must not retain the temporary emulator. */
+internal suspend fun <T> readPaneScreen(
+    host: HostConnection,
+    sessionId: String,
+    blockId: String,
+    capture: (TerminalEmulator) -> T,
+): T? = quietly {
+    val size = host.blockMethod(sessionId, blockId, "size", timeoutMs = CALL_MS) as? JsonObject
+    val columns = size?.int("columns")
+    val rows = size?.int("rows")
+    if (columns == null || rows == null || columns <= 0 || rows <= 0) return@quietly null
+    val vt = redraw(host, sessionId, blockId, columns, rows)
+    withContext(Dispatchers.Default) { decodePaneScreen(vt, columns, rows, capture) }
+}
+
+/** A pane's redraw as escape sequences; of a long history only the end. */
+private suspend fun redraw(host: HostConnection, sessionId: String, blockId: String, columns: Int, rows: Int): String {
+    val first = RexJson.decodeFromJsonElement<FormatResult>(
+        host.blockMethod(sessionId, blockId, "format", buildJsonObject {
+            put("format", "vt")
+            put("extra_cursor", true)
+            put("extra_modes", true)
+            put("extra_scrolling_region", true)
+            put("extra_style", true)
+            put("extra_charsets", true)
+            put("extra_tabstops", true)
+            put("max_bytes", HEAD_BYTES)
+        }, timeoutMs = CALL_MS),
+    )
+    val id = first.id ?: return first.content
+    val total = first.total ?: return first.content + readBlob(host, sessionId, blockId, id, first.content.toByteArray().size.toLong(), Long.MAX_VALUE, cut = false)
+    val tail = rows.toLong() * (columns + RemoteTerminal.LINE_OVERHEAD_BYTES)
+    return FormatTail.load(first.content, total, rows, tail) { from, until, cut -> readBlob(host, sessionId, blockId, id, from, until, cut) }
+}
+
+/** A format result from byte [from] to at least [until], or to its end. [cut]: [from] may fall inside a character. */
+private suspend fun readBlob(host: HostConnection, sessionId: String, blockId: String, id: Long, from: Long, until: Long, cut: Boolean): String {
+    val sb = StringBuilder()
+    var at = from
+    while (at < until) {
+        val part = host.blockMethod(sessionId, blockId, "blob_read", buildJsonObject {
+            put("id", id)
+            put("offset", at)
+            // A screen's worth, with room for the escaping the limit counts.
+            put("max_bytes", minOf(until - at, MAX_BLOB_BYTES) * 5 / 4 + 1024)
+        }, timeoutMs = CALL_MS).jsonObject
+        val data = part.str("data").orEmpty()
+        at += FormatTail.bytesRead(data, fromAnyOffset = cut && sb.isEmpty())
+        sb.append(data)
+        if ((part["eof"] as? JsonPrimitive)?.content == "true" || data.isEmpty()) break
+    }
+    return sb.toString()
+}
+
+private fun <T> decodePaneScreen(vt: String, columns: Int, rows: Int, capture: (TerminalEmulator) -> T): T {
+    // Nothing here goes back to the pane, such as the emulator's answers to queries in the redraw.
+    val session = TerminalSession(HISTORY_ROWS, Unseen, object : TerminalSession.RemoteInput {
+        override fun write(data: ByteArray, offset: Int, count: Int) = Unit
+        override fun onViewSize(columns: Int, rows: Int) = Unit
+    })
+    try {
+        session.setRemoteSize(columns, rows)
+        val bytes = vt.toByteArray()
+        session.feed(bytes, bytes.size)
+        return capture(session.emulator)
+    } finally {
+        session.release()
     }
 }
 

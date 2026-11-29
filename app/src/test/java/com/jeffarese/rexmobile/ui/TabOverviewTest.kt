@@ -1,0 +1,183 @@
+package com.jeffarese.rexmobile.ui
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.test.core.app.ApplicationProvider
+import com.jeffarese.rexmobile.FakeRex
+import com.jeffarese.rexmobile.model.AppModel
+import com.jeffarese.rexmobile.model.ConnStatus
+import com.jeffarese.rexmobile.model.ThumbnailKey
+import com.jeffarese.rexmobile.rex.AttachedSession
+import com.jeffarese.rexmobile.rex.BlockInfo
+import com.jeffarese.rexmobile.rex.BootstrapResult
+import com.jeffarese.rexmobile.rex.Layer
+import com.jeffarese.rexmobile.rex.RexJson
+import com.jeffarese.rexmobile.rex.SessionList
+import com.jeffarese.rexmobile.rex.SessionSummary
+import com.jeffarese.rexmobile.rex.SessionView
+import com.jeffarese.rexmobile.rex.WindowView
+import com.jeffarese.rexmobile.terminal.RemoteTerminal
+import kotlinx.coroutines.cancel
+import kotlinx.serialization.json.encodeToJsonElement
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.util.concurrent.CompletableFuture
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w411dp-h914dp-xxhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class TabOverviewTest {
+    @get:Rule val rule = createComposeRule()
+
+    private val rex = FakeRex("b1", "b2", "b3", "b4", "b5")
+    private val context = ApplicationProvider.getApplicationContext<Context>().also {
+        it.getSharedPreferences("hosts", Context.MODE_PRIVATE).edit().putString("list", "[]").commit()
+    }
+    private val model = AppModel(context, rex)
+    private var visible by mutableStateOf(true)
+    private lateinit var current: Target
+    private lateinit var live: RemoteTerminal
+    private lateinit var overviewView: View
+    private var opened: Target? = null
+    private var adding = false
+
+    @After
+    fun tearDown() {
+        if (::live.isInitialized) live.close()
+        model.connections.value.forEach { it.disconnect() }
+        model.scope.cancel()
+    }
+
+    @Test
+    fun eachPageIsTwoColumnsWithAWhiteBorderOnlyAroundTheCurrentTab() {
+        show()
+        val a = card("First tab").assertIsDisplayed().assert(selected(true))
+        val b = card("Second tab").assertIsDisplayed().assert(selected(false))
+        val c = card("Third tab").assertIsDisplayed().assert(selected(false))
+        val first = a.getUnclippedBoundsInRoot()
+        val second = b.getUnclippedBoundsInRoot()
+        val third = c.getUnclippedBoundsInRoot()
+        assertEquals(first.top, second.top)
+        assertEquals((first.right - first.left).value, (second.right - second.left).value, 0.5f)
+        assertTrue(first.right < second.left)
+        assertEquals(first.left, third.left)
+        assertTrue(third.top > first.bottom)
+        rule.runOnIdle {
+            val bitmap = Bitmap.createBitmap(overviewView.width, overviewView.height, Bitmap.Config.ARGB_8888)
+            overviewView.draw(Canvas(bitmap))
+            with(rule.density) {
+                val y = first.top.roundToPx() + 2
+                assertEquals(android.graphics.Color.WHITE, bitmap.getPixel(((first.left + first.right) / 2).roundToPx(), y))
+                assertNotEquals(android.graphics.Color.WHITE, bitmap.getPixel(((second.left + second.right) / 2).roundToPx(), y))
+            }
+        }
+    }
+
+    @Test
+    fun swipingPagesReadsOnlyThatSessionAndTappingOpensItsShownPane() {
+        show()
+        rule.onNodeWithContentDescription("Page 1 of 2").assertIsDisplayed()
+        rule.waitUntil(5_000) { model.tabThumbnails.screens.value.size >= 3 }
+        val screens = model.tabThumbnails.screens.value
+        assertEquals(setOf("s1"), screens.keys.map { it.sessionId }.toSet())
+        assertTrue(screens.getValue(ThumbnailKey(current.hostId, "s1", "b1")).lines[0].any { it.text.startsWith("Already on screen") })
+        assertEquals(0, rex.count("data.connect"))
+
+        card("Second tab").performTouchInput { swipeLeft(startX = right - 10f, endX = -width.toFloat()) }
+        rule.onNodeWithContentDescription("Page 2 of 2").assertIsDisplayed()
+        rule.onNodeWithText("Other session").assertIsDisplayed()
+        card("Second tab").assertDoesNotExist()
+        rule.waitUntil(5_000) { ThumbnailKey(current.hostId, "s2", "b5") in model.tabThumbnails.screens.value }
+        assertTrue(ThumbnailKey(current.hostId, "s2", "b4") !in model.tabThumbnails.screens.value)
+        assertEquals(0, rex.count("data.connect"))
+        card("Other tab").performClick()
+        rule.runOnIdle { assertEquals(Target(current.hostId, "s2", "w4", "b5"), opened) }
+    }
+
+    @Test
+    fun hostMenuTicksTheSelectedHostAndOffersAddHost() {
+        show()
+        rule.onNodeWithContentDescription("Choose host").performClick()
+        rule.onNodeWithContentDescription("Current host").assertIsDisplayed().assert(selected(true)).assert(hasText("Studio"))
+        rule.onNodeWithText("Laptop").assertIsDisplayed().assert(selected(false)).performClick()
+        rule.onNodeWithContentDescription("Choose host").assert(hasText("Laptop")).performClick()
+        rule.onNodeWithContentDescription("Current host").assertIsDisplayed().assert(hasText("Laptop"))
+        rule.onNodeWithText("Add Host").assertIsDisplayed().performClick()
+        rule.runOnIdle { assertTrue(adding) }
+    }
+
+    private fun card(title: String) = rule.onNode(hasText(title) and hasClickAction() and
+        SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))
+
+    private fun selected(value: Boolean) = SemanticsMatcher.expectValue(SemanticsProperties.Selected, value)
+
+    private fun show() {
+        val sessions = listOf(
+            session("s1", "Main session", window("w1", "First tab", "b1"), window("w2", "Second tab", "b2"), window("w3", "Third tab", "b3")),
+            session("s2", "Other session", window("w4", "Other tab", "b4", "b5")),
+        )
+        rex.handle = { method, payload ->
+            when (method) {
+                "session.list" -> CompletableFuture.completedFuture(RexJson.encodeToJsonElement(SessionList(sessions.map { it.session })))
+                "session.bootstrap" -> CompletableFuture.completedFuture(RexJson.encodeToJsonElement(BootstrapResult("c1", sessions)))
+                else -> rex.answer(method, payload)
+            }
+        }
+        rex.blocks.forEach { it.screen = "\u001b[33mActual ${it.id}" }
+        val studio = model.hostStore.add("Studio", "studio.test")
+        model.hostStore.add("Laptop", "laptop.test")
+        rule.waitUntil(5_000) { model.connections.value.size == 2 }
+        model.connections.value.forEach { it.connect() }
+        rule.waitUntil(5_000) { model.hostStates.value.size == 2 && model.hostStates.value.all { it.second.status == ConnStatus.ONLINE } }
+        current = Target(studio.id, "s1", "w1", "b1")
+        // Seed the emulator independently of the fake's control screen.
+        live = RemoteTerminal(model.connection(studio.id)!!, "s1", "b1", rex)
+        live.session.setRemoteSize(80, 24)
+        val bytes = "Already on screen".toByteArray()
+        live.session.feed(bytes, bytes.size)
+        rule.setContent {
+            val view = LocalView.current
+            SideEffect { overviewView = view }
+            RexTheme {
+                if (visible) TabOverview(model, current, live, onOpen = { opened = it; visible = false },
+                    onDismiss = { visible = false }, onMore = {}, onAddHost = { adding = true })
+            }
+        }
+    }
+
+    private fun session(id: String, label: String, vararg windows: WindowView) =
+        AttachedSession(SessionSummary(id, label), SessionView(revision = 1, sessionId = id, windows = windows.toList()))
+
+    private fun window(id: String, label: String, vararg panes: String) = WindowView(
+        id, label, focusedBlockId = panes.first(), zoomedBlockId = panes.last(),
+        layers = listOf(Layer(blocks = panes.map { BlockInfo(it) })),
+    )
+}
