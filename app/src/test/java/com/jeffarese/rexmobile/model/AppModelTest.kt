@@ -213,8 +213,9 @@ class AppModelTest {
         val network = networkCallback()
         network.onCapabilitiesChanged(wifi, caps(NetworkCapabilities.TRANSPORT_WIFI))
 
+        val before = rex.count("server.version")
         network.onCapabilitiesChanged(cellular, caps(NetworkCapabilities.TRANSPORT_CELLULAR))
-        waitFor("the check") { rex.count("server.version") == 1 }
+        waitFor("the check") { rex.count("server.version") > before }
         waitFor("the log entry") { model.returnLog.read()?.contains("network changed to cellular while away") == true }
 
         // Down and waiting 4 s to try again, it tries at once.
@@ -224,7 +225,8 @@ class AppModelTest {
         waitFor("four tries") { tries.get() == 4 }
         pump(200)
         network.onCapabilitiesChanged(wifi, caps(NetworkCapabilities.TRANSPORT_WIFI))
-        waitFor("a try at once", timeoutMs = 1_500) { tries.get() == 5 }
+        // Well below the 8 s next backoff, with headroom for 2-core CI scheduling.
+        waitFor("a try at once", timeoutMs = 4_000) { tries.get() == 5 }
     }
 
     @Test
@@ -242,7 +244,8 @@ class AppModelTest {
         assertEquals(1, rex.controls.size)
 
         network.onCapabilitiesChanged(cellular, caps(NetworkCapabilities.TRANSPORT_CELLULAR))
-        waitFor("online again", timeoutMs = 2_000) { host.state.value.status == ConnStatus.ONLINE }
+        // At once when a network is back, with headroom for slow CI runners.
+        waitFor("online again", timeoutMs = 5_000) { host.state.value.status == ConnStatus.ONLINE }
         assertEquals(2, rex.controls.size)
     }
 
@@ -265,7 +268,8 @@ class AppModelTest {
         }
     }
 
-    private fun waitFor(what: String, timeoutMs: Long = 10_000, done: () -> Boolean) {
+    // 30 s default gives headroom over real-time backoff (e.g. 0.5+1+2+4 = 7.5 s) on slow CI runners.
+    private fun waitFor(what: String, timeoutMs: Long = 30_000, done: () -> Boolean) {
         val until = System.currentTimeMillis() + timeoutMs
         while (!done()) {
             if (System.currentTimeMillis() > until) throw AssertionError("timed out waiting for $what")

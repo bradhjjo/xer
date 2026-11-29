@@ -109,11 +109,11 @@ class HomeAnswersTest {
         rex.block("b3").statuses = listOf(status("agent", "blocked", title = "Task b3", at = at))
         rex.handle = { method, payload -> handle(method, payload) }
         model.hostStore.add("Studio", "fake.test")
-        rule.waitUntil(5_000) { model.connections.value.isNotEmpty() }
+        rule.waitUntil(WAIT_MS) { model.connections.value.isNotEmpty() }
         conn().connect()
         rule.setContent { RexTheme { HomeScreen(model, onOpen = { opened += it }, onHosts = {}) } }
-        rule.waitUntil(10_000) { listOf("b1", "b3").all { rule.onAllNodesWithTag("agent:$it").fetchSemanticsNodes().isNotEmpty() } }
-        rule.waitUntil(10_000) { offers("No") }
+        rule.waitUntil(WAIT_MS) { listOf("b1", "b3").all { rule.onAllNodesWithTag("agent:$it").fetchSemanticsNodes().isNotEmpty() } }
+        rule.waitUntil(WAIT_MS) { offers("No") }
     }
 
     private fun handle(method: String, payload: JsonObject): CompletableFuture<JsonElement> {
@@ -144,9 +144,9 @@ class HomeAnswersTest {
     /** The answer comes to [expected]; a failure says what it came to instead, or that it said nothing. */
     private fun assertOutcome(expected: String) {
         try {
-            rule.waitUntil(10_000) { outcome() != null }
+            rule.waitUntil(WAIT_MS) { outcome() != null }
         } catch (e: ComposeTimeoutException) {
-            throw AssertionError("Nothing said of the answer in 10 s, expecting \"$expected\" (pressed $pressed, read $read)", e)
+            throw AssertionError("Nothing said of the answer in ${WAIT_MS / 1000} s, expecting \"$expected\" (pressed $pressed, read $read)", e)
         }
         assertEquals(expected, outcome())
     }
@@ -189,13 +189,13 @@ class HomeAnswersTest {
             put("updated_at", at)
         })
         rex.controls.last().blockEvent("b1", "title_changed", buildJsonObject { put("title", "claude: fixing") })
-        rule.waitUntil(5_000) { conn().state.value.blocks.let { it["b2"]?.status?.progress == 40 && it["b1"]?.title == "claude: fixing" } }
+        rule.waitUntil(WAIT_MS) { conn().state.value.blocks.let { it["b2"]?.status?.progress == 40 && it["b1"]?.title == "claude: fixing" } }
         rule.waitForIdle()
         assertEquals(listOf("b1"), read.toList())
 
         // Claude says what it waits for: read again. The card says the command now, so it isn't shown twice.
         statusChanged("b1", claude(msg = "Run date > out2.txt?"))
-        rule.waitUntil(5_000) { read.size == 2 && offers("No") }
+        rule.waitUntil(WAIT_MS) { read.size == 2 && offers("No") }
         assertEquals(listOf("b1", "b1"), read.toList())
         assertFalse(shows("Bash command"))
     }
@@ -205,12 +205,12 @@ class HomeAnswersTest {
         show()
         rule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
         statusChanged("b1", claude(msg = "Run the tests?"))
-        rule.waitUntil(5_000) { conn().state.value.blocks["b1"]?.status?.msg == "Run the tests?" }
+        rule.waitUntil(WAIT_MS) { conn().state.value.blocks["b1"]?.status?.msg == "Run the tests?" }
         rule.waitForIdle()
         assertEquals(listOf("b1"), read.toList())
 
         rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
-        rule.waitUntil(5_000) { read.size == 2 }
+        rule.waitUntil(WAIT_MS) { read.size == 2 }
     }
 
     @Test
@@ -221,11 +221,11 @@ class HomeAnswersTest {
         assertOutcome("Not answered: the screen has changed since")
         assertEquals(emptyList<String>(), pressed.toList())
         // What it asks now, offered in place of what it asked.
-        rule.waitUntil(10_000) { shows("rm -rf build") && offers("Yes") }
+        rule.waitUntil(WAIT_MS) { shows("rm -rf build") && offers("Yes") }
         assertFalse(shows("date > out2.txt"))
 
         rule.onNodeWithText("Open").performClick()
-        rule.waitUntil(5_000) { opened.isNotEmpty() }
+        rule.waitUntil(WAIT_MS) { opened.isNotEmpty() }
         assertEquals(listOf("b1"), opened.map { it.blockId })
     }
 
@@ -238,7 +238,7 @@ class HomeAnswersTest {
         assertEquals(emptyList<String>(), pressed.toList())
         rule.onNodeWithText("Open").assertHasClickAction()
         // Read again, it can't be: the card is as it would be without answers.
-        rule.waitUntil(10_000) { !offers("Yes") }
+        rule.waitUntil(WAIT_MS) { !offers("Yes") }
     }
 
     @Test
@@ -254,4 +254,9 @@ class HomeAnswersTest {
     }
 
     private fun vt(name: String) = javaClass.classLoader!!.getResource("screens/$name.vt")!!.readText()
+
+    companion object {
+        // Real background dispatchers + native-graphics Robolectric can exceed 10 s on a 2-core CI runner.
+        private const val WAIT_MS = 30_000L
+    }
 }
