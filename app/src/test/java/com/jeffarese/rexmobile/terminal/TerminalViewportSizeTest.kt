@@ -6,7 +6,9 @@ import android.graphics.Typeface
 import android.os.Looper
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
+import com.jeffarese.rexmobile.model.TerminalFont
 import com.jeffarese.rexmobile.terminal.view.TestSession
+import com.jeffarese.rexmobile.ui.RexFonts
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -94,6 +96,38 @@ class TerminalViewportSizeTest {
         assertEquals(480 - 2 * side, view.width)
         assertEquals(side, view.left)
         assertEquals(((480 - 2 * side) / view.fontWidth).toInt(), wishes.last().columns)
+    }
+
+    @Test
+    fun previewUsesTheLiveRendererMetricsInPhoneAndMirrorModes() {
+        val size = RemoteSize(100, 50)
+        for (font in TerminalFont.entries) {
+            val fonts = RexFonts.terminal(activity.get(), font)
+            val fitted = TerminalViewport(activity.get(), fonts.regular, fonts.bold)
+            fitted.phoneTextSize = BIG
+            activity.get().setContentView(FrameLayout(activity.get()).apply {
+                addView(fitted, FrameLayout.LayoutParams(480, 800))
+            })
+            for (mode in TerminalViewport.Mode.entries) {
+                fitted.mode = mode
+                // Project the incoming pane's dimensions before the live viewport gets them.
+                idle()
+                val grid = fitted.previewGrid(size)
+                fitted.remoteSize = size
+                idle()
+                val live = fitted.terminalView
+                val label = "$font $mode"
+                assertEquals(label, fonts.regular, grid.typeface)
+                assertEquals(label, fonts.bold, grid.boldTypeface)
+                assertEquals(label, live.fontWidth, grid.cellWidth, 0f)
+                assertEquals(label, live.fontLineSpacing.toFloat(), grid.rowHeight, 0f)
+                assertEquals(label, live.fontLineSpacingAndAscent.toFloat(), grid.firstRowTop, 0f)
+                assertEquals(label, (live.fontLineSpacing - live.fontLineSpacingAndAscent).toFloat(), grid.baseline, 0f)
+                if (mode == TerminalViewport.Mode.PHONE) assertEquals(BIG, grid.textSize)
+                else assertNotEquals(BIG, grid.textSize)
+                fitted.remoteSize = null
+            }
+        }
     }
 
     @Test

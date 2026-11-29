@@ -1,45 +1,31 @@
 package com.jeffarese.rexmobile.ui
 
-import android.content.Context
-import android.graphics.Paint
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.platform.LocalContext
-import com.jeffarese.rexmobile.model.Settings
 import com.jeffarese.rexmobile.model.TabThumbnail
 import com.jeffarese.rexmobile.terminal.TerminalGrid
 import com.jeffarese.rexmobile.terminal.emulator.TextStyle
+import com.jeffarese.rexmobile.terminal.view.TerminalRenderer
+import kotlin.math.abs
+import kotlin.math.ceil
 
 @Composable
 internal fun TabThumbnailCanvas(
-    screen: TabThumbnail, modifier: Modifier = Modifier, grid: TerminalGrid? = null,
-    cursorColumn: Int? = null, cursorRow: Int? = null,
+    screen: TabThumbnail, modifier: Modifier, grid: TerminalGrid,
+    cursorColumn: Int? = null, cursorRow: Int? = null, fitToCard: Boolean = false,
 ) {
-    val fonts = if (grid == null) {
-        val context = LocalContext.current
-        val choice = Settings.readTerminalFont(context.getSharedPreferences("ui", Context.MODE_PRIVATE))
-        remember(context, choice) { RexFonts.terminal(context, choice) }
-    } else null
-    val regular = grid?.typeface ?: checkNotNull(fonts).regular
-    val boldTypeface = grid?.boldTypeface ?: fonts?.bold
-    val paint = remember(grid, regular) {
-        Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-            typeface = regular
-            textSize = grid?.textSize ?: 16f
-        }
-    }
-    val cellWidth = grid?.cellWidth ?: remember(paint) { paint.measureText("X") }
-    val rowHeight = grid?.rowHeight ?: remember(paint) { paint.fontSpacing }
-    val baseline = if (grid == null) remember(paint) { -paint.ascent() } else rowHeight - grid.firstRowTop
-    val contentRows = if (grid != null && cursorRow == null) remember(screen) {
+    val paint = remember(grid) { TerminalRenderer.textPaint(grid.textSize, grid.typeface) }
+    val cellWidth = grid.cellWidth
+    val rowHeight = grid.rowHeight
+    val contentRows = if (!fitToCard && cursorRow == null) remember(screen) {
         // A cached screen has no cursor: skip empty rows below its last line of text.
         screen.lines.indexOfLast { line -> line.any { it.text.isNotBlank() } } + 1
     } else screen.rows
     Canvas(modifier) {
-        val scale = if (grid == null) {
+        val scale = if (fitToCard) {
             maxOf(size.width / (screen.columns * cellWidth), size.height / (screen.rows * rowHeight))
         } else 1f
         if (scale <= 0f) return@Canvas
@@ -51,20 +37,20 @@ internal fun TabThumbnailCanvas(
         canvas.scale(scale, scale)
         var firstRow = 0
         var firstColumn = 0
-        if (grid != null) {
+        if (!fitToCard) {
             val visibleRows = ((size.height - grid.firstRowTop) / rowHeight).toInt().coerceAtLeast(1)
             val visibleColumns = ((size.width - 2 * grid.sidePadding) / cellWidth).toInt().coerceAtLeast(1)
             firstRow = minOf(cursorRow ?: contentRows, (contentRows - visibleRows).coerceAtLeast(0))
             // Keep the beginning of each line unless a known cursor would be off the right edge.
             firstColumn = cursorColumn?.let { (it - visibleColumns + 1).coerceAtLeast(0) } ?: 0
-            val left = if (grid.centered) {
-                ((size.width - screen.columns * cellWidth - 2) / 2).toInt().coerceAtLeast(grid.sidePadding)
-            } else grid.sidePadding
+            val left = grid.mirrorColumns?.let {
+                (size.width.toInt() - ceil(it * cellWidth).toInt() - 2) / 2
+            } ?: grid.sidePadding
             canvas.translate(left - firstColumn * cellWidth, grid.firstRowTop)
         }
         for (y in firstRow until screen.rows) {
             val top = (y - firstRow) * rowHeight
-            if (top * scale + (grid?.firstRowTop ?: 0f) >= size.height) break
+            if (top * scale + (if (fitToCard) 0f else grid.firstRowTop) >= size.height) break
             for (run in screen.lines[y]) {
                 if (run.column + run.width <= firstColumn) continue
                 val left = run.column * cellWidth
@@ -93,29 +79,31 @@ internal fun TabThumbnailCanvas(
                 if (!underline && !overline && !strike && run.text.isBlank()) continue
                 paint.color = fg
                 if (effect has TextStyle.CHARACTER_ATTRIBUTE_DIM) paint.alpha = 170
-                val boldFace = boldTypeface?.takeIf { bold }
-                paint.typeface = boldFace ?: regular
+                val boldFace = grid.boldTypeface?.takeIf { bold }
+                paint.typeface = boldFace ?: grid.typeface
+                paint.isFakeBoldText = false
+                paint.textSkewX = 0f
+                val measured = paint.measureText(run.text)
                 paint.isFakeBoldText = bold && boldFace == null
                 paint.textSkewX = if (effect has TextStyle.CHARACTER_ATTRIBUTE_ITALIC) -0.35f else 0f
                 paint.isUnderlineText = underline
                 paint.isStrikeThruText = strike
-                val measured = paint.measureText(run.text)
                 if (measured > 0f) {
-                    val y = top + baseline
-                    if (run.wide) {
-                        // Keep a wide glyph's shape; shrink it uniformly only if it won't fit.
-                        val fit = (width / measured).coerceAtMost(1f)
+                    val y = top + grid.baseline
+                    if (fitToCard && run.wide) {
+                        val fit = minOf(1f, width / measured)
                         val x = left + (width - measured * fit) / 2f
-                        if (fit < 1f) {
-                            canvas.save()
-                            canvas.scale(fit, fit, x, y)
-                            canvas.drawText(run.text, x, y, paint)
-                            canvas.restore()
-                        } else {
-                            canvas.drawText(run.text, x, y, paint)
-                        }
+                        canvas.save()
+                        canvas.scale(fit, fit, x, y)
+                        canvas.drawText(run.text, x, y, paint)
+                        canvas.restore()
+                    } else if (abs(measured / cellWidth - run.width) > 0.01) {
+                        // Match the live renderer's horizontal fit, keeping the baseline and height.
+                        canvas.save()
+                        canvas.scale(width / measured, 1f)
+                        canvas.drawText(run.text, left * (measured / width), y, paint)
+                        canvas.restore()
                     } else {
-                        paint.textScaleX = width / measured
                         canvas.drawText(run.text, left, y, paint)
                     }
                 }

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -60,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -68,10 +70,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -79,6 +82,8 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jeffarese.rexmobile.model.AppModel
@@ -89,10 +94,12 @@ import com.jeffarese.rexmobile.model.ThumbnailKey
 import com.jeffarese.rexmobile.rex.WindowView
 import com.jeffarese.rexmobile.terminal.RemoteTerminal
 import com.jeffarese.rexmobile.terminal.RemoteSize
+import com.jeffarese.rexmobile.terminal.TerminalGrid
 import com.jeffarese.rexmobile.terminal.TerminalViewport
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /** An overlay over the live terminal. Removing it cancels its page's reads. */
 @Composable
@@ -105,10 +112,11 @@ internal fun TabOverview(
     onMore: () -> Unit,
     onAddHost: () -> Unit,
     modifier: Modifier = Modifier,
-    terminalViewport: TerminalViewport? = null,
+    terminalViewport: TerminalViewport,
 ) {
     val hosts by model.hostStates.collectOnMain()
     val screens by model.tabThumbnails.screens.collectOnMain()
+    val cardGrid = remember(terminalViewport, terminalViewport.phoneTextSize) { terminalViewport.previewGrid(null) }
     var hostId by rememberSaveable(current.hostId) { mutableStateOf(current.hostId) }
     val chosen = hosts.firstOrNull { it.first.id == hostId }
         ?: hosts.firstOrNull { it.first.id == current.hostId } ?: hosts.firstOrNull()
@@ -133,7 +141,7 @@ internal fun TabOverview(
         val root = snapshotFlow { overlayBounds }.filterNotNull().first()
         if (zoom == null) {
             val selecting = leaving?.target?.let { it != current } == true
-            val viewport = terminalViewport?.overviewBounds()
+            val viewport = terminalViewport.overviewBounds()
             val preview = if (selecting) leaving.bounds else {
                 currentPreview?.takeIf { currentOnPage && it.isAttached }?.boundsInWindow()
             }
@@ -141,7 +149,7 @@ internal fun TabOverview(
             zoom = OverviewZoom(
                 full = full,
                 card = preview?.takeUnless { it.isEmpty }?.translate(-root.topLeft),
-                snapshot = if (selecting) null else terminalViewport?.overviewSnapshot(),
+                snapshot = if (selecting) null else terminalViewport.overviewSnapshot(),
                 thumbnail = if (selecting) leaving.thumbnail else null,
                 preview = if (selecting) leaving.preview else null,
                 selecting = selecting,
@@ -255,14 +263,17 @@ internal fun TabOverview(
                                     val working = window.terminalBlocks.any { state.blocks[it.blockId]?.status?.state == "working" }
                                     val screen = block?.let { screens[ThumbnailKey(host.id, sid, it)] }
                                     OverviewCard(
-                                        windowTitle(window, meta), meta, working, screen, active, interactive,
+                                        windowTitle(window, meta), meta, working, screen, cardGrid, active, interactive,
                                         onPreviewPositioned = { if (active) currentPreview = it },
                                         hidePreview = zoom?.selecting == true && exit?.target == target,
                                         onClick = { bounds ->
                                             if (exit == null) {
-                                                val preview = if (target != current && terminalViewport != null && block != null) {
-                                                    val grid = terminalViewport.previewGrid(screen?.let { RemoteSize(it.columns, it.rows) })
-                                                    PanePreview(block, screen, grid, programOf(meta), screen?.background ?: terminalViewport.terminalBackground)
+                                                val preview = if (target != current && block != null) {
+                                                    val remoteSize = model.cachedTerminal(host, sid, block)?.remoteSize?.value
+                                                        ?: screen?.let { RemoteSize(it.columns, it.rows) }
+                                                    val grid = terminalViewport.previewGrid(remoteSize)
+                                                    PanePreview(block, screen, grid, programOf(meta),
+                                                        screen?.background ?: terminalViewport.terminalBackground, remoteSize = remoteSize)
                                                 } else null
                                                 exit = OverviewExit(target, bounds, screen, preview)
                                             }
@@ -350,7 +361,7 @@ internal fun TabOverview(
                 }
             }
         }
-        zoom?.let { OverviewZoomLayer(it) { progress.value } }
+        zoom?.let { OverviewZoomLayer(it, cardGrid) { progress.value } }
     }
 }
 
@@ -360,6 +371,7 @@ private fun OverviewCard(
     meta: BlockMeta?,
     working: Boolean,
     screen: TabThumbnail?,
+    grid: TerminalGrid,
     active: Boolean,
     enabled: Boolean,
     onPreviewPositioned: (LayoutCoordinates) -> Unit,
@@ -385,7 +397,7 @@ private fun OverviewCard(
                 .then(if (active) Modifier.border(2.dp, Color.White, shape) else Modifier)
                 .clip(shape).background(Rex.surface),
         ) {
-            if (screen != null) TabThumbnailCanvas(screen, Modifier.fillMaxSize())
+            if (screen != null) TabThumbnailCanvas(screen, Modifier.fillMaxSize(), grid, fitToCard = true)
         }
         Row(
             Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
@@ -429,40 +441,63 @@ private fun View.overviewSnapshot(): ImageBitmap? {
     return bitmap.asImageBitmap()
 }
 
+internal fun overviewZoomScale(source: Size, frame: Size): Float =
+    maxOf(frame.width / source.width, frame.height / source.height)
+
 @Composable
-private fun OverviewZoomLayer(zoom: OverviewZoom, progress: () -> Float) {
+private fun OverviewZoomLayer(zoom: OverviewZoom, grid: TerminalGrid, progress: () -> Float) {
     val base = if (zoom.selecting) zoom.card ?: zoom.full else zoom.full
     val small = zoom.card ?: Rect(
         zoom.full.center - Offset(zoom.full.width, zoom.full.height) * 0.35f,
         zoom.full.center + Offset(zoom.full.width, zoom.full.height) * 0.35f,
     )
-    val density = LocalDensity.current
-    fun zooming(boundsAtRest: Rect, opacity: (Float) -> Float) =
-        Modifier.size(with(density) { boundsAtRest.width.toDp() }, with(density) { boundsAtRest.height.toDp() })
-            .graphicsLayer {
-                val fraction = progress()
-                val bounds = lerp(zoom.full, small, fraction)
-                transformOrigin = TransformOrigin(0f, 0f)
-                translationX = bounds.left
-                translationY = bounds.top
-                scaleX = bounds.width / size.width
-                scaleY = bounds.height / size.height
-                shape = RoundedCornerShape(20.dp * fraction)
-                clip = true
-                alpha = opacity(fraction)
+    fun bounds() = lerp(zoom.full, small, progress())
+    Layout(
+        modifier = Modifier.absoluteOffset {
+            val bounds = bounds()
+            IntOffset(bounds.left.roundToInt(), bounds.top.roundToInt())
+        }.layout { measurable, _ ->
+            val bounds = bounds()
+            val frame = measurable.measure(Constraints.fixed(
+                bounds.width.roundToInt().coerceAtLeast(1), bounds.height.roundToInt().coerceAtLeast(1),
+            ))
+            layout(frame.width, frame.height) { frame.place(0, 0) }
+        }.testTag("overview-zoom").graphicsLayer {
+            clip = true
+            shape = RoundedCornerShape(20.dp * progress())
+            alpha = if (zoom.card == null && zoom.preview == null) 1f - progress() else 1f
+        }.background(Rex.surface),
+        content = {
+            Box {
+                zoom.snapshot?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+                zoom.thumbnail?.let { TabThumbnailCanvas(it, Modifier.fillMaxSize(), grid, fitToCard = true) }
             }
-    // Start with the card's framing, then bring in the full-size preview that covers the new terminal.
-    Box(zooming(base) { fraction ->
-        when {
-            zoom.card == null -> 1f - fraction
-            zoom.selecting -> 1f
-            else -> ((1f - fraction) * 4f).coerceAtMost(1f)
+            zoom.preview?.let { PanePreviewScreen(it, Modifier.fillMaxSize()) }
+        },
+    ) { measurables, constraints ->
+        val frame = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
+        val layers = measurables.mapIndexed { index, measurable ->
+            val source = if (index == 0) base else zoom.full
+            measurable.measure(Constraints.fixed(
+                source.width.roundToInt().coerceAtLeast(1), source.height.roundToInt().coerceAtLeast(1),
+            ))
         }
-    }.testTag("overview-zoom").background(Rex.surface)) {
-        zoom.snapshot?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds) }
-        zoom.thumbnail?.let { TabThumbnailCanvas(it, Modifier.fillMaxSize()) }
-    }
-    zoom.preview?.let { preview ->
-        PanePreviewScreen(preview, zooming(zoom.full) { (1f - it * 3f).coerceIn(0f, 1f) })
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            // Keep the top-left of the grid in view and crop whichever axis overflows.
+            layers.forEachIndexed { index, layer ->
+                val scale = overviewZoomScale(Size(layer.width.toFloat(), layer.height.toFloat()), frame)
+                layer.placeWithLayer(0, 0) {
+                    transformOrigin = TransformOrigin(0f, 0f)
+                    scaleX = scale
+                    scaleY = scale
+                    val fraction = progress()
+                    alpha = when {
+                        index == 1 -> (1f - fraction * 3f).coerceIn(0f, 1f)
+                        zoom.selecting || zoom.card == null -> 1f
+                        else -> ((1f - fraction) * 4f).coerceAtMost(1f)
+                    }
+                }
+            }
+        }
     }
 }

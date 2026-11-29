@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -212,6 +213,20 @@ class TabOverviewTest {
         assertTrue(bounds.width < root.width)
         rule.mainClock.advanceTimeBy(250)
         rule.onNodeWithContentDescription("Choose host").assertDoesNotExist()
+    }
+
+    @Test
+    fun zoomCoversDifferentAspectRatiosWithOneScale() {
+        val card = Size(156f, 200f)
+        val full = Size(400f, 800f)
+        val expands = overviewZoomScale(card, full)
+        assertEquals(4f, expands, 0f)
+        assertTrue(card.width * expands > full.width)
+        assertEquals(full.height, card.height * expands, 0f)
+        val shrinks = overviewZoomScale(full, card)
+        assertEquals(card.width, full.width * shrinks, 0.001f)
+        assertTrue(full.height * shrinks > card.height)
+        assertEquals(1f, overviewZoomScale(full, full), 0f)
     }
 
     private fun card(title: String) = rule.onNode(cardMatcher(title))

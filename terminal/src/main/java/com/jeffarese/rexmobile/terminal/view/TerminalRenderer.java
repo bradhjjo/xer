@@ -24,7 +24,7 @@ public final class TerminalRenderer {
     final int mTextSize;
     final Typeface mTypeface;
     final Typeface mBoldTypeface;
-    private final Paint mTextPaint = new Paint();
+    private final Paint mTextPaint;
 
     /** The width of a single mono spaced character obtained by {@link Paint#measureText(String)} on a single 'X'. */
     final float mFontWidth;
@@ -53,22 +53,48 @@ public final class TerminalRenderer {
         mTypeface = typeface;
         mBoldTypeface = boldTypeface;
 
-        mTextPaint.setTypeface(typeface);
-        mTextPaint.setAntiAlias(true);
-        mTextPaint.setTextSize(textSize);
+        mTextPaint = textPaint(textSize, typeface);
         mRegularMeasures = new CellMeasures(mTextPaint, typeface);
         mBoldMeasures = boldTypeface == null ? mRegularMeasures : new CellMeasures(mTextPaint, boldTypeface);
 
-        mFontLineSpacing = (int) Math.ceil(mTextPaint.getFontSpacing());
-        mFontAscent = (int) Math.ceil(mTextPaint.ascent());
-        mFontLineSpacingAndAscent = mFontLineSpacing + mFontAscent;
-        mFontWidth = mTextPaint.measureText("X");
+        FontMetrics metrics = new FontMetrics(mTextPaint);
+        mFontLineSpacing = metrics.lineSpacing;
+        mFontAscent = metrics.ascent;
+        mFontLineSpacingAndAscent = metrics.firstRowTop;
+        mFontWidth = metrics.cellWidth;
 
         mLineThickness = Math.max(1f, textSize / 14f);
         mLinePaint.setStyle(Paint.Style.STROKE);
         mLinePaint.setStrokeWidth(mLineThickness);
         mDotted = new DashPathEffect(new float[]{mLineThickness, mLineThickness}, 0);
         mDashed = new DashPathEffect(new float[]{mLineThickness * 3, mLineThickness * 2}, 0);
+    }
+
+    public static Paint textPaint(int textSize, Typeface typeface) {
+        Paint paint = new Paint();
+        paint.setTypeface(typeface);
+        paint.setAntiAlias(true);
+        paint.setTextSize(textSize);
+        return paint;
+    }
+
+    /** Measure a prospective grid without building the renderer's glyph caches. */
+    public static FontMetrics measureFont(int textSize, Typeface typeface) {
+        return new FontMetrics(textPaint(textSize, typeface));
+    }
+
+    public static final class FontMetrics {
+        public final float cellWidth;
+        public final int lineSpacing;
+        public final int ascent;
+        public final int firstRowTop;
+
+        private FontMetrics(Paint paint) {
+            cellWidth = paint.measureText("X");
+            lineSpacing = (int) Math.ceil(paint.getFontSpacing());
+            ascent = (int) Math.ceil(paint.ascent());
+            firstRowTop = lineSpacing + ascent;
+        }
     }
 
     /** Render the terminal to a canvas with at a specified row scroll, and an optional rectangular selection. */

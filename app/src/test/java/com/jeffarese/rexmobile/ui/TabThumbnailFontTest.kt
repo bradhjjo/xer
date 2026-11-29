@@ -15,11 +15,12 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
-import com.jeffarese.rexmobile.model.Settings
 import com.jeffarese.rexmobile.model.TabThumbnail
 import com.jeffarese.rexmobile.model.TerminalFont
 import com.jeffarese.rexmobile.terminal.TerminalGrid
+import com.jeffarese.rexmobile.terminal.TerminalViewport
 import com.jeffarese.rexmobile.terminal.emulator.TextStyle
+import com.jeffarese.rexmobile.terminal.view.TerminalRenderer
 import com.jeffarese.rexmobile.terminal.view.TestSession
 import kotlin.math.roundToInt
 import org.junit.Assert.assertEquals
@@ -44,37 +45,45 @@ class TabThumbnailFontTest {
 
     @Test
     fun overviewUsesTheSelectedTerminalFontInRegularAndBoldAtNaturalProportions() {
-        val settings = Settings(context, context.getSharedPreferences("ui", Context.MODE_PRIVATE))
-        val before = settings.terminalFont.value
-        try {
-            settings.terminalFont.value = TerminalFont.JETENDARD
-            show()
-            val selected = RexFonts.terminal(context, TerminalFont.JETENDARD)
-            val other = RexFonts.terminal(context, TerminalFont.D2CODING)
-            val actual = drawnThumbnail()
-            val expected = naturalText(actual.width, actual.height, selected)
-            assertTrue("the card should match Jetendard regular and bold", expected.sameAs(actual))
-            assertFalse(naturalText(actual.width, actual.height, other).sameAs(actual))
-            assertFalse(naturalText(actual.width, actual.height, RexFonts.TerminalTypefaces(Typeface.MONOSPACE, null)).sameAs(actual))
-        } finally {
-            settings.terminalFont.value = before
-        }
+        val selected = cardGrid(RexFonts.terminal(context, TerminalFont.JETENDARD))
+        val other = cardGrid(RexFonts.terminal(context, TerminalFont.D2CODING))
+        val default = cardGrid(RexFonts.TerminalTypefaces(Typeface.MONOSPACE, null))
+        show(selected, fitToCard = true)
+        val actual = drawnThumbnail()
+        assertTrue("the card should match Jetendard regular and bold", naturalText(actual.width, actual.height, selected).sameAs(actual))
+        assertFalse(naturalText(actual.width, actual.height, other).sameAs(actual))
+        assertFalse(naturalText(actual.width, actual.height, default).sameAs(actual))
     }
 
     @Test
-    fun swipeGridCentersHangulWithoutStretchingItToTheCellWidth() {
+    fun fullSizePreviewDrawsHangulAtTheLiveBaselineAndWidth() {
         val fonts = RexFonts.terminal(context, TerminalFont.D2CODING)
-        // Deliberately give each glyph more room than its natural advance.
-        val grid = TerminalGrid(fonts.regular, fonts.bold, 48f, 44f, 60f, 10f, 8, centered = false)
+        val grid = cardGrid(fonts)
         show(grid)
         val actual = drawnThumbnail()
-        assertTrue(naturalText(actual.width, actual.height, fonts, grid).sameAs(actual))
+        rule.runOnIdle {
+            val session = TestSession(8, 4)
+            try {
+                val expected = Bitmap.createBitmap(actual.width, actual.height, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(expected)
+                canvas.drawColor(thumbnail.background)
+                canvas.translate(grid.sidePadding.toFloat(), 0f)
+                session.print("\u001b[?25l한\u001b[1m글\u001b[0m")
+                session.emulator.mColors.mCurrentColors[TextStyle.COLOR_INDEX_FOREGROUND] = android.graphics.Color.WHITE
+                TerminalRenderer(grid.textSize, fonts.regular, fonts.bold).render(session.emulator, canvas, 0, -1, -1, -1, -1)
+                assertTrue(expected.sameAs(actual))
+                expected.recycle()
+            } finally {
+                actual.recycle()
+                session.session.release()
+            }
+        }
     }
 
     @Test
     fun oversizedCachedPreviewShowsTheLatestTextAboveTrailingBlankRows() {
         val fonts = RexFonts.terminal(context, TerminalFont.D2CODING)
-        val grid = TerminalGrid(fonts.regular, fonts.bold, 48f, 24f, 60f, 10f, 8, centered = false)
+        val grid = TerminalGrid(fonts.regular, fonts.bold, 48, 24f, 60f, 10f, 8, mirrorColumns = null)
         rule.runOnIdle {
             val session = TestSession(100, 50)
             try {
@@ -100,7 +109,10 @@ class TabThumbnailFontTest {
         }
     }
 
-    private fun show(grid: TerminalGrid? = null) {
+    private fun cardGrid(fonts: RexFonts.TerminalTypefaces): TerminalGrid =
+        TerminalViewport(context, fonts.regular, fonts.bold).apply { phoneTextSize = 49 }.previewGrid(null)
+
+    private fun show(grid: TerminalGrid, fitToCard: Boolean = false) {
         rule.runOnIdle {
             val session = TestSession(8, 4)
             try {
@@ -122,7 +134,7 @@ class TabThumbnailFontTest {
         rule.setContent {
             val view = LocalView.current
             SideEffect { root = view }
-            TabThumbnailCanvas(thumbnail, Modifier.size(128.dp, 100.dp).testTag("thumbnail"), grid)
+            TabThumbnailCanvas(thumbnail, Modifier.size(128.dp, 100.dp).testTag("thumbnail"), grid, fitToCard = fitToCard)
         }
     }
 
@@ -137,28 +149,24 @@ class TabThumbnailFontTest {
         }
     }
 
-    private fun naturalText(width: Int, height: Int, fonts: RexFonts.TerminalTypefaces, grid: TerminalGrid? = null): Bitmap {
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+    private fun naturalText(width: Int, height: Int, grid: TerminalGrid): Bitmap {
+        val paint = Paint().apply {
+            isAntiAlias = true
             color = android.graphics.Color.WHITE
-            typeface = fonts.regular
-            textSize = grid?.textSize ?: 16f
+            typeface = grid.typeface
+            textSize = grid.textSize.toFloat()
         }
-        val cell = grid?.cellWidth ?: paint.measureText("X")
-        val row = grid?.rowHeight ?: paint.fontSpacing
-        val baseline = if (grid == null) -paint.ascent() else row - grid.firstRowTop
+        val cell = grid.cellWidth
+        val baseline = grid.baseline
         return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
             val canvas = Canvas(it)
             canvas.drawColor(android.graphics.Color.BLACK)
-            if (grid == null) {
-                val scale = maxOf(width / (thumbnail.columns * cell), height / (thumbnail.rows * row))
-                canvas.scale(scale, scale)
-            } else {
-                canvas.translate(grid.sidePadding.toFloat(), grid.firstRowTop)
-            }
+            val scale = maxOf(width / (thumbnail.columns * cell), height / (thumbnail.rows * grid.rowHeight))
+            canvas.scale(scale, scale)
             for ((i, glyph) in listOf("한", "글").withIndex()) {
                 if (i == 1) {
-                    paint.typeface = fonts.bold ?: fonts.regular
-                    paint.isFakeBoldText = fonts.bold == null
+                    paint.typeface = grid.boldTypeface ?: grid.typeface
+                    paint.isFakeBoldText = grid.boldTypeface == null
                 }
                 val advance = paint.measureText(glyph)
                 val left = i * 2 * cell

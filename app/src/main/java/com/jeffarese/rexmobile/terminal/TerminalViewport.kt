@@ -19,6 +19,7 @@ import android.widget.FrameLayout
 import com.jeffarese.rexmobile.terminal.emulator.Keys
 import com.jeffarese.rexmobile.terminal.emulator.TerminalSession
 import com.jeffarese.rexmobile.terminal.emulator.TextStyle
+import com.jeffarese.rexmobile.terminal.view.TerminalRenderer
 import com.jeffarese.rexmobile.terminal.view.TerminalView
 import com.jeffarese.rexmobile.terminal.view.TerminalViewClient
 import kotlin.math.abs
@@ -38,13 +39,15 @@ internal fun terminalDragAxis(axis: TerminalDragAxis, dx: Float, dy: Float, slop
 internal data class TerminalGrid(
     val typeface: Typeface,
     val boldTypeface: Typeface?,
-    val textSize: Float,
+    val textSize: Int,
     val cellWidth: Float,
     val rowHeight: Float,
     val firstRowTop: Float,
     val sidePadding: Int,
-    val centered: Boolean,
-)
+    val mirrorColumns: Int?,
+) {
+    val baseline: Float get() = rowHeight - firstRowTop
+}
 
 /**
  * Hosts a [TerminalView] and decides how big its text is.
@@ -59,7 +62,6 @@ class TerminalViewport(context: Context, private val typeface: Typeface, private
 
     val terminalView = TerminalView(context, null)
     private val client = ViewClient()
-    private val measurePaint = Paint().apply { this.typeface = typeface }
 
     var mode = Mode.MIRROR
         set(value) {
@@ -96,14 +98,13 @@ class TerminalViewport(context: Context, private val typeface: Typeface, private
     internal var onBottomPullEnd: (cancelled: Boolean) -> Unit = {}
 
     internal fun previewGrid(size: RemoteSize?): TerminalGrid {
-        val centered = mode == Mode.MIRROR && size != null
-        val text = if (mode == Mode.MIRROR && size != null) {
-            fitTextSize(size.columns, size.rows, width - paddingLeft - paddingRight, height)
+        val mirrorSize = size?.takeIf { mode == Mode.MIRROR && width > 0 && height > 0 }
+        val text = if (mirrorSize != null) {
+            fitTextSize(mirrorSize.columns, mirrorSize.rows, width - paddingLeft - paddingRight, height)
         } else phoneTextSize
-        measurePaint.textSize = text.toFloat()
-        val rowHeight = ceil(measurePaint.fontSpacing)
-        return TerminalGrid(typeface, boldTypeface, text.toFloat(), measurePaint.measureText("X"), rowHeight,
-            rowHeight + ceil(measurePaint.ascent()), paddingLeft, centered)
+        val metrics = TerminalRenderer.measureFont(text, typeface)
+        return TerminalGrid(typeface, boldTypeface, text, metrics.cellWidth, metrics.lineSpacing.toFloat(),
+            metrics.firstRowTop.toFloat(), paddingLeft, mirrorSize?.columns)
     }
 
     private var afterDraw: (() -> Unit)? = null
@@ -352,11 +353,9 @@ class TerminalViewport(context: Context, private val typeface: Typeface, private
         var hi = max(minText, phoneTextSize + sp(2f))
         while (lo < hi) {
             val mid = (lo + hi + 1) / 2
-            measurePaint.textSize = mid.toFloat()
-            val cw = measurePaint.measureText("X")
-            val line = ceil(measurePaint.fontSpacing).toInt()
-            val lineAsc = line + ceil(measurePaint.ascent()).toInt()
-            if (cols * cw <= w && rows * line + lineAsc <= h) lo = mid else hi = mid - 1
+            val metrics = TerminalRenderer.measureFont(mid, typeface)
+            if (cols * metrics.cellWidth <= w && rows * metrics.lineSpacing + metrics.firstRowTop <= h) lo = mid
+            else hi = mid - 1
         }
         return lo
     }

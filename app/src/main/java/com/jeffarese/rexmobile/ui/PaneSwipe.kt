@@ -91,6 +91,7 @@ internal fun PrefetchPaneNeighbours(
 internal data class PanePreview(
     val id: String, val screen: TabThumbnail?, val grid: TerminalGrid, val program: String, val background: Int,
     val cursorColumn: Int? = null, val cursorRow: Int? = null,
+    val remoteSize: RemoteSize? = null,
 )
 
 private class PaneDrag(
@@ -138,10 +139,11 @@ internal fun PaneSwipe(
         val emulator = cached?.previewEmulator
         val screen = emulator?.let(TabThumbnail::capture)
             ?: model.tabThumbnails.screens.value[ThumbnailKey(host.id, sessionId, id)]?.withTheme(theme)
-        val grid = viewport.previewGrid(screen?.let { RemoteSize(it.columns, it.rows) })
+        val size = cached?.remoteSize?.value ?: screen?.let { RemoteSize(it.columns, it.rows) }
+        val grid = viewport.previewGrid(size)
         val cursor = emulator?.takeIf { it.isCursorEnabled }
         return PanePreview(id, screen, grid, programOf(metas[id]), screen?.background ?: theme[TextStyle.COLOR_INDEX_BACKGROUND],
-            cursor?.cursorCol, cursor?.cursorRow)
+            cursor?.cursorCol, cursor?.cursorRow, size)
     }
 
     SideEffect {

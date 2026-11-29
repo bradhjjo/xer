@@ -252,6 +252,7 @@ fun TerminalScreen(
         val typefaces = RexFonts.terminal(context, settings.terminalFont.value)
         TerminalViewport(context, typefaces.regular, typefaces.bold).apply {
             phoneTextSize = settings.textSizePx.value
+            mode = if (phoneMode) TerminalViewport.Mode.PHONE else TerminalViewport.Mode.MIRROR
             onPhoneTextSizeChanged = { settings.textSizePx.value = it }
         }
     }
@@ -278,6 +279,7 @@ fun TerminalScreen(
         viewport.invalidate()
     }
     val remoteSize = terminal?.remoteSize?.collectOnMain()?.value
+        ?: paneSwitch.cover?.takeIf { it.id == blockId }?.remoteSize
     LaunchedEffect(remoteSize) {
         viewport.remoteSize = remoteSize
         viewport.invalidate()
