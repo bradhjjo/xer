@@ -1,5 +1,12 @@
 package com.jeffarese.rexmobile.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -85,65 +93,84 @@ fun HostsScreen(model: AppModel, onBack: () -> Unit) {
             Text("Hosts", style = MaterialTheme.typography.titleLarge, color = Rex.text, modifier = Modifier.weight(1f))
             IconButton(onClick = { adding = true }) { Icon(Icons.Outlined.Add, "Add host", tint = Rex.text) }
         }
-        LazyColumn(contentPadding = readableListPadding(), verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.navigationBarsPadding()) {
-            item {
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Rex.surface)) {
-                    if (hosts.isEmpty()) {
+        LazyColumn(contentPadding = readableListPadding(), modifier = Modifier.navigationBarsPadding()) {
+            if (hosts.isEmpty()) {
+                item("empty") {
+                    Box(Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade()).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Rex.surface)) {
                         Text("No hosts yet.", color = Rex.textDim, modifier = Modifier.padding(16.dp))
                     }
-                    hosts.forEachIndexed { i, h ->
-                        val st = states.firstOrNull { it.first.id == h.id }?.second
+                }
+            } else {
+                itemsIndexed(hosts, key = { _, h -> h.id }) { i, h ->
+                    val st = states.firstOrNull { it.first.id == h.id }?.second
+                    val first = i == 0
+                    val last = i == hosts.lastIndex
+                    val shape = RoundedCornerShape(
+                        topStart = if (first) 18.dp else 0.dp, topEnd = if (first) 18.dp else 0.dp,
+                        bottomStart = if (last) 18.dp else 0.dp, bottomEnd = if (last) 18.dp else 0.dp,
+                    )
+                    Column(Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade()).fillMaxWidth().clip(shape).background(Rex.surface)) {
+                        if (!first) HorizontalDivider(color = Rex.divider, thickness = 0.5.dp, modifier = Modifier.padding(start = 36.dp))
                         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                             st?.let { ConnectionDot(it.status) }
                             Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
+                            Column(Modifier.weight(1f).animateContentSize(Motion.size())) {
                                 Text(h.label, color = Rex.text, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(h.url.removePrefix("https://"), color = Rex.textDim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                if (st?.error != null && st.status != ConnStatus.ONLINE) {
-                                    HostProblem(st.error, h.url, color = Rex.error, fontSize = 12.sp)
+                                AnimatedVisibility(
+                                    visible = st?.error != null && st.status != ConnStatus.ONLINE,
+                                    enter = expandVertically(Motion.size()) + fadeIn(Motion.fade()),
+                                    exit = shrinkVertically(Motion.size()) + fadeOut(Motion.fade()),
+                                ) {
+                                    st?.error?.let { HostProblem(it, h.url, color = Rex.error, fontSize = 12.sp) }
                                 }
                             }
                             IconButton(onClick = { editing = h }) { Icon(Icons.Outlined.Edit, "Edit", tint = Rex.textDim) }
                             IconButton(onClick = { removing = h }) { Icon(Icons.Outlined.Delete, "Remove", tint = Rex.textDim) }
                         }
-                        if (i < hosts.lastIndex) HorizontalDivider(color = Rex.divider, thickness = 0.5.dp, modifier = Modifier.padding(start = 36.dp))
                     }
                 }
             }
             // Importing asks the hosts already here, so with none there is no one to ask.
-            if (hosts.isNotEmpty()) item {
+            if (hosts.isNotEmpty()) item("import") {
                 Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Rex.surface).clickable(enabled = !importing) {
-                        importing = true
-                        scope.launch {
-                            try {
-                                importMessage = importHosts(model)
-                            } finally {
-                                importing = false
+                    Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade()).padding(top = 12.dp)
+                        .fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Rex.surface).clickable(enabled = !importing) {
+                            importing = true
+                            scope.launch {
+                                try {
+                                    importMessage = importHosts(model)
+                                } finally {
+                                    importing = false
+                                }
                             }
-                        }
-                    }.padding(16.dp),
+                        }.padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) {
-                        if (importing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Rex.accent)
-                        else Icon(Icons.Outlined.CloudDownload, null, tint = Rex.accent, modifier = Modifier.size(22.dp))
+                    AnimatedContent(targetState = importing, transitionSpec = { Motion.crossFade() }, label = "import-icon") { busy ->
+                        Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) {
+                            if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Rex.accent)
+                            else Icon(Icons.Outlined.CloudDownload, null, tint = Rex.accent, modifier = Modifier.size(22.dp))
+                        }
                     }
                     Spacer(Modifier.width(12.dp))
                     Column {
-                        Text(
-                            if (importing) "Asking your servers…" else "Import hosts from your servers",
-                            color = if (importing) Rex.textDim else Rex.text, fontWeight = FontWeight.Medium,
-                        )
+                        AnimatedContent(targetState = importing, transitionSpec = { Motion.crossFade() }, label = "import-label") { busy ->
+                            Text(
+                                if (busy) "Asking your servers…" else "Import hosts from your servers",
+                                color = if (busy) Rex.textDim else Rex.text, fontWeight = FontWeight.Medium,
+                            )
+                        }
                         Text("Adds the hosts each connected server lists (rex hosts).", color = Rex.textDim, fontSize = 13.sp)
                     }
                 }
             }
-            item {
+            item("footer") {
                 Text(
                     "Each host is a Rex server serving over Tailscale (rex server tailscale on). This phone must be on the same " +
                         "tailnet, signed in as the same Tailscale user unless the server allows other members.",
-                    color = Rex.textFaint, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 4.dp),
+                    color = Rex.textFaint, fontSize = 13.sp,
+                    modifier = Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade()).padding(start = 4.dp, end = 4.dp, top = 12.dp),
                 )
             }
         }
@@ -211,7 +238,7 @@ private fun HostDialog(store: HostStore, host: HostConfig?, onClose: () -> Unit)
         title = { Text(if (host == null) "Add a host" else "Edit host") },
         text = {
             val focusManager = LocalFocusManager.current
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.animateContentSize(Motion.size()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = {
                         focusManager.clearFocus()
@@ -238,7 +265,9 @@ private fun HostDialog(store: HostStore, host: HostConfig?, onClose: () -> Unit)
                 ) {
                     Icon(Icons.Outlined.QrCodeScanner, null, tint = Rex.accent)
                     Spacer(Modifier.width(8.dp))
-                    Text(scanProgress ?: "Scan pairing code", color = Rex.text)
+                    AnimatedContent(targetState = scanProgress != null, transitionSpec = { Motion.crossFade() }, label = "scan-progress") { scanning ->
+                        Text(if (scanning) scanProgress.orEmpty() else "Scan pairing code", color = Rex.text)
+                    }
                 }
                 OutlinedTextField(
                     address, { address = it; error = null },

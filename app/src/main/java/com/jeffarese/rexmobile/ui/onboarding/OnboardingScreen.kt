@@ -11,9 +11,17 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColor
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDp
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
@@ -83,6 +91,7 @@ import androidx.compose.ui.unit.sp
 import com.jeffarese.rexmobile.R
 import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.HostStore
+import com.jeffarese.rexmobile.ui.Motion
 import com.jeffarese.rexmobile.ui.Rex
 import com.jeffarese.rexmobile.ui.readableWidth
 import androidx.lifecycle.Lifecycle
@@ -113,8 +122,15 @@ fun OnboardingScreen(model: AppModel, onDone: () -> Unit) {
 
     Column(Modifier.fillMaxSize().background(Rex.bg).statusBarsPadding().navigationBarsPadding().imePadding().readableWidth()) {
         Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (step > 0 && !added) IconButton(onClick = { step-- }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = Rex.text) }
-            else Spacer(Modifier.width(48.dp))
+            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = step > 0 && !added,
+                    enter = fadeIn(Motion.fade()),
+                    exit = fadeOut(Motion.fade()),
+                ) {
+                    IconButton(onClick = { step-- }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = Rex.text) }
+                }
+            }
             StepDots(step, count = NOTIFY_STEP + 1, modifier = Modifier.weight(1f))
             TextButton(onClick = onDone) { Text("Skip", color = Rex.textDim) }
         }
@@ -122,7 +138,8 @@ fun OnboardingScreen(model: AppModel, onDone: () -> Unit) {
             targetState = step,
             transitionSpec = {
                 val dir = if (targetState > initialState) 1 else -1
-                (slideInHorizontally(tween(260)) { dir * it / 4 } + fadeIn(tween(200))) togetherWith fadeOut(tween(140))
+                (slideInHorizontally(tween(Motion.PUSH_MS, easing = FastOutSlowInEasing)) { dir * it / 4 } +
+                    fadeIn(tween(Motion.ENTER_MS, easing = FastOutSlowInEasing))) togetherWith fadeOut(Motion.fade())
             },
             label = "onboarding",
             modifier = Modifier.weight(1f),
@@ -144,10 +161,14 @@ private const val NOTIFY_STEP = 3
 private fun StepDots(step: Int, count: Int, modifier: Modifier = Modifier) {
     Row(modifier, horizontalArrangement = Arrangement.Center) {
         repeat(count) { i ->
-            Box(
-                Modifier.padding(horizontal = 4.dp).size(width = if (i == step) 18.dp else 6.dp, height = 6.dp)
-                    .clip(CircleShape).background(if (i == step) Rex.accent else Rex.divider),
-            )
+            val transition = updateTransition(targetState = i == step, label = "step-dot")
+            val width by transition.animateDp(transitionSpec = { Motion.fade() }, label = "dot-width") { active ->
+                if (active) 18.dp else 6.dp
+            }
+            val color by transition.animateColor(transitionSpec = { Motion.fade() }, label = "dot-color") { active ->
+                if (active) Rex.accent else Rex.divider
+            }
+            Box(Modifier.padding(horizontal = 4.dp).size(width = width, height = 6.dp).clip(CircleShape).background(color))
         }
     }
 }
@@ -165,7 +186,11 @@ private fun StepLayout(action: String, onAction: () -> Unit, enabled: Boolean = 
             enabled = enabled,
             colors = ButtonDefaults.buttonColors(containerColor = Rex.accent),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp).height(50.dp),
-        ) { Text(action, fontSize = 16.sp) }
+        ) {
+            AnimatedContent(action, transitionSpec = { Motion.crossFade() }, label = "step-action") { label ->
+                Text(label, fontSize = 16.sp)
+            }
+        }
     }
 }
 
@@ -340,9 +365,17 @@ private fun ConnectStep(model: AppModel, onAdded: () -> Unit) {
         OutlinedButton(onClick = ::scan, enabled = editable, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Outlined.QrCodeScanner, null, tint = Rex.accent)
             Spacer(Modifier.width(8.dp))
-            Text(scanProgress ?: "Scan a pairing code", color = Rex.text)
+            AnimatedContent(targetState = scanProgress != null, transitionSpec = { Motion.crossFade() }, label = "scan-progress") { scanning ->
+                Text(if (scanning) scanProgress.orEmpty() else "Scan a pairing code", color = Rex.text)
+            }
         }
-        scanProblem?.let { Text(it, color = Rex.error, fontSize = 13.sp) }
+        AnimatedVisibility(
+            visible = scanProblem != null,
+            enter = expandVertically(Motion.size()) + fadeIn(Motion.fade()),
+            exit = shrinkVertically(Motion.size()) + fadeOut(Motion.fade()),
+        ) {
+            scanProblem?.let { Text(it, color = Rex.error, fontSize = 13.sp) }
+        }
         OutlinedTextField(
             address, { address = it; probe = Probe.Idle },
             label = { Text("Address") }, placeholder = { Text("studio-rex.tail1234.ts.net") },
@@ -359,70 +392,77 @@ private fun ConnectStep(model: AppModel, onAdded: () -> Unit) {
             keyboardActions = KeyboardActions(onGo = { connect() }),
             modifier = Modifier.fillMaxWidth(),
         )
-        when (val p = probe) {
-            Probe.Idle -> {}
-            Probe.Testing -> ResultCard {
-                CircularProgressIndicator(Modifier.padding(top = 3.dp).size(14.dp), strokeWidth = 1.5.dp, color = Rex.textDim)
-                Text("Connecting to ${suggested ?: address}…", color = Rex.textDim, fontSize = 14.sp)
-            }
-            is Probe.Invalid -> Text(p.message, color = Rex.error, fontSize = 13.sp)
-            is Probe.NeedsTailscale -> ResultCard {
-                CircularProgressIndicator(Modifier.padding(top = 3.dp).size(14.dp), strokeWidth = 1.5.dp, color = Rex.textDim)
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val missing = p.state == Tailscale.MISSING
-                    val title = when (p.state) {
-                        Tailscale.MISSING -> "This phone needs Tailscale"
-                        Tailscale.EXCLUDED -> "Tailscale leaves xer out"
-                        else -> "Tailscale is off"
-                    }
-                    Text(title, color = Rex.text, fontWeight = FontWeight.Medium)
-                    Text(
-                        if (p.state == Tailscale.EXCLUDED) {
-                            "In Tailscale's settings, add xer under App-based split tunneling, and xer connects by itself."
-                        } else {
-                            "${hostOf(p.url)} is on a tailnet. " +
-                                (if (missing) "Install Tailscale and sign in to the server's tailnet" else "Turn Tailscale on") +
-                                ", and xer connects by itself."
-                        },
-                        color = Rex.textDim, fontSize = 13.sp, lineHeight = 18.sp,
-                    )
-                    TextButton(
-                        onClick = {
-                            runCatching {
-                                val open = if (missing) Intent(Intent.ACTION_VIEW, Uri.parse(TAILSCALE_PLAY))
-                                else context.packageManager.getLaunchIntentForPackage(TAILSCALE_PACKAGE)
-                                context.startActivity(open)
-                            }
-                        },
-                        contentPadding = PaddingValues(0.dp),
-                        modifier = Modifier.height(32.dp),
-                    ) { Text(if (missing) "Get Tailscale" else "Open Tailscale", color = Rex.accent) }
+        AnimatedContent(
+            targetState = probe,
+            contentKey = ::probeKind,
+            transitionSpec = { Motion.crossFade() },
+            label = "probe-result",
+        ) { p ->
+            when (p) {
+                Probe.Idle -> Box(Modifier.fillMaxWidth())
+                Probe.Testing -> ResultCard {
+                    CircularProgressIndicator(Modifier.padding(top = 3.dp).size(14.dp), strokeWidth = 1.5.dp, color = Rex.textDim)
+                    Text("Connecting to ${suggested ?: address}…", color = Rex.textDim, fontSize = 14.sp)
                 }
-            }
-            is Probe.Connected -> ResultCard {
-                Dot(Rex.online)
-                Column {
-                    Text("Connected to ${p.host.label}", color = Rex.text, fontWeight = FontWeight.Medium)
-                    val sessions = when (p.sessions) {
-                        0 -> "no sessions yet"
-                        1 -> "1 session"
-                        else -> "${p.sessions} sessions"
-                    }
-                    Text(listOfNotNull(p.version?.let { "Rex $it" }, sessions).joinToString(" · "), color = Rex.textDim, fontSize = 13.sp)
-                }
-            }
-            is Probe.Failed -> {
-                ResultCard {
-                    Dot(Rex.offline)
+                is Probe.Invalid -> Text(p.message, color = Rex.error, fontSize = 13.sp)
+                is Probe.NeedsTailscale -> ResultCard {
+                    CircularProgressIndicator(Modifier.padding(top = 3.dp).size(14.dp), strokeWidth = 1.5.dp, color = Rex.textDim)
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Couldn't connect", color = Rex.text, fontWeight = FontWeight.Medium)
-                        Text(p.hint, color = Rex.textDim, fontSize = 13.sp, lineHeight = 18.sp)
-                        if (p.problem != Problem.OTHER) p.detail?.let { Text(it, color = Rex.textFaint, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 2) }
+                        val missing = p.state == Tailscale.MISSING
+                        val title = when (p.state) {
+                            Tailscale.MISSING -> "This phone needs Tailscale"
+                            Tailscale.EXCLUDED -> "Tailscale leaves xer out"
+                            else -> "Tailscale is off"
+                        }
+                        Text(title, color = Rex.text, fontWeight = FontWeight.Medium)
+                        Text(
+                            if (p.state == Tailscale.EXCLUDED) {
+                                "In Tailscale's settings, add xer under App-based split tunneling, and xer connects by itself."
+                            } else {
+                                "${hostOf(p.url)} is on a tailnet. " +
+                                    (if (missing) "Install Tailscale and sign in to the server's tailnet" else "Turn Tailscale on") +
+                                    ", and xer connects by itself."
+                            },
+                            color = Rex.textDim, fontSize = 13.sp, lineHeight = 18.sp,
+                        )
+                        TextButton(
+                            onClick = {
+                                runCatching {
+                                    val open = if (missing) Intent(Intent.ACTION_VIEW, Uri.parse(TAILSCALE_PLAY))
+                                    else context.packageManager.getLaunchIntentForPackage(TAILSCALE_PACKAGE)
+                                    context.startActivity(open)
+                                }
+                            },
+                            contentPadding = PaddingValues(0.dp),
+                            modifier = Modifier.height(32.dp),
+                        ) { Text(if (missing) "Get Tailscale" else "Open Tailscale", color = Rex.accent) }
                     }
                 }
-                // The Mac may just be asleep or offline right now.
-                TextButton(onClick = { if (step.addAnyway(address, label) != null) onAdded() }) {
-                    Text("Add it anyway", color = Rex.accent)
+                is Probe.Connected -> ResultCard {
+                    Dot(Rex.online)
+                    Column {
+                        Text("Connected to ${p.host.label}", color = Rex.text, fontWeight = FontWeight.Medium)
+                        val sessions = when (p.sessions) {
+                            0 -> "no sessions yet"
+                            1 -> "1 session"
+                            else -> "${p.sessions} sessions"
+                        }
+                        Text(listOfNotNull(p.version?.let { "Rex $it" }, sessions).joinToString(" · "), color = Rex.textDim, fontSize = 13.sp)
+                    }
+                }
+                is Probe.Failed -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ResultCard {
+                        Dot(Rex.offline)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Couldn't connect", color = Rex.text, fontWeight = FontWeight.Medium)
+                            Text(p.hint, color = Rex.textDim, fontSize = 13.sp, lineHeight = 18.sp)
+                            if (p.problem != Problem.OTHER) p.detail?.let { Text(it, color = Rex.textFaint, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 2) }
+                        }
+                    }
+                    // The Mac may just be asleep or offline right now.
+                    TextButton(onClick = { if (step.addAnyway(address, label) != null) onAdded() }) {
+                        Text("Add it anyway", color = Rex.accent)
+                    }
                 }
             }
         }
@@ -464,35 +504,62 @@ internal fun NotifyStep(model: AppModel, onDone: () -> Unit) {
                 "Android shows that xer is running while it does.",
             color = Rex.textDim,
         )
-        if (!watching) {
-            TextButton(onClick = onDone, contentPadding = PaddingValues(0.dp), modifier = Modifier.height(32.dp)) {
-                Text("Not now", color = Rex.accent)
-            }
-            Text("Notify when away is in Settings, under Alerts, for later.", color = Rex.textFaint, fontSize = 13.sp)
-            return@StepLayout
-        }
-        ResultCard {
-            Dot(Rex.online)
-            Column {
-                Text("Notify when away is on", color = Rex.text, fontWeight = FontWeight.Medium)
-                Text("Settings, under Alerts, turns it off.", color = Rex.textDim, fontSize = 13.sp)
-            }
-        }
-        if (!notificationsOn) {
-            FixCard("Notifications are off for xer", "Turn them on to hear from your agents", "Turn them on") {
-                context.startActivity(
-                    Intent(SystemSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(SystemSettings.EXTRA_APP_PACKAGE, context.packageName),
-                )
-            }
-        }
-        if (!batteryFree) {
-            FixCard("Let xer run in the background", "Otherwise the phone may close it to save battery, and the notifications stop", "Allow") {
-                @SuppressLint("BatteryLife")
-                val ask = Intent(SystemSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
-                context.startActivity(ask)
+        AnimatedContent(
+            targetState = watching,
+            transitionSpec = { Motion.crossFade() },
+            label = "notify-state",
+        ) { isWatching ->
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (!isWatching) {
+                    TextButton(onClick = onDone, contentPadding = PaddingValues(0.dp), modifier = Modifier.height(32.dp)) {
+                        Text("Not now", color = Rex.accent)
+                    }
+                    Text("Notify when away is in Settings, under Alerts, for later.", color = Rex.textFaint, fontSize = 13.sp)
+                } else {
+                    ResultCard {
+                        Dot(Rex.online)
+                        Column {
+                            Text("Notify when away is on", color = Rex.text, fontWeight = FontWeight.Medium)
+                            Text("Settings, under Alerts, turns it off.", color = Rex.textDim, fontSize = 13.sp)
+                        }
+                    }
+                    AnimatedVisibility(
+                        visible = !notificationsOn,
+                        enter = expandVertically(Motion.size()) + fadeIn(Motion.fade()),
+                        exit = shrinkVertically(Motion.size()) + fadeOut(Motion.fade()),
+                    ) {
+                        FixCard("Notifications are off for xer", "Turn them on to hear from your agents", "Turn them on") {
+                            context.startActivity(
+                                Intent(SystemSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(SystemSettings.EXTRA_APP_PACKAGE, context.packageName),
+                            )
+                        }
+                    }
+                    AnimatedVisibility(
+                        visible = !batteryFree,
+                        enter = expandVertically(Motion.size()) + fadeIn(Motion.fade()),
+                        exit = shrinkVertically(Motion.size()) + fadeOut(Motion.fade()),
+                    ) {
+                        FixCard("Let xer run in the background", "Otherwise the phone may close it to save battery, and the notifications stop", "Allow") {
+                            @SuppressLint("BatteryLife")
+                            val ask = Intent(SystemSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
+                            context.startActivity(ask)
+                        }
+                    }
+                }
             }
         }
     }
+}
+
+private enum class ProbeKind { IDLE, TESTING, INVALID, NEEDS_TAILSCALE, CONNECTED, FAILED }
+
+private fun probeKind(probe: Probe): ProbeKind = when (probe) {
+    Probe.Idle -> ProbeKind.IDLE
+    Probe.Testing -> ProbeKind.TESTING
+    is Probe.Invalid -> ProbeKind.INVALID
+    is Probe.NeedsTailscale -> ProbeKind.NEEDS_TAILSCALE
+    is Probe.Connected -> ProbeKind.CONNECTED
+    is Probe.Failed -> ProbeKind.FAILED
 }
 
 /** Something still to do on the phone, and the button that goes there. */

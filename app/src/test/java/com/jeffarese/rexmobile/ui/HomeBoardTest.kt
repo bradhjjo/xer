@@ -1,6 +1,7 @@
 package com.jeffarese.rexmobile.ui
 
 import android.content.Context
+import android.os.Looper
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -22,14 +23,20 @@ import com.jeffarese.rexmobile.FakeRex.Companion.status
 import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.HostConnection
 import kotlinx.coroutines.cancel
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.time.Instant
+import java.util.concurrent.CompletableFuture
 
 /** The Needs you board and tab list against a fake server. */
 @RunWith(RobolectricTestRunner::class)
@@ -114,5 +121,57 @@ class HomeBoardTest {
         rule.onNodeWithTag("window:w1").performTouchInput { longClick() }
         rule.onNodeWithText("Rename tab").assertIsDisplayed()
         rule.onNodeWithText("Close tab").assertIsDisplayed()
+    }
+
+    @Test
+    fun sessionCollapseFadesTabsOutMidTransition() {
+        show()
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithContentDescription("Collapse").performClick()
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeBy(Motion.FADE_MS / 2L)
+        rule.onNodeWithTag("window:w1").assertExists()
+        rule.mainClock.advanceTimeBy(Motion.SIZE_MS + 64L)
+        rule.onNodeWithTag("window:w1").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Expand").assertExists()
+    }
+
+    @Test
+    fun lastTabRemovedCrossFadesToEmptySession() {
+        show()
+        rex.revision = 2L
+        rex.handle = { method, payload ->
+            if (method == "session.view") {
+                CompletableFuture.completedFuture(buildJsonObject {
+                    put("revision", 2L)
+                    put("session_id", "s1")
+                    putJsonArray("windows") {}
+                })
+            } else rex.answer(method, payload)
+        }
+
+        rule.mainClock.autoAdvance = false
+        rex.controls.first().event(buildJsonObject {
+            put("type", "session_event")
+            putJsonObject("payload") {
+                put("session_id", "s1")
+                putJsonObject("event") {
+                    put("type", "session_view_changed")
+                    putJsonObject("payload") { put("revision", 2L) }
+                }
+            }
+        })
+        rule.waitUntil(5_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            conn().state.value.views["s1"]?.windows?.isEmpty() == true
+        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeBy(Motion.FADE_MS / 2L)
+        rule.onNodeWithTag("window:w1").assertExists()
+        rule.onNodeWithText("No tabs").assertExists()
+
+        rule.mainClock.advanceTimeBy(Motion.SIZE_MS + 64L)
+        rule.onNodeWithTag("window:w1").assertDoesNotExist()
+        rule.onNodeWithText("No tabs").assertExists()
     }
 }

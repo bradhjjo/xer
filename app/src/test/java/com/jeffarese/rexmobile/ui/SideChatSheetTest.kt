@@ -62,6 +62,48 @@ class SideChatSheetTest {
         waitUntil { rule.onAllNodesWithText("Side chat").fetchSemanticsNodes().isEmpty() }
     }
 
+    @Test
+    fun emptyWaitingAndReplyCrossFadeMidTransition() {
+        val answer = CompletableDeferred<String>()
+        rule.setContent {
+            RexTheme {
+                val scope = rememberCoroutineScope()
+                val state = remember { SideChatState(scope).apply { open = true } }
+                if (state.open) SideChatSheet(state, enabled = true) {
+                    state.send { Result.success(answer.await()) }
+                }
+            }
+        }
+        rule.onNodeWithText("Ask about this without adding to the session.").assertIsDisplayed()
+        val send = rule.onNodeWithContentDescription("Send side question")
+        rule.onNodeWithText("Type or hold to talk").performTextInput("what is 1+1")
+        send.assertIsEnabled()
+
+        rule.mainClock.autoAdvance = false
+        send.performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitForIdle()
+        shadowOf(Looper.getMainLooper()).idle()
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeBy(Motion.FADE_MS / 2L)
+        rule.onNodeWithText("Ask about this without adding to the session.").assertExists()
+        rule.onNodeWithText("Waiting for Claude…").assertExists()
+
+        rule.mainClock.advanceTimeBy(Motion.SIZE_MS + 64L)
+        rule.onNodeWithText("Ask about this without adding to the session.").assertDoesNotExist()
+        rule.onNodeWithText("Waiting for Claude…").assertExists()
+
+        answer.complete("2야.")
+        shadowOf(Looper.getMainLooper()).idle()
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeBy(Motion.FADE_MS / 2L)
+        rule.onNodeWithText("Waiting for Claude…").assertExists()
+        rule.onNodeWithText("2야.").assertExists()
+
+        rule.mainClock.advanceTimeBy(Motion.SIZE_MS + 64L)
+        rule.onNodeWithText("Waiting for Claude…").assertDoesNotExist()
+        rule.onNodeWithText("2야.").assertExists()
+    }
+
     private fun waitUntil(condition: () -> Boolean) = rule.waitUntil(5_000) {
         shadowOf(Looper.getMainLooper()).idle()
         condition()

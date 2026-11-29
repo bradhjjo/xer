@@ -3,7 +3,12 @@ package com.jeffarese.rexmobile.ui
 import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.DeferredTargetAnimation
+import androidx.compose.animation.core.ExperimentalAnimatableApi
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -85,6 +90,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -104,6 +111,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -308,27 +316,35 @@ fun HomeScreen(model: AppModel, onOpen: (Target) -> Unit, onHosts: () -> Unit, o
                 ),
             ) {
                 item("update") { UpdateCard(model.updater, onOpen = { updateSheet = true }) }
-                if (searching) item("search") { SearchField(query, autoFocus = focusSearch, onFocused = { focusSearch = false }) { query = it } }
+                item("search") {
+                    HomeRowVisibility(searching) {
+                        SearchField(query, autoFocus = focusSearch && searching, onFocused = { focusSearch = false }) {
+                            if (searching) query = it
+                        }
+                    }
+                }
                 // Prompts that need a person come first; their tabs are still in their sessions.
                 if (board.isNotEmpty() && query.isBlank()) {
                     val multiHost = live.size > 1
-                    item("board-needs-you") { BoardHeader(board.size, Modifier.animateItem()) }
+                    item("board-needs-you") { BoardHeader(board.size, Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade())) }
                     itemsIndexed(board, key = { _, e -> "agent-${e.key}" }) { i, e ->
                         AgentCard(
                             e, multiHost, now, first = i == 0, last = i == board.lastIndex, onOpen,
                             prompt = prompts.promptOf(e), answering = prompts.answering[e.key],
-                            onAnswer = { p, o -> answer(e, p, o) }, modifier = Modifier.animateItem(),
+                            onAnswer = { p, o -> answer(e, p, o) }, modifier = Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade()),
                         )
                     }
-                    item("board-end") { Spacer(Modifier.height(6.dp)) }
+                    item("board-end") { Spacer(Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade()).height(6.dp)) }
                 }
-                if (shown.isEmpty()) item("empty") { EmptyState(onHosts) }
-                if (nothingShown) item("no-match") { NothingShown(query, watchOnly, onShowAll = { setWatchOnly(false) }) }
+                item("empty") { HomeRowVisibility(shown.isEmpty()) { EmptyState(onHosts) } }
+                item("no-match") {
+                    HomeRowVisibility(nothingShown) { NothingShown(query, watchOnly, onShowAll = { setWatchOnly(false) }) }
+                }
                 shown.forEach { (conn, state, sessions) ->
                     val isStale = conn.id in stale
-                    item("host-${conn.id}") { Box(Modifier.animateItem()) { HostHeader(conn, state, isStale) } }
+                    item("host-${conn.id}") { Box(Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade())) { HostHeader(conn, state, isStale) } }
                     if (state.sessions.isEmpty()) {
-                        item("host-status-${conn.id}") { Box(Modifier.animateItem()) { HostStatusCard(conn, state) } }
+                        item("host-status-${conn.id}") { Box(Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade())) { HostStatusCard(conn, state) } }
                     }
                     sessions.forEach session@{ (s, windows) ->
                         if (filtering && windows.isEmpty()) return@session
@@ -346,16 +362,19 @@ fun HomeScreen(model: AppModel, onOpen: (Target) -> Unit, onHosts: () -> Unit, o
                                 onAdd = { newTab(conn, s.sessionId) },
                                 onRename = { requestRenameSession(managementTarget) },
                                 onClose = { requestCloseSession(managementTarget) },
-                                modifier = Modifier.animateItem().dimmed(isStale),
+                                modifier = Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade()).dimmed(isStale),
                             )
                         }
                         item("windows-$key") {
-                            AnimatedVisibility(
-                                !isCollapsed, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut(),
-                                modifier = Modifier.animateItem().dimmed(isStale),
-                            ) {
-                                if (windows.isEmpty()) EmptySession(loaded = view != null)
-                                else WindowGroup(model, feedback, conn, s.sessionId, windows, state.blocks, live = !isStale, onOpen)
+                            HomeRowVisibility(!isCollapsed, Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade()).dimmed(isStale)) {
+                                val body = SessionBodyState(windows, view != null)
+                                AnimatedContent(
+                                    body, contentKey = { it.kind }, transitionSpec = { Motion.crossFade() },
+                                    label = "session tabs",
+                                ) { tabs ->
+                                    if (tabs.windows.isEmpty()) EmptySession(tabs.loaded)
+                                    else WindowGroup(model, feedback, conn, s.sessionId, tabs.windows, state.blocks, live = !isStale, onOpen)
+                                }
                             }
                         }
                     }
@@ -511,7 +530,7 @@ private fun rememberStaleHosts(hosts: List<Pair<HostConnection, HostState>>): Se
 /** Faded to half, for a host's rows while what they show is out of date. */
 @Composable
 private fun Modifier.dimmed(on: Boolean): Modifier {
-    val alpha by animateFloatAsState(if (on) 0.5f else 1f, tween(200), label = "dim")
+    val alpha by animateFloatAsState(if (on) 0.5f else 1f, Motion.size(), label = "dim")
     return graphicsLayer { this.alpha = alpha }
 }
 
@@ -739,7 +758,7 @@ private fun AgentCard(
                 .semantics { stateDescription = boardState(e, task, now) },
         ) {
             if (!first) HorizontalDivider(color = Rex.divider, thickness = 0.5.dp, modifier = Modifier.padding(start = 52.dp))
-            Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 12.dp)) {
+            Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 12.dp).animateContentSize(Motion.size())) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     // The group's colour as a dot on the icon's corner, ringed in the card's colour so it sits apart. It
                     // has nothing to say to a screen reader: the card's state says the group.
@@ -753,20 +772,23 @@ private fun AgentCard(
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(title, color = Rex.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (taskLine != null) {
-                            Text(taskLine, color = Rex.textDim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        AnimatedContent(
+                            taskLine, contentKey = { it != null }, transitionSpec = { Motion.crossFade() }, label = "agent task",
+                        ) { line ->
+                            if (line != null) Text(line, color = Rex.textDim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        if (detail != null) {
-                            Text(
-                                detail, color = color, fontSize = 13.sp,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis,
-                            )
+                        AnimatedContent(
+                            detail, contentKey = { it != null }, transitionSpec = { Motion.crossFade() }, label = "agent detail",
+                        ) { line ->
+                            if (line != null) Text(line, color = color, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                         // Where it runs. The title and message come from the program, so this is what tells a real
                         // agent from a program dressed up as one in another terminal, as OSC 7501 asks.
                         val source = agentSource(e, title, showHost)
-                        if (source != null) {
-                            Text(source, color = Rex.textFaint, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        AnimatedContent(
+                            source, contentKey = { it != null }, transitionSpec = { Motion.crossFade() }, label = "agent source",
+                        ) { line ->
+                            if (line != null) Text(line, color = Rex.textFaint, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     Spacer(Modifier.width(10.dp))
@@ -774,8 +796,13 @@ private fun AgentCard(
                     since(status?.updatedAt, now)?.let { Text(it, color = Rex.textFaint, fontSize = 13.sp, modifier = Modifier.clearAndSetSemantics {}) }
                 }
                 Subtasks(e.meta, status, task)
-                if (prompt != null) {
-                    BoardAnswers(prompt, detail, answering, onAnswer = { onAnswer(prompt, it) }, Modifier.padding(start = 38.dp, top = 10.dp))
+                AnimatedContent(
+                    prompt, contentKey = { it?.permission }, transitionSpec = { Motion.crossFade() }, label = "board answers",
+                ) { displayed ->
+                    if (displayed != null) BoardAnswers(
+                        displayed, detail, answering, onAnswer = { if (displayed == prompt) onAnswer(displayed, it) },
+                        Modifier.padding(start = 38.dp, top = 10.dp),
+                    )
                 }
             }
         }
@@ -845,9 +872,14 @@ internal fun agentSource(e: BoardEntry, title: String, showHost: Boolean): Strin
 @Composable
 private fun Subtasks(meta: BlockMeta, top: ProgramStatus?, title: String) {
     val subs = subtasks(meta, top, title)
-    if (subs.isEmpty()) return
-    Column(Modifier.padding(start = 38.dp, top = 6.dp)) {
-        subs.take(3).forEach { s ->
+    data class SubtaskRow(val status: ProgramStatus?, val more: Int = 0)
+    val rows = subs.take(3).map { SubtaskRow(it) } + if (subs.size > 3) listOf(SubtaskRow(null, subs.size - 3)) else emptyList()
+    AnimatedHomeRows(rows, rowKey = { it.status?.id }, modifier = Modifier.padding(start = 38.dp)) { row, _, _ ->
+            val s = row.status
+            if (s == null) {
+                Text("+${row.more} more", color = Rex.textFaint, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
+                return@AnimatedHomeRows
+            }
             val depth = s.id!!.count { it == '/' }
             Row(Modifier.padding(start = (depth * 12).dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(6.dp).clip(CircleShape).background(statusColor(s.state)))
@@ -859,8 +891,6 @@ private fun Subtasks(meta: BlockMeta, top: ProgramStatus?, title: String) {
                 val what = s.msg ?: kindText(s) ?: s.progress?.let { "$it%" }
                 if (what != null) Text("  $what", color = Rex.textFaint, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-        }
-        if (subs.size > 3) Text("+${subs.size - 3} more", color = Rex.textFaint, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
     }
 }
 
@@ -904,7 +934,11 @@ private fun HostHeader(conn: HostConnection, state: HostState, stale: Boolean) {
                 }
             }
         }
-        if (stale) StaleLine(conn, state)
+        AnimatedContent(
+            state.takeIf { stale }, contentKey = { it != null }, transitionSpec = { Motion.crossFade() }, label = "stale host",
+        ) { displayed ->
+            if (displayed != null) StaleLine(conn, displayed)
+        }
     }
     if (newSession) NewSessionDialog(conn, onClose = { newSession = false })
 }
@@ -913,22 +947,29 @@ private fun HostHeader(conn: HostConnection, state: HostState, stale: Boolean) {
 @Composable
 private fun StaleLine(conn: HostConnection, state: HostState) {
     Column(Modifier.padding(start = 34.dp, end = 12.dp, bottom = 2.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (state.status != ConnStatus.IDLE) {
-                CircularProgressIndicator(Modifier.size(10.dp), strokeWidth = 1.5.dp, color = Rex.textDim)
-                Spacer(Modifier.width(6.dp))
+        AnimatedContent(
+            state, contentKey = { Pair(it.status == ConnStatus.IDLE, it.error != null) },
+            transitionSpec = { Motion.crossFade() }, label = "stale host detail",
+        ) { displayed ->
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (displayed.status != ConnStatus.IDLE) {
+                        CircularProgressIndicator(Modifier.size(10.dp), strokeWidth = 1.5.dp, color = Rex.textDim)
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(
+                        when {
+                            displayed.status == ConnStatus.IDLE -> "Not connected"
+                            displayed.error != null -> "Offline · trying again…"
+                            else -> "Reconnecting…"
+                        },
+                        color = Rex.textDim, fontSize = 13.sp, maxLines = 1,
+                    )
+                }
+                displayed.error?.let {
+                    Text(hint(classify(it), conn.config.url, it), color = Rex.textFaint, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
-            Text(
-                when {
-                    state.status == ConnStatus.IDLE -> "Not connected"
-                    state.error != null -> "Offline · trying again…"
-                    else -> "Reconnecting…"
-                },
-                color = Rex.textDim, fontSize = 13.sp, maxLines = 1,
-            )
-        }
-        state.error?.let {
-            Text(hint(classify(it), conn.config.url, it), color = Rex.textFaint, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -1008,6 +1049,16 @@ internal fun HostProblem(error: String, url: String, color: Color = Rex.textDim,
     }
 }
 
+private enum class HostBody { EMPTY, OFFLINE, ERROR, CONNECTING, IDLE }
+
+private fun hostBodyKind(state: HostState): HostBody = when {
+    state.status == ConnStatus.ONLINE -> HostBody.EMPTY
+    state.status == ConnStatus.OFFLINE || (state.status == ConnStatus.CONNECTING && state.error != null) ->
+        if (state.error == null) HostBody.OFFLINE else HostBody.ERROR
+    state.status == ConnStatus.CONNECTING -> HostBody.CONNECTING
+    else -> HostBody.IDLE
+}
+
 /** In place of the sessions of a host that has none to show. */
 @Composable
 private fun HostStatusCard(conn: HostConnection, state: HostState) {
@@ -1015,32 +1066,38 @@ private fun HostStatusCard(conn: HostConnection, state: HostState) {
         Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth()
             .clip(RoundedCornerShape(16.dp)).background(Rex.surface).padding(16.dp),
     ) {
-        val error = state.error
-        when {
-            state.status == ConnStatus.ONLINE -> Text("No sessions yet. Start one from the ⋯ menu.", color = Rex.textDim, fontSize = 14.sp)
-            // The host keeps its last error while it tries again, so the card stays put between attempts
-            // instead of flicking to "Connecting…" and back each time.
-            state.status == ConnStatus.OFFLINE || (state.status == ConnStatus.CONNECTING && error != null) -> {
-                Text("Can't reach this host", color = Rex.text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                Spacer(Modifier.height(4.dp))
-                if (error != null) HostProblem(error, conn.config.url)
-                else Text("Is Tailscale on, and Rex running there?", color = Rex.textDim, fontSize = 14.sp)
-                // An address that can't be opened isn't tried again, and a retry would fail the same way.
-                if (error?.startsWith(INVALID_HOST_ADDRESS) != true) {
-                    Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = Rex.textFaint)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Trying again…", color = Rex.textFaint, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { conn.connect(); conn.ensureAlive(force = true) }) { Text("Retry", color = Rex.accent) }
+        AnimatedContent(
+            state, contentKey = ::hostBodyKind, transitionSpec = { Motion.crossFade() }, label = "host status",
+        ) { displayed ->
+            Column(Modifier.animateContentSize(Motion.size())) {
+                val error = displayed.error
+                when {
+                    displayed.status == ConnStatus.ONLINE -> Text("No sessions yet. Start one from the ⋯ menu.", color = Rex.textDim, fontSize = 14.sp)
+                    // The host keeps its last error while it tries again, so the card stays put between attempts
+                    // instead of flicking to "Connecting…" and back each time.
+                    displayed.status == ConnStatus.OFFLINE || (displayed.status == ConnStatus.CONNECTING && error != null) -> {
+                        Text("Can't reach this host", color = Rex.text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        Spacer(Modifier.height(4.dp))
+                        if (error != null) HostProblem(error, conn.config.url)
+                        else Text("Is Tailscale on, and Rex running there?", color = Rex.textDim, fontSize = 14.sp)
+                        // An address that can't be opened isn't tried again, and a retry would fail the same way.
+                        if (error?.startsWith(INVALID_HOST_ADDRESS) != true) {
+                            Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = Rex.textFaint)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Trying again…", color = Rex.textFaint, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                                TextButton(onClick = { conn.connect(); conn.ensureAlive(force = true) }) { Text("Retry", color = Rex.accent) }
+                            }
+                        }
                     }
+                    displayed.status == ConnStatus.CONNECTING -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = Rex.textDim)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Connecting…", color = Rex.textDim, fontSize = 14.sp)
+                    }
+                    else -> Text("Not connected", color = Rex.textDim, fontSize = 14.sp)
                 }
             }
-            state.status == ConnStatus.CONNECTING -> Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = Rex.textDim)
-                Spacer(Modifier.width(8.dp))
-                Text("Connecting…", color = Rex.textDim, fontSize = 14.sp)
-            }
-            else -> Text("Not connected", color = Rex.textDim, fontSize = 14.sp)
         }
     }
 }
@@ -1059,14 +1116,14 @@ private fun SessionHeader(
     modifier: Modifier = Modifier,
 ) {
     var menu by remember { mutableStateOf(false) }
+    val rotation by animateFloatAsState(if (collapsed) -90f else 0f, Motion.fade(), label = "session chevron")
     Row(
         modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            label, color = Rex.textDim, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.weight(1f),
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
+        AnimatedContent(label, Modifier.weight(1f), transitionSpec = { Motion.crossFade() }, label = "session title") { title ->
+            Text(title, color = Rex.textDim, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
         IconButton(onClick = onAdd, enabled = !adding) {
             if (adding) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 1.5.dp, color = Rex.textDim)
             else Icon(Icons.Outlined.AddCircleOutline, "New tab", tint = Rex.textDim, modifier = Modifier.size(20.dp))
@@ -1084,7 +1141,7 @@ private fun SessionHeader(
                 if (canToggle) {
                     Icon(
                         Icons.Outlined.ExpandMore, if (collapsed) "Expand" else "Collapse", tint = Rex.textDim,
-                        modifier = Modifier.size(20.dp).rotate(if (collapsed) -90f else 0f),
+                        modifier = Modifier.size(20.dp).rotate(rotation),
                     )
                 } else Icon(Icons.Outlined.MoreHoriz, "Session menu", tint = Rex.textDim)
             }
@@ -1094,6 +1151,25 @@ private fun SessionHeader(
             }
         }
     }
+}
+
+private enum class SessionBody { LOADING, EMPTY, TABS }
+
+private data class SessionBodyState(val windows: List<WindowView>, val loaded: Boolean) {
+    val kind get() = when {
+        windows.isNotEmpty() -> SessionBody.TABS
+        loaded -> SessionBody.EMPTY
+        else -> SessionBody.LOADING
+    }
+}
+
+@Composable
+private fun HomeRowVisibility(visible: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    AnimatedVisibility(
+        visible, modifier,
+        enter = expandVertically(Motion.size(), expandFrom = Alignment.Top) + fadeIn(Motion.fade()),
+        exit = shrinkVertically(Motion.size(), shrinkTowards = Alignment.Top) + fadeOut(Motion.fade()),
+    ) { content() }
 }
 
 /** A session with no tabs, or whose tabs haven't arrived yet. */
@@ -1136,19 +1212,19 @@ private fun WindowGroup(
         }
     }
     val ordered = remember(windows, metas, live) { windows.sortedBy { tabOrder(it, metas, live) } }
-    Column(
-        Modifier.padding(horizontal = 16.dp, vertical = 2.dp).fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp)).background(Rex.surface).animateContentSize(),
-    ) {
-        ordered.forEachIndexed { i, w ->
-            key(w.windowId) {
+    AnimatedHomeRows(
+        ordered, rowKey = { it.windowId },
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp).fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp)).background(Rex.surface),
+    ) { w, active, last ->
+        Column {
                 var menu by remember { mutableStateOf(false) }
                 val isClosing = w.windowId in closing
                 Box {
                     WindowRow(
                         w, metas, live = live, closing = isClosing,
                         modifier = Modifier.testTag("window:${w.windowId}").combinedClickable(
-                            enabled = !isClosing,
+                            enabled = active && !isClosing,
                             onClick = { onOpen(Target(conn.id, sessionId, w.windowId, null)) },
                             onLongClickLabel = "Tab menu",
                             onLongClick = { menu = true },
@@ -1159,8 +1235,7 @@ private fun WindowGroup(
                         DropdownMenuItem(text = { Text("Close tab", color = Rex.error) }, onClick = { menu = false; confirmClose = w })
                     }
                 }
-            }
-            if (i < ordered.lastIndex) HorizontalDivider(color = Rex.divider, thickness = 0.5.dp, modifier = Modifier.padding(start = 52.dp))
+            if (!last) HorizontalDivider(color = Rex.divider, thickness = 0.5.dp, modifier = Modifier.padding(start = 52.dp))
         }
     }
     tabToRename?.let { w ->
@@ -1172,6 +1247,67 @@ private fun WindowGroup(
     }
     confirmClose?.let { w ->
         CloseManagementDialog("tab", conn.config.label, onDismiss = { confirmClose = null }) { confirmCloseTab(w) }
+    }
+}
+
+@OptIn(ExperimentalAnimatableApi::class)
+private class HomeRowMotion {
+    val offset = DeferredTargetAnimation(Int.VectorConverter)
+    var position: Int? = null
+}
+
+/** A small, non-scrolling group inside Home's lazy list, with the same keyed placement and fades. */
+@OptIn(ExperimentalAnimatableApi::class)
+@Composable
+internal fun <T> AnimatedHomeRows(
+    rows: List<T>,
+    rowKey: (T) -> Any?,
+    modifier: Modifier = Modifier,
+    content: @Composable (T, active: Boolean, last: Boolean) -> Unit,
+) {
+    val current = rows.associateBy(rowKey)
+    val retained = remember { mutableStateMapOf<Any?, T>().apply { putAll(current) } }
+    val ids = current.keys + retained.keys
+    val scope = rememberCoroutineScope()
+    SideEffect { retained.putAll(current) }
+    val offsets = ids.map { id -> key(id) { remember { HomeRowMotion() } } }
+    Layout(
+        modifier = modifier.animateContentSize(Motion.size()),
+        content = {
+            ids.forEach { id ->
+                key(id) {
+                    val active = id in current
+                    val row = if (active) current.getValue(id) else retained.getValue(id)
+                    val visible = remember { MutableTransitionState(id in retained) }
+                    SideEffect { visible.targetState = active }
+                    LaunchedEffect(active, visible.isIdle) {
+                        if (!active && visible.isIdle && !visible.currentState) retained.remove(id)
+                    }
+                    val isLast = id == current.keys.lastOrNull()
+                    // Keep the outgoing row drawn at its last position, but remove it from the target layout.
+                    Box(if (active) Modifier else Modifier.clearAndSetSemantics {}) {
+                        AnimatedVisibility(visible, enter = fadeIn(Motion.fade()), exit = fadeOut(Motion.fade())) {
+                            content(row, active, isLast)
+                        }
+                    }
+                }
+            }
+        },
+    ) { measurables, constraints ->
+        val placeables = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
+        val height = placeables.take(current.size).sumOf { it.height }
+        val width = placeables.maxOfOrNull { it.width } ?: 0
+        layout(width.coerceIn(constraints.minWidth, constraints.maxWidth), height.coerceIn(constraints.minHeight, constraints.maxHeight)) {
+            var next = 0
+            placeables.forEachIndexed { i, placeable ->
+                val motion = offsets[i]
+                val target = if (i < current.size) next else motion.position ?: next
+                val y = motion.offset.updateTarget(target, scope, Motion.size())
+                motion.position = y
+                placeable.placeRelative(0, y)
+                if (i < current.size) next += placeable.height
+            }
+        }
     }
 }
 
@@ -1215,9 +1351,10 @@ private fun WindowRow(w: WindowView, metas: Map<String, BlockMeta>, live: Boolea
     }
     val working = work.takeIf { live && !closing }
     val status = result ?: meta?.status?.takeIf { it.state == "blocked" }
+    val rowAlpha by animateFloatAsState(if (closing) 0.5f else 1f, Motion.fade(), label = "closing-alpha")
     Row(
         modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 14.dp, end = 12.dp, top = 6.dp, bottom = 6.dp)
-            .graphicsLayer { alpha = if (closing) 0.5f else 1f }
+            .graphicsLayer { alpha = rowAlpha }
             .semantics {
                 val state = if (working != null && status != null) "Working, ${tabState(status, unseen)}"
                 else tabState(status ?: working, unseen, closing)
@@ -1237,10 +1374,14 @@ private fun WindowRow(w: WindowView, metas: Map<String, BlockMeta>, live: Boolea
         }
         Spacer(Modifier.width(12.dp))
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                title, color = if (meta?.exited == true) Rex.textDim else Rex.text, fontSize = 16.sp, maxLines = 1,
-                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
-            )
+            AnimatedContent(
+                title, Modifier.weight(1f, fill = false), transitionSpec = { Motion.crossFade() }, label = "tab title",
+            ) { name ->
+                Text(
+                    name, color = if (meta?.exited == true) Rex.textDim else Rex.text, fontSize = 16.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             if (path != null) {
                 Spacer(Modifier.width(6.dp))
                 Text(path, color = Rex.textFaint, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))

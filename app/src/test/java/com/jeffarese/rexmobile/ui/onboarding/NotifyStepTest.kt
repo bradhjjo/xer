@@ -5,6 +5,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import com.jeffarese.rexmobile.RexMobileApp
+import com.jeffarese.rexmobile.ui.Motion
 import com.jeffarese.rexmobile.ui.RexTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -49,5 +50,18 @@ class NotifyStepTest {
         rule.onNodeWithText("Not now").performClick()
         assertFalse(model.settings.watchInBackground.value)
         assertEquals(1, done)
+    }
+
+    @Test
+    fun notifyMeCrossFadesBeforeSettling() {
+        show()
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithText("Notify me").performClick()
+        rule.mainClock.advanceTimeBy(Motion.FADE_MS / 2L)
+        rule.onNodeWithText("Not now").assertExists()
+        rule.onNodeWithText("Notify when away is on").assertExists()
+        rule.mainClock.advanceTimeBy(Motion.SIZE_MS.toLong())
+        rule.onNodeWithText("Not now").assertDoesNotExist()
+        rule.onNodeWithText("Notify when away is on").assertExists()
     }
 }

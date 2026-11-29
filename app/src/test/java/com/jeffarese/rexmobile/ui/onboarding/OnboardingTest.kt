@@ -15,6 +15,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.jeffarese.rexmobile.MainActivity
 import com.jeffarese.rexmobile.model.HostConfig
 import com.jeffarese.rexmobile.model.HostStore
+import com.jeffarese.rexmobile.ui.Motion
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
@@ -89,6 +90,21 @@ class OnboardingTest {
             compose.onNodeWithText("Not now").performScrollTo().performClick()
             compose.onNodeWithText("Notify me").assertDoesNotExist()
             assertTrue(FirstRun(context).done)
+        }
+    }
+
+    @Test
+    fun stepTransitionKeepsOutgoingStepComposedMidTransition() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            shadowOf(Looper.getMainLooper()).idle()
+            compose.mainClock.autoAdvance = false
+            compose.onNodeWithText("Get started").performClick()
+            compose.mainClock.advanceTimeBy(Motion.FADE_MS / 2L)
+            compose.onNodeWithText("Get started").assertExists()
+            compose.onNodeWithText("I've done this").assertExists()
+            compose.mainClock.advanceTimeBy(Motion.PUSH_MS.toLong())
+            compose.onNodeWithText("Get started").assertDoesNotExist()
+            compose.onNodeWithText("I've done this").assertExists()
         }
     }
 

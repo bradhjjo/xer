@@ -1,5 +1,8 @@
 package com.jeffarese.rexmobile.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,8 +29,8 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
@@ -121,7 +124,7 @@ internal class BoardPrompts {
  */
 @Composable
 internal fun BoardAnswers(prompt: PanePrompt, detail: String?, answering: PromptOption?, onAnswer: (PromptOption) -> Unit, modifier: Modifier = Modifier) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(modifier.animateContentSize(Motion.size()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val asks = asksOf(prompt, detail)
         if (asks != null && prompt.permission) {
             Text(
@@ -133,7 +136,9 @@ internal fun BoardAnswers(prompt: PanePrompt, detail: String?, answering: Prompt
             Text(asks, color = Rex.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
         Notifier.offered(prompt).forEach { o ->
-            AnswerButton(o, enabled = answering == null, sending = answering == o) { onAnswer(o) }
+            key(o.label) {
+                AnswerButton(o, enabled = answering == null, sending = answering == o) { onAnswer(o) }
+            }
         }
     }
 }
@@ -156,10 +161,11 @@ internal fun asksOf(prompt: PanePrompt, detail: String?): String? {
 @Composable
 private fun AnswerButton(option: PromptOption, enabled: Boolean, sending: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(12.dp)
+    val rowAlpha by animateFloatAsState(if (enabled || sending) 1f else 0.5f, Motion.fade(), label = "answer-alpha")
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp)
             // The others fade while an answer is under way; the one being sent stays as it was.
-            .alpha(if (enabled || sending) 1f else 0.5f)
+            .graphicsLayer { alpha = rowAlpha }
             .clip(shape).background(Rex.keyBg).border(0.5.dp, Rex.divider, shape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { if (sending) stateDescription = "Answering" }
@@ -168,8 +174,10 @@ private fun AnswerButton(option: PromptOption, enabled: Boolean, sending: Boolea
     ) {
         // The number Claude's menu shows it by, which a screen reader needn't say before the label.
         Box(Modifier.size(24.dp).clip(CircleShape).background(Rex.surfaceHigh).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
-            if (sending) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = Rex.accent)
-            else option.number?.let { Text("$it", color = Rex.textDim, fontFamily = Rex.mono, fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+            AnimatedContent(targetState = sending, transitionSpec = { Motion.crossFade() }, label = "answer-sending") { isSending ->
+                if (isSending) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = Rex.accent)
+                else option.number?.let { Text("$it", color = Rex.textDim, fontFamily = Rex.mono, fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+            }
         }
         Spacer(Modifier.width(11.dp))
         Text(option.label, color = Rex.text, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)

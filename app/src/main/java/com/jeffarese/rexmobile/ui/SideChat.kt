@@ -1,6 +1,9 @@
 package com.jeffarese.rexmobile.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +42,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -51,6 +57,8 @@ import com.jeffarese.rexmobile.terminal.ScreenReader
 import com.jeffarese.rexmobile.terminal.TerminalViewport
 import com.jeffarese.rexmobile.terminal.askSideQuestion
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 
 @Stable
@@ -128,12 +136,28 @@ internal fun rememberSideChat(viewport: TerminalViewport, terminal: RemoteTermin
 
 @Composable
 internal fun SideChatSheet(state: SideChatState, terminal: RemoteTerminal, enabled: Boolean) {
-    if (state.open) SideChatSheet(state, enabled) { state.send(terminal::askSideQuestion) }
+    var shown by remember { mutableStateOf<Pair<SideChatState, RemoteTerminal>?>(null) }
+    LaunchedEffect(state, terminal, state.open, shown) {
+        if (state.open && shown == null) shown = state to terminal
+    }
+    shown?.let { (chat, remote) ->
+        val current = chat === state && remote === terminal
+        SideChatSheet(chat, enabled && current, dismissing = !current || !chat.open, onClosed = {
+            chat.open = false
+            shown = null
+        }) { chat.send(remote::askSideQuestion) }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SideChatSheet(state: SideChatState, enabled: Boolean, onSend: () -> Unit) {
+internal fun SideChatSheet(
+    state: SideChatState,
+    enabled: Boolean,
+    dismissing: Boolean = false,
+    onClosed: () -> Unit = { state.open = false },
+    onSend: () -> Unit,
+) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
@@ -143,37 +167,82 @@ internal fun SideChatSheet(state: SideChatState, enabled: Boolean, onSend: () ->
         keyboard?.hide()
         onSend()
     }
+    LaunchedEffect(dismissing) {
+        if (dismissing) {
+            sheet.hide()
+            if (!sheet.isVisible) onClosed()
+        }
+    }
     ModalBottomSheet(
-        onDismissRequest = { state.open = false }, sheetState = sheet,
+        onDismissRequest = onClosed, sheetState = sheet,
         containerColor = Rex.surface, contentColor = Rex.text,
     ) {
         Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { scope.launch { sheet.hide(); if (!sheet.isVisible) state.open = false } }) {
+            IconButton(onClick = { scope.launch { sheet.hide(); if (!sheet.isVisible) onClosed() } }) {
                 Icon(Icons.Outlined.Close, "Close side chat", tint = Rex.text)
             }
             Text("Side chat", style = MaterialTheme.typography.titleLarge)
         }
         val scroll = rememberScrollState()
-        LaunchedEffect(state.messages.size) { scroll.scrollTo(scroll.maxValue) }
-        Column(
-            Modifier.fillMaxWidth().weight(1f, fill = false)
-                .heightIn(min = 80.dp, max = 300.dp).verticalScroll(scroll).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            if (state.messages.isEmpty()) {
-                Text("Ask about this without adding to the session.", color = Rex.textDim)
+        val messages = state.messages
+        val lastReply = replyKind(messages.lastOrNull()?.reply)
+        var following by remember { mutableStateOf(false) }
+        val followChange = remember(messages.size, lastReply) {
+            // Read the old scroll extent before the new message or reply is measured.
+            Snapshot.withoutReadObservation { (following && scroll.isScrollInProgress) || !scroll.canScrollForward }
+        }
+        LaunchedEffect(scroll) {
+            scroll.interactionSource.interactions.collect {
+                if (it is DragInteraction.Start) following = false
             }
-            for ((question, reply) in state.messages) {
-                Box(Modifier.align(Alignment.End).background(Rex.surfaceHigh, RoundedCornerShape(12.dp)).padding(10.dp)) {
-                    Text(question)
-                }
-                when {
-                    reply == null -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(Modifier.size(14.dp), color = Rex.accent, strokeWidth = 2.dp)
-                        Text("Waiting for Claude…", color = Rex.textDim)
+        }
+        LaunchedEffect(messages.size, lastReply) {
+            if (!followChange) return@LaunchedEffect
+            following = true
+            try {
+                // Let the first layout publish its extent, then retarget if the reply grows.
+                withFrameNanos { }
+                snapshotFlow { if (!following) null else scroll.maxValue }
+                    .takeWhile { it != null }
+                    .collectLatest { end ->
+                        if (end != null && end != Int.MAX_VALUE) scroll.animateScrollTo(end, Motion.size())
                     }
-                    reply.isSuccess -> SelectionContainer { Text(reply.getOrThrow()) }
-                    else -> Text(reply.exceptionOrNull()?.message.orEmpty(), color = Rex.error)
+            } finally {
+                following = false
+            }
+        }
+        AnimatedContent(
+            messages, contentKey = { it.isEmpty() },
+            modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(min = 80.dp, max = 300.dp),
+            transitionSpec = { Motion.crossFade() }, label = "side chat conversation",
+        ) { conversation ->
+            Column(
+                Modifier.fillMaxWidth().animateContentSize(Motion.size())
+                    .then(if (conversation.isEmpty()) Modifier else Modifier.verticalScroll(scroll)).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (conversation.isEmpty()) {
+                    Text("Ask about this without adding to the session.", color = Rex.textDim)
+                }
+                conversation.forEachIndexed { index, (question, reply) ->
+                    key(index) {
+                        Box(Modifier.align(Alignment.End).background(Rex.surfaceHigh, RoundedCornerShape(12.dp)).padding(10.dp)) {
+                            Text(question)
+                        }
+                        AnimatedContent(
+                            reply, contentKey = ::replyKind,
+                            transitionSpec = { Motion.crossFade() }, label = "side chat reply",
+                        ) { response ->
+                            when {
+                                response == null -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    CircularProgressIndicator(Modifier.size(14.dp), color = Rex.accent, strokeWidth = 2.dp)
+                                    Text("Waiting for Claude…", color = Rex.textDim)
+                                }
+                                response.isSuccess -> SelectionContainer { Text(response.getOrThrow()) }
+                                else -> Text(response.exceptionOrNull()?.message.orEmpty(), color = Rex.error)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -191,4 +260,12 @@ internal fun SideChatSheet(state: SideChatState, enabled: Boolean, onSend: () ->
             }
         }
     }
+}
+
+private enum class ReplyKind { WAITING, ANSWER, ERROR }
+
+private fun replyKind(reply: Result<String>?): ReplyKind = when {
+    reply == null -> ReplyKind.WAITING
+    reply.isSuccess -> ReplyKind.ANSWER
+    else -> ReplyKind.ERROR
 }

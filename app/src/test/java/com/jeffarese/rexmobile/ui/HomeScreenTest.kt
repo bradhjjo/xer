@@ -1,5 +1,7 @@
 package com.jeffarese.rexmobile.ui
 
+import android.content.Context
+import android.os.Looper
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
@@ -26,16 +28,26 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.test.core.app.ApplicationProvider
+import com.jeffarese.rexmobile.FakeRex
 import com.jeffarese.rexmobile.RexMobileApp
+import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.ConnStatus
+import kotlinx.coroutines.cancel
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.net.ServerSocket
+import java.util.concurrent.CompletableFuture
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w411dp-h914dp-xxhdpi")
@@ -64,6 +76,7 @@ class HomeScreenTest {
         rule.onNode(hasSetTextAction()).assertIsFocused().performTextInput("pref")
         rule.onNodeWithText("Reconnect hosts").assertDoesNotExist()
         rule.onNodeWithText("Settings").performClick()
+        rule.waitForIdle()
 
         assertEquals(true, openedSettings)
         rule.onNode(hasSetTextAction()).assertDoesNotExist()
@@ -188,5 +201,74 @@ class HomeScreenTest {
         assertEquals("not connected", failureReason(null, ConnStatus.CONNECTING))
         assertEquals("boom", failureReason(IllegalStateException("boom"), ConnStatus.ONLINE))
         assertNull(failureReason(null, ConnStatus.ONLINE))
+    }
+
+    @Test
+    fun searchRowExpandsAndShrinksSmoothly() {
+        clearHosts()
+        show()
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithContentDescription("Search").performClick()
+        rule.mainClock.advanceTimeBy(Motion.SIZE_MS / 2L)
+        rule.onNode(hasSetTextAction()).assertExists()
+        rule.mainClock.advanceTimeBy(Motion.SIZE_MS.toLong())
+        rule.onNode(hasSetTextAction()).assertIsDisplayed().assertIsFocused()
+
+        rule.onNodeWithContentDescription("Search").performClick()
+        rule.mainClock.advanceTimeBy(Motion.FADE_MS / 2L)
+        rule.onNode(hasSetTextAction()).assertExists()
+        rule.mainClock.advanceTimeBy(Motion.SIZE_MS.toLong())
+        rule.onNode(hasSetTextAction()).assertDoesNotExist()
+    }
+
+    @Test
+    fun hostStatusCardCrossFadesConnectingToEmpty() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("hosts", Context.MODE_PRIVATE).edit().putString("list", "[]").commit()
+        val rex = FakeRex()
+        val heldSessions = CompletableFuture<JsonElement>()
+        rex.handle = { method, payload ->
+            when (method) {
+                "session.list" -> heldSessions
+                "session.bootstrap" -> CompletableFuture.completedFuture(buildJsonObject {
+                    put("client_id", "c1")
+                    putJsonArray("attached_sessions") {}
+                })
+                else -> rex.answer(method, payload)
+            }
+        }
+        val testModel = AppModel(context, rex)
+        try {
+            testModel.hostStore.add("Studio", "fake.test")
+            rule.waitUntil(5_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                testModel.connections.value.isNotEmpty()
+            }
+            testModel.connections.value.single().connect()
+            rule.setContent { RexTheme { HomeScreen(testModel, onOpen = {}, onHosts = {}) } }
+            rule.waitUntil(5_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                rule.onAllNodesWithText("Connecting…").fetchSemanticsNodes().isNotEmpty()
+            }
+
+            rule.mainClock.autoAdvance = false
+            heldSessions.complete(buildJsonObject { putJsonArray("sessions") {} })
+            rule.waitUntil(5_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                testModel.connections.value.single().state.value.status == ConnStatus.ONLINE
+            }
+            rule.mainClock.advanceTimeByFrame()
+            rule.mainClock.advanceTimeBy(Motion.FADE_MS / 2L)
+            rule.onNodeWithText("Connecting…").assertExists()
+            rule.onNodeWithText("No sessions yet. Start one from the ⋯ menu.").assertExists()
+
+            rule.mainClock.advanceTimeBy(Motion.SIZE_MS + 64L)
+            rule.onNodeWithText("Connecting…").assertDoesNotExist()
+            rule.onNodeWithText("No sessions yet. Start one from the ⋯ menu.").assertExists()
+        } finally {
+            heldSessions.complete(buildJsonObject { putJsonArray("sessions") {} })
+            testModel.connections.value.forEach { it.disconnect() }
+            testModel.scope.cancel()
+        }
     }
 }
