@@ -38,7 +38,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,8 +70,8 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun HostsScreen(model: AppModel, onBack: () -> Unit) {
-    val hosts by model.hostStore.hosts.collectAsState()
-    val states by model.hostStates.collectAsState()
+    val hosts by model.hostStore.hosts.collectOnMain()
+    val states by model.hostStates.collectOnMain()
     var editing by remember { mutableStateOf<HostConfig?>(null) }
     var adding by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<HostConfig?>(null) }

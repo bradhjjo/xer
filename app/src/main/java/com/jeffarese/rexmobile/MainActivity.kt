@@ -31,7 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import com.jeffarese.rexmobile.ui.collectOnMain
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -170,7 +170,7 @@ class MainActivity : ComponentActivity() {
                     return@RexTheme
                 }
                 val model = remember { (application as RexMobileApp).model }
-                val appearance by model.settings.appearance.flow.collectAsState()
+                val appearance by model.settings.appearance.flow.collectOnMain()
                 LaunchedEffect(appearance) { startingTheme(appearance) }
                 val firstRun = remember { FirstRun(this) }
                 var stack by remember {

@@ -1,6 +1,7 @@
 package com.jeffarese.rexmobile.ui
 
 import android.content.Context
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -37,6 +38,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -109,11 +111,11 @@ class HomeAnswersTest {
         rex.block("b3").statuses = listOf(status("agent", "blocked", title = "Task b3", at = at))
         rex.handle = { method, payload -> handle(method, payload) }
         model.hostStore.add("Studio", "fake.test")
-        rule.waitUntil(WAIT_MS) { model.connections.value.isNotEmpty() }
+        waitUntil(WAIT_MS) { model.connections.value.isNotEmpty() }
         conn().connect()
         rule.setContent { RexTheme { HomeScreen(model, onOpen = { opened += it }, onHosts = {}) } }
-        rule.waitUntil(WAIT_MS) { listOf("b1", "b3").all { rule.onAllNodesWithTag("agent:$it").fetchSemanticsNodes().isNotEmpty() } }
-        rule.waitUntil(WAIT_MS) { offers("No") }
+        waitUntil(WAIT_MS) { listOf("b1", "b3").all { rule.onAllNodesWithTag("agent:$it").fetchSemanticsNodes().isNotEmpty() } }
+        waitUntil(WAIT_MS) { offers("No") }
     }
 
     private fun handle(method: String, payload: JsonObject): CompletableFuture<JsonElement> {
@@ -126,6 +128,15 @@ class HomeAnswersTest {
             }
         }
         return rex.answer(method, payload)
+    }
+
+    /**
+     * The screen collects its flows on the main thread, which Robolectric runs only when told; Compose's
+     * waitUntil doesn't tell it, so each check lets the main looper run first.
+     */
+    private fun waitUntil(timeoutMs: Long, condition: () -> Boolean) = rule.waitUntil(timeoutMs) {
+        shadowOf(Looper.getMainLooper()).idle()
+        condition()
     }
 
     private fun conn(): HostConnection = model.connections.value.single()
@@ -144,7 +155,7 @@ class HomeAnswersTest {
     /** The answer comes to [expected]; a failure says what it came to instead, or that it said nothing. */
     private fun assertOutcome(expected: String) {
         try {
-            rule.waitUntil(WAIT_MS) { outcome() != null }
+            waitUntil(WAIT_MS) { outcome() != null }
         } catch (e: ComposeTimeoutException) {
             throw AssertionError("Nothing said of the answer in ${WAIT_MS / 1000} s, expecting \"$expected\" (pressed $pressed, read $read)", e)
         }
@@ -189,13 +200,13 @@ class HomeAnswersTest {
             put("updated_at", at)
         })
         rex.controls.last().blockEvent("b1", "title_changed", buildJsonObject { put("title", "claude: fixing") })
-        rule.waitUntil(WAIT_MS) { conn().state.value.blocks.let { it["b2"]?.status?.progress == 40 && it["b1"]?.title == "claude: fixing" } }
+        waitUntil(WAIT_MS) { conn().state.value.blocks.let { it["b2"]?.status?.progress == 40 && it["b1"]?.title == "claude: fixing" } }
         rule.waitForIdle()
         assertEquals(listOf("b1"), read.toList())
 
         // Claude says what it waits for: read again. The card says the command now, so it isn't shown twice.
         statusChanged("b1", claude(msg = "Run date > out2.txt?"))
-        rule.waitUntil(WAIT_MS) { read.size == 2 && offers("No") }
+        waitUntil(WAIT_MS) { read.size == 2 && offers("No") }
         assertEquals(listOf("b1", "b1"), read.toList())
         assertFalse(shows("Bash command"))
     }
@@ -205,12 +216,12 @@ class HomeAnswersTest {
         show()
         rule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
         statusChanged("b1", claude(msg = "Run the tests?"))
-        rule.waitUntil(WAIT_MS) { conn().state.value.blocks["b1"]?.status?.msg == "Run the tests?" }
+        waitUntil(WAIT_MS) { conn().state.value.blocks["b1"]?.status?.msg == "Run the tests?" }
         rule.waitForIdle()
         assertEquals(listOf("b1"), read.toList())
 
         rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
-        rule.waitUntil(WAIT_MS) { read.size == 2 }
+        waitUntil(WAIT_MS) { read.size == 2 }
     }
 
     @Test
@@ -221,11 +232,11 @@ class HomeAnswersTest {
         assertOutcome("Not answered: the screen has changed since")
         assertEquals(emptyList<String>(), pressed.toList())
         // What it asks now, offered in place of what it asked.
-        rule.waitUntil(WAIT_MS) { shows("rm -rf build") && offers("Yes") }
+        waitUntil(WAIT_MS) { shows("rm -rf build") && offers("Yes") }
         assertFalse(shows("date > out2.txt"))
 
         rule.onNodeWithText("Open").performClick()
-        rule.waitUntil(WAIT_MS) { opened.isNotEmpty() }
+        waitUntil(WAIT_MS) { opened.isNotEmpty() }
         assertEquals(listOf("b1"), opened.map { it.blockId })
     }
 
@@ -238,7 +249,7 @@ class HomeAnswersTest {
         assertEquals(emptyList<String>(), pressed.toList())
         rule.onNodeWithText("Open").assertHasClickAction()
         // Read again, it can't be: the card is as it would be without answers.
-        rule.waitUntil(WAIT_MS) { !offers("Yes") }
+        waitUntil(WAIT_MS) { !offers("Yes") }
     }
 
     @Test

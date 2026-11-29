@@ -57,7 +57,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.collectAsState
+import com.jeffarese.rexmobile.ui.collectOnMain
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -438,7 +438,7 @@ private fun ConnectStep(model: AppModel, onAdded: () -> Unit) {
 internal fun NotifyStep(model: AppModel, onDone: () -> Unit) {
     val context = LocalContext.current
     val settings = model.settings
-    val watching by settings.watchInBackground.flow.collectAsState()
+    val watching by settings.watchInBackground.flow.collectOnMain()
     // Read again on each return, as from Android's settings, where the user may have just changed them.
     var resumed by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumed++ }

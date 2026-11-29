@@ -45,7 +45,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -106,8 +105,8 @@ internal fun TabOverview(
     modifier: Modifier = Modifier,
     terminalViewport: View? = null,
 ) {
-    val hosts by model.hostStates.collectAsState()
-    val screens by model.tabThumbnails.screens.collectAsState()
+    val hosts by model.hostStates.collectOnMain()
+    val screens by model.tabThumbnails.screens.collectOnMain()
     var hostId by rememberSaveable(current.hostId) { mutableStateOf(current.hostId) }
     val chosen = hosts.firstOrNull { it.first.id == hostId }
         ?: hosts.firstOrNull { it.first.id == current.hostId } ?: hosts.firstOrNull()

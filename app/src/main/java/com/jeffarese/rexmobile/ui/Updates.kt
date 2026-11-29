@@ -46,7 +46,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -82,7 +81,7 @@ fun startInstall(updater: Updater, context: Context) {
 /** Whether Home has something to say about updates, for the dot on its Settings button. */
 @Composable
 fun updatePending(updater: Updater): Boolean {
-    val state by updater.state.collectAsState()
+    val state by updater.state.collectOnMain()
     return state is UpdateState.Ready || state is UpdateState.Available
 }
 
@@ -95,9 +94,9 @@ fun updatePending(updater: Updater): Boolean {
  */
 @Composable
 fun UpdateCard(updater: Updater, onOpen: () -> Unit) {
-    val state by updater.state.collectAsState()
-    val justUpdated by updater.justUpdated.collectAsState()
-    val snoozed by updater.snoozed.collectAsState()
+    val state by updater.state.collectOnMain()
+    val justUpdated by updater.justUpdated.collectOnMain()
+    val snoozed by updater.snoozed.collectOnMain()
     val context = LocalContext.current
     val pending = (state as? UpdateState.WithRelease)?.takeIf { it.release.version != snoozed }
     AnimatedVisibility(
@@ -201,8 +200,8 @@ private fun Pill(text: String, color: Color, onClick: () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UpdateSheet(updater: Updater, onDismiss: () -> Unit) {
-    val state by updater.state.collectAsState()
-    val justUpdated by updater.justUpdated.collectAsState()
+    val state by updater.state.collectOnMain()
+    val justUpdated by updater.justUpdated.collectOnMain()
     val context = LocalContext.current
     // Read again on each return, as from Android's settings, where the user may have just allowed it.
     var resumed by remember { mutableIntStateOf(0) }

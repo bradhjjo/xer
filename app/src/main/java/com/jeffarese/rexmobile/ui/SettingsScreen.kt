@@ -67,7 +67,6 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -159,8 +158,8 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
             return
         }
         Page.KEYS -> {
-            val hidden by settings.hiddenKeys.flow.collectAsState()
-            val order by settings.keyOrder.flow.collectAsState()
+            val hidden by settings.hiddenKeys.flow.collectOnMain()
+            val order by settings.keyOrder.flow.collectOnMain()
             ArrangePage(
                 "Key bar keys",
                 "The first $PINNED_KEYS stay put at the start of the bar; the rest scroll.",
@@ -177,7 +176,7 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
             return
         }
         Page.STRIP -> {
-            val items by settings.stripItems.flow.collectAsState()
+            val items by settings.stripItems.flow.collectOnMain()
             ArrangePage(
                 "Claude's strip",
                 "Shown over the key bar in a Claude tab. Without the mode chip, the key bar has Shift+Tab.",
@@ -192,20 +191,20 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
         null -> Unit
     }
 
-    val hosts by model.hostStore.hosts.collectAsState()
-    val textPx by settings.textSizePx.flow.collectAsState()
-    val terminalFont by settings.terminalFont.flow.collectAsState()
-    val phoneMode by settings.phoneMode.flow.collectAsState()
-    val keepScreenOn by settings.keepScreenOn.flow.collectAsState()
-    val haptics by settings.haptics.flow.collectAsState()
-    val lagNote by settings.scrollLagNote.flow.collectAsState()
-    val hiddenKeys by settings.hiddenKeys.flow.collectAsState()
-    val keyOrder by settings.keyOrder.flow.collectAsState()
-    val stripItems by settings.stripItems.flow.collectAsState()
-    val muted by settings.mutedAlerts.flow.collectAsState()
-    val vibrate by settings.alertVibrate.flow.collectAsState()
-    val stayConnected by settings.stayConnectedSeconds.flow.collectAsState()
-    val watching by settings.watchInBackground.flow.collectAsState()
+    val hosts by model.hostStore.hosts.collectOnMain()
+    val textPx by settings.textSizePx.flow.collectOnMain()
+    val terminalFont by settings.terminalFont.flow.collectOnMain()
+    val phoneMode by settings.phoneMode.flow.collectOnMain()
+    val keepScreenOn by settings.keepScreenOn.flow.collectOnMain()
+    val haptics by settings.haptics.flow.collectOnMain()
+    val lagNote by settings.scrollLagNote.flow.collectOnMain()
+    val hiddenKeys by settings.hiddenKeys.flow.collectOnMain()
+    val keyOrder by settings.keyOrder.flow.collectOnMain()
+    val stripItems by settings.stripItems.flow.collectOnMain()
+    val muted by settings.mutedAlerts.flow.collectOnMain()
+    val vibrate by settings.alertVibrate.flow.collectOnMain()
+    val stayConnected by settings.stayConnectedSeconds.flow.collectOnMain()
+    val watching by settings.watchInBackground.flow.collectOnMain()
     // Read again on each return, as from Android's settings, where the user may have just changed them.
     var resumed by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumed++ }
@@ -238,10 +237,10 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
 
             item { SectionTitle("Look") }
             item {
-                val appearance by settings.appearance.flow.collectAsState()
-                val themeDark by settings.themeDark.flow.collectAsState()
-                val themeLight by settings.themeLight.flow.collectAsState()
-                val terminalColors by settings.terminalColorsFromTheme.flow.collectAsState()
+                val appearance by settings.appearance.flow.collectOnMain()
+                val themeDark by settings.themeDark.flow.collectOnMain()
+                val themeLight by settings.themeLight.flow.collectOnMain()
+                val terminalColors by settings.terminalColorsFromTheme.flow.collectOnMain()
                 Card {
                     ChoiceRow("Appearance", appearance, Appearance.entries, label = { it.label }) { settings.appearance.value = it }
                     Divider()
@@ -464,7 +463,7 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
  */
 @Composable
 private fun VersionRows(updater: Updater, onOpen: () -> Unit) {
-    val state by updater.state.collectAsState()
+    val state by updater.state.collectOnMain()
     val version = "Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
     if (!updater.enabled) {
         SettingRow("xer", version)
@@ -504,7 +503,7 @@ private fun VersionRows(updater: Updater, onOpen: () -> Unit) {
 /** Haptics in the app follow the setting: off, every Compose haptic does nothing. */
 @Composable
 fun HapticsFromSettings(settings: Settings, content: @Composable () -> Unit) {
-    val on by settings.haptics.flow.collectAsState()
+    val on by settings.haptics.flow.collectOnMain()
     if (on) content()
     else CompositionLocalProvider(LocalHapticFeedback provides NoHaptics, content = content)
 }
@@ -767,9 +766,9 @@ private fun SubPage(title: String, onBack: () -> Unit, content: @Composable Colu
 @Composable
 private fun ThemesPage(model: AppModel, onBack: () -> Unit) {
     val settings = model.settings
-    val themeDark by settings.themeDark.flow.collectAsState()
-    val themeLight by settings.themeLight.flow.collectAsState()
-    val appearance by settings.appearance.flow.collectAsState()
+    val themeDark by settings.themeDark.flow.collectOnMain()
+    val themeLight by settings.themeLight.flow.collectOnMain()
+    val appearance by settings.appearance.flow.collectOnMain()
     val (dark, light) = remember { model.themes.all.partition { it.dark } }
     fun choose(theme: RexTheme?) {
         val isDark = theme?.dark ?: true

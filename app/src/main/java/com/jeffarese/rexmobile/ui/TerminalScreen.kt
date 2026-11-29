@@ -66,7 +66,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -145,7 +144,7 @@ fun TerminalScreen(
         LaunchedEffect(Unit) { onBack() }
         return
     }
-    val state by conn.state.collectAsState()
+    val state by conn.state.collectOnMain()
     val sid = target.sessionId
     val view = state.views[sid]
     var windowId by rememberSaveable { mutableStateOf(target.windowId) }
@@ -173,7 +172,7 @@ fun TerminalScreen(
     LaunchedEffect(sessionGone) { if (sessionGone) onBack() }
 
     val settings = model.settings
-    val phoneMode by settings.phoneMode.flow.collectAsState()
+    val phoneMode by settings.phoneMode.flow.collectOnMain()
     var directTyping by rememberSaveable { mutableStateOf(false) }
     var paletteShown by remember { mutableStateOf(false) }
     var overviewShown by remember { mutableStateOf(false) }
@@ -266,17 +265,17 @@ fun TerminalScreen(
         viewport.mode = if (phoneMode) TerminalViewport.Mode.PHONE else TerminalViewport.Mode.MIRROR
         terminal?.setPhoneSized(phoneMode)
     }
-    val remoteSize = terminal?.remoteSize?.collectAsState()?.value
+    val remoteSize = terminal?.remoteSize?.collectOnMain()?.value
     LaunchedEffect(remoteSize) { viewport.remoteSize = remoteSize }
-    val streamState = terminal?.streamState?.collectAsState()?.value
-    val syncing = terminal?.syncing?.collectAsState()?.value ?: true
-    val catchingUp = terminal?.catchingUp?.collectAsState()?.value ?: false
+    val streamState = terminal?.streamState?.collectOnMain()?.value
+    val syncing = terminal?.syncing?.collectOnMain()?.value ?: true
+    val catchingUp = terminal?.catchingUp?.collectOnMain()?.value ?: false
     key(conn, sid, win?.windowId) {
         PrefetchPaneNeighbours(model, conn, sid, swipePrevious, swipeNext, state.status == ConnStatus.ONLINE)
     }
     // On a server that compresses streams, the tabs either side start streaming once this one is
     // drawn, so swiping or tapping to them shows them at once. Uncompressed, they'd cost too much.
-    val compressed by conn.dataCompressed.collectAsState()
+    val compressed by conn.dataCompressed.collectOnMain()
     val neighbours = windows.indexOfFirst { it.windowId == win?.windowId }.let { i ->
         if (i < 0) emptyList() else listOfNotNull(windows.getOrNull(i - 1), windows.getOrNull(i + 1)).mapNotNull(::shownBlock)
     }
@@ -327,17 +326,17 @@ fun TerminalScreen(
     val controls = remember(terminal) { TerminalControls(ScreenSink(viewport, terminal), modifiers) }
     val commandsOverlay = remember { CommandsOverlay() }
     // Read the screen narrowly: this composable already redraws for every host state change.
-    val info = (terminal?.screenInfo ?: NO_INFO).collectAsState()
+    val info = (terminal?.screenInfo ?: NO_INFO).collectOnMain()
     val claudeFooter by remember(info) { derivedStateOf { info.value.claudeMode != null || info.value.claudeEffort != null } }
     val interruptible by remember(info) { derivedStateOf { info.value.interruptible } }
     val fullscreen by remember(info) { derivedStateOf { info.value.fullscreen } }
     // After "Chat in main session", Claude's input box holds the note, waiting for a question.
     val noteInBox by remember(info) { derivedStateOf { info.value.claudeInput?.startsWith(NOTE_FOR_CLAUDE) == true } }
     // Waved away for this block, here or before the terminal was dropped from the cache or the app restarted.
-    val dismissedBlocks by settings.lagNoteDismissed.flow.collectAsState()
+    val dismissedBlocks by settings.lagNoteDismissed.flow.collectOnMain()
     val lagNoteDismissed = blockId in dismissedBlocks
-    val scrollLagged by (terminal?.scrollLagged ?: NOT_LAGGED).collectAsState()
-    val lagNoteOn by settings.scrollLagNote.flow.collectAsState()
+    val scrollLagged by (terminal?.scrollLagged ?: NOT_LAGGED).collectOnMain()
+    val lagNoteOn by settings.scrollLagNote.flow.collectOnMain()
 
     // Once Claude's footer has shown, keep its strip: hiding it whenever the footer scrolls away
     // would resize a phone-sized terminal, and the redraw could bring the footer straight back.
@@ -350,7 +349,7 @@ fun TerminalScreen(
     // Only while connected is the status and screen read current: a dropped connection leaves them as they were.
     val live = state.status == ConnStatus.ONLINE && streamState == StreamState.LIVE
     val working = agentWorking(live, status?.state, interruptible)
-    val keepScreenOn by settings.keepScreenOn.flow.collectAsState()
+    val keepScreenOn by settings.keepScreenOn.flow.collectOnMain()
     // A touch or a key restarts the time an agent's work keeps the screen on. Read only by the effect,
     // so a touch doesn't redraw the screen.
     val lastTouch = remember { MutableStateFlow(SystemClock.uptimeMillis()) }
@@ -367,7 +366,7 @@ fun TerminalScreen(
         }
     }
     // Compose's haptics follow the setting app-wide; the terminal view's own (a long press to select) follow it here.
-    val haptics by settings.haptics.flow.collectAsState()
+    val haptics by settings.haptics.flow.collectOnMain()
     LaunchedEffect(haptics) { viewport.terminalView.isHapticFeedbackEnabled = haptics }
     DisposableEffect(viewport) { onDispose { viewport.keepScreenOn = false } }
     // Only while the stream is live and its screen drawn is what's on it current. Before then, what
@@ -950,8 +949,8 @@ internal fun InputPanel(
     // whether it was picked from what the box suggested, which empties the box once it is sent. One
     // picked from every command leaves a message being written where it is.
     var confirming by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
-    val stripShown by model.settings.claudeStripShown.flow.collectAsState()
-    val stripItems by model.settings.stripItems.flow.collectAsState()
+    val stripShown by model.settings.claudeStripShown.flow.collectOnMain()
+    val stripItems by model.settings.stripItems.flow.collectOnMain()
     val strip = remember(stripItems) { stripItems?.filter { it in STRIP_IDS } ?: DEFAULT_STRIP }
     var allCommands by remember(blockId) { mutableStateOf(false) }
     val suggestions = if (isClaude && !directTyping) slashSuggestions(draft.text) else null
@@ -1015,8 +1014,8 @@ internal fun InputPanel(
         }
         // The strip's mode chip sends Shift+Tab for Claude, so while it shows the bar keeps its room for other keys.
         // Taken off the strip, the mode is back to the bar's Shift+Tab.
-        val hiddenKeys by model.settings.hiddenKeys.flow.collectAsState()
-        val keyOrder by model.settings.keyOrder.flow.collectAsState()
+        val hiddenKeys by model.settings.hiddenKeys.flow.collectOnMain()
+        val keyOrder by model.settings.keyOrder.flow.collectOnMain()
         val keys = remember(hiddenKeys, keyOrder) { model.settings.shownKeys(KEY_BAR_IDS) }
         KeyBar(
             controls, directTyping, onPaste, onToggleTyping, shiftTab = !(isClaude && stripShown && STRIP_MODE in strip), keys = keys,

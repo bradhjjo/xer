@@ -85,7 +85,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -166,7 +165,7 @@ private val MAX_CONTENT_WIDTH = 640.dp
 @Composable
 fun HomeScreen(model: AppModel, onOpen: (Target) -> Unit, onHosts: () -> Unit, onSettings: () -> Unit = onHosts) {
     // Current from the first frame, so a restored scroll position isn't lost to an empty list.
-    val hosts by model.hostStates.collectAsState()
+    val hosts by model.hostStates.collectOnMain()
     // A preference, not just screen state: it stays as the user left it across launches.
     var watchOnly by remember { mutableStateOf(model.prefs.getBoolean("watch_only", false)) }
     var searching by rememberSaveable { mutableStateOf(false) }
