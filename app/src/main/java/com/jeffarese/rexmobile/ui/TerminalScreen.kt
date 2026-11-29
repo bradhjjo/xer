@@ -3,6 +3,7 @@ package com.jeffarese.rexmobile.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.res.Configuration
 import android.os.Build
 import android.os.SystemClock
 import android.view.KeyEvent
@@ -89,6 +90,7 @@ import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.HorizontalAlignmentLine
 import androidx.compose.ui.layout.VerticalAlignmentLine
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
@@ -137,6 +139,7 @@ fun TerminalScreen(
     onSettings: () -> Unit = {},
     registerPaletteShortcut: (((() -> Unit)?) -> Unit)? = null,
     onOverview: () -> Unit = {},
+    onHosts: () -> Unit = {},
 ) {
     val conn = model.connection(target.hostId)
     if (conn == null) {
@@ -171,6 +174,7 @@ fun TerminalScreen(
     val phoneMode by settings.phoneMode.flow.collectAsState()
     var directTyping by rememberSaveable { mutableStateOf(false) }
     var paletteShown by remember { mutableStateOf(false) }
+    var overviewShown by remember { mutableStateOf(false) }
     DisposableEffect(registerPaletteShortcut) {
         registerPaletteShortcut?.invoke { paletteShown = true }
         onDispose { registerPaletteShortcut?.invoke(null) }
@@ -434,7 +438,10 @@ fun TerminalScreen(
         Box(Modifier.weight(1f).fillMaxWidth()) {
             // Its background shows beside a fitted grid, so it is the theme's.
             val bg = Rex.bg.toArgb()
-            val handleHeight = if (paneIds.isEmpty()) 0.dp else PANE_HANDLE_HEIGHT
+            // In landscape the rows matter more than the handle; the palette still switches panes.
+            val handleShown = paneIds.isNotEmpty() &&
+                LocalConfiguration.current.orientation != Configuration.ORIENTATION_LANDSCAPE
+            val handleHeight = if (handleShown) PANE_HANDLE_HEIGHT else 0.dp
             // Keep the first and last terminal rows clear of the floating controls.
             AndroidView(
                 factory = { viewport },
@@ -504,7 +511,7 @@ fun TerminalScreen(
             commandsOverlay.content?.let { panel ->
                 Box(Modifier.align(Alignment.BottomCenter).padding(bottom = handleHeight).keepTapsOffTerminal()) { panel() }
             }
-            if (paneIds.isNotEmpty()) {
+            if (handleShown) {
                 PaneHandle(
                     panes = paneIds,
                     selected = blockId,
@@ -528,7 +535,11 @@ fun TerminalScreen(
                 session = sessionLabel?.takeIf { it.isNotBlank() } ?: sid,
                 program = programOf(tabMeta),
                 onBack = onBack,
-                onOverview = onOverview,
+                onOverview = {
+                    keyboard?.hide()
+                    overviewShown = true
+                    onOverview()
+                },
                 onPalette = { paletteShown = true },
                 onMore = {
                     menuLinks = terminal?.let(::screenLinks).orEmpty()
@@ -628,6 +639,28 @@ fun TerminalScreen(
             if (win != null) add(closeTabCommand)
         } else emptyList(),
     )
+
+    if (overviewShown) {
+        Box(Modifier.fillMaxSize().background(Rex.bg).statusBarsPadding().navigationBarsPadding()) {
+            TabOverview(
+                model, current = Target(conn.id, sid, win?.windowId ?: target.windowId, blockId), liveTerminal = terminal,
+                onOpen = { next ->
+                    overviewShown = false
+                    openTarget(next)
+                },
+                onDismiss = { overviewShown = false },
+                onMore = {
+                    overviewShown = false
+                    menuLinks = terminal?.let(::screenLinks).orEmpty()
+                    menu = true
+                },
+                onAddHost = {
+                    overviewShown = false
+                    onHosts()
+                },
+            )
+        }
+    }
 
     linksDialog?.let { links -> LinksDialog(links, context, onDismiss = { linksDialog = null }) }
 

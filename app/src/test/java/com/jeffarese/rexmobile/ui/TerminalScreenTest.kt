@@ -88,11 +88,22 @@ class TerminalScreenTest {
         rule.onNodeWithText("Dev session").assertIsDisplayed()
         rule.onNodeWithText("Named tab").performClick()
         assertEquals(1, overviews)
+        rule.onNodeWithContentDescription("Dismiss tab overview").performClick()
 
         rule.onNodeWithContentDescription("More").performClick()
         rule.onNodeWithText("Other tab").performScrollTo().performClick()
         rule.onNodeWithText("Other tab").assertIsDisplayed()
         rule.onNodeWithText("Named tab").assertDoesNotExist()
+    }
+
+    @Test
+    fun theTitleOpensTheOverviewOverTheTerminalAndCloseLeavesIt() {
+        openTwoPaneTab()
+        rule.onNodeWithText("Named tab").performClick()
+        rule.onNodeWithContentDescription("Choose host").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Dismiss tab overview").performClick()
+        rule.onNodeWithContentDescription("Choose host").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Pane 1, bash").assertIsDisplayed()
     }
 
     @Test

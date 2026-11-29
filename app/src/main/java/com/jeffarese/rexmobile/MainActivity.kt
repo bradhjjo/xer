@@ -276,7 +276,7 @@ class MainActivity : ComponentActivity() {
                             is Screen.Terminal -> key(s.target) {
                                 TerminalScreen(
                                     model, s.target, onBack = { if (stack.last() == s) pop() }, onOpen = { push(Screen.Terminal(it)) },
-                                    onSettings = { push(Screen.Settings) },
+                                    onSettings = { push(Screen.Settings) }, onHosts = { push(Screen.Hosts) },
                                     registerPaletteShortcut = if (s == screen) ::registerPaletteShortcut else null,
                                 )
                             }
