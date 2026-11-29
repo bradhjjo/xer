@@ -1,0 +1,1 @@
+The tab overview now zooms out of the terminal into its card and back, closes from its title or any empty space, keeps its previews live, and shares the terminal's own top bar; pane swipes keep the terminal's background, previews draw Korean in your terminal font at its own shape, the pane handle is smaller, and Home lists tabs that need you first and finished ones last.
