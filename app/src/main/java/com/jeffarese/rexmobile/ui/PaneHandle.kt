@@ -1,8 +1,8 @@
 package com.jeffarese.rexmobile.ui
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -26,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -35,6 +36,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -58,7 +60,7 @@ internal fun PaneHandle(
     LaunchedEffect(panes, selected) {
         val index = panes.indexOf(selected)
         if (index >= 0 && listState.layoutInfo.visibleItemsInfo.none { it.index == index }) {
-            listState.scrollToItem(index)
+            listState.animateScrollToItem(index)
         }
     }
     Row(
@@ -74,11 +76,13 @@ internal fun PaneHandle(
                 val meta = metas[id]
                 val title = blockTitle(meta)
                 val active = id == selected
+                val color by animateColorAsState(if (active) Rex.accentSoft else Color.Transparent, Motion.fade(), label = "pane selection")
                 Box(
-                    Modifier.size(width = 38.dp, height = 26.dp).clip(CircleShape)
+                    Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade())
+                        .size(width = 38.dp, height = 26.dp).clip(CircleShape)
                         .selectable(selected = active, role = Role.Tab) { onSelect(id) }
                         .semantics { contentDescription = "Pane ${index + 1}, $title" }
-                        .then(if (active) Modifier.background(Rex.accentSoft) else Modifier),
+                        .background(color),
                     contentAlignment = Alignment.Center,
                 ) {
                     ProgramIcon(programOf(meta), size = 17.dp)
@@ -102,12 +106,13 @@ internal fun PaneHandle(
 internal fun PaneMap(
     panes: List<Pair<String, List<Double>>>,
     selected: String?,
-    paneChange: Int,
     modifier: Modifier = Modifier,
 ) {
     var visible by remember { mutableStateOf(false) }
-    LaunchedEffect(paneChange) {
-        if (paneChange != 0) {
+    var observed by remember { mutableStateOf(selected) }
+    LaunchedEffect(selected) {
+        if (selected != observed) {
+            observed = selected
             visible = true
             delay(1_200)
             visible = false
@@ -115,10 +120,13 @@ internal fun PaneMap(
     }
     AnimatedVisibility(
         visible && panes.size > 1, modifier = modifier,
-        enter = EnterTransition.None, exit = fadeOut(tween(160)),
+        enter = fadeIn(Motion.fade()), exit = fadeOut(Motion.fade()),
     ) {
-        val accent = Rex.accent
-        val inactive = Rex.divider
+        val colors = panes.associate { (id, _) ->
+            id to key(id) {
+                animateColorAsState(if (id == selected) Rex.accent else Rex.divider, Motion.fade(), label = "map selection").value
+            }
+        }
         Canvas(
             Modifier.size(width = 72.dp, height = 46.dp).clip(RoundedCornerShape(8.dp)).background(Rex.surfaceHigh)
                 .padding(4.dp).semantics { contentDescription = "Pane map" },
@@ -127,7 +135,7 @@ internal fun PaneMap(
             panes.forEach { (id, rect) ->
                 val (x, y, w, h) = rect
                 drawRoundRect(
-                    color = if (id == selected) accent else inactive,
+                    color = colors.getValue(id),
                     topLeft = Offset(x.toFloat() * size.width + gap / 2, y.toFloat() * size.height + gap / 2),
                     size = Size((w.toFloat() * size.width - gap).coerceAtLeast(0f), (h.toFloat() * size.height - gap).coerceAtLeast(0f)),
                     cornerRadius = CornerRadius(3.dp.toPx()),

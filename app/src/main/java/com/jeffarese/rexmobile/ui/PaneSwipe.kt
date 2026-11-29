@@ -1,10 +1,13 @@
 package com.jeffarese.rexmobile.ui
 
+import android.graphics.Bitmap
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,8 +21,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
@@ -41,6 +47,7 @@ import com.jeffarese.rexmobile.terminal.emulator.TextStyle
 import kotlin.coroutines.resume
 import kotlin.math.abs
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -134,10 +141,57 @@ internal data class OverviewCover(
     val openedAt: Long = SystemClock.elapsedRealtime(),
 )
 
-internal class PaneSwitchState(initialOverview: OverviewCover? = null) {
+internal class PaneInputHistory(var lastSeen: Target? = null)
+
+internal class PaneSwitchState(
+    initialOverview: OverviewCover? = null,
+    private val inputHistory: PaneInputHistory = PaneInputHistory(),
+) {
     var cover by mutableStateOf<PanePreview?>(null)
     var overviewCover by mutableStateOf(initialOverview)
+    var refresh by mutableStateOf<PaneRefresh?>(null)
+    var revealed by mutableStateOf<RemoteTerminal?>(null)
+    var loading by mutableStateOf(true)
+
+    private var inputTarget: Target? = null
+    var inputBlocked by mutableStateOf(false)
+        private set
+
+    fun selectInputTarget(target: Target?) {
+        if (inputTarget == target) return
+        inputTarget = target
+        val previous = inputHistory.lastSeen
+        inputBlocked = target != null && previous != null && target != previous
+        if (previous == null) inputHistory.lastSeen = target
+    }
+
+    fun releaseInput(target: Target, seen: Boolean) {
+        if (inputTarget != target) return
+        inputBlocked = false
+        if (seen) inputHistory.lastSeen = target
+    }
 }
+
+internal class PaneRefresh(val terminal: RemoteTerminal, var frame: Bitmap?)
+
+private data class PaneSurface(val background: Color, val preview: PanePreview? = null, val frame: Bitmap? = null) {
+    @Composable
+    fun Draw(modifier: Modifier) {
+        when {
+            frame != null -> Image(frame.asImageBitmap(), null, modifier.background(background), contentScale = ContentScale.FillBounds)
+            preview != null -> PanePreviewScreen(preview, modifier)
+            else -> Box(modifier.background(background))
+        }
+    }
+}
+
+private class PresentedPane(
+    val window: String?, val block: String?, val order: List<String>, val frozen: PaneSurface? = null,
+    val freeze: () -> PaneSurface,
+)
+
+private class PanePresentation(var last: PresentedPane? = null)
+private class RevealKey(var handoff: Any? = null)
 
 @Composable
 internal fun PaneSwipe(
@@ -151,10 +205,13 @@ internal fun PaneSwipe(
     host: HostConnection,
     sessionId: String,
     terminal: RemoteTerminal?,
-    phoneMode: Boolean,
     switch: PaneSwitchState,
     selectPane: (String) -> Unit,
     modifier: Modifier = Modifier,
+    active: Boolean = true,
+    paneOrder: List<String> = emptyList(),
+    tabOrder: List<String> = emptyList(),
+    orderedTab: Boolean = false,
 ) {
     var activeDrag by remember(host, sessionId, windowId) { mutableStateOf<PaneDrag?>(null) }
     val scope = rememberCoroutineScope()
@@ -162,6 +219,7 @@ internal fun PaneSwipe(
     val neighbours by rememberUpdatedState(previous to next)
     val select by rememberUpdatedState(selectPane)
     val overview = switch.overviewCover
+    val target = Target(host.id, sessionId, windowId.orEmpty(), blockId)
 
     fun preview(id: String): PanePreview {
         val cached = model.cachedTerminal(host, sessionId, id)
@@ -173,9 +231,11 @@ internal fun PaneSwipe(
     }
 
     SideEffect {
+        // A refresh can cover the same attachment again without taking its input away.
+        switch.selectInputTarget(target.takeIf { active && blockId != null })
         if (activeDrag?.from != blockId) activeDrag = null
         if (switch.cover?.id != blockId) switch.cover = null
-        viewport.onPaneDragStart = if (overview == null && blockId != null && (previous != null || next != null)) {
+        viewport.onPaneDragStart = if (active && overview == null && blockId != null && (previous != null || next != null)) {
             {
                 if (activeDrag != null || viewport.width <= 0) false else {
                     val background = switch.cover?.background ?: viewport.terminalBackground
@@ -228,45 +288,132 @@ internal fun PaneSwipe(
         }
     }
 
-    val cover = overview?.preview ?: switch.cover?.takeIf { it.id == blockId }
-    val selected = overview?.target
-    val overviewTerminal = terminal?.takeIf {
-        selected != null && selected.hostId == host.id && selected.sessionId == sessionId &&
-            selected.windowId == windowId && selected.blockId == blockId
+    val presentation = remember { PanePresentation() }
+    val neutral = PaneSurface(Rex.bg)
+    val frozen = remember(active) { if (!active) presentation.last?.freeze?.invoke() else null }
+    val explicit = switch.cover?.takeIf { it.id == blockId }
+    val old = presentation.last
+    val refresh = switch.refresh?.takeIf { it.terminal === terminal }
+    val key = remember(windowId, blockId, terminal, active) { RevealKey() }
+    // Clearing a spent cover must not start a new readiness wait for the same attachment.
+    val handoff = refresh ?: overview ?: explicit ?: key.handoff
+    SideEffect { key.handoff = handoff }
+    var incoming by remember(key, handoff) {
+        mutableStateOf(when {
+            active && refresh?.frame != null -> PaneSurface(neutral.background, frame = refresh.frame)
+            overview != null -> PaneSurface(Color(overview.preview.background), preview = overview.preview)
+            !active -> frozen ?: blockId?.let { preview(it).let { p -> PaneSurface(Color(p.background), preview = p) } } ?: neutral
+            explicit != null -> PaneSurface(Color(explicit.background), preview = explicit)
+            old?.frozen != null && old.window == windowId && old.block == blockId -> old.frozen
+            blockId != null -> preview(blockId).let {
+                PaneSurface(Color(it.background), preview = it.takeIf { it.screen != null || old != null })
+            }
+            else -> neutral
+        })
     }
-    val coverAlpha = if (overview == null) remember(cover) { Animatable(1f) }
-        else remember(overview, overviewTerminal, phoneMode) { Animatable(1f) }
-    LaunchedEffect(viewport, coverAlpha, terminal, phoneMode) {
-        if (cover == null) return@LaunchedEffect
-        if (overview != null) {
-            // A slow route or resize must not uncover the old viewport or an unfinished B.
-            val remaining = overviewWaitRemaining(overview.openedAt)
-            if (remaining > 0) {
-                withTimeoutOrNull(remaining) {
-                    if (overviewTerminal != null) viewport.awaitSettledDraw(overviewTerminal, phoneMode)
-                    else delay(remaining)
-                }
-            }
-            coverAlpha.animateTo(0f, tween(OVERVIEW_FADE_MS))
-            if (switch.overviewCover === overview) switch.overviewCover = null
-        } else {
-            if (terminal == null) delay(SWITCH_TIMEOUT_MS) else withTimeoutOrNull(SWITCH_TIMEOUT_MS) {
-                viewport.awaitSettledDraw(terminal, phoneMode)
-            }
-            coverAlpha.animateTo(0f, tween(COVER_FADE_MS))
-            if (switch.cover === cover) switch.cover = null
+    val step = remember(windowId, blockId, active) {
+        when {
+            old == null -> 0
+            old.window == windowId && old.block in old.order && blockId in old.order ->
+                old.order.indexOf(blockId).compareTo(old.order.indexOf(old.block))
+            orderedTab && old.window in tabOrder && windowId in tabOrder ->
+                tabOrder.indexOf(windowId).compareTo(tabOrder.indexOf(old.window))
+            else -> 0
+        }
+    }
+    var outgoing by remember(windowId, blockId, active) {
+        mutableStateOf(old?.takeIf { active && overview == null && explicit == null &&
+            (it.window != windowId || it.block != blockId) }?.freeze?.invoke())
+    }
+    val swap = remember(windowId, blockId, active) { Animatable(if (outgoing == null) 1f else 0f) }
+    LaunchedEffect(swap) {
+        if (outgoing != null) {
+            swap.animateTo(1f, if (step == 0) Motion.fade() else tween(Motion.SLIDE_MS, easing = FastOutSlowInEasing))
+            outgoing = null
         }
     }
 
-    val drag = activeDrag?.takeIf { overview == null && it.from == blockId }
+    val reveal = remember(key, handoff) { Animatable(1f) }
+    var expired by remember(reveal) { mutableStateOf(false) }
+    var covered by remember(reveal) { mutableStateOf(true) }
+    val fade = remember(reveal) { Animatable(1f) }
+    LaunchedEffect(reveal) {
+        if (!active) return@LaunchedEffect
+        switch.revealed = null
+        val matches = overview == null || overview.target == target
+        if (blockId == null && overview == null) return@LaunchedEffect
+        val timeout = overview?.let { overviewWaitRemaining(it.openedAt) } ?: SWITCH_TIMEOUT_MS
+        val ready = withTimeoutOrNull(timeout) {
+            if (terminal == null || !matches) {
+                delay(timeout)
+                false
+            } else {
+                // Check the draw after the entrance, in case the grid changed during the motion.
+                snapshotFlow { swap.value }.first { it == 1f }
+                viewport.awaitSettledDraw(terminal)
+                true
+            }
+        } == true
+        if (!ready) {
+            expired = true
+            switch.releaseInput(target, seen = false)
+            if (incoming.preview != null || incoming.frame != null) fade.animateTo(0f, Motion.fade())
+            if (terminal == null || !matches) return@LaunchedEffect
+            viewport.awaitSettledDraw(terminal)
+        }
+        switch.revealed = terminal
+        switch.releaseInput(target, seen = true)
+        reveal.animateTo(0f, tween(if (overview != null && !expired) OVERVIEW_FADE_MS else COVER_FADE_MS))
+        covered = false
+        if (switch.cover === explicit) switch.cover = null
+        if (switch.overviewCover === overview) switch.overviewCover = null
+        if (switch.refresh === refresh) switch.refresh = null
+        refresh?.frame = null
+        if (incoming.frame != null) incoming = incoming.copy(frame = null)
+    }
+    val hasPreview = incoming.preview != null || incoming.frame != null
+    val loading = if (hasPreview) neutral else incoming
+    SideEffect {
+        if (refresh != null && active) viewport.coverApplied()
+        if (active && switch.refresh?.terminal !== terminal) switch.refresh = null
+        switch.loading = active && covered && (expired || (overview == null && explicit == null && incoming.preview?.screen == null && incoming.frame == null))
+        if (!active && old != null && frozen != null) {
+            presentation.last = PresentedPane(old.window, old.block, old.order, frozen) { frozen }
+        }
+        if (active) presentation.last = PresentedPane(windowId, blockId, paneOrder) {
+            val lastFrame = switch.refresh?.takeIf { it.terminal === terminal }?.frame
+            when {
+                lastFrame != null && !expired -> PaneSurface(neutral.background, frame = lastFrame)
+                switch.revealed === terminal && terminal != null ->
+                    PaneSurface(neutral.background, frame = viewport.freezeFrame(), preview = incoming.preview)
+                expired -> loading
+                else -> incoming
+            }
+        }
+    }
+
+    val drag = activeDrag?.takeIf { active && overview == null && it.from == blockId }
     Box(modifier.clipToBounds().drawBehind {
-        drawRect(Color(drag?.background ?: cover?.background ?: viewport.terminalBackground))
+        drawRect(drag?.background?.let(::Color) ?: if (covered) incoming.background else Color(viewport.terminalBackground))
     }.testTag("terminal-viewport")) {
-        Box(Modifier.fillMaxSize().graphicsLayer { translationX = drag?.offset ?: 0f }) {
-            AndroidView(factory = { viewport }, modifier = Modifier.fillMaxSize())
-            if (cover != null) {
-                val layer = Modifier.fillMaxSize().graphicsLayer { alpha = coverAlpha.value }
-                PanePreviewScreen(cover, if (overview != null) layer.keepTapsOffTerminal() else layer)
+        if (active && blockId != null) {
+            // The snapshots move, never the newly attached live grid.
+            Box(Modifier.fillMaxSize().graphicsLayer { translationX = drag?.offset ?: 0f }) {
+                AndroidView(factory = { viewport }, modifier = Modifier.fillMaxSize())
+            }
+        }
+        outgoing?.Draw(Modifier.fillMaxSize().testTag("terminal-outgoing").graphicsLayer {
+            translationX = -step * size.width * swap.value
+        })
+        if (covered) {
+            Box(Modifier.fillMaxSize().testTag("terminal-cover").graphicsLayer {
+                translationX = (drag?.offset ?: 0f) + step * size.width * (1f - swap.value)
+                alpha = reveal.value * if (step == 0) swap.value else 1f
+            }.then(if (overview != null && switch.inputBlocked) Modifier.keepTapsOffTerminal() else Modifier)) {
+                if (expired) loading.Draw(Modifier.fillMaxSize().testTag("terminal-loading"))
+                if (!expired || fade.value > 0f && hasPreview) {
+                    incoming.Draw(Modifier.fillMaxSize().graphicsLayer { alpha = fade.value })
+                }
             }
         }
         drag?.previousPreview?.let {
@@ -289,12 +436,15 @@ internal fun PanePreviewScreen(preview: PanePreview, modifier: Modifier) {
     }
 }
 
-private suspend fun TerminalViewport.awaitSettledDraw(terminal: RemoteTerminal, phoneMode: Boolean) =
+private suspend fun TerminalViewport.awaitSettledDraw(terminal: RemoteTerminal) =
     suspendCancellableCoroutine<Unit> { continuation ->
         val cancel = afterTerminalDraw(terminal.session, revision = {
-            val sizeReady = if (phoneMode) mode == TerminalViewport.Mode.PHONE && terminal.atRequestedPhoneSize
-            else mode == TerminalViewport.Mode.MIRROR && remoteSize == terminal.remoteSize.value
-            if (sizeReady) terminal.switchFrame else null
+            val emulator = terminal.session.emulator
+            val size = emulator?.let { RemoteSize(it.mColumns, it.mRows) }
+            val sizeReady = if (mode == TerminalViewport.Mode.PHONE) {
+                terminal.atRequestedPhoneSize && size == phoneGridSize(previewGrid(null))
+            } else size == remoteSize && size == terminal.remoteSize.value
+            if (sizeReady) terminal.revealFrame else null
         }) { continuation.resume(Unit) }
         continuation.invokeOnCancellation { cancel() }
     }

@@ -2,6 +2,7 @@ package com.jeffarese.rexmobile.terminal
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
@@ -113,6 +114,27 @@ class TerminalViewport(context: Context, private val typeface: Typeface, private
     )
 
     private var afterDraw: (() -> Unit)? = null
+    private var capturing = false
+    private var frameBeforeCover: Bitmap? = null
+
+    internal fun freezeFrame(): Bitmap? {
+        if (width <= 0 || height <= 0 || terminalView.currentSession?.emulator == null) return null
+        return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
+            capturing = true
+            try { draw(Canvas(it)) } finally { capturing = false }
+        }
+    }
+
+    // Stream callbacks can replace the grid before Compose has put its cover on screen.
+    internal fun holdUntilCovered(frame: Bitmap?) {
+        frameBeforeCover = frame
+    }
+
+    internal fun coverApplied() {
+        if (frameBeforeCover == null) return
+        frameBeforeCover = null
+        invalidate()
+    }
 
     /** Wait for a ready draw followed by a frame with no new terminal output. */
     internal fun afterTerminalDraw(session: TerminalSession, revision: () -> Long?, callback: () -> Unit): () -> Unit {
@@ -162,12 +184,16 @@ class TerminalViewport(context: Context, private val typeface: Typeface, private
     }
 
     override fun dispatchDraw(canvas: Canvas) {
+        frameBeforeCover?.let {
+            canvas.drawBitmap(it, 0f, 0f, null)
+            return
+        }
         backgroundPaint.color = terminalBackground
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), backgroundPaint)
         // Until there is an emulator, the child would paint black over the theme.
         if (terminalView.currentSession?.emulator != null) {
             super.dispatchDraw(canvas)
-            afterDraw?.invoke()
+            if (!capturing) afterDraw?.invoke()
         }
     }
 
@@ -274,6 +300,12 @@ class TerminalViewport(context: Context, private val typeface: Typeface, private
         appliedTextSize = -1
         relayout()
         terminalView.onScreenUpdated()
+    }
+
+    internal fun detach() {
+        frameBeforeCover = null
+        terminalView.attachSession(null)
+        invalidate()
     }
 
     fun resetZoom() {

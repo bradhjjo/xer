@@ -1,14 +1,41 @@
 package com.jeffarese.rexmobile
 
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
 import androidx.activity.BackEventCompat
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.unit.dp
+import com.jeffarese.rexmobile.model.BlockMeta
+import com.jeffarese.rexmobile.model.ConnStatus
+import com.jeffarese.rexmobile.model.HostState
+import com.jeffarese.rexmobile.rex.BlockInfo
+import com.jeffarese.rexmobile.rex.Layer
+import com.jeffarese.rexmobile.rex.SessionSummary
+import com.jeffarese.rexmobile.rex.SessionView
+import com.jeffarese.rexmobile.rex.WindowView
+import com.jeffarese.rexmobile.terminal.TerminalViewport
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /** A back swipe shows the screen under while it lasts, goes there once it ends, and springs back when let go of. */
@@ -43,6 +70,64 @@ class PredictiveBackTest {
         rule.waitForIdle()
         rule.onNodeWithText("Settings").assertDoesNotExist()
         rule.onNodeWithContentDescription("Show agents only").assertExists()
+    }
+
+    @Test
+    fun terminalRoutesCrossFadeWithASingleAttachedViewport() {
+        val model = (rule.activity.application as RexMobileApp).model
+        val host = model.hostStore.add("Studio", "127.0.0.1:1")
+        waitUntil { model.connection(host.id) != null }
+        val conn = checkNotNull(model.connection(host.id))
+        waitUntil { conn.state.value.status in listOf(ConnStatus.IDLE, ConnStatus.OFFLINE) }
+        fun tab(id: String, label: String, block: String) = WindowView(id, label = label,
+            layers = listOf(Layer(blocks = listOf(BlockInfo(block)))))
+        (conn.state as MutableStateFlow<HostState>).update { st ->
+            st.copy(status = ConnStatus.ONLINE,
+                sessions = listOf(SessionSummary("s1", "Session one"), SessionSummary("s2", "Session two")),
+                views = mapOf("s1" to SessionView(label = "Session one", windows = listOf(tab("w1", "First route", "a"))),
+                    "s2" to SessionView(label = "Session two", windows = listOf(tab("w2", "Second route", "b")))),
+                blocks = mapOf("a" to BlockMeta("s1", process = "bash"), "b" to BlockMeta("s2", process = "bash")))
+        }
+        rule.onNodeWithText("First route").performClick()
+        rule.onAllNodesWithTag("terminal-viewport").assertCountEquals(1)
+        rule.onNodeWithText("First route").performTouchInput { swipe(center, center + Offset(0f, 110.dp.toPx())) }
+        rule.onNodeWithText("Search commands and places").performTextInput("Second route")
+        val pick = rule.onNode(hasText("Second route") and hasClickAction() and !hasSetTextAction())
+        pick.assertIsDisplayed()
+
+        rule.mainClock.autoAdvance = false
+        pick.performClick()
+        rule.mainClock.advanceTimeBy(96)
+        rule.onAllNodesWithTag("terminal-viewport").assertCountEquals(2)
+        assertViewportCount(1)
+        rule.mainClock.advanceTimeBy(180)
+        rule.onAllNodesWithTag("terminal-viewport").assertCountEquals(1)
+        rule.onNodeWithText("First route").assertDoesNotExist()
+        rule.onNodeWithText("Second route").assertExists()
+
+        rule.runOnUiThread { back.onBackPressed() }
+        rule.mainClock.advanceTimeBy(96)
+        rule.onAllNodesWithTag("terminal-viewport").assertCountEquals(2)
+        assertViewportCount(1)
+        rule.mainClock.advanceTimeBy(180)
+        rule.onNodeWithText("Second route").assertDoesNotExist()
+        rule.onNodeWithText("First route").assertExists()
+        assertViewportCount(1)
+    }
+
+    private fun assertViewportCount(count: Int) {
+        val root = rule.activity.window.decorView
+        fun active(view: View): Int = when (view) {
+            is TerminalViewport -> if (view.terminalView.currentSession != null) 1 else 0
+            is ViewGroup -> (0 until view.childCount).sumOf { active(view.getChildAt(it)) }
+            else -> 0
+        }
+        rule.runOnIdle { assertEquals(count, active(root)) }
+    }
+
+    private fun waitUntil(condition: () -> Boolean) = rule.waitUntil(5_000) {
+        shadowOf(Looper.getMainLooper()).idle()
+        condition()
     }
 
     @Test

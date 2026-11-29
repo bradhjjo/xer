@@ -33,7 +33,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import com.jeffarese.rexmobile.ui.collectOnMain
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -54,6 +53,8 @@ import com.jeffarese.rexmobile.ui.HostsScreen
 import com.jeffarese.rexmobile.ui.LocalManagementFeedback
 import com.jeffarese.rexmobile.ui.ManagementFeedback
 import com.jeffarese.rexmobile.ui.ManagementSnackbarHost
+import com.jeffarese.rexmobile.ui.Motion
+import com.jeffarese.rexmobile.ui.PaneInputHistory
 import com.jeffarese.rexmobile.ui.Rex
 import com.jeffarese.rexmobile.ui.RexTheme
 import com.jeffarese.rexmobile.ui.SettingsScreen
@@ -224,6 +225,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 val saved = rememberSaveableStateHolder()
+                val paneInputHistory = remember { PaneInputHistory() }
                 val shortcuts = remember { PaneShortcuts(this) }
                 LaunchedEffect(screen) {
                     val target = (screen as? Screen.Terminal)?.target ?: return@LaunchedEffect
@@ -244,13 +246,14 @@ class MainActivity : ComponentActivity() {
                     nav.AnimatedContent(
                         transitionSpec = {
                             val forward = !back && targetState !is Screen.Home
-                            if (forward) {
+                            if (initialState is Screen.Terminal && targetState is Screen.Terminal) {
+                                Motion.crossFade()
+                            } else if (forward) {
                                 (slideInHorizontally(tween(260)) { it / 3 } + fadeIn(tween(200))) togetherWith fadeOut(tween(160))
                             } else {
                                 fadeIn(tween(200)) togetherWith (slideOutHorizontally(tween(240)) { it / 3 } + fadeOut(tween(180)))
                             }
                         },
-                        contentKey = { s -> if (s is Screen.Terminal) "terminal" else s.toString() },
                     ) { s ->
                         when (s) {
                             // Home leaves composition while another screen is on top: keep its search,
@@ -272,12 +275,14 @@ class MainActivity : ComponentActivity() {
                                 back = true
                                 stack = listOf(Screen.Home)
                             })
-                            // A new target is a new screen: its tab, pane and terminal view start fresh.
-                            is Screen.Terminal -> key(s.target) {
+                            // Only the route on top owns a viewport; the outgoing one keeps its frame.
+                            is Screen.Terminal -> saved.SaveableStateProvider(s.toString()) {
                                 TerminalScreen(
                                     model, s.target, onBack = { if (stack.last() == s) pop() }, onOpen = { push(Screen.Terminal(it)) },
                                     onSettings = { push(Screen.Settings) }, onHosts = { push(Screen.Hosts) },
                                     registerPaletteShortcut = if (s == screen) ::registerPaletteShortcut else null,
+                                    routeActive = s == screen,
+                                    inputHistory = paneInputHistory,
                                 )
                             }
                         }

@@ -217,15 +217,22 @@ class RemoteTerminal(
     // An idle shell may send nothing to trigger another draw after the resize.
     private val recheckResizeDraw = Runnable { view?.invalidate() }
     private var frameRevision = 0L
+    private var hasReadableFrame = false
+
+    /** Freeze the displayed frame before a fresh stream or control redraw replaces it. */
+    internal var beforeFrameReplacement: (() -> Unit)? = null
+    internal var displayAcceptsInput: (() -> Boolean)? = null
+    private var earlyControlScreen: String? = null
 
     /** Null while a switch would reveal a partial frame or just the emulator's reflow. Main thread only. */
     internal val switchFrame: Long?
+        get() = revealFrame.takeIf { phase == Phase.LIVE }
+
+    internal val revealFrame: Long?
         get() = frameRevision.takeIf {
-            !paused && phase == Phase.LIVE && !syncing.value && !catchingUp.value &&
+            hasReadableFrame && !closed && !paused && !syncing.value && (phase == Phase.LIVE || catchingUp.value) &&
                 !session.isUpdateHeld && (!waitingForResizeOutput || SystemClock.uptimeMillis() >= resizeOutputDeadline) &&
-                synchronized(pending) {
-                    !freshPending && resizesQueued == 0 && pending.size() == 0
-                }
+                synchronized(pending) { !freshPending && resizesQueued == 0 && pending.size() == 0 }
         }
 
     private enum class Phase { WAITING, SETTLING, LIVE }
@@ -261,7 +268,9 @@ class RemoteTerminal(
 
     val session = TerminalSession(TRANSCRIPT_ROWS, sessionClient, object : TerminalSession.RemoteInput {
         override fun write(data: ByteArray, offset: Int, count: Int) {
-            input.offer(InputQueue.Item.Bytes(data.copyOfRange(offset, offset + count)))
+            if (displayAcceptsInput?.invoke() != false) {
+                input.offer(InputQueue.Item.Bytes(data.copyOfRange(offset, offset + count)))
+            }
         }
 
         override fun onViewSize(columns: Int, rows: Int) {
@@ -480,6 +489,8 @@ class RemoteTerminal(
         main.post {
             snapshot?.close()
             snapshot = null
+            // A close notification can precede the view update that chooses the fallback.
+            beforeFrameReplacement?.invoke()
             // The terminal's screen and history are native memory, which the garbage collector doesn't see.
             session.release()
         }
@@ -517,10 +528,12 @@ class RemoteTerminal(
     }
 
     private fun startFresh() {
+        beforeFrameReplacement?.invoke()
         freshAt = SystemClock.uptimeMillis()
         lastLoad = null
         wheelPacer.clear()
         phase = Phase.WAITING
+        hasReadableFrame = false
         streamSize = null
         clearResizeOutputWait()
         frameRevision++
@@ -537,6 +550,7 @@ class RemoteTerminal(
         earlyJob?.cancel()
         _catchingUp.value = false
         shownEarlyIn = null
+        earlyControlScreen = null
         snapshot?.close()
         snapshot = null
         if (closed) return
@@ -566,7 +580,12 @@ class RemoteTerminal(
     private fun showSnapshot(decoder: SnapshotDecoder) {
         if (!session.showSnapshot(decoder)) return snapshotUnreadable()
         snapshotShown = true
-        if (streamSize == null) session.emulator?.let { streamSize = RemoteSize(it.mColumns, it.mRows) }
+        hasReadableFrame = true
+        frameRevision++
+        if (streamSize == null) session.emulator?.let {
+            streamSize = RemoteSize(it.mColumns, it.mRows)
+            _remoteSize.value = streamSize
+        }
         screenBytes = decoder.readyBytes()
         earlyJob?.cancel()
         main.removeCallbacks(releaseHeldFrame)
@@ -575,6 +594,7 @@ class RemoteTerminal(
         // Output since the stream began follows the snapshot: the screen is catching up until it arrives.
         _catchingUp.value = true
         _syncing.value = false
+        view?.invalidate()
     }
 
     /**
@@ -616,6 +636,7 @@ class RemoteTerminal(
         snapshot?.close()
         snapshot = null
         // Output that arrived since joins what was held, after it, before any of it is drawn.
+        frameRevision++
         flush()
         held.drain(0, ::applyRemoteSize, ::feed)
         phase = Phase.LIVE
@@ -639,6 +660,8 @@ class RemoteTerminal(
             return
         }
         if (phase != Phase.WAITING || paused || snapshotShown) return
+        earlyControlScreen = content
+        frameRevision++
         session.clearForFreshStream()
         main.removeCallbacks(releaseHeldFrame)
         colors()?.let { applyTheme(it) }
@@ -723,6 +746,7 @@ class RemoteTerminal(
 
     /** Feed output to the emulator, giving a frame that stops partway through a synchronized update a deadline. */
     private fun feed(bytes: ByteArray) {
+        hasReadableFrame = true
         val wasHeld = session.isUpdateHeld
         session.feed(bytes, bytes.size)
         compressWhenQuiet()
@@ -788,6 +812,9 @@ class RemoteTerminal(
     private fun draw(content: String, started: Long, asked: Long, mark: Int) {
         val read = SystemClock.uptimeMillis()
         flush()
+        if (earlyControlScreen != content) beforeFrameReplacement?.invoke()
+        earlyControlScreen = null
+        frameRevision++
         session.clearForFreshStream()
         main.removeCallbacks(releaseHeldFrame)
         colors()?.let { applyTheme(it) }
@@ -812,6 +839,7 @@ class RemoteTerminal(
         held.drain(0, ::applyRemoteSize, ::feed)
         phase = Phase.LIVE
         redrawOwed = true
+        earlyControlScreen = null
         _syncing.value = false
         _catchingUp.value = false
         scheduleScreenRead()
@@ -1056,7 +1084,7 @@ class RemoteTerminal(
      * [row] (from 0), sent in batches that it scrolls by about that much. See [WheelPacer].
      */
     fun scrollWheel(lines: Int, column: Int, row: Int) {
-        if (lines == 0) return
+        if (lines == 0 || displayAcceptsInput?.invoke() == false) return
         wheelColumn = column
         wheelRow = row
         wheelPacer.claude = _screenInfo.value.claudeMode != null

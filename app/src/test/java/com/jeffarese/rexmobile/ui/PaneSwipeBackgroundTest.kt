@@ -13,6 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
@@ -179,15 +180,28 @@ class PaneSwipeBackgroundTest {
     }
 
     @Test
-    fun anUnacknowledgedResizeStillHasTheOverallSwitchTimeout() {
-        showPhoneSwitch()
+    fun anUnacknowledgedResizeFadesToLoadingAndStillWaitsForThePhoneGrid() {
+        val terminal = showPhoneSwitch()
         rule.mainClock.advanceTimeBy(1_400)
         assertEquals(tint, phonePixel())
         rule.mainClock.advanceTimeBy(160)
-        assertBlended(tint, desktopBackground)
+        rule.onNodeWithTag("terminal-loading").assertIsDisplayed()
+        val blending = phonePixel()
         rule.mainClock.advanceTimeBy(160)
+        val loading = phonePixel()
+        assertNotEquals(tint, blending)
+        assertNotEquals(loading, blending)
+        assertNotEquals(desktopBackground, loading)
+
+        resizeToPhone(terminal)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(420))
+        phonePixel()
+        rule.mainClock.advanceTimeByFrame()
+        phonePixel()
+        shadowOf(Looper.getMainLooper()).idle()
+        rule.mainClock.advanceTimeBy(220)
         assertEquals(desktopBackground, phonePixel())
-        rule.runOnIdle { assertNull(phoneSwitch.cover) }
+        rule.onNodeWithTag("terminal-loading").assertDoesNotExist()
     }
 
     private fun showPhoneSwitch(): RemoteTerminal {
@@ -213,7 +227,7 @@ class PaneSwipeBackgroundTest {
             SideEffect { root = view }
             RexTheme {
                 PaneSwipe(viewport, "w1", "b1", previous = null, next = null, metas = emptyMap(),
-                    model = model, host = host, sessionId = "s1", terminal = terminal, phoneMode = true,
+                    model = model, host = host, sessionId = "s1", terminal = terminal,
                     switch = phoneSwitch, selectPane = {})
             }
         }
@@ -292,7 +306,7 @@ class PaneSwipeBackgroundTest {
             SideEffect { root = view }
             RexTheme {
                 PaneSwipe(viewport, "w1", block, previous = null, next = "b2", metas = emptyMap(),
-                    model = model, host = host, sessionId = "s1", terminal = null, phoneMode = false,
+                    model = model, host = host, sessionId = "s1", terminal = null,
                     switch = remember { PaneSwitchState() }, selectPane = {
                         // A different background underneath makes sure we're seeing the cover.
                         val loading = TestSession(80, 24)

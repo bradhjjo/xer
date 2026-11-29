@@ -27,9 +27,11 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.test.core.app.ApplicationProvider
@@ -47,6 +49,8 @@ import com.jeffarese.rexmobile.rex.SessionList
 import com.jeffarese.rexmobile.rex.SessionSummary
 import com.jeffarese.rexmobile.rex.SessionView
 import com.jeffarese.rexmobile.rex.WindowView
+import com.jeffarese.rexmobile.rex.obj
+import com.jeffarese.rexmobile.rex.str
 import com.jeffarese.rexmobile.terminal.RemoteTerminal
 import com.jeffarese.rexmobile.terminal.TerminalViewport
 import kotlinx.coroutines.cancel
@@ -66,6 +70,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
 import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
@@ -266,6 +271,132 @@ class TabOverviewTest {
         assertOverviewFade(phoneMode = true, otherHost = true)
 
     @Test
+    fun reconnectKeepsTheLastFrameAndRevealsTheReadableEarlyDraw() {
+        connectHosts()
+        val target = current
+        val host = checkNotNull(model.connection(target.hostId))
+        val writes = recordWrites("b1")
+        val original = 0xff602040.toInt()
+        val early = 0xff206040.toInt()
+        rex.block("b1").screen = "\u001b]11;#602040\u0007Before reconnect"
+        model.settings.phoneMode.value = false
+        rule.setContent {
+            val root = LocalView.current
+            SideEffect { overviewView = root }
+            RexTheme { TerminalScreen(model, target, onBack = {}) }
+        }
+        val bounds = rule.onNodeWithTag("terminal-viewport").fetchSemanticsNode().boundsInRoot
+        val x = (bounds.left + bounds.width * .75f).toInt()
+        val y = bounds.center.y.toInt()
+        val bitmap = Bitmap.createBitmap(overviewView.width, overviewView.height, Bitmap.Config.ARGB_8888)
+        fun pixel() = rule.runOnIdle {
+            overviewView.draw(Canvas(bitmap))
+            bitmap.getPixel(x, y)
+        }
+        try {
+            waitUntil { pixel() == original }
+            val terminal = checkNotNull(model.cachedTerminal(host, target.sessionId, "b1"))
+            rex.resumable = false
+            rex.slowSnapshots = true
+            rex.block("b1").screen = "\u001b]11;#206040\u0007Early screen while snapshot catches up"
+            rule.mainClock.autoAdvance = false
+            rule.runOnIdle { terminal.reconnectNow() }
+            waitUntil { terminal.syncing.value }
+            rule.mainClock.advanceTimeByFrame()
+            rule.onNodeWithTag("terminal-cover").assertIsDisplayed()
+            assertEquals(original, pixel())
+            rule.runOnIdle { typeThroughView(terminal, "during reconnect") }
+            waitUntil { writes.joinToString("") == "during reconnect" }
+            rule.onNodeWithTag("terminal-cover").assertIsDisplayed()
+
+            waitUntil { terminal.catchingUp.value }
+            assertEquals(original, pixel())
+            var blended = false
+            repeat(16) {
+                rule.mainClock.advanceTimeByFrame()
+                val color = pixel()
+                if (Color.green(color) in (Color.green(original) + 1) until Color.green(early)) blended = true
+            }
+            assertTrue("No intermediate reconnect blend", blended)
+            assertEquals(early, pixel())
+            rule.onNodeWithTag("terminal-cover").assertDoesNotExist()
+            rule.runOnIdle { assertTrue(terminal.displayAcceptsInput?.invoke() == true) }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    @Test
+    fun switchingTabsWithholdsTypingUntilReveal() = assertSwitchInput(timeout = false)
+
+    @Test
+    fun switchingTabsWithholdsTypingOnlyUntilTimeout() = assertSwitchInput(timeout = true)
+
+    private fun assertSwitchInput(timeout: Boolean) {
+        connectHosts()
+        val writes = recordWrites("b2")
+        val host = checkNotNull(model.connection(current.hostId))
+        model.settings.phoneMode.value = false
+        rule.setContent {
+            val root = LocalView.current
+            SideEffect { overviewView = root }
+            RexTheme { TerminalScreen(model, current, onBack = {}) }
+        }
+        waitUntil { model.cachedTerminal(host, "s1", "b1")?.switchFrame != null }
+        rex.slowSnapshots = true
+        val streams = rex.datas.toSet()
+        rule.onNodeWithContentDescription("More").performClick()
+        val tab = rule.onNodeWithText("Second tab").performScrollTo()
+        rule.mainClock.autoAdvance = false
+        tab.performClick()
+        rule.mainClock.advanceTimeBy(320)
+        rule.onNodeWithTag("terminal-cover").assertIsDisplayed()
+        waitUntil { rex.datas.any { it !in streams } }
+        val next = checkNotNull(model.cachedTerminal(host, "s1", "b2"))
+        rule.runOnIdle { typeThroughView(next, "hidden") }
+
+        if (timeout) {
+            rule.mainClock.advanceTimeBy(1_400)
+            rule.onNodeWithTag("terminal-loading").assertIsDisplayed()
+            assertNull(next.switchFrame)
+        } else {
+            rex.datas.single { it !in streams }.endSnapshot()
+            waitUntil { next.switchFrame != null }
+            val bitmap = Bitmap.createBitmap(overviewView.width, overviewView.height, Bitmap.Config.ARGB_8888)
+            try {
+                repeat(18) {
+                    rule.mainClock.advanceTimeByFrame()
+                    rule.runOnIdle { overviewView.draw(Canvas(bitmap)) }
+                    shadowOf(Looper.getMainLooper()).idle()
+                }
+            } finally {
+                bitmap.recycle()
+            }
+            rule.onNodeWithTag("terminal-cover").assertDoesNotExist()
+        }
+        rule.runOnIdle { typeThroughView(next, "visible") }
+        waitUntil { "visible" in writes.joinToString("") }
+        assertEquals("visible", writes.joinToString(""))
+    }
+
+    private fun typeThroughView(terminal: RemoteTerminal, text: String) {
+        val bytes = text.toByteArray()
+        checkNotNull(terminal.view?.currentSession).write(bytes, 0, bytes.size)
+    }
+
+    private fun recordWrites(block: String): List<String> {
+        val writes = CopyOnWriteArrayList<String>()
+        val answer = rex.handle
+        rex.handle = { method, payload ->
+            if (method == "$TERMINAL_CREATOR.write" && payload.str("block_id") == block) {
+                payload.obj("args")?.str("data")?.let(writes::add)
+            }
+            answer(method, payload)
+        }
+        return writes
+    }
+
+    @Test
     fun overviewCoverBoundsNeverReadyAndStaleHandoff() {
         val openedAt = 10_000L
         assertEquals(3_000L, overviewWaitRemaining(openedAt, openedAt))
@@ -305,6 +436,17 @@ class TabOverviewTest {
         val oldHost = checkNotNull(model.connection(old.hostId))
         waitUntil { model.cachedTerminal(oldHost, old.sessionId, "b1")?.switchFrame != null }
         val oldTerminal = checkNotNull(model.cachedTerminal(oldHost, old.sessionId, "b1"))
+        if (phoneMode) {
+            val viewport = checkNotNull(oldTerminal.view?.parent as? TerminalViewport)
+            val size = rule.runOnIdle { checkNotNull(viewport.phoneGridSize(viewport.previewGrid(null))) }
+            waitUntil { rex.count("$TERMINAL_CREATOR.resize") >= 1 }
+            rex.datas.single().message(buildJsonObject {
+                put("type", "resize")
+                put("cols", size.columns)
+                put("rows", size.rows)
+            })
+            waitUntil { oldTerminal.atRequestedPhoneSize }
+        }
         rex.datas.single().output("\u001b]11;#ff00ff\u0007Old terminal".toByteArray())
         waitUntil { (oldTerminal.view?.parent as? TerminalViewport)?.terminalBackground == oldColor }
         val bounds = rule.onNodeWithTag("terminal-viewport").fetchSemanticsNode().boundsInRoot
@@ -327,6 +469,10 @@ class TabOverviewTest {
             bitmap.getPixel(x, y)
         }
         try {
+            waitUntil {
+                drawFrame(checkForA = false)
+                rule.onAllNodesWithTag("terminal-cover").fetchSemanticsNodes().isEmpty()
+            }
             assertEquals(oldColor, drawFrame(checkForA = false))
             rule.onNode(hasText("First tab") and hasClickAction()).performClick()
             if (otherSession) card("Second tab").performTouchInput { swipeLeft(startX = right - 10f, endX = -width.toFloat()) }

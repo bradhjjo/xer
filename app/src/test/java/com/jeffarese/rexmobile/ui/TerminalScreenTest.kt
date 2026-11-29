@@ -28,9 +28,11 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
+import com.jeffarese.rexmobile.FakeRex
 import com.jeffarese.rexmobile.RexMobileApp
 import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.BlockMeta
+import com.jeffarese.rexmobile.model.ConnStatus
 import com.jeffarese.rexmobile.model.HostState
 import com.jeffarese.rexmobile.model.ThumbnailKey
 import com.jeffarese.rexmobile.rex.BlockInfo
@@ -41,8 +43,12 @@ import com.jeffarese.rexmobile.rex.SessionView
 import com.jeffarese.rexmobile.rex.WindowView
 import com.jeffarese.rexmobile.terminal.emulator.TextStyle
 import com.jeffarese.rexmobile.terminal.view.TestSession
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import java.util.concurrent.CompletableFuture
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -112,7 +118,14 @@ class TerminalScreenTest {
         rule.onNodeWithContentDescription("Dismiss tab overview").performClick()
 
         rule.onNodeWithContentDescription("More").performClick()
-        rule.onNodeWithText("Other tab").performScrollTo().performClick()
+        val tab = rule.onNodeWithText("Other tab").performScrollTo()
+        rule.mainClock.autoAdvance = false
+        tab.performClick()
+        rule.mainClock.advanceTimeBy(112)
+        rule.onNodeWithTag("terminal-outgoing").assertExists()
+        rule.onNodeWithTag("terminal-cover").assertExists()
+        rule.mainClock.advanceTimeBy(Motion.SLIDE_MS.toLong())
+        rule.onNodeWithTag("terminal-outgoing").assertDoesNotExist()
         rule.onNodeWithText("Other tab").assertIsDisplayed()
         rule.onNodeWithText("Named tab").assertDoesNotExist()
     }
@@ -209,8 +222,11 @@ class TerminalScreenTest {
         rule.mainClock.advanceTimeBy(100)
         second.assertIsSelected()
         map.assertIsDisplayed()
+        rule.onNodeWithTag("terminal-outgoing").assertExists()
+        rule.onNodeWithTag("terminal-cover").assertExists()
 
         rule.mainClock.advanceTimeBy(800)
+        rule.onNodeWithTag("terminal-outgoing").assertDoesNotExist()
         first.performClick()
         rule.mainClock.advanceTimeBy(800)
         first.assertIsSelected()
@@ -281,6 +297,73 @@ class TerminalScreenTest {
         rule.onNodeWithContentDescription("Pane 1, bash").assertIsSelected()
         rule.onNodeWithContentDescription("Pane map").assertDoesNotExist()
         assertEquals(before.getPixel(x, y), drawTerminalScreen().getPixel(x, y))
+    }
+
+    @Test
+    fun removingTheLastTabFadesFromTheOldSurfaceToEmpty() {
+        val state = openTwoPaneTab()
+        rule.mainClock.autoAdvance = false
+        rule.runOnIdle {
+            state.update { it.copy(views = mapOf("session" to it.views.getValue("session").copy(windows = emptyList()))) }
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        rule.mainClock.advanceTimeBy(96)
+        rule.onNodeWithTag("terminal-outgoing").assertExists()
+        rule.onNodeWithTag("terminal-cover").assertExists()
+        rule.mainClock.advanceTimeBy(Motion.SIZE_MS.toLong())
+        rule.onNodeWithTag("terminal-outgoing").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Pane 1, bash").assertDoesNotExist()
+        assertTrue(rule.onAllNodesWithText("This tab has no terminal").fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test
+    fun newTabWaitsForItsModelEntryBeforeCrossFading() {
+        val rex = FakeRex("b1")
+        rex.windowLabel = "Original"
+        rex.handle = { method, args ->
+            if (method == "session.new_window") CompletableFuture.completedFuture(buildJsonObject { put("window_id", "new") })
+            else rex.answer(method, args)
+        }
+        val model = AppModel(ApplicationProvider.getApplicationContext<RexMobileApp>(), rex)
+        val id = model.hostStore.add("Studio", "studio.test").id
+        try {
+            waitUntil { model.connection(id) != null }
+            val conn = checkNotNull(model.connection(id))
+            conn.connect()
+            waitUntil { conn.state.value.status == ConnStatus.ONLINE }
+            model.settings.phoneMode.value = false
+            rule.setContent { RexTheme { TerminalScreen(model, Target(id, "s1", "w1", null), onBack = {}) } }
+            rule.onNodeWithContentDescription("More").performClick()
+            rule.onNodeWithText("New tab").performClick()
+            waitUntil { rex.count("session.new_window") == 1 }
+            rule.onNodeWithText("Original").assertIsDisplayed()
+            rule.onNodeWithTag("terminal-outgoing").assertDoesNotExist()
+
+            rule.mainClock.autoAdvance = false
+            rule.runOnIdle {
+                (conn.state as MutableStateFlow<HostState>).update { state ->
+                    val session = state.views.getValue("s1")
+                    val tabs = listOf(WindowView("wrong", label = "Wrong tab")) + session.windows.orEmpty() + WindowView("new", label = "Created tab")
+                    state.copy(views = mapOf("s1" to session.copy(windows = tabs)))
+                }
+            }
+            shadowOf(Looper.getMainLooper()).idle()
+            rule.mainClock.advanceTimeBy(96)
+            rule.onNodeWithText("Wrong tab").assertDoesNotExist()
+            rule.onNodeWithTag("terminal-outgoing").assertExists()
+            rule.onNodeWithTag("terminal-cover").assertExists()
+            rule.mainClock.advanceTimeBy(Motion.FADE_MS.toLong())
+            rule.onNodeWithTag("terminal-outgoing").assertDoesNotExist()
+            rule.onNodeWithText("Created tab").assertIsDisplayed()
+        } finally {
+            model.connections.value.forEach { it.disconnect() }
+            model.scope.cancel()
+        }
+    }
+
+    private fun waitUntil(condition: () -> Boolean) = rule.waitUntil(5_000) {
+        shadowOf(Looper.getMainLooper()).idle()
+        condition()
     }
 
     private fun drawTerminalScreen(): Bitmap = rule.runOnIdle {

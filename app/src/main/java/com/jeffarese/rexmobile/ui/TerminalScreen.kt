@@ -9,7 +9,9 @@ import android.os.SystemClock
 import android.view.KeyEvent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -69,7 +71,6 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -78,6 +79,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -127,12 +129,12 @@ import kotlinx.coroutines.launch
 private val NO_INFO = MutableStateFlow(ScreenInfo())
 private val NOT_LAGGED = MutableStateFlow(false)
 
-// Opening a tab in another session replaces this composition.
+// The overview zoom already put this cover on screen before the route changed.
 private val overviewHandoffs = java.util.WeakHashMap<AppModel, OverviewCover>()
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun TerminalScreen(
+internal fun TerminalScreen(
     model: AppModel,
     target: Target,
     onBack: () -> Unit,
@@ -141,6 +143,8 @@ fun TerminalScreen(
     registerPaletteShortcut: (((() -> Unit)?) -> Unit)? = null,
     onOverview: () -> Unit = {},
     onHosts: () -> Unit = {},
+    routeActive: Boolean = true,
+    inputHistory: PaneInputHistory = remember { PaneInputHistory() },
 ) {
     val conn = model.connection(target.hostId)
     if (conn == null) {
@@ -153,37 +157,74 @@ fun TerminalScreen(
     val handoff = remember(model, target) {
         overviewHandoffs[model]?.takeIf { it.target == target && overviewHandoffFresh(it.openedAt) }
     }
-    val paneSwitch = remember(model, target) { PaneSwitchState(handoff) }
+    val paneSwitch = remember(model, target, inputHistory) { PaneSwitchState(handoff, inputHistory) }
     SideEffect {
         if (handoff != null && overviewHandoffs[model] === handoff) overviewHandoffs.remove(model)
     }
     var windowId by rememberSaveable { mutableStateOf(target.windowId) }
+    var chosenBlock by rememberSaveable { mutableStateOf(target.blockId) }
+    var pendingTarget by remember { mutableStateOf<Target?>(null) }
+    var orderedTab by remember { mutableStateOf(false) }
+    var lastWindow by remember { mutableStateOf<WindowView?>(null) }
+    var resolvedWindow by rememberSaveable { mutableStateOf(false) }
+    var closingTab by remember { mutableStateOf<WindowView?>(null) }
     val windows = view?.windows.orEmpty()
-    val win = windows.firstOrNull { it.windowId == windowId } ?: windows.firstOrNull()
-    var chosenBlock by rememberSaveable(win?.windowId) {
-        val selected = paneSwitch.overviewCover?.target?.takeIf {
-            it.hostId == conn.id && it.sessionId == sid && it.windowId == win?.windowId
+    val sessionGone = view == null && state.status == ConnStatus.ONLINE && state.sessions.none { it.sessionId == sid }
+    val requested = pendingTarget?.takeIf { it.hostId == conn.id && it.sessionId == sid }
+    val external = pendingTarget?.takeUnless { it == requested }
+    val externalState = external?.let { model.connection(it.hostId)?.state?.collectOnMain()?.value }
+    val externalReady = external != null && externalState?.views?.get(external.sessionId)
+        ?.windows?.any { it.windowId == external.windowId } == true
+    LaunchedEffect(external, externalReady, routeActive) {
+        if (routeActive && external != null && externalReady) {
+            pendingTarget = null
+            onOpen(external)
         }
-        mutableStateOf(selected?.blockId ?: target.blockId.takeIf { win?.windowId == target.windowId })
+    }
+    val nextWindow = requested?.let { next ->
+        windows.firstOrNull { it.windowId == next.windowId &&
+            (next.blockId == null || it.terminalBlocks.any { block -> block.blockId == next.blockId }) }
+    }
+    val currentWindow = windows.firstOrNull { it.windowId == windowId }
+    val waitingForTab = requested != null && nextWindow == null && currentWindow == null
+    val win = closingTab ?: nextWindow ?: currentWindow ?: when {
+        view?.windows == null || waitingForTab -> lastWindow
+        windowId.isEmpty() -> windows.firstOrNull { it.windowId == view.activeWindowId } ?: windows.firstOrNull()
+        resolvedWindow -> windows.firstOrNull()
+        else -> null
+    }
+    val selectedBlock = if (nextWindow != null) requested.blockId else chosenBlock.takeIf { win?.windowId == windowId }
+    SideEffect {
+        if (routeActive && closingTab == null && !sessionGone && win != null && !waitingForTab) {
+            lastWindow = win
+            resolvedWindow = true
+            windowId = win.windowId
+            chosenBlock = selectedBlock
+            if (nextWindow != null) pendingTarget = null
+        }
     }
     val blockIds = win?.terminalBlocks?.map { it.blockId }.orEmpty()
-    val blockId = chosenBlock?.takeIf { it in blockIds } ?: win?.let(::shownBlock)
+    val blockId = selectedBlock?.takeIf { it in blockIds } ?: win?.let(::shownBlock)
     val placedPanes = win?.placedBlocks.orEmpty().filter { it.first in blockIds }
     val paneIds = paneOrder(placedPanes) + blockIds.filter { id -> placedPanes.none { it.first == id } }
     val paneIndex = paneIds.indexOf(blockId)
     val swipePrevious = paneIds.getOrNull(paneIndex - 1)
     val swipeNext = paneIds.getOrNull(paneIndex + 1).takeIf { paneIndex >= 0 }
-    var paneChange by remember(win?.windowId) { mutableIntStateOf(0) }
     val selectPane: (String) -> Unit = { id ->
         if (id != blockId) {
             paneSwitch.overviewCover = null
+            pendingTarget = null
             chosenBlock = id
-            paneChange++
         }
     }
 
-    val sessionGone = view == null && state.status == ConnStatus.ONLINE && state.sessions.none { it.sessionId == sid }
-    LaunchedEffect(sessionGone) { if (sessionGone) onBack() }
+    var closingPane by remember { mutableStateOf<String?>(null) }
+    val paneClosing = closingPane != null && closingPane == blockId
+    LaunchedEffect(blockId) { if (closingPane != blockId) closingPane = null }
+    val active = routeActive && !sessionGone && closingTab == null && !paneClosing && !waitingForTab
+    LaunchedEffect(routeActive, sessionGone, closingTab) {
+        if (routeActive && sessionGone && closingTab == null) onBack()
+    }
 
     val settings = model.settings
     val phoneMode by settings.phoneMode.flow.collectOnMain()
@@ -210,16 +251,20 @@ fun TerminalScreen(
 
     fun confirmCloseTab(tab: WindowView) {
         tabToClose = null
-        feedback.scope.launch { closeTab(context, model, feedback, conn, sid, tab, onClosed = onBack) }
+        closingTab = tab
+        feedback.scope.launch {
+            if (!closeTab(context, model, feedback, conn, sid, tab, onClosed = onBack)) closingTab = null
+        }
     }
 
     fun confirmClosePane(bid: String) {
         paneToClose = null
+        closingPane = bid
         feedback.scope.launch {
             if (attempt(context, conn, "close the pane") { conn.closeBlock(sid, bid, undoable = true) } != null) {
                 model.dropTerminal(bid)
                 feedback.showClose(context, "Pane closed", undoOn = conn)
-            }
+            } else if (closingPane == bid) closingPane = null
         }
     }
     // A new tab or split on its way, as the pill says it: one at a time, so a second tap doesn't make two.
@@ -239,16 +284,21 @@ fun TerminalScreen(
             made?.let(then)
         }
     }
-    fun openTarget(next: Target) {
+    fun openTarget(next: Target, inTabOrder: Boolean = false) {
         if (next.hostId == conn.id && next.sessionId == sid) {
             if (paneSwitch.overviewCover?.target != next) paneSwitch.overviewCover = null
-            windowId = next.windowId
-        } else onOpen(next)
+            orderedTab = inTabOrder
+            pendingTarget = next
+        } else {
+            pendingTarget = null
+            onOpen(next)
+        }
     }
 
     fun newTab(host: HostConnection, sessionId: String) =
         open("Opening a tab…", "open a tab", { host.newWindow(sessionId) }, host) {
-            openTarget(Target(host.id, sessionId, it, null))
+            val next = Target(host.id, sessionId, it, null)
+            if (host.id == conn.id && sessionId == sid) openTarget(next) else pendingTarget = next
         }
 
     fun newTab() = newTab(conn, sid)
@@ -262,25 +312,41 @@ fun TerminalScreen(
         }
     }
 
-    val terminal = remember(blockId) { blockId?.let { model.terminal(conn, sid, it) } }
-    DisposableEffect(terminal) {
-        if (terminal != null) {
+    val terminal = remember(blockId, active) {
+        blockId?.let { if (active) model.terminal(conn, sid, it) else model.cachedTerminal(conn, sid, it) }
+    }
+    DisposableEffect(terminal, active) {
+        if (active && terminal != null) {
             viewport.attach(terminal.session)
             terminal.view = viewport.terminalView
+            terminal.displayAcceptsInput = { !paneSwitch.inputBlocked }
+            terminal.beforeFrameReplacement = {
+                if (paneSwitch.revealed === terminal) {
+                    val frame = viewport.freezeFrame()
+                    viewport.holdUntilCovered(frame)
+                    paneSwitch.refresh = PaneRefresh(terminal, frame)
+                    paneSwitch.revealed = null
+                }
+            }
             model.visibleBlockId = terminal.blockId
             conn.markSeen(terminal.blockId)
         }
         onDispose {
-            terminal?.let {
-                if (it.view === viewport.terminalView) it.view = null
-                it.setPhoneSized(false)
+            if (active && terminal != null) {
+                if (terminal.view === viewport.terminalView) {
+                    terminal.beforeFrameReplacement = null
+                    terminal.displayAcceptsInput = null
+                    terminal.view = null
+                    terminal.setPhoneSized(false)
+                    if (model.visibleBlockId == terminal.blockId) model.visibleBlockId = null
+                }
+                viewport.detach()
             }
-            model.visibleBlockId = null
         }
     }
-    LaunchedEffect(terminal, phoneMode) {
+    LaunchedEffect(terminal, active, phoneMode) {
         viewport.mode = if (phoneMode) TerminalViewport.Mode.PHONE else TerminalViewport.Mode.MIRROR
-        terminal?.setPhoneSized(phoneMode)
+        if (active) terminal?.setPhoneSized(phoneMode)
         viewport.invalidate()
     }
     val remoteSize = terminal?.remoteSize?.collectOnMain()?.value
@@ -310,7 +376,7 @@ fun TerminalScreen(
     viewport.onModifiersConsumed = { modifiers.clear() }
     viewport.onTap = { if (directTyping) viewport.showKeyboard() }
     // Esc from a hardware keyboard goes to the server as a key, encoded for the program's keyboard mode.
-    viewport.onRemoteKey = terminal?.let { t -> { key: RemoteKey -> t.sendKey(key) } }
+    viewport.onRemoteKey = terminal?.let { t -> { key: RemoteKey -> if (active && !paneSwitch.inputBlocked) t.sendKey(key) } }
     LaunchedEffect(modifiers) {
         snapshotFlow { Triple(modifiers.shift, modifiers.ctrl, modifiers.alt) }.collect { (s, c, a) ->
             viewport.stickyShift = s
@@ -322,7 +388,8 @@ fun TerminalScreen(
     val keyboard = LocalSoftwareKeyboardController.current
     // Whether direct typing was on the last time it changed, so turning it off can be told from opening a tab.
     val typingBefore = remember { booleanArrayOf(false) }
-    LaunchedEffect(directTyping, terminal) {
+    LaunchedEffect(directTyping, terminal, active) {
+        if (!active) return@LaunchedEffect
         val leaving = typingBefore[0] && !directTyping
         typingBefore[0] = directTyping
         when {
@@ -345,7 +412,9 @@ fun TerminalScreen(
     viewport.onScrollbackChanged = { scrolledBack = it > 0 }
     LaunchedEffect(terminal) { scrolledBack = false }
 
-    val controls = remember(terminal) { TerminalControls(ScreenSink(viewport, terminal), modifiers) }
+    val ready = active && terminal != null && paneSwitch.revealed === terminal
+    val acceptsInput = active && !paneSwitch.inputBlocked
+    val controls = remember(terminal, acceptsInput) { TerminalControls(ScreenSink(viewport, terminal.takeIf { acceptsInput }), modifiers) }
     val commandsOverlay = remember { CommandsOverlay() }
     // Read the screen narrowly: this composable already redraws for every host state change.
     val info = (terminal?.screenInfo ?: NO_INFO).collectOnMain()
@@ -371,7 +440,7 @@ fun TerminalScreen(
     val isClaude = claudeProgram || claudeFooter || footerSeen
     // Only while connected is the status and screen read current: a dropped connection leaves them as they were.
     val live = state.status == ConnStatus.ONLINE && streamState == StreamState.LIVE
-    val sideChatAvailable = live && !syncing && !catchingUp && (claudeProgram || claudeFooter)
+    val sideChatAvailable = ready && live && !syncing && !catchingUp && (claudeProgram || claudeFooter)
     val sideChat = rememberSideChat(viewport, terminal, sideChatAvailable)
     val working = agentWorking(live, status?.state, interruptible)
     val keepScreenOn by settings.keepScreenOn.flow.collectOnMain()
@@ -394,15 +463,13 @@ fun TerminalScreen(
     val haptics by settings.haptics.flow.collectOnMain()
     LaunchedEffect(haptics) { viewport.terminalView.isHapticFeedbackEnabled = haptics }
     DisposableEffect(viewport) { onDispose { viewport.keepScreenOn = false } }
-    // Only while the stream is live and its screen drawn is what's on it current. Before then, what
-    // would be sent could land on a menu that turned up meanwhile, or be lost, so input waits. A
-    // screen shown ahead of a long snapshot was current when read, so it takes input while the
-    // stream catches up, rather than holding it for the snapshot's many seconds.
+    // Keep the composer's stream checks; the cover only blocks input during a switch to another pane.
     val waiting = when {
-        blockId == null && view != null -> "This tab has no terminal"
+        blockId == null && (win != null || view != null && lastWindow != null) -> "This tab has no terminal"
         streamState == StreamState.ENDED -> "This pane has closed"
         streamState == StreamState.FAILED -> "Can't stream this pane"
         !live || syncing -> "Waiting for the connection…"
+        !acceptsInput -> "Loading…"
         else -> null
     }
     val agentPane = programOf(meta).startsWith("claude") || meta?.statuses?.isNotEmpty() == true
@@ -462,13 +529,14 @@ fun TerminalScreen(
             // In landscape the rows matter more than the handle; the palette still switches panes.
             val handleShown = paneIds.isNotEmpty() &&
                 LocalConfiguration.current.orientation != Configuration.ORIENTATION_LANDSCAPE
-            val handleHeight = if (handleShown) PANE_HANDLE_HEIGHT else 0.dp
+            val handleHeight by animateDpAsState(if (handleShown) PANE_HANDLE_HEIGHT else 0.dp, Motion.size(), label = "pane handle")
             // Keep the first and last terminal rows clear of the floating controls.
             PaneSwipe(
                 viewport = viewport, windowId = win?.windowId, blockId = blockId,
                 previous = swipePrevious, next = swipeNext, metas = state.blocks,
                 model = model, host = conn, sessionId = sid,
-                terminal = terminal, phoneMode = phoneMode, switch = paneSwitch, selectPane = selectPane,
+                terminal = terminal, switch = paneSwitch, selectPane = selectPane,
+                active = active, paneOrder = paneIds, tabOrder = windows.map { it.windowId }, orderedTab = orderedTab && nextWindow != null,
                 modifier = Modifier.fillMaxSize().padding(top = TERMINAL_BAR_HEIGHT, bottom = handleHeight),
             )
             // The last screen stays while it reconnects, faded so it doesn't pass for current. Not at
@@ -478,22 +546,22 @@ fun TerminalScreen(
                 if (faded) delay(FADE_AFTER_MS)
                 viewport.animate().alpha(if (faded) FADED_ALPHA else 1f).setDuration(FADE_MS)
             }
-            val noTerminal = blockId == null && view != null
+            val noTerminal = blockId == null && (win != null || view != null && lastWindow != null)
             val overlay = when {
+                closingTab != null -> "Closing tab…"
+                paneClosing -> "Closing pane…"
+                waitingForTab -> "Opening a tab…"
                 noTerminal -> "This tab has no terminal"
                 streamState == StreamState.ENDED -> "This pane has closed"
                 streamState == StreamState.FAILED -> "Can't stream this pane"
                 // Retries go through connecting and offline in turn: the same words for both keep the pill still.
                 state.status != ConnStatus.ONLINE -> "Reconnecting to ${conn.config.label}…"
                 streamState == StreamState.RECONNECTING -> "Reconnecting…"
-                paneSwitch.overviewCover?.takeIf {
-                    SystemClock.elapsedRealtime() - it.openedAt < OVERVIEW_COVER_TIMEOUT_MS
-                } != null -> null
-                paneSwitch.cover?.id == blockId && blockId != null -> null
-                syncing -> "Loading…"
+                paneSwitch.loading -> "Loading…"
+                !ready -> null
                 // Shown ahead of a long snapshot, and usable: new output follows once it is in.
                 catchingUp -> "Catching up…"
-                else -> opening
+                else -> opening ?: pendingTarget?.let { "Opening a tab…" }
             }
             StatusOverlay(
                 overlay,
@@ -516,7 +584,7 @@ fun TerminalScreen(
             BottomOverlay(
                 info = info,
                 // A prompt read before the stream dropped, or before it has redrawn, may be gone.
-                live = live && !syncing,
+                live = ready && live && !syncing,
                 blocked = status?.takeIf { it.state == "blocked" }?.let { it.msg ?: "Waiting for you" },
                 scrolledBack = { scrolledBack },
                 onJump = viewport::scrollToBottom,
@@ -538,23 +606,26 @@ fun TerminalScreen(
             commandsOverlay.content?.let { panel ->
                 Box(Modifier.align(Alignment.BottomCenter).padding(bottom = handleHeight).keepTapsOffTerminal()) { panel() }
             }
-            if (handleShown) {
-                PaneHandle(
-                    panes = paneIds,
-                    selected = blockId,
-                    metas = state.blocks,
-                    onSelect = selectPane,
-                    onSplit = { splitRight?.run() },
-                    canSplit = opening == null && splitRight != null,
-                    modifier = Modifier.align(Alignment.BottomCenter),
-                )
+            androidx.compose.animation.AnimatedVisibility(
+                handleShown, Modifier.align(Alignment.BottomCenter).height(handleHeight).clipToBounds(),
+                enter = fadeIn(Motion.fade()), exit = fadeOut(Motion.fade()),
+            ) {
+                key(win?.windowId) {
+                    PaneHandle(
+                        panes = paneIds,
+                        selected = blockId,
+                        metas = state.blocks,
+                        onSelect = selectPane,
+                        onSplit = { splitRight?.run() },
+                        canSplit = active && opening == null && splitRight != null,
+                    )
+                }
             }
             PullUpGauge(sideChat.progress, Modifier.align(Alignment.BottomCenter).padding(bottom = handleHeight + 12.dp))
             key(win?.windowId) {
                 PaneMap(
                     panes = placedPanes,
                     selected = blockId,
-                    paneChange = paneChange,
                     modifier = Modifier.align(Alignment.TopEnd).padding(top = TERMINAL_BAR_HEIGHT, end = 12.dp),
                 )
             }
@@ -610,7 +681,7 @@ fun TerminalScreen(
                                 leadingIcon = { ProgramIcon(programOf(otherMeta), size = 20.dp) },
                                 onClick = {
                                     menu = false
-                                    openTarget(Target(conn.id, sid, tab.windowId, null))
+                                    openTarget(Target(conn.id, sid, tab.windowId, null), inTabOrder = true)
                                 },
                             )
                         }
@@ -660,7 +731,8 @@ fun TerminalScreen(
 
     LaunchedEffect(paletteShown) { if (paletteShown) touched() }
     ScreenCommandPalette(
-        paletteShown, { paletteShown = false }, model, ::openTarget, onSettings, ::newTab, current = target,
+        paletteShown, { paletteShown = false }, model, { openTarget(it) }, onSettings, ::newTab,
+        current = Target(conn.id, sid, win?.windowId ?: target.windowId, blockId),
         actions = if (paletteShown) buildList {
             if (opening == null) addAll(listOfNotNull(addTab, splitRight, splitDown))
             addAll(listOf(fit, copyScreen, copyAll, reconnect))
@@ -1370,28 +1442,24 @@ internal fun Modifier.keepTapsOffTerminal(): Modifier = pointerInput(Unit) { det
 /** A pill saying why the terminal isn't live, with dots while something is on its way, and an [action] such as Retry. */
 @Composable
 private fun StatusOverlay(text: String?, spinning: Boolean, modifier: Modifier = Modifier, action: Pair<String, () -> Unit>? = null) {
-    // The last of each, so the pill fades out as it was.
-    val last = remember { arrayOfNulls<Any>(3) }
-    if (text != null) {
-        last[0] = text
-        last[1] = spinning
-        last[2] = action
-    }
-    AnimatedVisibility(text != null, enter = fadeIn(), exit = fadeOut(), modifier = modifier.padding(top = 12.dp)) {
-        @Suppress("UNCHECKED_CAST")
-        val shownAction = last[2] as Pair<String, () -> Unit>?
-        Row(
-            Modifier.keepTapsOffTerminal().clip(RoundedCornerShape(50)).background(Rex.surfaceHigh)
-                .padding(start = 14.dp, end = if (shownAction != null) 4.dp else 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (last[1] == true) {
-                WorkingDots(color = Rex.textDim)
-                Spacer(Modifier.width(8.dp))
-            }
-            Text(last[0] as String? ?: "", color = Rex.text, fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp))
-            shownAction?.let { (label, onClick) ->
-                TextButton(onClick = onClick) { Text(label, color = Rex.accent, fontWeight = FontWeight.SemiBold) }
+    val status = text?.let { Triple(it, spinning, action?.first) }
+    AnimatedContent(status, modifier.padding(top = 12.dp), transitionSpec = { Motion.crossFade() }, label = "terminal status") { shown ->
+        if (shown != null) {
+            Row(
+                Modifier.keepTapsOffTerminal().clip(RoundedCornerShape(50)).background(Rex.surfaceHigh)
+                    .padding(start = 14.dp, end = if (shown.third != null) 4.dp else 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (shown.second) {
+                    WorkingDots(color = Rex.textDim)
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(shown.first, color = Rex.text, fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp))
+                shown.third?.let { label ->
+                    TextButton(enabled = shown == status, onClick = { action?.second?.invoke() }) {
+                        Text(label, color = Rex.accent, fontWeight = FontWeight.SemiBold)
+                    }
+                }
             }
         }
     }
