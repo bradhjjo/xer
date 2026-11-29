@@ -360,9 +360,12 @@ fun TerminalScreen(
 
     val meta = blockId?.let { state.blocks[it] }
     val status = meta?.status
-    val isClaude = programOf(meta).startsWith("claude") || claudeFooter || footerSeen
+    val claudeProgram = programOf(meta).startsWith("claude")
+    val isClaude = claudeProgram || claudeFooter || footerSeen
     // Only while connected is the status and screen read current: a dropped connection leaves them as they were.
     val live = state.status == ConnStatus.ONLINE && streamState == StreamState.LIVE
+    val sideChatAvailable = live && !syncing && !catchingUp && (claudeProgram || claudeFooter)
+    val sideChat = rememberSideChat(viewport, terminal, sideChatAvailable)
     val working = agentWorking(live, status?.state, interruptible)
     val keepScreenOn by settings.keepScreenOn.flow.collectOnMain()
     // A touch or a key restarts the time an agent's work keeps the screen on. Read only by the effect,
@@ -536,6 +539,7 @@ fun TerminalScreen(
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
             }
+            PullUpGauge(sideChat.progress, Modifier.align(Alignment.BottomCenter).padding(bottom = handleHeight + 12.dp))
             key(win?.windowId) {
                 PaneMap(
                     panes = placedPanes,
@@ -641,6 +645,8 @@ fun TerminalScreen(
         )
         if (rootFeedback == null) ManagementSnackbarHost(feedback)
     }
+
+    if (terminal != null) SideChatSheet(sideChat, terminal, sideChatAvailable)
 
     LaunchedEffect(paletteShown) { if (paletteShown) touched() }
     ScreenCommandPalette(

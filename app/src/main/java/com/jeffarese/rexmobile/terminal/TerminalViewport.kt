@@ -91,6 +91,9 @@ class TerminalViewport(context: Context, private val typeface: Typeface, private
     internal var onPaneDragStart: (() -> Boolean)? = null
     internal var onPaneDrag: (distance: Float) -> Unit = {}
     internal var onPaneDragEnd: (velocity: Float, cancelled: Boolean) -> Unit = { _, _ -> }
+    internal var onBottomPull: ((distanceDp: Float) -> Unit)? = null
+    internal var canPullAtBottom: () -> Boolean = { false }
+    internal var onBottomPullEnd: (cancelled: Boolean) -> Unit = {}
 
     internal fun previewGrid(size: RemoteSize?): TerminalGrid {
         val centered = mode == Mode.MIRROR && size != null
@@ -467,6 +470,11 @@ class TerminalViewport(context: Context, private val typeface: Typeface, private
     }
 
     private inner class ViewClient : TerminalViewClient {
+        override fun canPullAtBottom() = this@TerminalViewport.canPullAtBottom()
+        override fun onBottomPull(distance: Float) {
+            this@TerminalViewport.onBottomPull?.invoke(distance / resources.displayMetrics.density)
+        }
+        override fun onBottomPullEnd(cancelled: Boolean) = this@TerminalViewport.onBottomPullEnd(cancelled)
         override fun onScale(scale: Float): Float = 1f
         override fun onSingleTapUp(e: MotionEvent) = onTap()
         override fun shouldBackButtonBeMappedToEscape() = false

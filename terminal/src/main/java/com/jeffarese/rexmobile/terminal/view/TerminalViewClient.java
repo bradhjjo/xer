@@ -26,6 +26,15 @@ public interface TerminalViewClient {
         return false;
     }
 
+    default boolean canPullAtBottom() {
+        return false;
+    }
+
+    /** A finger drag past the bottom, in screen pixels. */
+    default void onBottomPull(float distance) {}
+
+    default void onBottomPullEnd(boolean cancelled) {}
+
 
 
     /**

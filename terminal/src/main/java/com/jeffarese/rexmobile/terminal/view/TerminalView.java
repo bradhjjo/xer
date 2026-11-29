@@ -103,6 +103,8 @@ public final class TerminalView extends View {
     float mScrollRemainder;
     /** The first scroll of a drag also carries the touch slop, which would make the text jump as it starts moving. */
     private boolean mFirstScrollOfGesture;
+    private boolean mCanPullAtBottom, mPullingAtBottom;
+    private float mPullStartX, mPullStartY;
     private final int mTouchSlop;
     private final int mMinHorizontalFlingVelocity;
     private boolean mHadMultiplePointers;
@@ -172,6 +174,12 @@ public final class TerminalView extends View {
 
             @Override
             public boolean onUp(MotionEvent event) {
+                if (mPullingAtBottom) {
+                    if (mScroll.isAtBottom()) mClient.onBottomPull(bottomPullDistance(event));
+                    endBottomPull(!mScroll.isAtBottom());
+                    mScrolledWithFinger = false;
+                    return true;
+                }
                 mScrollRemainder = 0.0f;
                 if (mEmulator != null && mEmulator.isMouseTrackingActive() && !event.isFromSource(InputDevice.SOURCE_MOUSE) && !isSelectingText()
                     && !mScrolledWithFinger && !mTouchStoppedScroll) {
@@ -188,6 +196,7 @@ public final class TerminalView extends View {
 
             @Override
             public void onCancel(MotionEvent event) {
+                endBottomPull(true);
                 // Taken away mid-gesture, such as by a second finger that zooms: never a click or a tap. Clear what
                 // the gesture left, and let a drag through history that stopped just above the bottom settle there.
                 mScrollRemainder = 0.0f;
@@ -223,10 +232,22 @@ public final class TerminalView extends View {
                     sendMouseEventCode(e, TerminalEmulator.MOUSE_LEFT_BUTTON_MOVED, true);
                 } else {
                     mScrolledWithFinger = true;
+                    if (mFirstScrollOfGesture && mCanPullAtBottom) {
+                        float up = mPullStartY - e.getRawY();
+                        mPullingAtBottom = up > Math.abs(e.getRawX() - mPullStartX) && mScroll.isAtBottom()
+                            && mClient.canPullAtBottom();
+                    }
                     if (mFirstScrollOfGesture) {
                         mFirstScrollOfGesture = false;
                         float distance = (float) Math.hypot(distanceX, distanceY);
                         if (distance > 0) distanceY *= Math.max(0, distance - mTouchSlop) / distance;
+                    }
+                    if (mPullingAtBottom) {
+                        if (mScroll.isAtBottom()) {
+                            mClient.onBottomPull(bottomPullDistance(e));
+                            return true;
+                        }
+                        endBottomPull(true);
                     }
                     if (wheelGoesToSink()) {
                         wheelByPixels(distanceY);
@@ -253,6 +274,7 @@ public final class TerminalView extends View {
             @Override
             public boolean onFling(final MotionEvent e2, float velocityX, float velocityY) {
                 if (mEmulator == null) return true;
+                if (mPullingAtBottom) return true;
                 float speedX = Math.abs(velocityX);
                 if (speedX > mMinHorizontalFlingVelocity && speedX > 2 * Math.abs(velocityY)
                     && e2.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER && !isSelectingText()
@@ -348,6 +370,7 @@ public final class TerminalView extends View {
      */
     public boolean attachSession(TerminalSession session) {
         if (session == mTermSession) return false;
+        endBottomPull(true);
         stopScrolling();
         mScroll.toBottom();
         reportScrollback();
@@ -922,8 +945,12 @@ public final class TerminalView extends View {
         final int action = event.getAction();
 
         // Lifting one finger after a pinch must not turn the remaining motion into a pane swipe.
-        if (event.getPointerCount() > 1) mHadMultiplePointers = true;
+        if (event.getPointerCount() > 1) {
+            mHadMultiplePointers = true;
+            endBottomPull(true);
+        }
         if (action == MotionEvent.ACTION_DOWN) {
+            endBottomPull(true);
             mHadMultiplePointers = false;
             // A finger on the screen stops a fling, like any Android list, and lifting it is then no tap.
             boolean scrolling = mAnimation != ANIMATION_NONE;
@@ -936,6 +963,10 @@ public final class TerminalView extends View {
             rememberWheelCell(event);
             mThumbDragging = false;
             if (grabScrollThumb(event)) return true;
+            mCanPullAtBottom = event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER
+                && !isSelectingText() && mScroll.isAtBottom();
+            mPullStartX = event.getRawX();
+            mPullStartY = event.getRawY();
         }
         if (mThumbDragging) {
             dragScrollThumb(event);
@@ -975,6 +1006,17 @@ public final class TerminalView extends View {
 
         mGestureRecognizer.onTouchEvent(event);
         return true;
+    }
+
+    private float bottomPullDistance(MotionEvent event) {
+        return Math.max(0, mPullStartY - event.getRawY() - mTouchSlop);
+    }
+
+    private void endBottomPull(boolean cancelled) {
+        mCanPullAtBottom = false;
+        if (!mPullingAtBottom) return;
+        mPullingAtBottom = false;
+        mClient.onBottomPullEnd(cancelled);
     }
 
     @Override

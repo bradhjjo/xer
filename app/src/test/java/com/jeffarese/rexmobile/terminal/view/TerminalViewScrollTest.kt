@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Typeface
 import android.os.Looper
 import android.os.SystemClock
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.widget.FrameLayout
@@ -34,6 +35,9 @@ class TerminalViewScrollTest {
     private lateinit var view: TerminalView
     private lateinit var term: TestSession
     private val reported = mutableListOf<Int>()
+    private var enableBottomPull = false
+    private val pulls = mutableListOf<Float>()
+    private val pullEndings = mutableListOf<Boolean>()
     /** Taps the view handed to its client, as confirmed single taps. */
     private var taps = 0
     private val columns = 40
@@ -83,6 +87,60 @@ class TerminalViewScrollTest {
         val e = MotionEvent.obtain(downTime, time, action, x, y, 0)
         view.dispatchTouchEvent(e)
         e.recycle()
+    }
+
+    private fun pull(action: Int, y: Float, x: Float = view.width / 2f) {
+        if (action == MotionEvent.ACTION_DOWN) {
+            downTime = SystemClock.uptimeMillis()
+            time = downTime
+        } else time += 16
+        val finger = MotionEvent.PointerProperties().apply {
+            id = 0
+            toolType = MotionEvent.TOOL_TYPE_FINGER
+        }
+        val point = MotionEvent.PointerCoords().apply {
+            this.x = x
+            this.y = y
+            pressure = 1f
+        }
+        val event = MotionEvent.obtain(downTime, time, action, 1, arrayOf(finger), arrayOf(point),
+            0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+        view.dispatchTouchEvent(event)
+        event.recycle()
+    }
+
+    @Test
+    fun bottomPullTracksTheFingerAndDistinguishesReleaseFromCancel() {
+        enableBottomPull = true
+        pull(MotionEvent.ACTION_DOWN, 200f)
+        pull(MotionEvent.ACTION_MOVE, 100f)
+        assertEquals(100f - touchSlop, pulls.last(), 0.01f)
+        pull(MotionEvent.ACTION_MOVE, 150f)
+        assertEquals(50f - touchSlop, pulls.last(), 0.01f)
+        pull(MotionEvent.ACTION_UP, 140f)
+        assertEquals(60f - touchSlop, pulls.last(), 0.01f)
+        pull(MotionEvent.ACTION_DOWN, 200f)
+        pull(MotionEvent.ACTION_MOVE, 100f)
+        pull(MotionEvent.ACTION_CANCEL, 100f)
+        assertEquals(listOf(false, true), pullEndings)
+    }
+
+    @Test
+    fun dragFromHistoryAndHorizontalDragDoNotStartABottomPull() {
+        enableBottomPull = true
+        drag(3f * lineHeight)
+        assertTrue(view.scrollbackRows > 0)
+        pull(MotionEvent.ACTION_DOWN, 220f)
+        pull(MotionEvent.ACTION_MOVE, 30f)
+        pull(MotionEvent.ACTION_MOVE, 10f)
+        pull(MotionEvent.ACTION_CANCEL, 10f)
+        assertEquals(0, view.scrollbackRows)
+        val middle = view.width / 2f
+        pull(MotionEvent.ACTION_DOWN, 120f, middle)
+        pull(MotionEvent.ACTION_MOVE, 110f, middle - 80f)
+        pull(MotionEvent.ACTION_UP, 110f, middle - 80f)
+        assertTrue(pulls.isEmpty())
+        assertTrue(pullEndings.isEmpty())
     }
 
     /** Drag a finger down by [distance] in steps of [stepMs]. A fling lifts the finger; otherwise the touch is cancelled. */
@@ -551,6 +609,9 @@ class TerminalViewScrollTest {
     }
 
     private inner class Client : TerminalViewClient {
+        override fun canPullAtBottom() = enableBottomPull
+        override fun onBottomPull(distance: Float) { pulls += distance }
+        override fun onBottomPullEnd(cancelled: Boolean) { pullEndings += cancelled }
         override fun onScale(scale: Float) = 1f
         override fun onSingleTapUp(e: MotionEvent) {
             taps++
