@@ -92,7 +92,7 @@ internal class BoardPrompts {
     fun ReadScreens(model: AppModel, board: List<BoardEntry>, online: Set<String>) {
         val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
         val onScreen = lifecycle.isAtLeast(Lifecycle.State.STARTED)
-        board.filter { it.group == BoardGroup.NEEDS_YOU && programOf(it.meta).startsWith("claude") }.forEach { e ->
+        board.filter { programOf(it.meta).startsWith("claude") }.forEach { e ->
             key(e.key) {
                 val status = e.meta.status
                 val reading = onScreen && e.hostId in online

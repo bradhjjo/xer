@@ -112,7 +112,7 @@ class HomeAnswersTest {
         rule.waitUntil(5_000) { model.connections.value.isNotEmpty() }
         conn().connect()
         rule.setContent { RexTheme { HomeScreen(model, onOpen = { opened += it }, onHosts = {}) } }
-        rule.waitUntil(10_000) { listOf("b1", "b2", "b3").all { rule.onAllNodesWithTag("agent:$it").fetchSemanticsNodes().isNotEmpty() } }
+        rule.waitUntil(10_000) { listOf("b1", "b3").all { rule.onAllNodesWithTag("agent:$it").fetchSemanticsNodes().isNotEmpty() } }
         rule.waitUntil(10_000) { offers("No") }
     }
 

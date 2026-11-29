@@ -42,22 +42,17 @@ More Macs go in the same way from Hosts (**+**, then **Scan pairing code** or an
 
 ## On a phone, the agents come first
 
-A phone is a poor place to type into a terminal and a good place to keep an eye on work. So Home
-opens on a board of every agent on every host, ordered by what needs a person, with the tabs below
-it. The board is hidden until some program reports a status, so a host with none looks the same as
-before.
+A phone is a poor place to type into a terminal and a good place to keep an eye on work. Home
+puts agents that need you first: permission requests, questions, passwords, and unhandled bells or
+notifications. Below that, each host lists its sessions and each session groups its tabs. Tabs show
+animated dots while an agent works, a check for a finished agent, and an exclamation mark for a failure.
+Tap the session chevron to fold its tabs; long-press it or a tab to rename or close it.
 
-| Group | What is in it | Leaves when |
-|---|---|---|
-| **Needs you** | Blocked agents, with what they want: permission, a question or a password. Also a bell or notification with no status. Longest waiting first. | It's answered |
-| **Failed** | Agents that report `error`, newest first | You've looked, or cleared it |
-| **Done** | Agents that report `done`, newest first | You've looked, or cleared it |
-| **Working** | Running agents, with progress when they report it | They stop |
-
-A tap opens the terminal at that exact pane. When Claude Code asks for permission or asks a
+Tapping a card opens its exact pane. When Claude Code asks for permission or asks a
 question, its card offers the answers its notification would, three at most, so one tap answers
 it from Home.
-Finished and failed cards clear with a swipe, or a whole group with Clear, with Undo either way.
+The floating search button finds tabs by name, program or folder, and the eye switches between all
+tabs and agent tabs only.
 
 The board follows the [OSC 7501 program status protocol](https://www.superlogical.com/rex/docs/build/program-status)
 rather than guessing from the screen:
@@ -65,18 +60,16 @@ rather than guessing from the screen:
 - **A status comes from the program.** `state`, `kind`, `progress`, `title` and `msg` come from the
   program itself. Nothing reads spinners off the screen or diffs output to decide what an agent is
   doing.
-- **Done means "waiting for review".** The spec keeps `done` and `error` until the user has seen
-  them. The app remembers, per pane, the last result you looked at. An agent that finished while
-  the phone was asleep, offline or not yet started still shows as new, and one you've opened stays
-  seen after a restart.
+- **Done means "waiting for review".** The app remembers, per pane, the last result you looked at.
+  A result that arrived while the phone was asleep, offline or not yet started still shows as new
+  on its tab, and one you've opened stays seen after a restart.
 - **Subtasks belong to their agent.** Records such as `build` and `build/test` under a root record
   show as lines under it, nested by depth. Only the agent's own state raises a banner or a
   notification, so a finished build step doesn't.
 - **Every card says where it runs.** The title and message come from the program. The session and
   folder under them come from the host, so one program can't pass for an agent in another terminal.
-- **Cards keep their place.** Working agents are ordered by name, not by their last report, so
-  progress doesn't reshuffle them. A card that changes group slides there, and the tab list below
-  moves with it.
+- **Cards keep their place.** The longest-waiting requests come first, and progress elsewhere
+  doesn't reshuffle them.
 - **A host that drops out is shown as unreachable.** Its tabs fade with the reason, and its agents
   leave the board instead of claiming to still be working.
 - **Answers come from the screen, and are checked again.** OSC 7501 says what an agent waits for,

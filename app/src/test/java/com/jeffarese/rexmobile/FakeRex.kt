@@ -59,6 +59,7 @@ class FakeRex(vararg blockIds: String = arrayOf("b1")) : OkHttpClient() {
 
     /** The session view's revision, as session.view returns it. */
     @Volatile var revision = 1L
+    @Volatile var windowLabel: String? = null
     /** The remote terminal's size, sent after each fresh snapshot. */
     @Volatile var columns = 80
     @Volatile var rows = 24
@@ -126,6 +127,7 @@ class FakeRex(vararg blockIds: String = arrayOf("b1")) : OkHttpClient() {
         putJsonArray("windows") {
             add(buildJsonObject {
                 put("window_id", "w1")
+                windowLabel?.let { put("label", it) }
                 putJsonArray("layers") {
                     add(buildJsonObject {
                         put("kind", "tiled")

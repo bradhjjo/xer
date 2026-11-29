@@ -1,5 +1,6 @@
 package com.jeffarese.rexmobile.ui
 
+import android.os.Looper
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.test.assertIsDisplayed
@@ -32,6 +33,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -87,30 +89,37 @@ class SettingsScreenTest {
         assertEquals(null, settings.stripItems.value)
     }
 
+    private fun waitForPalette(background: Color) {
+        val main = shadowOf(Looper.getMainLooper())
+        // AppModel computes the theme in the background, then posts the palette write to Main.
+        rule.waitUntil(5_000) {
+            main.idle()
+            Rex.bg == background
+        }
+    }
+
     @Test
     fun aThemeIsWornAtOnceAndALightOneMakesTheAppLight() {
         show()
         scrollTo("Theme").performClick()
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Panthalassa"))
         rule.onNodeWithText("Panthalassa").performClick()
-        rule.waitForIdle()
         assertEquals("panthalassa", settings.themeDark.value)
-        assertEquals(Color(0xFF091A30), Rex.bg)
+        waitForPalette(Color(0xFF091A30))
         assertTrue(Rex.palette.dark)
 
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Chalk"))
         rule.onNodeWithText("Chalk").performClick()
-        rule.waitForIdle()
         assertEquals(Appearance.LIGHT, settings.appearance.value)
         assertEquals("chalk", settings.themeLight.value)
+        waitForPalette(Color(0xFFFAFBFC))
         assertFalse(Rex.palette.dark)
-        assertEquals(Color(0xFFFAFBFC), Rex.bg)
 
         // Back to the app's own look.
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("This app's own"))
         rule.onNodeWithText("This app's own").performClick()
-        rule.waitForIdle()
         assertEquals(Appearance.DARK, settings.appearance.value)
+        waitForPalette(Palette.Default.bg)
         assertEquals(Palette.Default, Rex.palette)
     }
 

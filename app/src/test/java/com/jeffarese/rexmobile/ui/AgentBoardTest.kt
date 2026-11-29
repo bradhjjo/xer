@@ -12,7 +12,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.time.Instant
 
-/** The agent board on Home: which blocks it shows, in which group, and in what order. */
+/** Which blocks need a card, and in what order. */
 class AgentBoardTest {
     private val host = HostConfig(id = "h", label = "Studio", url = "studio.example")
 
@@ -33,22 +33,19 @@ class AgentBoardTest {
         BlockMeta("s", title = title, statuses = statuses.toList(), unseen = unseen)
 
     @Test
-    fun groupsByWhatNeedsAPersonFirst() {
+    fun onlyAgentsNeedingYouGetCards() {
         val entries = board(
-            "work" to meta(status("working"), title = "build"),
+            "work" to meta(status("working"), unseen = true),
             "done" to meta(status("done"), unseen = true),
             "ask" to meta(status("blocked", kind = "permission")),
             "fail" to meta(status("error"), unseen = true),
+            "question" to meta(status("blocked", kind = "question")),
         )
-        assertEquals(listOf("ask", "fail", "done", "work"), entries.map { it.blockId })
-        assertEquals(
-            listOf(BoardGroup.NEEDS_YOU, BoardGroup.FAILED, BoardGroup.DONE, BoardGroup.WORKING),
-            entries.map { it.group },
-        )
+        assertEquals(listOf("ask", "question"), entries.map { it.blockId })
     }
 
     @Test
-    fun finishedAndFailedLeaveOnceSeen() {
+    fun seenResultsAndIdleShellsDontGetCards() {
         val entries = board(
             "done" to meta(status("done")),
             "fail" to meta(status("error")),
@@ -60,39 +57,23 @@ class AgentBoardTest {
 
     @Test
     fun aBellWithNoStatusNeedsYou() {
-        assertEquals(listOf(BoardGroup.NEEDS_YOU), board("bell" to meta(unseen = true)).map { it.group })
+        assertEquals(listOf("bell"), board("bell" to meta(unseen = true)).map { it.blockId })
     }
 
     @Test
-    fun theWorstRecordDecidesTheGroup() {
+    fun aWaitingSubtaskGetsACardEvenWhileTheAgentWorks() {
         // The agent is working, but one of its subtasks is waiting for an answer.
         val entries = board("agent" to meta(status("working"), status("blocked", id = "deploy", kind = "question")))
-        assertEquals(listOf(BoardGroup.NEEDS_YOU), entries.map { it.group })
+        assertEquals(listOf("agent"), entries.map { it.blockId })
     }
 
     @Test
-    fun longestWaitingFirstAndNewestFinishedFirst() {
+    fun longestWaitingFirst() {
         val entries = board(
             "ask-new" to meta(status("blocked", at = "2026-10-28T10:05:00Z")),
             "ask-old" to meta(status("blocked", at = "2026-10-28T10:01:00Z")),
-            "done-old" to meta(status("done", at = "2026-10-28T09:00:00Z"), unseen = true),
-            "done-new" to meta(status("done", at = "2026-10-28T09:30:00Z"), unseen = true),
         )
-        assertEquals(listOf("ask-old", "ask-new", "done-new", "done-old"), entries.map { it.blockId })
-    }
-
-    @Test
-    fun workingAgentsKeepTheirPlaceAsTheyReport() {
-        val before = board(
-            "b" to meta(status("working", at = "2026-10-28T10:00:00Z"), title = "beta"),
-            "a" to meta(status("working", at = "2026-10-28T10:00:01Z"), title = "alpha"),
-        )
-        val after = board(
-            "b" to meta(status("working", at = "2026-10-28T10:09:00Z"), title = "beta"),
-            "a" to meta(status("working", at = "2026-10-28T10:00:01Z"), title = "alpha"),
-        )
-        assertEquals(listOf("a", "b"), before.map { it.blockId })
-        assertEquals(before.map { it.blockId }, after.map { it.blockId })
+        assertEquals(listOf("ask-old", "ask-new"), entries.map { it.blockId })
     }
 
     @Test
@@ -116,7 +97,7 @@ class AgentBoardTest {
     @Test
     fun aNamedTabLeadsTheCardAndTheTaskFollows() {
         // Claude Code reports a background task as its own record; the tab keeps the name it was given.
-        val m = meta(status("working"), ProgramStatus(id = "b49v7428z", state = "working", app = "claude-code", title = "Rerun the failed CI job"))
+        val m = meta(status("blocked"), ProgramStatus(id = "b49v7428z", state = "working", app = "claude-code", title = "Rerun the failed CI job"))
         val e = board("a" to m).single()
         assertEquals("Rerun the failed CI job", boardTitle(e))
         val named = e.copy(window = e.window.copy(label = "Xer 앱 개발"))
@@ -146,7 +127,7 @@ class AgentBoardTest {
     @Test
     fun theSourceLineLeavesOutASessionNamedLikeTheTaskOrFolder() {
         fun source(session: String?, showHost: Boolean = false): String? {
-            val e = board("a" to BlockMeta("s", pwd = "/Users/alex/src/billing", statuses = listOf(status("working")))).single()
+            val e = board("a" to BlockMeta("s", pwd = "/Users/alex/src/billing", statuses = listOf(status("blocked")))).single()
             return agentSource(e.copy(sessionLabel = session), "Add retries", showHost)
         }
         assertEquals("work · ~/src/billing", source("work"))
@@ -183,9 +164,6 @@ class AgentBoardTest {
     fun aCardsStateSaysItsGroupWhatItWaitsForAndWhen() {
         val now = Instant.parse("2026-10-28T10:04:00Z").toEpochMilli()
         fun state(m: BlockMeta) = board("a" to m).single().let { boardState(it, blockTitle(it.meta), now) }
-        assertEquals("Working", state(meta(status("working"))))
-        assertEquals("Done, 4 minutes ago", state(meta(status("done"), unseen = true)))
-        assertEquals("Failed, 4 minutes ago", state(meta(status("error"), unseen = true)))
         // What it waits for, when the card shows what the program said instead.
         val asking = ProgramStatus(state = "blocked", kind = "permission", msg = "Run the tests?", updatedAt = "2026-10-28T10:00:00Z")
         assertEquals("Needs you, waiting for permission, 4 minutes ago", state(meta(asking)))

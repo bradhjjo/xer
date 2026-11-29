@@ -12,7 +12,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,6 +28,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
@@ -52,17 +52,17 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Computer
+import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material.icons.outlined.Laptop
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.automirrored.outlined.ViewQuilt
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -79,10 +79,6 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxDefaults
-import androidx.compose.material3.SwipeToDismissBoxState
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -91,8 +87,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -108,25 +104,19 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -146,7 +136,6 @@ import com.jeffarese.rexmobile.rex.RexCallException
 import com.jeffarese.rexmobile.rex.SessionSummary
 import com.jeffarese.rexmobile.rex.WindowView
 import com.jeffarese.rexmobile.terminal.PromptOption
-import com.jeffarese.rexmobile.R
 import com.jeffarese.rexmobile.ui.onboarding.Problem
 import com.jeffarese.rexmobile.ui.onboarding.classify
 import com.jeffarese.rexmobile.ui.onboarding.hint
@@ -201,10 +190,6 @@ fun HomeScreen(model: AppModel, onOpen: (Target) -> Unit, onHosts: () -> Unit, o
 
     fun requestRenameSession(target: SessionManagementTarget) { sessionToRename = target }
     fun requestCloseSession(target: SessionManagementTarget) { sessionToClose = target }
-    // Done and failed cards cleared with a swipe or their group's Clear. They hide at once but are marked seen only
-    // when the snackbar goes without an Undo, or Home does, so Undo has nothing to take back.
-    val cleared = remember { mutableStateMapOf<String, Cleared>() }
-    DisposableEffect(Unit) { onDispose { cleared.values.forEach { it.markSeen(model) } } }
     // The board's cards on screen: the alerts they move for need no banner over them. A card scrolled away still gets one.
     LaunchedEffect(list) {
         snapshotFlow {
@@ -233,19 +218,6 @@ fun HomeScreen(model: AppModel, onOpen: (Target) -> Unit, onHosts: () -> Unit, o
     fun setWatchOnly(on: Boolean) {
         watchOnly = on
         model.prefs.edit().putBoolean("watch_only", on).apply()
-    }
-
-    fun clear(entries: List<BoardEntry>) {
-        val batch = entries.map { Cleared(it.hostId, it.blockId, it.meta.statuses) }
-        batch.forEach { cleared[it.key] = it }
-        val message = entries.singleOrNull()?.let { "Cleared “${boardTitle(it)}”" }
-            ?: "Cleared ${entries.size} ${entries.first().group.label.lowercase()}"
-        // One still up for an earlier clear goes, which settles that one.
-        snackbar.currentSnackbarData?.dismiss()
-        scope.launch {
-            val undone = snackbar.showSnackbar(message, actionLabel = "Undo", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed
-            batch.forEach { if (undone) cleared.remove(it.key) else it.markSeen(model) }
-        }
     }
 
     /**
@@ -292,9 +264,7 @@ fun HomeScreen(model: AppModel, onOpen: (Target) -> Unit, onHosts: () -> Unit, o
     val stale = rememberStaleHosts(hosts)
     // What an unreachable host last said may no longer be true, so it isn't counted or offered as waiting.
     val live = hosts.filter { it.first.id !in stale }
-    val board = remember(live) { agentBoard(live.map { (c, st) -> c.config to st }) }.filterNot { cleared[it.key]?.hides(it) == true }
-    val needsYou = board.count { it.group == BoardGroup.NEEDS_YOU }
-    val working = board.count { it.group == BoardGroup.WORKING }
+    val board = remember(live) { agentBoard(live.map { (c, st) -> c.config to st }) }
     // A search hides the board, and with it the answers.
     if (query.isBlank()) {
         prompts.ReadScreens(model, board, online = hosts.filter { it.second.status == ConnStatus.ONLINE }.map { it.first.id }.toSet())
@@ -306,23 +276,18 @@ fun HomeScreen(model: AppModel, onOpen: (Target) -> Unit, onHosts: () -> Unit, o
         }
     }
     val filtering = watchOnly || query.isNotBlank()
-    // The tabs whose agent is on the board, which the list below leaves out rather than show twice. A search
-    // hides the board, so then it finds them in the list.
-    val onBoard = remember(board, query) { if (query.isBlank()) board.map { it.hostId to it.window.windowId }.toSet() else emptySet() }
-    // Each host with its sessions and the tabs the search, the filter and the board leave. The list is built
-    // from this alone: it runs later than this composition, when the hosts flow may already hold a newer list.
-    val shown = remember(hosts, query, watchOnly, onBoard) {
+    // Build the lazy list from this snapshot, not the host flow, which may change before items compose.
+    val shown = remember(hosts, query, watchOnly) {
         hosts.map { (conn, state) ->
             ShownHost(conn, state, state.sessions.map { s ->
                 s to state.views[s.sessionId]?.windows.orEmpty().filter { w ->
-                    (conn.id to w.windowId) !in onBoard && matches(w, state.blocks, query) &&
+                    matches(w, state.blocks, query) &&
                         (!watchOnly || w.blocks.any { state.blocks[it.blockId]?.statuses?.isNotEmpty() == true })
                 }
             })
         }
     }
-    // Agents only, with every agent on the board, leaves nothing below; that isn't worth a card saying so.
-    val nothingShown = filtering && board.isEmpty() && shown.any { it.state.sessions.isNotEmpty() } &&
+    val nothingShown = filtering && (board.isEmpty() || query.isNotBlank()) && shown.any { it.state.sessions.isNotEmpty() } &&
         shown.all { h -> h.sessions.all { it.second.isEmpty() } }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Rex.bg)) {
@@ -340,49 +305,21 @@ fun HomeScreen(model: AppModel, onOpen: (Target) -> Unit, onHosts: () -> Unit, o
                 contentPadding = PaddingValues(
                     start = side, end = side,
                     bottom = WindowInsets.navigationBars.union(WindowInsets.ime).asPaddingValues().calculateBottomPadding() + 88.dp,
+                    top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 8.dp,
                 ),
             ) {
-                item("title") {
-                    Row(
-                        Modifier.statusBarsPadding().padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Image(painterResource(R.drawable.xer_mark), contentDescription = null, modifier = Modifier.size(26.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("xer", style = MaterialTheme.typography.headlineMedium, fontSize = 26.sp, color = Rex.text)
-                        Spacer(Modifier.width(12.dp))
-                        val summary = buildList {
-                            if (hosts.isNotEmpty()) add("${hosts.count { it.second.status == ConnStatus.ONLINE }}/${hosts.size} hosts")
-                            if (working > 0) add("$working working")
-                            if (needsYou > 0) add("$needsYou waiting")
-                        }.joinToString(" · ")
-                        Text(
-                            summary, color = Rex.textDim, style = MaterialTheme.typography.bodyMedium, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End, modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
                 item("update") { UpdateCard(model.updater, onOpen = { updateSheet = true }) }
                 if (searching) item("search") { SearchField(query, autoFocus = focusSearch, onFocused = { focusSearch = false }) { query = it } }
-                // The agents first, most urgent at the top; the tabs follow. Each card is its own item, so one
-                // that moves between groups (working to needs you, say) slides there rather than jumping.
+                // Prompts that need a person come first; their tabs are still in their sessions.
                 if (board.isNotEmpty() && query.isBlank()) {
                     val multiHost = live.size > 1
-                    board.groupBy { it.group }.toSortedMap().forEach { (group, entries) ->
-                        // What's done or failed has only to be looked at, so it can be put away unopened; what needs
-                        // you or still works can't.
-                        val clearable = group == BoardGroup.FAILED || group == BoardGroup.DONE
-                        item("board-${group.name}") {
-                            BoardHeader(group, entries.size, onClear = if (clearable) ({ clear(entries) }) else null, Modifier.animateItem())
-                        }
-                        itemsIndexed(entries, key = { _, e -> "agent-${e.key}" }) { i, e ->
-                            AgentCard(
-                                e, multiHost, now, first = i == 0, last = i == entries.lastIndex, onOpen,
-                                onClear = if (clearable) ({ clear(listOf(e)) }) else null,
-                                prompt = prompts.promptOf(e), answering = prompts.answering[e.key],
-                                onAnswer = { p, o -> answer(e, p, o) }, modifier = Modifier.animateItem(),
-                            )
-                        }
+                    item("board-needs-you") { BoardHeader(board.size, Modifier.animateItem()) }
+                    itemsIndexed(board, key = { _, e -> "agent-${e.key}" }) { i, e ->
+                        AgentCard(
+                            e, multiHost, now, first = i == 0, last = i == board.lastIndex, onOpen,
+                            prompt = prompts.promptOf(e), answering = prompts.answering[e.key],
+                            onAnswer = { p, o -> answer(e, p, o) }, modifier = Modifier.animateItem(),
+                        )
                     }
                     item("board-end") { Spacer(Modifier.height(6.dp)) }
                 }
@@ -394,23 +331,19 @@ fun HomeScreen(model: AppModel, onOpen: (Target) -> Unit, onHosts: () -> Unit, o
                     if (state.sessions.isEmpty()) {
                         item("host-status-${conn.id}") { Box(Modifier.animateItem()) { HostStatusCard(conn, state) } }
                     }
-                    sessions.forEach { (s, windows) ->
-                        // A session the search or filter empties is left out; the card above says so if all are.
-                        if (filtering && windows.isEmpty()) return@forEach
+                    sessions.forEach session@{ (s, windows) ->
+                        if (filtering && windows.isEmpty()) return@session
                         val view = state.views[s.sessionId]
                         val key = "${conn.id}/${s.sessionId}"
                         val isCollapsed = key in collapsed && query.isBlank()
-                        // Every tab is on the board: the session is a line, there to open a new tab in.
-                        val allOnBoard = windows.isEmpty() && view?.windows.orEmpty().any { (conn.id to it.windowId) in onBoard }
                         item("session-$key") {
                             val managementTarget = SessionManagementTarget(conn, s.sessionId, view?.label ?: s.label)
                             SessionHeader(
                                 label = managementTarget.label,
                                 collapsed = isCollapsed,
-                                count = windows.size,
-                                onBoard = allOnBoard,
                                 adding = key in addingTab,
                                 onToggle = { collapsed = if (key in collapsed) collapsed - key else collapsed + key },
+                                canToggle = query.isBlank(),
                                 onAdd = { newTab(conn, s.sessionId) },
                                 onRename = { requestRenameSession(managementTarget) },
                                 onClose = { requestCloseSession(managementTarget) },
@@ -419,7 +352,7 @@ fun HomeScreen(model: AppModel, onOpen: (Target) -> Unit, onHosts: () -> Unit, o
                         }
                         item("windows-$key") {
                             AnimatedVisibility(
-                                !isCollapsed && !allOnBoard, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut(),
+                                !isCollapsed, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut(),
                                 modifier = Modifier.animateItem().dimmed(isStale),
                             ) {
                                 if (windows.isEmpty()) EmptySession(loaded = view != null)
@@ -445,7 +378,7 @@ fun HomeScreen(model: AppModel, onOpen: (Target) -> Unit, onHosts: () -> Unit, o
         BottomBar(
             watchOnly = watchOnly,
             searching = searching,
-            hasUnseen = board.any { it.group != BoardGroup.WORKING },
+            hasUnseen = board.isNotEmpty() || hosts.any { (_, state) -> state.blocks.values.any { it.unseen } },
             updatePending = updatePending(model.updater),
             onSettings = onSettings,
             onWatch = { setWatchOnly(!watchOnly) },
@@ -536,22 +469,6 @@ internal fun CloseManagementDialog(kind: String, host: String, onDismiss: () -> 
     )
 }
 
-/** A card cleared from the board, and the results it showed, so that a newer one shows again. */
-private class Cleared(val hostId: String, val blockId: String, val statuses: List<ProgramStatus>) {
-    val key get() = "$hostId/$blockId"
-    private var marked = false
-
-    fun hides(e: BoardEntry) = e.meta.statuses == statuses
-
-    /** Once only, and only if the agent still shows what was cleared: what it reported since hasn't been seen. */
-    fun markSeen(model: AppModel) {
-        if (marked) return
-        marked = true
-        val conn = model.connection(hostId) ?: return
-        if (conn.state.value.blocks[blockId]?.statuses == statuses) conn.markSeen(blockId)
-    }
-}
-
 /**
  * Reconnect hosts checks every host's connection, replacing one that doesn't answer,
  * and waits until all are online again, or [REFRESH_MS] at most. Returns the names of those that aren't.
@@ -632,9 +549,6 @@ internal fun failureReason(e: Throwable?, status: ConnStatus): String? = when {
 
 private data class ShownHost(val conn: HostConnection, val state: HostState, val sessions: List<Pair<SessionSummary, List<WindowView>>>)
 
-/** The board's groups, in the order Home shows them: what needs a person first. */
-internal enum class BoardGroup(val label: String) { NEEDS_YOU("Needs you"), FAILED("Failed"), DONE("Done"), WORKING("Working") }
-
 /** One agent on the board: a block whose program reports its status (OSC 7501), or has news not yet seen. */
 internal data class BoardEntry(
     val hostId: String,
@@ -644,46 +558,26 @@ internal data class BoardEntry(
     val window: WindowView,
     val blockId: String,
     val meta: BlockMeta,
-    val group: BoardGroup,
 ) {
     val key get() = "$hostId/$blockId"
 }
 
-/**
- * Every agent worth a look, grouped and ordered. Blocked and working agents stay while they are; a finished or
- * failed one stays until it is seen, since OSC 7501's done means "finished, awaiting review". A bell or
- * notification with no status counts as needing you. Within a group the order is stable, so cards don't
- * reshuffle each time a working agent reports progress: needs you by longest waiting, done and failed by
- * newest, working by name.
- */
-internal fun agentBoard(hosts: List<Pair<HostConfig, HostState>>): List<BoardEntry> = hosts.flatMap { (host, st) ->
-    st.views.values.flatMap { v ->
-        v.windows.orEmpty().flatMap { w ->
-            w.blocks.mapNotNull { b ->
-                val m = st.blocks[b.blockId] ?: return@mapNotNull null
-                val state = m.status?.state
-                val group = when {
-                    state == "blocked" -> BoardGroup.NEEDS_YOU
-                    state == "working" -> BoardGroup.WORKING
-                    !m.unseen -> null
-                    state == "error" -> BoardGroup.FAILED
-                    state == "done" -> BoardGroup.DONE
-                    else -> BoardGroup.NEEDS_YOU
-                } ?: return@mapNotNull null
-                BoardEntry(host.id, host.label, v.sessionId ?: m.sessionId, v.label, w, b.blockId, m, group)
+/** Blocked agents and unhandled bells or notifications, longest waiting first. */
+internal fun agentBoard(hosts: List<Pair<HostConfig, HostState>>): List<BoardEntry> = buildList {
+    for ((host, state) in hosts) {
+        for (view in state.views.values) {
+            for (window in view.windows.orEmpty()) {
+                for (block in window.blocks) {
+                    val meta = state.blocks[block.blockId] ?: continue
+                    val status = meta.status
+                    if (status?.state == "blocked" || status == null && meta.unseen) {
+                        add(BoardEntry(host.id, host.label, view.sessionId ?: meta.sessionId, view.label, window, block.blockId, meta))
+                    }
+                }
             }
         }
     }
-}.sortedWith(
-    compareBy<BoardEntry> { it.group }.thenComparator { a, b ->
-        val (ta, tb) = a.meta.status?.updatedAt.orEmpty() to b.meta.status?.updatedAt.orEmpty()
-        when (a.group) {
-            BoardGroup.NEEDS_YOU -> ta.compareTo(tb)
-            BoardGroup.FAILED, BoardGroup.DONE -> tb.compareTo(ta)
-            BoardGroup.WORKING -> blockTitle(a.meta).compareTo(blockTitle(b.meta), ignoreCase = true)
-        }
-    }.thenBy { it.blockId },
-)
+}.sortedWith(compareBy<BoardEntry> { it.meta.status?.updatedAt.orEmpty() }.thenBy { it.blockId })
 
 /** How long ago [updatedAt] (RFC 3339, the server's clock) was, as "now", "4m", "2h" or "3d"; null if it can't be read. */
 internal fun since(updatedAt: String?, now: Long): String? {
@@ -791,37 +685,23 @@ private fun NothingShown(query: String, watchOnly: Boolean, onShowAll: () -> Uni
     }
 }
 
-private fun BoardGroup.color() = when (this) {
-    BoardGroup.NEEDS_YOU -> Rex.blocked
-    BoardGroup.FAILED -> Rex.error
-    BoardGroup.DONE -> Rex.done
-    BoardGroup.WORKING -> Rex.working
-}
-
-/** A group's name and count; [onClear], when set, puts all its cards away. */
+/** The board's heading and count, read together. */
 @Composable
-private fun BoardHeader(group: BoardGroup, count: Int, onClear: (() -> Unit)?, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).semantics(mergeDescendants = true) { heading() }, verticalAlignment = Alignment.CenterVertically) {
-            Text(group.label, color = group.color(), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-            Spacer(Modifier.width(6.dp))
-            Text("$count", color = Rex.textFaint, fontSize = 13.sp)
-        }
-        // As small as the name beside it, which keeps the header low; Compose still takes taps within 48dp of it.
-        if (onClear != null) {
-            Text(
-                "Clear", color = Rex.textDim, fontSize = 13.sp, fontWeight = FontWeight.Medium,
-                modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(role = Role.Button, onClick = onClear).padding(horizontal = 6.dp),
-            )
-        }
+private fun BoardHeader(count: Int, modifier: Modifier = Modifier) {
+    Row(
+        modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 4.dp)
+            .semantics(mergeDescendants = true) { heading() },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Needs you", color = Rex.blocked, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+        Spacer(Modifier.width(6.dp))
+        Text("$count", color = Rex.textFaint, fontSize = 13.sp)
     }
 }
 
 /**
- * One agent: its program, its task, and what it last said. Waiting, finished and failed cards say how long ago
- * that was; a working one shows its progress when it reports one, and any subtasks under it. A tap opens its
- * terminal, on the very block. The cards of a group join into one rounded box, like a session's tabs below;
- * [first] and [last] round its ends. A swipe either way clears a card that has [onClear].
+ * A waiting agent: its program, what it needs, and when it asked. A tap opens its exact pane.
+ * The cards join into one rounded box, with [first] and [last] rounding its ends.
  *
  * With [prompt], the Claude prompt its pane shows, the card offers its answers too, which [onAnswer] gives;
  * [answering] is the one under way. The rest of the options are a tap away, in the terminal.
@@ -834,14 +714,13 @@ private fun AgentCard(
     first: Boolean,
     last: Boolean,
     onOpen: (Target) -> Unit,
-    onClear: (() -> Unit)?,
     prompt: PanePrompt? = null,
     answering: PromptOption? = null,
     onAnswer: (PanePrompt, PromptOption) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val status = e.meta.status
-    val color = e.group.color()
+    val color = Rex.blocked
     // The tab's own name leads when someone gave it one, as in the tab list; what the agent says it's doing
     // follows. Its subtasks and message are still told apart from the agent's task, not from the tab's name.
     val task = blockTitle(e.meta)
@@ -852,17 +731,13 @@ private fun AgentCard(
         topStart = if (first) 18.dp else 0.dp, topEnd = if (first) 18.dp else 0.dp,
         bottomStart = if (last) 18.dp else 0.dp, bottomEnd = if (last) 18.dp else 0.dp,
     )
-    // Space under the group's box, before the next group's name.
-    SwipeToClear(onClear, modifier.padding(start = 16.dp, end = 16.dp, bottom = if (last) 4.dp else 0.dp)) {
+    Box(modifier.padding(start = 16.dp, end = 16.dp, bottom = if (last) 4.dp else 0.dp)) {
         Column(
             Modifier.fillMaxWidth()
                 .clip(shape).background(Rex.surface)
                 .testTag("agent:${e.blockId}")
                 .clickable { onOpen(Target(e.hostId, e.sessionId, e.window.windowId, e.blockId)) }
-                .semantics {
-                    stateDescription = boardState(e, task, now)
-                    if (onClear != null) customActions = listOf(CustomAccessibilityAction("Clear") { onClear(); true })
-                },
+                .semantics { stateDescription = boardState(e, task, now) },
         ) {
             if (!first) HorizontalDivider(color = Rex.divider, thickness = 0.5.dp, modifier = Modifier.padding(start = 52.dp))
             Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 12.dp)) {
@@ -884,7 +759,7 @@ private fun AgentCard(
                         }
                         if (detail != null) {
                             Text(
-                                detail, color = if (e.group == BoardGroup.NEEDS_YOU) Rex.blocked else Rex.textDim, fontSize = 13.sp,
+                                detail, color = color, fontSize = 13.sp,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis,
                             )
                         }
@@ -896,17 +771,8 @@ private fun AgentCard(
                         }
                     }
                     Spacer(Modifier.width(10.dp))
-                    if (e.group == BoardGroup.WORKING) WorkingDots(color = color)
                     // Spoken in the card's state, in words rather than as "4m".
-                    else since(status?.updatedAt, now)?.let { Text(it, color = Rex.textFaint, fontSize = 13.sp, modifier = Modifier.clearAndSetSemantics {}) }
-                }
-                val progress = status?.progress?.takeIf { e.group == BoardGroup.WORKING }
-                if (progress != null) {
-                    val shown by animateFloatAsState(progress.coerceIn(0, 100) / 100f, tween(400), label = "progress")
-                    LinearProgressIndicator(
-                        progress = { shown }, color = color, trackColor = Rex.surfaceHigh, strokeCap = StrokeCap.Round,
-                        modifier = Modifier.padding(start = 38.dp, top = 8.dp).fillMaxWidth().height(3.dp),
-                    )
+                    since(status?.updatedAt, now)?.let { Text(it, color = Rex.textFaint, fontSize = 13.sp, modifier = Modifier.clearAndSetSemantics {}) }
                 }
                 Subtasks(e.meta, status, task)
                 if (prompt != null) {
@@ -924,36 +790,9 @@ private fun AgentCard(
 internal fun boardState(e: BoardEntry, title: String, now: Long): String {
     val status = e.meta.status
     val waitingFor = kindText(status)
-        ?.takeIf { e.group == BoardGroup.NEEDS_YOU && status?.kind in setOf("permission", "question", "auth") && it != agentDetail(e.meta, title) }
-    val ago = spokenSince(status?.updatedAt, now).takeIf { e.group != BoardGroup.WORKING }
-    return listOfNotNull(e.group.label, waitingFor?.replaceFirstChar { it.lowercase() }, ago).joinToString(", ")
-}
-
-/** [content], which a swipe either way slides off and clears when [onClear] is set, with "Clear" showing behind it. */
-@Composable
-private fun SwipeToClear(onClear: (() -> Unit)?, modifier: Modifier, content: @Composable () -> Unit) {
-    if (onClear == null) {
-        Box(modifier) { content() }
-        return
-    }
-    val density = LocalDensity.current
-    val threshold = SwipeToDismissBoxDefaults.positionalThreshold
-    // Not saved with the list's item, as rememberSwipeToDismissBoxState's is: a card back from Undo would come back swiped.
-    val state = remember { SwipeToDismissBoxState(SwipeToDismissBoxValue.Settled, density, positionalThreshold = threshold) }
-    LaunchedEffect(state.currentValue) { if (state.currentValue != SwipeToDismissBoxValue.Settled) onClear() }
-    SwipeToDismissBox(
-        state,
-        backgroundContent = {
-            val direction = state.dismissDirection
-            Box(
-                Modifier.fillMaxSize().padding(horizontal = 20.dp),
-                contentAlignment = if (direction == SwipeToDismissBoxValue.StartToEnd) Alignment.CenterStart else Alignment.CenterEnd,
-            ) {
-                if (direction != SwipeToDismissBoxValue.Settled) Text("Clear", color = Rex.textDim, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            }
-        },
-        modifier = modifier,
-    ) { content() }
+        ?.takeIf { status?.kind in setOf("permission", "question", "auth") && it != agentDetail(e.meta, title) }
+    val ago = spokenSince(status?.updatedAt, now)
+    return listOfNotNull("Needs you", waitingFor?.replaceFirstChar { it.lowercase() }, ago).joinToString(", ")
 }
 
 /**
@@ -1052,22 +891,14 @@ private fun HostHeader(conn: HostConnection, state: HostState, stale: Boolean) {
     var newSession by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                if (conn.config.icon == "desktop" || conn.config.icon == "studio") Icons.Outlined.Computer else Icons.Outlined.Laptop,
-                null, tint = Rex.textDim, modifier = Modifier.size(22.dp),
-            )
+            Icon(Icons.Outlined.DesktopWindows, null, tint = Rex.textDim, modifier = Modifier.size(22.dp))
             Spacer(Modifier.width(12.dp))
-            // A long name ellipsizes rather than pushing the dot and the menu off the row.
-            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    conn.config.label, style = MaterialTheme.typography.titleLarge, color = Rex.text,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
-                )
-                Spacer(Modifier.width(10.dp))
-                ConnectionDot(state.status)
-            }
+            Text(
+                conn.config.label, style = MaterialTheme.typography.titleMedium, color = Rex.text,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+            )
             Box {
-                IconButton(onClick = { menu = true }, modifier = Modifier.size(40.dp)) { Icon(Icons.Outlined.MoreHoriz, "Host menu", tint = Rex.textDim) }
+                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreHoriz, "Host menu", tint = Rex.textDim) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text("New session") }, onClick = { menu = false; newSession = true })
                     DropdownMenuItem(text = { Text("Reconnect") }, onClick = { menu = false; conn.connect(); conn.ensureAlive(force = true) })
@@ -1215,12 +1046,12 @@ private fun HostStatusCard(conn: HostConnection, state: HostState) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SessionHeader(
     label: String,
     collapsed: Boolean,
-    count: Int,
-    onBoard: Boolean,
+    canToggle: Boolean,
     adding: Boolean,
     onToggle: () -> Unit,
     onAdd: () -> Unit,
@@ -1229,37 +1060,40 @@ private fun SessionHeader(
     modifier: Modifier = Modifier,
 ) {
     var menu by remember { mutableStateOf(false) }
-    // A session whose tabs are all on the board has nothing here to fold away.
     Row(
-        modifier.fillMaxWidth().clickable(enabled = !onBoard, onClick = onToggle).padding(start = 20.dp, end = 8.dp, top = 4.dp),
+        modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             label, color = Rex.textDim, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.weight(1f),
             maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
-        if (onBoard) Text("on the board", color = Rex.textFaint, fontSize = 13.sp, modifier = Modifier.padding(end = 2.dp))
-        else if (collapsed) Text("$count", color = Rex.textFaint, fontSize = 13.sp, modifier = Modifier.padding(end = 6.dp))
-        // 40dp to tap, next to the chevron; while a tab is being opened it spins and takes no second tap.
-        IconButton(onClick = onAdd, enabled = !adding, modifier = Modifier.size(40.dp)) {
+        IconButton(onClick = onAdd, enabled = !adding) {
             if (adding) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 1.5.dp, color = Rex.textDim)
-            else Icon(Icons.Outlined.Add, "New tab", tint = Rex.textDim, modifier = Modifier.size(20.dp))
+            else Icon(Icons.Outlined.AddCircleOutline, "New tab", tint = Rex.textDim, modifier = Modifier.size(20.dp))
         }
         Box {
-            IconButton(onClick = { menu = true }, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Outlined.MoreHoriz, "Session menu", tint = Rex.textDim)
+            Box(
+                Modifier.size(48.dp).clip(CircleShape).combinedClickable(
+                    role = Role.Button,
+                    onClick = if (canToggle) onToggle else ({ menu = true }),
+                    onLongClickLabel = "Session menu",
+                    onLongClick = { menu = true },
+                ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (canToggle) {
+                    Icon(
+                        Icons.Outlined.ExpandMore, if (collapsed) "Expand" else "Collapse", tint = Rex.textDim,
+                        modifier = Modifier.size(20.dp).rotate(if (collapsed) -90f else 0f),
+                    )
+                } else Icon(Icons.Outlined.MoreHoriz, "Session menu", tint = Rex.textDim)
             }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text("Rename session") }, onClick = { menu = false; onRename() })
                 DropdownMenuItem(text = { Text("Close session", color = Rex.error) }, onClick = { menu = false; onClose() })
             }
         }
-        // Without the chevron, its room keeps "+" in line with the other sessions'.
-        if (onBoard) Spacer(Modifier.width(30.dp))
-        else Icon(
-            Icons.Outlined.ExpandMore, if (collapsed) "Expand" else "Collapse", tint = Rex.textDim,
-            modifier = Modifier.padding(end = 10.dp).size(20.dp).rotate(if (collapsed) -90f else 0f),
-        )
     }
 }
 
@@ -1286,6 +1120,8 @@ private fun WindowGroup(
 ) {
     if (windows.isEmpty()) return
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var tabToRename by remember { mutableStateOf<WindowView?>(null) }
     var confirmClose by remember { mutableStateOf<WindowView?>(null) }
     // Tabs asked to close: they stay, faded, until the host's event removes them.
     var closing by remember { mutableStateOf(setOf<String>()) }
@@ -1305,23 +1141,33 @@ private fun WindowGroup(
             .clip(RoundedCornerShape(18.dp)).background(Rex.surface).animateContentSize(),
     ) {
         windows.forEachIndexed { i, w ->
-            var menu by remember { mutableStateOf(false) }
-            val isClosing = w.windowId in closing
-            Box {
-                WindowRow(
-                    w, metas, live = live, closing = isClosing,
-                    modifier = Modifier.testTag("window:${w.windowId}").combinedClickable(
-                        enabled = !isClosing,
-                        onClick = { onOpen(Target(conn.id, sessionId, w.windowId, null)) },
-                        onLongClickLabel = "Close tab",
-                        onLongClick = { menu = true },
-                    ),
-                )
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text("Close tab", color = Rex.error) }, onClick = { menu = false; confirmClose = w })
+            key(w.windowId) {
+                var menu by remember { mutableStateOf(false) }
+                val isClosing = w.windowId in closing
+                Box {
+                    WindowRow(
+                        w, metas, live = live, closing = isClosing,
+                        modifier = Modifier.testTag("window:${w.windowId}").combinedClickable(
+                            enabled = !isClosing,
+                            onClick = { onOpen(Target(conn.id, sessionId, w.windowId, null)) },
+                            onLongClickLabel = "Tab menu",
+                            onLongClick = { menu = true },
+                        ),
+                    )
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("Rename tab") }, onClick = { menu = false; tabToRename = w })
+                        DropdownMenuItem(text = { Text("Close tab", color = Rex.error) }, onClick = { menu = false; confirmClose = w })
+                    }
                 }
             }
-            if (i < windows.lastIndex) HorizontalDivider(color = Rex.divider, thickness = 0.5.dp, modifier = Modifier.padding(start = 60.dp))
+            if (i < windows.lastIndex) HorizontalDivider(color = Rex.divider, thickness = 0.5.dp, modifier = Modifier.padding(start = 52.dp))
+        }
+    }
+    tabToRename?.let { w ->
+        val title = windowTitle(w, representativeBlock(w, metas)?.let { metas[it] })
+        RenameDialog("Rename tab", title, onDismiss = { tabToRename = null }) { label ->
+            tabToRename = null
+            scope.launch { renameTab(context, conn, sessionId, w.windowId, label) }
         }
     }
     confirmClose?.let { w ->
@@ -1336,18 +1182,36 @@ private fun WindowRow(w: WindowView, metas: Map<String, BlockMeta>, live: Boolea
     val meta = bid?.let { metas[it] }
     val title = windowTitle(w, meta)
     val path = prettyPath(meta?.pwd)
-    val unseen = w.blocks.any { metas[it.blockId]?.unseen == true }
-    val status = meta?.status
-    // Working dots would claim the agent is still at it, which an unreachable host can't confirm.
-    val showState = !(closing || !live && status?.state == "working")
+    // A split tab can have work and a result in different panes. Don't claim work on an offline host.
+    var unseen = false
+    var work: ProgramStatus? = null
+    var result: ProgramStatus? = null
+    for (block in w.blocks) {
+        val pane = metas[block.blockId] ?: continue
+        unseen = unseen || pane.unseen
+        for (s in pane.statuses) {
+            when (s.state) {
+                "working" -> work = s
+                "error" -> result = s
+                "done" -> if (result == null) result = s
+            }
+        }
+    }
+    val working = work.takeIf { live && !closing }
+    val status = result ?: meta?.status?.takeIf { it.state == "blocked" }
     Row(
-        modifier.fillMaxWidth().padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp)
+        modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 14.dp, end = 12.dp, top = 6.dp, bottom = 6.dp)
             .graphicsLayer { alpha = if (closing) 0.5f else 1f }
-            .semantics { tabState(status.takeIf { showState }, unseen, closing)?.let { stateDescription = it } },
+            .semantics {
+                val state = if (working != null && status != null) "Working, ${tabState(status, unseen)}"
+                else tabState(status ?: working, unseen, closing)
+                if (state != null) stateDescription = state
+                if (w.blocks.size > 1) contentDescription = "${w.blocks.size} panes"
+            },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box {
-            ProgramIcon(programOf(meta))
+            ProgramIcon(programOf(meta), size = 26.dp)
             if (unseen) {
                 Box(
                     Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-3).dp).size(10.dp)
@@ -1355,49 +1219,27 @@ private fun WindowRow(w: WindowView, metas: Map<String, BlockMeta>, live: Boolea
                 )
             }
         }
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    title, color = if (meta?.exited == true) Rex.textDim else Rex.text, fontSize = 16.sp, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
-                )
-                if (path != null && titleIsProgram(meta, title)) {
-                    Spacer(Modifier.width(6.dp))
-                    Text(path, color = Rex.textFaint, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                }
-            }
-            val notification = withoutTitle(meta?.notification, title)
-            val sub = when {
-                status?.state == "blocked" -> status.msg ?: kindText(status)
-                status?.state == "error" -> status.msg ?: "Failed"
-                notification != null -> notification
-                !titleIsProgram(meta, title) && path != null -> path
-                else -> null
-            }
-            if (!sub.isNullOrBlank()) {
-                Text(
-                    sub, color = if (status?.state == "blocked") Rex.blocked else Rex.textFaint, fontSize = 13.sp,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
+        Spacer(Modifier.width(12.dp))
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                title, color = if (meta?.exited == true) Rex.textDim else Rex.text, fontSize = 16.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+            )
+            if (path != null) {
+                Spacer(Modifier.width(6.dp))
+                Text(path, color = Rex.textFaint, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             }
         }
         Spacer(Modifier.width(8.dp))
-        if (w.blocks.size > 1) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(end = 6.dp).clearAndSetSemantics { contentDescription = "${w.blocks.size} panes" },
-            ) {
-                Icon(Icons.AutoMirrored.Outlined.ViewQuilt, null, tint = Rex.textFaint, modifier = Modifier.size(14.dp))
-                Text("${w.blocks.size}", color = Rex.textFaint, fontSize = 12.sp)
+        if (closing) {
+            CircularProgressIndicator(Modifier.padding(end = 6.dp).size(14.dp), strokeWidth = 1.5.dp, color = Rex.textDim)
+        } else {
+            if (working != null) WorkingDots(Modifier.padding(end = 6.dp))
+            if (result != null) {
+                Box(Modifier.clearAndSetSemantics {}) { StatusBadge(result, false) }
             }
         }
-        when {
-            closing -> CircularProgressIndicator(Modifier.padding(end = 6.dp).size(14.dp), strokeWidth = 1.5.dp, color = Rex.textDim)
-            !showState -> Unit
-            // The row's state says what the badge shows.
-            else -> Box(Modifier.clearAndSetSemantics {}) { StatusBadge(status, false) }
-        }
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Rex.textFaint, modifier = Modifier.size(20.dp))
     }
 }
 
@@ -1503,26 +1345,29 @@ private fun BottomBar(
         modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 18.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            Modifier.clip(RoundedCornerShape(50)).background(Rex.surfaceHigh.copy(alpha = 0.96f))
-                .border(0.5.dp, Rex.divider, RoundedCornerShape(50)).padding(horizontal = 6.dp),
-        ) {
-            Box {
-                IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, "Settings", tint = Rex.text) }
-                if (updatePending) Box(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 9.dp).size(8.dp).clip(CircleShape).background(Rex.accent))
-            }
-            Box {
-                IconButton(onClick = onWatch) {
-                    Icon(Icons.Outlined.Visibility, if (watchOnly) "Show all tabs" else "Show agents only", tint = if (watchOnly) Rex.accent else Rex.text)
-                }
-                if (hasUnseen) Box(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 9.dp).size(8.dp).clip(CircleShape).background(Rex.unseen))
-            }
+        Box(Modifier.floatingControl()) {
+            IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, "Settings", tint = Rex.text) }
+            if (updatePending) Box(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 9.dp).size(8.dp).background(Rex.accent, CircleShape))
         }
         Spacer(Modifier.weight(1f))
-        Box(
-            Modifier.size(52.dp).clip(CircleShape).background(if (searching) Rex.accent else Rex.surfaceHigh.copy(alpha = 0.96f))
-                .border(0.5.dp, Rex.divider, CircleShape).clickable(onClick = onSearch),
-            contentAlignment = Alignment.Center,
-        ) { Icon(if (searching) Icons.Outlined.Close else Icons.Outlined.Search, "Search", tint = Rex.text) }
+        Box(Modifier.floatingControl().padding(horizontal = 4.dp)) {
+            IconButton(onClick = onSearch) {
+                Icon(if (searching) Icons.Outlined.Close else Icons.Outlined.Search, "Search", tint = if (searching) Rex.accent else Rex.text)
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Box(Modifier.floatingControl()) {
+            IconButton(onClick = onWatch) {
+                Icon(
+                    if (watchOnly) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                    if (watchOnly) "Show all tabs" else "Show agents only",
+                    tint = if (watchOnly) Rex.accent else Rex.text,
+                )
+            }
+            if (hasUnseen) Box(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 9.dp).size(8.dp).background(Rex.unseen, CircleShape))
+        }
     }
 }
+
+private fun Modifier.floatingControl() = clip(CircleShape)
+    .background(Rex.surfaceHigh.copy(alpha = 0.96f)).border(0.5.dp, Rex.divider, CircleShape)
