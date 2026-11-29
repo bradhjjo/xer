@@ -7,11 +7,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.click
@@ -107,36 +104,6 @@ class TerminalControlsUiTest {
         key.performTouchInput { up() }
         rule.mainClock.advanceTimeBy(200)
         assertEquals(List(held) { backspace }, sink.sent)
-    }
-
-    @Test
-    fun aThinLineTakesTapsAButtonsHeight() {
-        var line = 0
-        var below = 0
-        var above = 0
-        rule.setContent {
-            Column(Modifier.fillMaxSize()) {
-                Box(Modifier.fillMaxWidth().height(40.dp).testTag("above").clickable { above++ })
-                Box(Modifier.fillMaxWidth().reachingTap(drawn = 28.dp, onClickLabel = "Show") { line++ })
-                Box(Modifier.fillMaxWidth().weight(1f).testTag("below").clickable { below++ })
-            }
-        }
-        val top = rule.onNodeWithTag("above").getUnclippedBoundsInRoot().bottom
-        val bottom = rule.onNodeWithTag("below").getUnclippedBoundsInRoot().top
-        // It takes only the room it is drawn in.
-        assertEquals(28f, (bottom - top).value, 0.5f)
-        fun tapAt(y: androidx.compose.ui.unit.Dp) = rule.onRoot().performTouchInput { click(Offset(centerX, y.toPx())) }
-        // Its taps reach past it, over what is below and above it.
-        tapAt(bottom + 4.dp)
-        tapAt(top - 4.dp)
-        assertEquals(2, line)
-        assertEquals(0, below + above)
-        // Not much further.
-        tapAt(bottom + 10.dp)
-        tapAt(top - 10.dp)
-        assertEquals(2, line)
-        assertEquals(1, below)
-        assertEquals(1, above)
     }
 
     @Test

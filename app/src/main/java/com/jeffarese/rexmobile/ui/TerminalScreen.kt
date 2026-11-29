@@ -3,7 +3,6 @@ package com.jeffarese.rexmobile.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.res.Configuration
 import android.os.Build
 import android.os.SystemClock
 import android.view.KeyEvent
@@ -15,19 +14,16 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -36,9 +32,7 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
@@ -47,27 +41,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.layout.wrapContentHeight
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -84,6 +68,8 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -92,15 +78,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -108,29 +89,22 @@ import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.HorizontalAlignmentLine
 import androidx.compose.ui.layout.VerticalAlignmentLine
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import com.jeffarese.rexmobile.model.AppModel
-import com.jeffarese.rexmobile.model.BlockMeta
 import com.jeffarese.rexmobile.model.ConnStatus
 import com.jeffarese.rexmobile.model.HostConnection
 import com.jeffarese.rexmobile.model.KeepScreenOn
-import com.jeffarese.rexmobile.rex.ProgramStatus
 import com.jeffarese.rexmobile.rex.StreamState
 import com.jeffarese.rexmobile.rex.WindowView
 import com.jeffarese.rexmobile.terminal.ClaudeSurvey
@@ -162,6 +136,7 @@ fun TerminalScreen(
     onOpen: (Target) -> Unit = {},
     onSettings: () -> Unit = {},
     registerPaletteShortcut: (((() -> Unit)?) -> Unit)? = null,
+    onOverview: () -> Unit = {},
 ) {
     val conn = model.connection(target.hostId)
     if (conn == null) {
@@ -179,13 +154,21 @@ fun TerminalScreen(
     }
     val blockIds = win?.terminalBlocks?.map { it.blockId }.orEmpty()
     val blockId = chosenBlock?.takeIf { it in blockIds } ?: win?.let(::shownBlock)
+    val placedPanes = win?.placedBlocks.orEmpty().filter { it.first in blockIds }
+    val paneIds = paneOrder(placedPanes) + blockIds.filter { id -> placedPanes.none { it.first == id } }
+    var paneChange by remember(win?.windowId) { mutableIntStateOf(0) }
+    val selectPane: (String) -> Unit = { id ->
+        if (id != blockId) {
+            chosenBlock = id
+            paneChange++
+        }
+    }
 
     val sessionGone = view == null && state.status == ConnStatus.ONLINE && state.sessions.none { it.sessionId == sid }
     LaunchedEffect(sessionGone) { if (sessionGone) onBack() }
 
     val settings = model.settings
     val phoneMode by settings.phoneMode.flow.collectAsState()
-    val headerCollapsed by settings.terminalHeaderCollapsed.flow.collectAsState()
     var directTyping by rememberSaveable { mutableStateOf(false) }
     var paletteShown by remember { mutableStateOf(false) }
     DisposableEffect(registerPaletteShortcut) {
@@ -297,9 +280,8 @@ fun TerminalScreen(
     viewport.onModifiersConsumed = { modifiers.clear() }
     viewport.onTap = { if (directTyping) viewport.showKeyboard() }
     viewport.onHorizontalFling = { step ->
-        val placed = win?.placedBlocks.orEmpty().filter { it.first in blockIds }
-        if (placed.size < 2) false else {
-            neighbourPane(placed, blockId, step)?.let { chosenBlock = it }
+        if (placedPanes.size < 2) false else {
+            neighbourPane(placedPanes, blockId, step)?.let(selectPane)
             true // At the edge, don't turn a pane swipe into a history fling.
         }
     }
@@ -385,15 +367,6 @@ fun TerminalScreen(
     val haptics by settings.haptics.flow.collectAsState()
     LaunchedEffect(haptics) { viewport.terminalView.isHapticFeedbackEnabled = haptics }
     DisposableEffect(viewport) { onDispose { viewport.keepScreenOn = false } }
-    // While typing, the tabs give their room to the terminal.
-    val imeVisible = WindowInsets.isImeVisible
-    // In landscape the header, tabs and panes would leave the terminal a few rows: the header folds
-    // there whatever the setting says, and a tap unfolds it for a while without changing the setting.
-    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    var landscapeHeader by remember { mutableStateOf(false) }
-    LaunchedEffect(landscape) { landscapeHeader = false }
-    val collapsed = if (landscape) !landscapeHeader else headerCollapsed
-
     // Only while the stream is live and its screen drawn is what's on it current. Before then, what
     // would be sent could land on a menu that turned up meanwhile, or be lost, so input waits. A
     // screen shown ahead of a long snapshot was current when read, so it takes input while the
@@ -415,6 +388,7 @@ fun TerminalScreen(
     }
 
     val sessionLabel = view?.label ?: state.sessions.firstOrNull { it.sessionId == sid }?.label
+    val tabMeta = win?.let { state.blocks[representativeBlock(it, state.blocks)] }
     val addTab = PaletteCommand("new-tab-current", "New tab", "Current session", listOfNotNull(sessionLabel, conn.config.label)) {
         newTab()
     }
@@ -456,110 +430,17 @@ fun TerminalScreen(
             // A cutout or a navigation bar at the side, as in landscape, keeps off the terminal's columns and the back button.
             .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal)),
     ) {
-        // Top bar, or the one line it folds to
-        if (collapsed) {
-            val elsewhere = windows.filter { it.windowId != win?.windowId }.flatMap { it.blocks }.mapNotNull { state.blocks[it.blockId] }
-            CollapsedHeader(
-                title = win?.let { windowTitle(it, meta) } ?: "Terminal",
-                status = state.status,
-                agent = agentState(status),
-                // Other tabs can't be seen from here, so a dot says when one of them wants a look.
-                elsewhere = when {
-                    elsewhere.any { it.status?.state == "blocked" } -> Rex.blocked
-                    elsewhere.any { it.unseen } -> Rex.unseen
-                    else -> null
-                },
-                onExpand = { if (landscape) landscapeHeader = true else settings.terminalHeaderCollapsed.value = false },
-                onPalette = { paletteShown = true },
-            )
-        } else Row(
-            Modifier.fillMaxWidth().height(52.dp).pullForPalette { paletteShown = true }.padding(end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = Rex.text) }
-            Column(Modifier.weight(1f)) {
-                Text(
-                    win?.let { windowTitle(it, meta) } ?: "Terminal", color = Rex.text, fontWeight = FontWeight.SemiBold,
-                    fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    ConnectionDot(state.status)
-                    Spacer(Modifier.width(6.dp))
-                    agentState(status)?.let { (label, color) ->
-                        Text(label, color = color, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                        Text(" · ", color = Rex.textDim, fontSize = 12.sp)
-                    }
-                    Text(
-                        listOfNotNull(conn.config.label, view?.label, prettyPath(meta?.pwd)).joinToString(" · "),
-                        color = Rex.textDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            IconButton(onClick = { if (landscape) landscapeHeader = false else settings.terminalHeaderCollapsed.value = true }) {
-                Icon(Icons.Outlined.ExpandLess, "Hide the header", tint = Rex.text)
-            }
-            Box {
-                IconButton(onClick = {
-                    menuLinks = terminal?.let(::screenLinks).orEmpty()
-                    menu = true
-                }) { Icon(Icons.Outlined.MoreVert, "More", tint = Rex.text) }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text(addTab.title) }, enabled = opening == null, onClick = {
-                        menu = false
-                        addTab.run()
-                    })
-                    DropdownMenuItem(text = { Text(renameTabCommand.title) }, enabled = win != null, onClick = {
-                        menu = false
-                        renameTabCommand.run()
-                    })
-                    listOfNotNull(splitRight, splitDown).forEach { split ->
-                        DropdownMenuItem(text = { Text(split.title) }, enabled = opening == null, onClick = {
-                            menu = false
-                            split.run()
-                        })
-                    }
-                    DropdownMenuItem(
-                        text = { Text(fit.title) },
-                        trailingIcon = { if (phoneMode) Icon(Icons.Outlined.Check, "On", tint = Rex.accent) },
-                        onClick = { menu = false; fit.run() },
-                    )
-                    if (!phoneMode) DropdownMenuItem(text = { Text("Reset zoom") }, onClick = { menu = false; viewport.resetZoom() })
-                    if (menuLinks.isNotEmpty()) DropdownMenuItem(text = { Text("Open link…") }, onClick = {
-                        menu = false
-                        linksDialog = menuLinks
-                    })
-                    listOf(copyScreen, copyAll, reconnect).forEach { command ->
-                        DropdownMenuItem(text = { Text(command.title) }, onClick = {
-                            menu = false
-                            command.run()
-                        })
-                    }
-                    HorizontalDivider(color = Rex.divider)
-                    DropdownMenuItem(text = { Text(closePane.title, color = Rex.error) }, enabled = blockId != null, onClick = {
-                        menu = false
-                        closePane.run()
-                    })
-                    DropdownMenuItem(text = { Text(closeTabCommand.title, color = Rex.error) }, enabled = win != null, onClick = {
-                        menu = false
-                        closeTabCommand.run()
-                    })
-                }
-            }
-        }
-
-        // Tabs
-        if (windows.isNotEmpty() && !imeVisible && !collapsed) {
-            WindowTabs(windows, win?.windowId, state.blocks, onSelect = { windowId = it }, adding = opening != null, onAdd = ::newTab)
-        }
-        if (win != null && win.blocks.size > 1 && !imeVisible && !collapsed) {
-            PaneStrip(win, blockId, state.blocks) { chosenBlock = it }
-        }
-
         // Terminal
         Box(Modifier.weight(1f).fillMaxWidth()) {
             // Its background shows beside a fitted grid, so it is the theme's.
             val bg = Rex.bg.toArgb()
-            AndroidView(factory = { viewport }, update = { it.setBackgroundColor(bg) }, modifier = Modifier.fillMaxSize())
+            val handleHeight = if (paneIds.isEmpty()) 0.dp else PANE_HANDLE_HEIGHT
+            // Keep the first and last terminal rows clear of the floating controls.
+            AndroidView(
+                factory = { viewport },
+                update = { it.setBackgroundColor(bg) },
+                modifier = Modifier.fillMaxSize().padding(top = TERMINAL_BAR_HEIGHT, bottom = handleHeight),
+            )
             // The last screen stays while it reconnects, faded so it doesn't pass for current. Not at
             // once: a stream resumed on return reconnects in a few dozen milliseconds, which would flicker.
             val faded = terminal != null && screenFaded(state.status, streamState)
@@ -588,14 +469,14 @@ fun TerminalScreen(
                     conn.ensureAlive(force = true)
                     terminal.reconnectNow()
                 } else null,
-                modifier = Modifier.align(Alignment.TopCenter),
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = TERMINAL_BAR_HEIGHT),
             )
             // Claude in fullscreen keeps no history here to scroll, so once scrolling it lags, say why.
             if (terminal != null && overlay == null && live && !syncing && isClaude && fullscreen && scrollLagged && lagNoteOn && !lagNoteDismissed) {
                 ScrollLagNote(
                     onDismiss = { settings.dismissLagNote(terminal.blockId) },
                     onNever = { settings.scrollLagNote.value = false },
-                    modifier = Modifier.align(Alignment.TopCenter),
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = TERMINAL_BAR_HEIGHT),
                 )
             }
             BottomOverlay(
@@ -609,7 +490,7 @@ fun TerminalScreen(
                 onHighlight = controls::highlight,
                 onTab = controls::goToTab,
                 onOwn = controls::answerOwn,
-                modifier = Modifier.align(Alignment.BottomCenter),
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = handleHeight),
                 onFyi = { note, action ->
                     terminal?.pressFyi(note, action)
                     viewport.scrollToBottom()
@@ -621,7 +502,90 @@ fun TerminalScreen(
                 },
             )
             commandsOverlay.content?.let { panel ->
-                Box(Modifier.align(Alignment.BottomCenter).keepTapsOffTerminal()) { panel() }
+                Box(Modifier.align(Alignment.BottomCenter).padding(bottom = handleHeight).keepTapsOffTerminal()) { panel() }
+            }
+            if (paneIds.isNotEmpty()) {
+                PaneHandle(
+                    panes = paneIds,
+                    selected = blockId,
+                    metas = state.blocks,
+                    onSelect = selectPane,
+                    onSplit = { splitRight?.run() },
+                    canSplit = opening == null && splitRight != null,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            }
+            key(win?.windowId) {
+                PaneMap(
+                    panes = placedPanes,
+                    selected = blockId,
+                    paneChange = paneChange,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(top = TERMINAL_BAR_HEIGHT, end = 12.dp),
+                )
+            }
+            TerminalTopBar(
+                title = win?.let { windowTitle(it, tabMeta) } ?: "Terminal",
+                session = sessionLabel?.takeIf { it.isNotBlank() } ?: sid,
+                program = programOf(tabMeta),
+                onBack = onBack,
+                onOverview = onOverview,
+                onPalette = { paletteShown = true },
+                onMore = {
+                    menuLinks = terminal?.let(::screenLinks).orEmpty()
+                    menu = true
+                },
+                modifier = Modifier.align(Alignment.TopCenter),
+            ) {
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text(addTab.title) }, enabled = opening == null, onClick = {
+                        menu = false
+                        addTab.run()
+                    })
+                    DropdownMenuItem(text = { Text(renameTabCommand.title) }, enabled = win != null, onClick = {
+                        menu = false
+                        renameTabCommand.run()
+                    })
+                    DropdownMenuItem(
+                        text = { Text(fit.title) },
+                        trailingIcon = { if (phoneMode) Icon(Icons.Outlined.Check, "On", tint = Rex.accent) },
+                        onClick = { menu = false; fit.run() },
+                    )
+                    if (!phoneMode) DropdownMenuItem(text = { Text("Reset zoom") }, onClick = { menu = false; viewport.resetZoom() })
+                    if (menuLinks.isNotEmpty()) DropdownMenuItem(text = { Text("Open link…") }, onClick = {
+                        menu = false
+                        linksDialog = menuLinks
+                    })
+                    listOf(copyScreen, copyAll, reconnect).forEach { command ->
+                        DropdownMenuItem(text = { Text(command.title) }, onClick = {
+                            menu = false
+                            command.run()
+                        })
+                    }
+                    val otherTabs = windows.filter { it.windowId != win?.windowId }
+                    if (otherTabs.isNotEmpty()) {
+                        HorizontalDivider(color = Rex.divider)
+                        otherTabs.forEach { tab ->
+                            val otherMeta = state.blocks[representativeBlock(tab, state.blocks)]
+                            DropdownMenuItem(
+                                text = { Text(windowTitle(tab, otherMeta), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                leadingIcon = { ProgramIcon(programOf(otherMeta), size = 20.dp) },
+                                onClick = {
+                                    menu = false
+                                    windowId = tab.windowId
+                                },
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = Rex.divider)
+                    DropdownMenuItem(text = { Text(closePane.title, color = Rex.error) }, enabled = blockId != null, onClick = {
+                        menu = false
+                        closePane.run()
+                    })
+                    DropdownMenuItem(text = { Text(closeTabCommand.title, color = Rex.error) }, enabled = win != null, onClick = {
+                        menu = false
+                        closeTabCommand.run()
+                    })
+                }
             }
         }
 
@@ -685,6 +649,64 @@ fun TerminalScreen(
             confirmButton = { TextButton(onClick = { confirmClosePane(bid) }) { Text("Close", color = Rex.error) } },
             dismissButton = { TextButton(onClick = { paneToClose = null }) { Text("Cancel") } },
         )
+    }
+}
+
+private val TERMINAL_BAR_HEIGHT = 56.dp
+
+@Composable
+private fun TerminalTopBar(
+    title: String,
+    session: String,
+    program: String,
+    onBack: () -> Unit,
+    onOverview: () -> Unit,
+    onPalette: () -> Unit,
+    onMore: () -> Unit,
+    modifier: Modifier = Modifier,
+    menu: @Composable () -> Unit,
+) {
+    Row(
+        modifier.fillMaxWidth().height(TERMINAL_BAR_HEIGHT).pullForPalette(onOpen = onPalette)
+            .padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onBack) {
+            Box(Modifier.size(40.dp).background(Rex.surfaceHigh, CircleShape), contentAlignment = Alignment.Center) {
+                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "Back", tint = Rex.text)
+            }
+        }
+        Row(
+            Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(12.dp)).background(Rex.bg)
+                .clickable(role = Role.Button, onClickLabel = "Open tab overview", onClick = onOverview)
+                .padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ProgramIcon(program, size = 28.dp)
+            Column(Modifier.weight(1f)) {
+                Text(
+                    title, color = Rex.text, fontWeight = FontWeight.SemiBold,
+                    fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        session, color = Rex.textDim, fontSize = 12.sp, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Icon(Icons.Outlined.ExpandMore, null, tint = Rex.textDim, modifier = Modifier.size(16.dp))
+                }
+            }
+        }
+        Box {
+            IconButton(onClick = onMore) {
+                Box(Modifier.size(40.dp).background(Rex.surfaceHigh, CircleShape), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.MoreHoriz, "More", tint = Rex.text)
+                }
+            }
+            menu()
+        }
     }
 }
 
@@ -799,15 +821,6 @@ internal fun screenFaded(host: ConnStatus, stream: StreamState?): Boolean =
 internal fun shownBlock(w: WindowView): String? {
     val ids = w.terminalBlocks.map { it.blockId }
     return w.zoomedBlockId?.takeIf { it in ids } ?: w.focusedBlockId?.takeIf { it in ids } ?: ids.firstOrNull()
-}
-
-/** The agent's state for the top bar, if it has one worth showing. */
-private fun agentState(status: ProgramStatus?): Pair<String, Color>? = when (status?.state) {
-    "working" -> "Working" to Rex.working
-    "blocked" -> "Needs you" to Rex.blocked
-    "error" -> "Failed" to Rex.error
-    "done" -> "Done" to Rex.done
-    else -> null
 }
 
 /**
@@ -1307,63 +1320,6 @@ private fun StatusOverlay(text: String?, spinning: Boolean, modifier: Modifier =
     }
 }
 
-/** The top bar folded to one line: the tab's title and state, and a tap anywhere on it to unfold it. */
-@Composable
-private fun CollapsedHeader(
-    title: String, status: ConnStatus, agent: Pair<String, Color>?, elsewhere: Color?,
-    onExpand: () -> Unit, onPalette: () -> Unit,
-) {
-    // A thin line to look at, with a tap target as tall as a button's.
-    Row(
-        Modifier.fillMaxWidth().pullForPalette(onOpen = onPalette)
-            .reachingTap(drawn = 28.dp, onClickLabel = "Show the header", onClick = onExpand)
-            .padding(start = 16.dp, end = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ConnectionDot(status)
-        Spacer(Modifier.width(8.dp))
-        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                title, color = Rex.text, fontSize = 12.sp, fontWeight = FontWeight.Medium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
-            )
-            agent?.let { (label, color) ->
-                Text(" · ", color = Rex.textDim, fontSize = 12.sp)
-                Text(label, color = color, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-            }
-        }
-        elsewhere?.let { Box(Modifier.padding(end = 6.dp).size(7.dp).clip(CircleShape).background(it)) }
-        Icon(Icons.Outlined.ExpandMore, "Show the header", tint = Rex.textDim, modifier = Modifier.size(18.dp))
-    }
-}
-
-/** The height a tap target should have at least, as for a small button. */
-internal val TAP_MIN = 40.dp
-
-/**
- * Something drawn [drawn] tall that takes taps over [TAP_MIN], reaching equally above and below it
- * without taking more room. The reach overlaps its neighbours, so it is put over them; the press
- * shows on what is drawn.
- */
-internal fun Modifier.reachingTap(drawn: Dp, onClickLabel: String, onClick: () -> Unit): Modifier = composed {
-    val interaction = remember { MutableInteractionSource() }
-    zIndex(1f)
-        .layout { measurable, constraints ->
-            val d = drawn.roundToPx()
-            val t = max(d, TAP_MIN.roundToPx())
-            val p = measurable.measure(constraints.copy(minHeight = t, maxHeight = t))
-            layout(p.width, d) { p.place(0, (d - t) / 2) }
-        }
-        .clickable(interaction, indication = null, onClickLabel = onClickLabel, onClick = onClick)
-        .layout { measurable, constraints ->
-            val d = drawn.roundToPx()
-            val t = max(d, TAP_MIN.roundToPx())
-            val p = measurable.measure(constraints.copy(minHeight = d, maxHeight = d))
-            layout(p.width, t) { p.place(0, (t - d) / 2) }
-        }
-        .indication(interaction, ripple())
-}
-
 /** The size a touch target should have at least, each way, as Android's accessibility guidelines ask. */
 internal val TOUCH_MIN = 48.dp
 
@@ -1404,144 +1360,4 @@ private fun Constraints.loosenedBy(by: Int) = copy(
 private fun visibleText(terminal: RemoteTerminal, topRow: Int): String {
     val emu = terminal.session.emulator ?: return ""
     return emu.screen.getSelectedText(0, topRow, emu.mColumns, topRow + emu.mRows - 1, true, true).trimEnd()
-}
-
-/** The window's tabs, and a "+" for a new one that shows a spinner and takes no more taps while one is [adding]. */
-@Composable
-private fun WindowTabs(
-    windows: List<WindowView>,
-    selected: String?,
-    metas: Map<String, BlockMeta>,
-    onSelect: (String) -> Unit,
-    adding: Boolean,
-    onAdd: () -> Unit,
-) {
-    val listState = rememberLazyListState()
-    LaunchedEffect(selected) {
-        val i = windows.indexOfFirst { it.windowId == selected }
-        if (i >= 0) listState.animateScrollToItem(i)
-    }
-    LazyRow(
-        state = listState,
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        // The "+" is shorter than a tab: centred on them rather than sitting at their top.
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        items(windows, key = { it.windowId }) { w ->
-            val bid = representativeBlock(w, metas)
-            val meta = bid?.let { metas[it] }
-            val isSel = w.windowId == selected
-            val unseen = !isSel && w.blocks.any { metas[it.blockId]?.unseen == true }
-            val st = meta?.status?.state
-            val interaction = remember { MutableInteractionSource() }
-            Row(
-                Modifier
-                    .reaching(
-                        Modifier.selectable(isSel, interaction, indication = null, role = Role.Tab) { onSelect(w.windowId) }
-                            // What the dots after the title show, which screen readers can't see.
-                            .semantics {
-                                when {
-                                    st == "working" -> stateDescription = "Working"
-                                    st == "blocked" -> stateDescription = "Needs you"
-                                    unseen -> stateDescription = "New output"
-                                }
-                            },
-                    )
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (isSel) Rex.surfaceHigh else Color.Transparent)
-                    .border(0.5.dp, if (isSel) Rex.divider else Color.Transparent, RoundedCornerShape(10.dp))
-                    .indication(interaction, ripple())
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                ProgramIcon(programOf(meta), size = 18.dp)
-                Spacer(Modifier.width(7.dp))
-                Text(
-                    windowTitle(w, meta), color = if (isSel) Rex.text else Rex.textDim, fontSize = 13.sp,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp),
-                )
-                if (st == "working") WorkingDots(Modifier.padding(start = 6.dp))
-                else if (st == "blocked") Box(Modifier.padding(start = 6.dp).size(7.dp).clip(CircleShape).background(Rex.blocked))
-                else if (unseen) Box(Modifier.padding(start = 6.dp).size(7.dp).clip(CircleShape).background(Rex.unseen))
-            }
-        }
-        item("add") {
-            val interaction = remember { MutableInteractionSource() }
-            Box(
-                Modifier.reaching(Modifier.clickable(interaction, indication = null, enabled = !adding, role = Role.Button, onClick = onAdd))
-                    .clip(RoundedCornerShape(10.dp)).indication(interaction, ripple()).padding(horizontal = 8.dp, vertical = 6.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                // The spinner takes the icon's place, so the strip doesn't move.
-                if (adding) {
-                    CircularProgressIndicator(
-                        Modifier.size(18.dp).padding(1.dp).semantics { contentDescription = "Opening a tab" },
-                        strokeWidth = 1.5.dp, color = Rex.textDim,
-                    )
-                } else Icon(Icons.Outlined.Add, "New tab", tint = Rex.textDim, modifier = Modifier.size(18.dp))
-            }
-        }
-    }
-}
-
-/** A small map of the window's panes, and a chip for each, to switch between them. */
-@Composable
-private fun PaneStrip(win: WindowView, selected: String?, metas: Map<String, BlockMeta>, onSelect: (String) -> Unit) {
-    val placed = win.placedBlocks
-    // No padding below: the chips' taller tap targets take that room.
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Canvas(
-            Modifier.size(width = 54.dp, height = 34.dp).pointerInput(placed) {
-                detectTapGestures { pos ->
-                    val hit = placed.lastOrNull { (_, r) ->
-                        pos.x / size.width in r[0]..(r[0] + r[2]) && pos.y / size.height in r[1]..(r[1] + r[3])
-                    }
-                    hit?.let { onSelect(it.first) }
-                }
-            },
-        ) {
-            val gap = 2.dp.toPx()
-            placed.forEach { (id, r) ->
-                val topLeft = Offset(r[0].toFloat() * size.width + gap / 2, r[1].toFloat() * size.height + gap / 2)
-                val sz = Size(r[2].toFloat() * size.width - gap, r[3].toFloat() * size.height - gap)
-                val isSel = id == selected
-                drawRoundRect(
-                    color = if (isSel) Rex.accent else Rex.surfaceHigh, topLeft = topLeft, size = sz,
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()),
-                )
-                if (!isSel) drawRoundRect(
-                    color = Rex.divider, topLeft = topLeft, size = sz, style = Stroke(1f),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()),
-                )
-            }
-        }
-        Spacer(Modifier.width(10.dp))
-        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            placed.forEach { (id, _) ->
-                val m = metas[id]
-                val isSel = id == selected
-                // The chip is drawn small in a button's height, and takes taps beyond it; the press shows on the chip.
-                val interaction = remember { MutableInteractionSource() }
-                Row(
-                    Modifier.heightIn(min = TAP_MIN).wrapContentHeight()
-                        .reaching(Modifier.selectable(isSel, interaction, indication = null, role = Role.Tab) { onSelect(id) })
-                        .clip(RoundedCornerShape(50))
-                        .background(if (isSel) Rex.accentSoft else Rex.surface)
-                        .indication(interaction, ripple())
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ProgramIcon(programOf(m), size = 14.dp)
-                    Spacer(Modifier.width(6.dp))
-                    Text(blockTitle(m), color = if (isSel) Rex.text else Rex.textDim, fontSize = 12.sp, maxLines = 1)
-                    if (m?.status?.state == "working") WorkingDots(Modifier.padding(start = 5.dp))
-                    if (m?.status?.state == "blocked") Box(Modifier.padding(start = 5.dp).size(6.dp).clip(CircleShape).background(Rex.blocked))
-                }
-            }
-        }
-    }
 }
