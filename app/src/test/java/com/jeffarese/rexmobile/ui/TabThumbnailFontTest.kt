@@ -71,6 +71,35 @@ class TabThumbnailFontTest {
         assertTrue(naturalText(actual.width, actual.height, fonts, grid).sameAs(actual))
     }
 
+    @Test
+    fun oversizedCachedPreviewShowsTheLatestTextAboveTrailingBlankRows() {
+        val fonts = RexFonts.terminal(context, TerminalFont.D2CODING)
+        val grid = TerminalGrid(fonts.regular, fonts.bold, 48f, 24f, 60f, 10f, 8, centered = false)
+        rule.runOnIdle {
+            val session = TestSession(100, 50)
+            try {
+                session.print("\u001b[41m OLD \u001b[0m\u001b[35;1H\u001b[42m NEW \u001b[0m")
+                thumbnail = TabThumbnail.capture(session.emulator)
+            } finally {
+                session.session.release()
+            }
+        }
+        rule.setContent {
+            val view = LocalView.current
+            SideEffect { root = view }
+            TabThumbnailCanvas(thumbnail, Modifier.size(128.dp, 100.dp).testTag("thumbnail"), grid)
+        }
+        val preview = drawnThumbnail()
+        try {
+            val firstRow = preview.height.let { ((it - grid.firstRowTop) / grid.rowHeight).toInt() - 1 }
+            val y = (grid.firstRowTop + firstRow * grid.rowHeight + 2f).toInt()
+            assertEquals(thumbnail.palette[2], preview.getPixel(grid.sidePadding + 2, y))
+            assertEquals(thumbnail.background, preview.getPixel(grid.sidePadding + 2, grid.firstRowTop.toInt() + 2))
+        } finally {
+            preview.recycle()
+        }
+    }
+
     private fun show(grid: TerminalGrid? = null) {
         rule.runOnIdle {
             val session = TestSession(8, 4)

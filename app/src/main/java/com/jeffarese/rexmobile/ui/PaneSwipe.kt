@@ -1,13 +1,14 @@
 package com.jeffarese.rexmobile.ui
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -31,17 +32,24 @@ import com.jeffarese.rexmobile.model.HostConnection
 import com.jeffarese.rexmobile.model.TabThumbnail
 import com.jeffarese.rexmobile.model.ThumbnailKey
 import com.jeffarese.rexmobile.terminal.RemoteTerminal
+import com.jeffarese.rexmobile.terminal.RemoteSize
 import com.jeffarese.rexmobile.terminal.TerminalGrid
 import com.jeffarese.rexmobile.terminal.TerminalViewport
 import com.jeffarese.rexmobile.terminal.emulator.TerminalColors
-import com.jeffarese.rexmobile.terminal.emulator.TerminalSession
 import com.jeffarese.rexmobile.terminal.emulator.TextStyle
+import kotlin.coroutines.resume
 import kotlin.math.abs
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 
 private const val COMMIT_FRACTION = 1f / 3f
 private const val FLING_WIDTHS_PER_SECOND = 1.5f
 private const val EDGE_RESISTANCE = 0.28f
+private const val SWITCH_TIMEOUT_MS = 1_500L
+private const val RESIZE_REDRAW_MS = 80L
+private const val COVER_FADE_MS = 120
 
 internal fun paneDragOffset(distance: Float, width: Float, previous: Boolean, next: Boolean): Float {
     if ((!previous && !next) || width <= 0f) return 0f
@@ -60,8 +68,8 @@ internal fun paneSettleStep(distance: Float, velocity: Float, width: Float, prev
     return if (commit) direction else 0
 }
 
-private fun livePane(model: AppModel, host: HostConnection, sessionId: String, blockId: String) =
-    model.cachedTerminal(host, sessionId, blockId)?.takeUnless { it.syncing.value }?.session?.emulator
+private val RemoteTerminal.previewEmulator
+    get() = session.emulator.takeUnless { syncing.value || catchingUp.value || session.isUpdateHeld }
 
 @Composable
 internal fun PrefetchPaneNeighbours(
@@ -72,7 +80,7 @@ internal fun PrefetchPaneNeighbours(
     LaunchedEffect(previous, next, online) {
         if (!online) return@LaunchedEffect
         val missing = listOfNotNull(previous, next).filter { id ->
-            livePane(model, host, sessionId, id) == null &&
+            model.cachedTerminal(host, sessionId, id)?.previewEmulator == null &&
                 model.tabThumbnails.screens.value[ThumbnailKey(host.id, sessionId, id)] == null &&
                 requested.add(id)
         }
@@ -80,12 +88,13 @@ internal fun PrefetchPaneNeighbours(
     }
 }
 
-private data class PanePreview(
+internal data class PanePreview(
     val id: String, val screen: TabThumbnail?, val grid: TerminalGrid, val program: String, val background: Int,
+    val cursorColumn: Int? = null, val cursorRow: Int? = null,
 )
 
 private class PaneDrag(
-    val from: String, val previous: String?, val next: String?, val width: Float, val grid: TerminalGrid, val background: Int,
+    val from: String, val previous: String?, val next: String?, val width: Float, val background: Int,
 ) {
     var offset by mutableFloatStateOf(0f)
     var previousPreview by mutableStateOf<PanePreview?>(null)
@@ -94,9 +103,8 @@ private class PaneDrag(
     fun step(velocity: Float) = paneSettleStep(offset, velocity, width, previous != null, next != null)
 }
 
-private class PaneSwipeState {
-    var drag by mutableStateOf<PaneDrag?>(null)
-    var cover by mutableStateOf<PanePreview?>(null)
+internal class PaneSwitchState(initialCover: PanePreview? = null) {
+    var cover by mutableStateOf(initialCover)
 }
 
 @Composable
@@ -110,53 +118,57 @@ internal fun PaneSwipe(
     model: AppModel,
     host: HostConnection,
     sessionId: String,
-    readySession: TerminalSession?,
+    terminal: RemoteTerminal?,
+    phoneMode: Boolean,
+    switch: PaneSwitchState,
     selectPane: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val state = remember(host, sessionId, windowId) { PaneSwipeState() }
+    var activeDrag by remember(host, sessionId, windowId) { mutableStateOf<PaneDrag?>(null) }
     val scope = rememberCoroutineScope()
     val current by rememberUpdatedState(blockId)
     val neighbours by rememberUpdatedState(previous to next)
     val select by rememberUpdatedState(selectPane)
 
-    fun preview(id: String, grid: TerminalGrid): PanePreview {
-        val terminal = model.cachedTerminal(host, sessionId, id)
-        val theme = terminal?.themePalette()
+    fun preview(id: String): PanePreview {
+        val cached = model.cachedTerminal(host, sessionId, id)
+        val theme = cached?.themePalette()
             ?: blockId?.let { model.cachedTerminal(host, sessionId, it)?.themePalette() }
             ?: RemoteTerminal.themeColors ?: TerminalColors.COLOR_SCHEME.mDefaultColors
-        val screen = terminal?.takeUnless { it.syncing.value }?.session?.emulator?.let(TabThumbnail::capture)
+        val emulator = cached?.previewEmulator
+        val screen = emulator?.let(TabThumbnail::capture)
             ?: model.tabThumbnails.screens.value[ThumbnailKey(host.id, sessionId, id)]?.withTheme(theme)
-        return PanePreview(id, screen, grid, programOf(metas[id]), screen?.background ?: theme[TextStyle.COLOR_INDEX_BACKGROUND])
+        val grid = viewport.previewGrid(screen?.let { RemoteSize(it.columns, it.rows) })
+        val cursor = emulator?.takeIf { it.isCursorEnabled }
+        return PanePreview(id, screen, grid, programOf(metas[id]), screen?.background ?: theme[TextStyle.COLOR_INDEX_BACKGROUND],
+            cursor?.cursorCol, cursor?.cursorRow)
     }
 
     SideEffect {
-        if (state.drag?.from != blockId) state.drag = null
-        if (state.cover?.id != blockId) state.cover = null
+        if (activeDrag?.from != blockId) activeDrag = null
+        if (switch.cover?.id != blockId) switch.cover = null
         viewport.onPaneDragStart = if (blockId != null && (previous != null || next != null)) {
             {
-                if (state.drag != null || viewport.width <= 0) false else {
-                    val cover = state.cover
-                    val grid = cover?.grid ?: viewport.paneGrid()
-                    val background = cover?.background ?: viewport.terminalBackground
-                    state.drag = PaneDrag(blockId, previous, next, viewport.width.toFloat(), grid, background)
+                if (activeDrag != null || viewport.width <= 0) false else {
+                    val background = switch.cover?.background ?: viewport.terminalBackground
+                    activeDrag = PaneDrag(blockId, previous, next, viewport.width.toFloat(), background)
                     true
                 }
             }
         } else null
         viewport.onPaneDrag = { distance ->
-            state.drag?.let { drag ->
+            activeDrag?.let { drag ->
                 if (distance > 0f && drag.previous != null && drag.previousPreview == null) {
-                    drag.previousPreview = preview(drag.previous, drag.grid)
+                    drag.previousPreview = preview(drag.previous)
                 }
                 if (distance < 0f && drag.next != null && drag.nextPreview == null) {
-                    drag.nextPreview = preview(drag.next, drag.grid)
+                    drag.nextPreview = preview(drag.next)
                 }
                 drag.offset = paneDragOffset(distance, drag.width, drag.previous != null, drag.next != null)
             }
         }
         viewport.onPaneDragEnd = { velocity, cancelled ->
-            state.drag?.let { drag ->
+            activeDrag?.let { drag ->
                 val step = if (cancelled) 0 else drag.step(velocity)
                 val incoming = when (step) {
                     -1 -> drag.previousPreview
@@ -176,33 +188,41 @@ internal fun PaneSwipe(
                     ) { value, _ -> drag.offset = value }
                     val allowed = incoming != null && current == drag.from &&
                         incoming.id == (if (step < 0) neighbours.first else neighbours.second)
-                    if (state.drag === drag) {
+                    if (activeDrag === drag) {
                         if (allowed) {
-                            state.cover = incoming
+                            switch.cover = incoming
                             select(incoming.id)
                         }
-                        state.drag = null
+                        activeDrag = null
                     }
                 }
             }
         }
     }
 
-    val cover = state.cover?.takeIf { it.id == blockId }
-    DisposableEffect(viewport, cover, readySession) {
-        val cancel = if (cover != null && readySession != null) viewport.afterTerminalDraw(readySession) {
-            if (state.cover === cover) state.cover = null
-        } else null
-        onDispose { cancel?.invoke() }
+    val cover = switch.cover?.takeIf { it.id == blockId }
+    val coverAlpha = remember(cover) { Animatable(1f) }
+    LaunchedEffect(viewport, cover, terminal, phoneMode) {
+        if (cover == null) return@LaunchedEffect
+        if (terminal == null) delay(SWITCH_TIMEOUT_MS) else withTimeoutOrNull(SWITCH_TIMEOUT_MS) {
+            viewport.awaitSettledDraw(terminal, phoneMode)
+            // The resize message can arrive a frame before the program's redraw.
+            if (phoneMode) {
+                delay(RESIZE_REDRAW_MS)
+                viewport.awaitSettledDraw(terminal, phoneMode)
+            }
+        }
+        coverAlpha.animateTo(0f, tween(COVER_FADE_MS))
+        if (switch.cover === cover) switch.cover = null
     }
 
-    val drag = state.drag?.takeIf { it.from == blockId }
+    val drag = activeDrag?.takeIf { it.from == blockId }
     Box(modifier.clipToBounds().drawBehind {
         drawRect(Color(drag?.background ?: cover?.background ?: viewport.terminalBackground))
     }.testTag("terminal-viewport")) {
         Box(Modifier.fillMaxSize().graphicsLayer { translationX = drag?.offset ?: 0f }) {
             AndroidView(factory = { viewport }, modifier = Modifier.fillMaxSize())
-            if (cover != null) PanePreviewScreen(cover, Modifier.fillMaxSize())
+            if (cover != null) PanePreviewScreen(cover, Modifier.fillMaxSize().graphicsLayer { alpha = coverAlpha.value })
         }
         drag?.previousPreview?.let {
             PanePreviewScreen(it, Modifier.fillMaxSize().graphicsLayer { translationX = drag.offset - size.width })
@@ -214,12 +234,22 @@ internal fun PaneSwipe(
 }
 
 @Composable
-private fun PanePreviewScreen(preview: PanePreview, modifier: Modifier) {
+internal fun PanePreviewScreen(preview: PanePreview, modifier: Modifier) {
     if (preview.screen != null) {
-        TabThumbnailCanvas(preview.screen, modifier, preview.grid)
+        TabThumbnailCanvas(preview.screen, modifier, preview.grid, preview.cursorColumn, preview.cursorRow)
     } else {
         Box(modifier.background(Color(preview.background)), contentAlignment = Alignment.Center) {
             ProgramIcon(preview.program)
         }
     }
 }
+
+private suspend fun TerminalViewport.awaitSettledDraw(terminal: RemoteTerminal, phoneMode: Boolean) =
+    suspendCancellableCoroutine<Unit> { continuation ->
+        val cancel = afterTerminalDraw(terminal.session, ready = {
+            val sizeReady = if (phoneMode) mode == TerminalViewport.Mode.PHONE && terminal.atRequestedPhoneSize
+            else mode == TerminalViewport.Mode.MIRROR && remoteSize == terminal.remoteSize.value
+            sizeReady && !terminal.syncing.value && !terminal.catchingUp.value && !terminal.session.isUpdateHeld
+        }) { continuation.resume(Unit) }
+        continuation.invokeOnCancellation { cancel() }
+    }

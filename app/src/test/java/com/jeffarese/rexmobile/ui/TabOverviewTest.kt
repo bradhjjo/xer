@@ -3,10 +3,13 @@ package com.jeffarese.rexmobile.ui
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Typeface
+import android.os.Looper
 import android.view.View
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalView
@@ -41,6 +44,7 @@ import com.jeffarese.rexmobile.rex.SessionSummary
 import com.jeffarese.rexmobile.rex.SessionView
 import com.jeffarese.rexmobile.rex.WindowView
 import com.jeffarese.rexmobile.terminal.RemoteTerminal
+import com.jeffarese.rexmobile.terminal.TerminalViewport
 import kotlinx.coroutines.cancel
 import kotlinx.serialization.json.encodeToJsonElement
 import org.junit.After
@@ -52,6 +56,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.util.concurrent.CompletableFuture
@@ -72,6 +77,7 @@ class TabOverviewTest {
     private lateinit var live: RemoteTerminal
     private lateinit var overviewView: View
     private var opened: Target? = null
+    private var openedPreview: PanePreview? = null
     private var adding = false
 
     @After
@@ -110,7 +116,7 @@ class TabOverviewTest {
     fun swipingPagesReadsOnlyThatSessionAndTappingOpensItsShownPane() {
         show()
         rule.onNodeWithContentDescription("Page 1 of 2").assertIsDisplayed()
-        rule.waitUntil(5_000) { model.tabThumbnails.screens.value.size >= 3 }
+        waitUntil { model.tabThumbnails.screens.value.size >= 3 }
         val screens = model.tabThumbnails.screens.value
         assertEquals(setOf("s1"), screens.keys.map { it.sessionId }.toSet())
         assertTrue(screens.getValue(ThumbnailKey(current.hostId, "s1", "b1")).lines[0].any { it.text.startsWith("Already on screen") })
@@ -120,7 +126,7 @@ class TabOverviewTest {
         rule.onNodeWithContentDescription("Page 2 of 2").assertIsDisplayed()
         rule.onNodeWithText("Other session").assertIsDisplayed()
         card("Second tab").assertDoesNotExist()
-        rule.waitUntil(5_000) { ThumbnailKey(current.hostId, "s2", "b5") in model.tabThumbnails.screens.value }
+        waitUntil { ThumbnailKey(current.hostId, "s2", "b5") in model.tabThumbnails.screens.value }
         assertTrue(ThumbnailKey(current.hostId, "s2", "b4") !in model.tabThumbnails.screens.value)
         assertEquals(0, rex.count("data.connect"))
         val other = cardMatcher("Other tab")
@@ -143,8 +149,23 @@ class TabOverviewTest {
         rule.runOnIdle { assertNull(opened) }
 
         rule.mainClock.advanceTimeBy(200)
-        rule.runOnIdle { assertEquals(Target(current.hostId, "s2", "w4", "b5"), opened) }
+        rule.runOnIdle {
+            assertEquals(Target(current.hostId, "s2", "w4", "b5"), opened)
+            val preview = checkNotNull(openedPreview)
+            assertEquals("b5", preview.id)
+            assertTrue(preview.screen?.lines?.first()?.any { it.text.startsWith("Actual b5") } == true)
+        }
         zoom.assertDoesNotExist()
+    }
+
+    @Test
+    fun openingTheCurrentTabDoesNotHandOffAPreview() {
+        show()
+        card("First tab").performClick()
+        rule.runOnIdle {
+            assertEquals(current, opened)
+            assertNull(openedPreview)
+        }
     }
 
     @Test
@@ -215,9 +236,9 @@ class TabOverviewTest {
         rex.blocks.forEach { it.screen = "\u001b[33mActual ${it.id}" }
         val studio = model.hostStore.add("Studio", "studio.test")
         model.hostStore.add("Laptop", "laptop.test")
-        rule.waitUntil(5_000) { model.connections.value.size == 2 }
+        waitUntil { model.connections.value.size == 2 }
         model.connections.value.forEach { it.connect() }
-        rule.waitUntil(5_000) { model.hostStates.value.size == 2 && model.hostStates.value.all { it.second.status == ConnStatus.ONLINE } }
+        waitUntil { model.hostStates.value.size == 2 && model.hostStates.value.all { it.second.status == ConnStatus.ONLINE } }
         current = Target(studio.id, "s1", "w1", "b1")
         // Seed the emulator independently of the fake's control screen.
         live = RemoteTerminal(model.connection(studio.id)!!, "s1", "b1", rex)
@@ -226,12 +247,21 @@ class TabOverviewTest {
         live.session.feed(bytes, bytes.size)
         rule.setContent {
             val view = LocalView.current
+            val viewport = remember { TerminalViewport(context, Typeface.MONOSPACE) }
             SideEffect { overviewView = view }
             RexTheme {
-                if (visible) TabOverview(model, current, live, onOpen = { opened = it; visible = false },
-                    onDismiss = { visible = false }, onMore = {}, onAddHost = { adding = true })
+                if (visible) TabOverview(model, current, live, onOpen = { target, preview ->
+                    opened = target
+                    openedPreview = preview
+                    visible = false
+                }, onDismiss = { visible = false }, onMore = {}, onAddHost = { adding = true }, terminalViewport = viewport)
             }
         }
+    }
+
+    private fun waitUntil(condition: () -> Boolean) = rule.waitUntil(5_000) {
+        shadowOf(Looper.getMainLooper()).idle()
+        condition()
     }
 
     private fun session(id: String, label: String, vararg windows: WindowView) =

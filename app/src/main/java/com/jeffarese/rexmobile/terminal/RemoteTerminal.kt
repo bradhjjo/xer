@@ -254,6 +254,15 @@ class RemoteTerminal(
     })
 
     private var lastViewSize: RemoteSize? = null
+    internal val atRequestedPhoneSize: Boolean
+        get() {
+            val size = lastViewSize ?: return false
+            val requested = requestedSize
+            return _phoneSized.value && _remoteSize.value == size &&
+                (requested == null || requested == size) &&
+                session.remoteColumns == size.columns && session.remoteRows == size.rows
+        }
+
     private var phoneResizeJob: Job? = null
     /** The size last asked of the server. */
     @Volatile private var requestedSize: RemoteSize? = null

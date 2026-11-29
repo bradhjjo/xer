@@ -2,6 +2,7 @@ package com.jeffarese.rexmobile.ui
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.Looper
 import android.view.View
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.SideEffect
@@ -38,6 +39,7 @@ import com.jeffarese.rexmobile.rex.LayoutNode
 import com.jeffarese.rexmobile.rex.SessionSummary
 import com.jeffarese.rexmobile.rex.SessionView
 import com.jeffarese.rexmobile.rex.WindowView
+import com.jeffarese.rexmobile.terminal.RemoteSize
 import com.jeffarese.rexmobile.terminal.emulator.TextStyle
 import com.jeffarese.rexmobile.terminal.view.TestSession
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -51,6 +53,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowToast
@@ -288,13 +291,14 @@ class TerminalScreenTest {
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun thePreviewCoversTheDestinationUntilItsTerminalDraws() {
+    fun thePreviewCoversTheDestinationUntilItsPhoneSizedTerminalDraws() {
         val previewColor = 0xff11663b.toInt()
         lateinit var appModel: AppModel
         lateinit var key: ThumbnailKey
         openTwoPaneTab(seed = { model, thumbnailKey ->
             appModel = model
             key = thumbnailKey
+            model.settings.phoneMode.value = true
             val neighbour = TestSession(80, 24)
             neighbour.emulator.mColors.mCurrentColors[TextStyle.COLOR_INDEX_BACKGROUND] = previewColor
             model.tabThumbnails.captureLive(key, neighbour.emulator)
@@ -313,13 +317,31 @@ class TerminalScreenTest {
         rule.onNodeWithContentDescription("Pane 2, Claude").assertIsSelected()
         assertEquals(previewColor, drawTerminalScreen().getPixel(x, y))
 
+        val terminal = checkNotNull(appModel.cachedTerminal(host, key.sessionId, key.blockId))
+        val remote = terminal.remoteSize as MutableStateFlow<RemoteSize?>
+        rule.mainClock.autoAdvance = false
         rule.runOnIdle {
-            val terminal = checkNotNull(appModel.cachedTerminal(host, key.sessionId, key.blockId))
-            terminal.session.setRemoteSize(80, 24)
+            terminal.session.setRemoteSize(200, 100)
+            remote.value = RemoteSize(200, 100)
             (terminal.syncing as MutableStateFlow<Boolean>).value = false
+        }
+        assertEquals(previewColor, drawTerminalScreen().getPixel(x, y))
+
+        rule.runOnIdle {
+            val view = checkNotNull(terminal.view)
+            val columns = (view.width / view.fontWidth).toInt()
+            val rows = (view.height - view.fontLineSpacingAndAscent) / view.fontLineSpacing
+            terminal.session.setRemoteSize(columns, rows)
+            remote.value = RemoteSize(columns, rows)
+            assertTrue(terminal.atRequestedPhoneSize)
         }
         // A software draw also exercises the frame callback under Robolectric.
         drawTerminalScreen().recycle()
+        shadowOf(Looper.getMainLooper()).idle()
+        rule.mainClock.advanceTimeBy(100)
+        drawTerminalScreen().recycle()
+        shadowOf(Looper.getMainLooper()).idle()
+        rule.mainClock.advanceTimeBy(180)
         assertNotEquals(previewColor, drawTerminalScreen().getPixel(x, y))
     }
 

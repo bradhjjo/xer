@@ -88,6 +88,8 @@ import com.jeffarese.rexmobile.model.TabThumbnail
 import com.jeffarese.rexmobile.model.ThumbnailKey
 import com.jeffarese.rexmobile.rex.WindowView
 import com.jeffarese.rexmobile.terminal.RemoteTerminal
+import com.jeffarese.rexmobile.terminal.RemoteSize
+import com.jeffarese.rexmobile.terminal.TerminalViewport
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -98,12 +100,12 @@ internal fun TabOverview(
     model: AppModel,
     current: Target,
     liveTerminal: RemoteTerminal?,
-    onOpen: (Target) -> Unit,
+    onOpen: (Target, PanePreview?) -> Unit,
     onDismiss: () -> Unit,
     onMore: () -> Unit,
     onAddHost: () -> Unit,
     modifier: Modifier = Modifier,
-    terminalViewport: View? = null,
+    terminalViewport: TerminalViewport? = null,
 ) {
     val hosts by model.hostStates.collectOnMain()
     val screens by model.tabThumbnails.screens.collectOnMain()
@@ -141,6 +143,7 @@ internal fun TabOverview(
                 card = preview?.takeUnless { it.isEmpty }?.translate(-root.topLeft),
                 snapshot = if (selecting) null else terminalViewport?.overviewSnapshot(),
                 thumbnail = if (selecting) leaving.thumbnail else null,
+                preview = if (selecting) leaving.preview else null,
                 selecting = selecting,
             )
         }
@@ -150,7 +153,7 @@ internal fun TabOverview(
             entered = true
         } else {
             val target = leaving.target
-            if (target == null) dismiss() else open(target)
+            if (target == null) dismiss() else open(target, leaving.preview)
         }
     }
     BackHandler(onBack = requestDismiss)
@@ -254,8 +257,16 @@ internal fun TabOverview(
                                     OverviewCard(
                                         windowTitle(window, meta), meta, working, screen, active, interactive,
                                         onPreviewPositioned = { if (active) currentPreview = it },
-                                        hidePreview = exit?.target == target && target != current,
-                                        onClick = { bounds -> if (exit == null) exit = OverviewExit(target, bounds, screen) },
+                                        hidePreview = zoom?.selecting == true && exit?.target == target,
+                                        onClick = { bounds ->
+                                            if (exit == null) {
+                                                val preview = if (target != current && terminalViewport != null && block != null) {
+                                                    val grid = terminalViewport.previewGrid(screen?.let { RemoteSize(it.columns, it.rows) })
+                                                    PanePreview(block, screen, grid, programOf(meta), screen?.background ?: terminalViewport.terminalBackground)
+                                                } else null
+                                                exit = OverviewExit(target, bounds, screen, preview)
+                                            }
+                                        },
                                     )
                                 }
                             }
@@ -389,13 +400,16 @@ private fun OverviewCard(
     }
 }
 
-private data class OverviewExit(val target: Target? = null, val bounds: Rect? = null, val thumbnail: TabThumbnail? = null)
+private data class OverviewExit(
+    val target: Target? = null, val bounds: Rect? = null, val thumbnail: TabThumbnail? = null, val preview: PanePreview? = null,
+)
 
 private data class OverviewZoom(
     val full: Rect,
     val card: Rect?,
     val snapshot: ImageBitmap?,
     val thumbnail: TabThumbnail?,
+    val preview: PanePreview?,
     val selecting: Boolean,
 )
 
@@ -417,15 +431,14 @@ private fun View.overviewSnapshot(): ImageBitmap? {
 
 @Composable
 private fun OverviewZoomLayer(zoom: OverviewZoom, progress: () -> Float) {
-    // Render the chosen preview at card size so the first frame keeps the same text crop.
     val base = if (zoom.selecting) zoom.card ?: zoom.full else zoom.full
     val small = zoom.card ?: Rect(
         zoom.full.center - Offset(zoom.full.width, zoom.full.height) * 0.35f,
         zoom.full.center + Offset(zoom.full.width, zoom.full.height) * 0.35f,
     )
     val density = LocalDensity.current
-    Box(
-        Modifier.size(with(density) { base.width.toDp() }, with(density) { base.height.toDp() })
+    fun zooming(boundsAtRest: Rect, opacity: (Float) -> Float) =
+        Modifier.size(with(density) { boundsAtRest.width.toDp() }, with(density) { boundsAtRest.height.toDp() })
             .graphicsLayer {
                 val fraction = progress()
                 val bounds = lerp(zoom.full, small, fraction)
@@ -436,16 +449,20 @@ private fun OverviewZoomLayer(zoom: OverviewZoom, progress: () -> Float) {
                 scaleY = bounds.height / size.height
                 shape = RoundedCornerShape(20.dp * fraction)
                 clip = true
-                alpha = when {
-                    zoom.card == null -> 1f - fraction
-                    zoom.selecting -> 1f
-                    else -> ((1f - fraction) * 4f).coerceAtMost(1f)
-                }
+                alpha = opacity(fraction)
             }
-            .testTag("overview-zoom")
-            .background(Rex.surface),
-    ) {
+    // Start with the card's framing, then bring in the full-size preview that covers the new terminal.
+    Box(zooming(base) { fraction ->
+        when {
+            zoom.card == null -> 1f - fraction
+            zoom.selecting -> 1f
+            else -> ((1f - fraction) * 4f).coerceAtMost(1f)
+        }
+    }.testTag("overview-zoom").background(Rex.surface)) {
         zoom.snapshot?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds) }
         zoom.thumbnail?.let { TabThumbnailCanvas(it, Modifier.fillMaxSize()) }
+    }
+    zoom.preview?.let { preview ->
+        PanePreviewScreen(preview, zooming(zoom.full) { (1f - it * 3f).coerceIn(0f, 1f) })
     }
 }

@@ -54,6 +54,26 @@ class RemoteTerminalTest {
     }
 
     @Test
+    fun phoneSizeIsReadyOnlyWhenTheRemoteMatchesTheView() {
+        val t = start()
+        waitFor("the desktop size") { !t.syncing.value && t.remoteSize.value == RemoteSize(80, 24) }
+        t.session.updateSize(40, 30)
+        t.setPhoneSized(true)
+        waitFor("the phone resize request") { rex.count("$TERMINAL_CREATOR.resize") == 1 }
+        assertFalse(t.atRequestedPhoneSize)
+
+        val stream = rex.datas.last()
+        stream.message(buildJsonObject { put("type", "resize"); put("cols", 40); put("rows", 24) })
+        waitFor("a resize of only the columns") { t.remoteSize.value == RemoteSize(40, 24) }
+        assertFalse(t.atRequestedPhoneSize)
+
+        stream.message(buildJsonObject { put("type", "resize"); put("cols", 40); put("rows", 30) })
+        waitFor("the requested phone size") { t.atRequestedPhoneSize }
+        t.session.updateSize(40, 32)
+        assertFalse(t.atRequestedPhoneSize)
+    }
+
+    @Test
     fun aFailedRedrawKeepsTheScreenAndIsAskedForAgain() {
         rex.block("b1").screen = "\u001b[Hold screen"
         val t = start()

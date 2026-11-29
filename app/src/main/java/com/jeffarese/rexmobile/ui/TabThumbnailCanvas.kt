@@ -14,7 +14,10 @@ import com.jeffarese.rexmobile.terminal.TerminalGrid
 import com.jeffarese.rexmobile.terminal.emulator.TextStyle
 
 @Composable
-internal fun TabThumbnailCanvas(screen: TabThumbnail, modifier: Modifier = Modifier, grid: TerminalGrid? = null) {
+internal fun TabThumbnailCanvas(
+    screen: TabThumbnail, modifier: Modifier = Modifier, grid: TerminalGrid? = null,
+    cursorColumn: Int? = null, cursorRow: Int? = null,
+) {
     val fonts = if (grid == null) {
         val context = LocalContext.current
         val choice = Settings.readTerminalFont(context.getSharedPreferences("ui", Context.MODE_PRIVATE))
@@ -31,6 +34,10 @@ internal fun TabThumbnailCanvas(screen: TabThumbnail, modifier: Modifier = Modif
     val cellWidth = grid?.cellWidth ?: remember(paint) { paint.measureText("X") }
     val rowHeight = grid?.rowHeight ?: remember(paint) { paint.fontSpacing }
     val baseline = if (grid == null) remember(paint) { -paint.ascent() } else rowHeight - grid.firstRowTop
+    val contentRows = if (grid != null && cursorRow == null) remember(screen) {
+        // A cached screen has no cursor: skip empty rows below its last line of text.
+        screen.lines.indexOfLast { line -> line.any { it.text.isNotBlank() } } + 1
+    } else screen.rows
     Canvas(modifier) {
         val scale = if (grid == null) {
             maxOf(size.width / (screen.columns * cellWidth), size.height / (screen.rows * rowHeight))
@@ -42,18 +49,26 @@ internal fun TabThumbnailCanvas(screen: TabThumbnail, modifier: Modifier = Modif
         canvas.clipRect(0f, 0f, size.width, size.height)
         canvas.drawColor(bg)
         canvas.scale(scale, scale)
+        var firstRow = 0
+        var firstColumn = 0
         if (grid != null) {
+            val visibleRows = ((size.height - grid.firstRowTop) / rowHeight).toInt().coerceAtLeast(1)
+            val visibleColumns = ((size.width - 2 * grid.sidePadding) / cellWidth).toInt().coerceAtLeast(1)
+            firstRow = minOf(cursorRow ?: contentRows, (contentRows - visibleRows).coerceAtLeast(0))
+            // Keep the beginning of each line unless a known cursor would be off the right edge.
+            firstColumn = cursorColumn?.let { (it - visibleColumns + 1).coerceAtLeast(0) } ?: 0
             val left = if (grid.centered) {
                 ((size.width - screen.columns * cellWidth - 2) / 2).toInt().coerceAtLeast(grid.sidePadding)
             } else grid.sidePadding
-            canvas.translate(left.toFloat(), grid.firstRowTop)
+            canvas.translate(left - firstColumn * cellWidth, grid.firstRowTop)
         }
-        screen.lines.forEachIndexed { y, line ->
-            val top = y * rowHeight
-            if (top * scale + (grid?.firstRowTop ?: 0f) >= size.height) return@forEachIndexed
-            for (run in line) {
+        for (y in firstRow until screen.rows) {
+            val top = (y - firstRow) * rowHeight
+            if (top * scale + (grid?.firstRowTop ?: 0f) >= size.height) break
+            for (run in screen.lines[y]) {
+                if (run.column + run.width <= firstColumn) continue
                 val left = run.column * cellWidth
-                if (left * scale >= size.width) break
+                if ((run.column - firstColumn) * cellWidth * scale >= size.width) break
                 val width = run.width * cellWidth
                 val effect = TextStyle.decodeEffect(run.style)
                 var fg = TextStyle.decodeForeColor(run.style)

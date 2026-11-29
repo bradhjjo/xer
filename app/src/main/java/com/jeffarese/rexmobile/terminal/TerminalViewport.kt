@@ -92,26 +92,43 @@ class TerminalViewport(context: Context, private val typeface: Typeface, private
     internal var onPaneDrag: (distance: Float) -> Unit = {}
     internal var onPaneDragEnd: (velocity: Float, cancelled: Boolean) -> Unit = { _, _ -> }
 
-    internal fun paneGrid() = TerminalGrid(
-        typeface, boldTypeface, appliedTextSize.coerceAtLeast(1) * zoom,
-        terminalView.fontWidth * zoom, terminalView.fontLineSpacing * zoom,
-        terminalView.fontLineSpacingAndAscent * zoom, paddingLeft,
-        centered = mode == Mode.MIRROR && remoteSize != null,
-    )
+    internal fun previewGrid(size: RemoteSize?): TerminalGrid {
+        val centered = mode == Mode.MIRROR && size != null
+        val text = if (mode == Mode.MIRROR && size != null) {
+            fitTextSize(size.columns, size.rows, width - paddingLeft - paddingRight, height)
+        } else phoneTextSize
+        measurePaint.textSize = text.toFloat()
+        val rowHeight = ceil(measurePaint.fontSpacing)
+        return TerminalGrid(typeface, boldTypeface, text.toFloat(), measurePaint.measureText("X"), rowHeight,
+            rowHeight + ceil(measurePaint.ascent()), paddingLeft, centered)
+    }
 
     private var afterDraw: (() -> Unit)? = null
 
-    /** Keep a pane preview over this view until the attached terminal has drawn. */
-    internal fun afterTerminalDraw(session: TerminalSession, callback: () -> Unit): () -> Unit {
-        val listener: () -> Unit = {
-            if (terminalView.currentSession === session && session.emulator != null && !terminalView.isLayoutRequested) {
+    /** Run after a frame of the requested session meets the switch's readiness checks. */
+    internal fun afterTerminalDraw(session: TerminalSession, ready: () -> Boolean, callback: () -> Unit): () -> Unit {
+        var active = true
+        fun drawable() = terminalView.currentSession === session && session.emulator != null &&
+            !isLayoutRequested && !terminalView.isLayoutRequested && ready()
+        lateinit var listener: () -> Unit
+        listener = {
+            if (drawable()) {
                 afterDraw = null
-                post { if (terminalView.currentSession === session) callback() }
+                post {
+                    if (active && drawable()) callback()
+                    else if (active && afterDraw == null) {
+                        afterDraw = listener
+                        invalidate()
+                    }
+                }
             }
         }
         afterDraw = listener
         invalidate()
-        return { if (afterDraw === listener) afterDraw = null }
+        return {
+            active = false
+            if (afterDraw === listener) afterDraw = null
+        }
     }
 
     internal val terminalBackground: Int
@@ -125,8 +142,8 @@ class TerminalViewport(context: Context, private val typeface: Typeface, private
 
     override fun onDescendantInvalidated(child: View, target: View) {
         super.onDescendantInvalidated(child, target)
-        // A palette change also needs the parent layer to redraw, not just the terminal's cells.
-        if (backgroundPaint.color != terminalBackground) invalidate()
+        // A pending switch or a palette change needs the parent layer to draw as well.
+        if (afterDraw != null || backgroundPaint.color != terminalBackground) invalidate()
     }
 
     override fun dispatchDraw(canvas: Canvas) {

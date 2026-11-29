@@ -127,6 +127,10 @@ import kotlinx.coroutines.launch
 private val NO_INFO = MutableStateFlow(ScreenInfo())
 private val NOT_LAGGED = MutableStateFlow(false)
 
+// Opening a tab in another session replaces this composition.
+private data class OverviewHandoff(val target: Target, val preview: PanePreview, val openedAt: Long)
+private val overviewHandoffs = java.util.WeakHashMap<AppModel, OverviewHandoff>()
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TerminalScreen(
@@ -173,6 +177,13 @@ fun TerminalScreen(
 
     val settings = model.settings
     val phoneMode by settings.phoneMode.flow.collectOnMain()
+    val handoff = remember(model, target) {
+        overviewHandoffs[model]?.takeIf { it.target == target && SystemClock.elapsedRealtime() - it.openedAt < 1_500 }
+    }
+    val paneSwitch = remember(model, target) { PaneSwitchState(handoff?.preview) }
+    SideEffect {
+        if (handoff != null && overviewHandoffs[model] === handoff) overviewHandoffs.remove(model)
+    }
     var directTyping by rememberSaveable { mutableStateOf(false) }
     var paletteShown by remember { mutableStateOf(false) }
     var overviewShown by remember { mutableStateOf(false) }
@@ -264,9 +275,13 @@ fun TerminalScreen(
     LaunchedEffect(terminal, phoneMode) {
         viewport.mode = if (phoneMode) TerminalViewport.Mode.PHONE else TerminalViewport.Mode.MIRROR
         terminal?.setPhoneSized(phoneMode)
+        viewport.invalidate()
     }
     val remoteSize = terminal?.remoteSize?.collectOnMain()?.value
-    LaunchedEffect(remoteSize) { viewport.remoteSize = remoteSize }
+    LaunchedEffect(remoteSize) {
+        viewport.remoteSize = remoteSize
+        viewport.invalidate()
+    }
     val streamState = terminal?.streamState?.collectOnMain()?.value
     val syncing = terminal?.syncing?.collectOnMain()?.value ?: true
     val catchingUp = terminal?.catchingUp?.collectOnMain()?.value ?: false
@@ -443,7 +458,7 @@ fun TerminalScreen(
                 viewport = viewport, windowId = win?.windowId, blockId = blockId,
                 previous = swipePrevious, next = swipeNext, metas = state.blocks,
                 model = model, host = conn, sessionId = sid,
-                readySession = terminal?.session?.takeUnless { syncing }, selectPane = selectPane,
+                terminal = terminal, phoneMode = phoneMode, switch = paneSwitch, selectPane = selectPane,
                 modifier = Modifier.fillMaxSize().padding(top = TERMINAL_BAR_HEIGHT, bottom = handleHeight),
             )
             // The last screen stays while it reconnects, faded so it doesn't pass for current. Not at
@@ -461,6 +476,7 @@ fun TerminalScreen(
                 // Retries go through connecting and offline in turn: the same words for both keep the pill still.
                 state.status != ConnStatus.ONLINE -> "Reconnecting to ${conn.config.label}…"
                 streamState == StreamState.RECONNECTING -> "Reconnecting…"
+                paneSwitch.cover?.id == blockId && blockId != null -> null
                 syncing -> "Loading…"
                 // Shown ahead of a long snapshot, and usable: new output follows once it is in.
                 catchingUp -> "Catching up…"
@@ -641,7 +657,11 @@ fun TerminalScreen(
     if (overviewShown) {
         TabOverview(
             model, current = Target(conn.id, sid, win?.windowId ?: target.windowId, blockId), liveTerminal = terminal,
-            onOpen = { next ->
+            onOpen = { next, preview ->
+                if (preview != null) {
+                    if (next.hostId == conn.id && next.sessionId == sid) paneSwitch.cover = preview
+                    else overviewHandoffs[model] = OverviewHandoff(next, preview, SystemClock.elapsedRealtime())
+                }
                 overviewShown = false
                 openTarget(next)
             },

@@ -1,5 +1,7 @@
 package com.jeffarese.rexmobile.terminal
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Typeface
 import android.os.Looper
 import android.widget.FrameLayout
@@ -92,6 +94,40 @@ class TerminalViewportSizeTest {
         assertEquals(480 - 2 * side, view.width)
         assertEquals(side, view.left)
         assertEquals(((480 - 2 * side) / view.fontWidth).toInt(), wishes.last().columns)
+    }
+
+    @Test
+    fun aSwitchWaitsForTheIncomingSessionAndAReadyFrame() {
+        val incoming = TestSession(100, 50)
+        val bitmap = Bitmap.createBitmap(viewport.width, viewport.height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        var ready = true
+        var draws = 0
+        val cancel = viewport.afterTerminalDraw(incoming.session, { ready }) { draws++ }
+        try {
+            viewport.draw(canvas)
+            idle()
+            assertEquals(0, draws)
+
+            ready = false
+            viewport.attach(incoming.session)
+            idle()
+            viewport.draw(canvas)
+            idle()
+            assertEquals(0, draws)
+
+            ready = true
+            viewport.draw(canvas)
+            idle()
+            assertEquals(1, draws)
+            viewport.draw(canvas)
+            idle()
+            assertEquals(1, draws)
+        } finally {
+            cancel()
+            bitmap.recycle()
+            incoming.session.release()
+        }
     }
 
     private companion object {

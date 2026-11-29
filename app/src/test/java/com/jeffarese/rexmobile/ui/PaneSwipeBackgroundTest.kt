@@ -8,6 +8,7 @@ import android.view.View
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalView
@@ -133,7 +134,8 @@ class PaneSwipeBackgroundTest {
             SideEffect { root = view }
             RexTheme {
                 PaneSwipe(viewport, "w1", block, previous = null, next = "b2", metas = emptyMap(),
-                    model = model, host = host, sessionId = "s1", readySession = null, selectPane = {
+                    model = model, host = host, sessionId = "s1", terminal = null, phoneMode = false,
+                    switch = remember { PaneSwitchState() }, selectPane = {
                         // A different background underneath makes sure we're seeing the cover.
                         val loading = TestSession(80, 24)
                         loading.emulator.mColors.mCurrentColors[bgIndex] = 0xff000000.toInt()
