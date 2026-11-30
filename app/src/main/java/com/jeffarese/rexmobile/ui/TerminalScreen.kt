@@ -512,7 +512,7 @@ internal fun TerminalScreen(
         chatViewCommand(chatShown, chatUnavailable(it, conn.config, programOf(meta), isClaude), switchChat)
     }
     val sendChat = { text: String ->
-        sendChatToPane(text, terminal, conn, chatShown && chatPane.shown, acceptsInput, paneSwitch.inputBlocked)
+        sendChatToPane(text, terminal, conn, chatShown && chatPane.shown, acceptsInput, paneSwitch.inputBlocked, chat?.agent)
     }
 
     fun copy(text: String) {

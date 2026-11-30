@@ -505,6 +505,23 @@ class ScreenReaderTest {
     }
 
     @Test
+    fun codexInputMustBeFocusedAndFaintToCountAsEmpty() {
+        val hint = "Ask Codex to do anything"
+        fun input(text: String, cursor: String = "\u001b[2;3H\u001b[?25h", marker: String = "\u001b[1m›\u001b[0m"): String? {
+            val session = TestSession(columns = 60, rows = 7)
+            session.print("• Done.\r\n$marker $text\r\n\r\n  ? for shortcuts$cursor")
+            return ScreenReader.codexChatInput(session.emulator)
+        }
+
+        assertEquals("", input("\u001b[2m$hint\u001b[0m"))
+        assertEquals(hint, input(hint))
+        assertEquals("draft on desktop", input("draft on desktop", cursor = "\u001b[2;19H"))
+        assertNull(input("\u001b[2m$hint\u001b[0m", cursor = "\u001b[4;3H"))
+        assertNull(input("\u001b[2m$hint\u001b[0m", cursor = "\u001b[2;3H\u001b[?25l"))
+        assertNull(input("\u001b[2mInput disabled.\u001b[0m", marker = "\u001b[2m›\u001b[0m"))
+    }
+
+    @Test
     fun fullscreenOnTheAlternateScreenWithTheMouse() {
         val t = TestSession(columns = 40, rows = 10)
         t.print("$ claude\r\n")

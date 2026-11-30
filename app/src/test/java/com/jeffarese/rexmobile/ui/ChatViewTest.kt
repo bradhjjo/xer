@@ -31,6 +31,7 @@ import com.jeffarese.rexmobile.rex.obj
 import com.jeffarese.rexmobile.rex.str
 import com.jeffarese.rexmobile.terminal.RemoteKey
 import com.jeffarese.rexmobile.terminal.RemoteTerminal
+import com.jeffarese.rexmobile.terminal.ScreenReader
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
@@ -49,8 +50,8 @@ import java.util.concurrent.CopyOnWriteArrayList
 class ChatViewTest {
     @get:Rule val rule = createComposeRule()
 
-    private class Feed : ChatFeed {
-        override val state = MutableStateFlow(ChatFeedState(ChatFeedStatus.Live, agent = "claude", items = listOf(
+    private class Feed(agent: String) : ChatFeed {
+        override val state = MutableStateFlow(ChatFeedState(ChatFeedStatus.Live, agent = agent, items = listOf(
             ChatItem("hello", role = "assistant", text = "From the live feed"),
         )))
         var closes = 0
@@ -62,13 +63,13 @@ class ChatViewTest {
         lateinit var openPalette: () -> Unit
     }
 
-    private fun withTerminal(screen: String = "", test: (TerminalFixture) -> Unit) {
+    private fun withTerminal(screen: String = "", agent: String = "claude", test: (TerminalFixture) -> Unit) {
         val rex = FakeRex()
         rex.block("b1").screen = screen
         val model = AppModel(ApplicationProvider.getApplicationContext<RexMobileApp>(), rex)
         val host = model.hostStore.add("Studio", "studio.test").copy(chatFeedUrl = "https://chat.example.test")
         model.hostStore.update(host)
-        val fixture = TerminalFixture(model, rex, Feed())
+        val fixture = TerminalFixture(model, rex, Feed(agent))
         try {
             waitUntil { model.connection(host.id)?.config?.chatFeedUrl == host.chatFeedUrl }
             val conn = checkNotNull(model.connection(host.id))
@@ -182,8 +183,7 @@ class ChatViewTest {
         jump.assertDoesNotExist()
     }
 
-    @Test
-    fun approvalReplacesTheComposerWithoutSendingItsDraft() = withTerminal { fixture ->
+    private fun recordInput(fixture: TerminalFixture): List<String> {
         val events = CopyOnWriteArrayList<String>()
         fixture.rex.handle = { method, payload ->
             if (method == "block.event") {
@@ -196,6 +196,37 @@ class ChatViewTest {
             }
             fixture.rex.answer(method, payload)
         }
+        return events
+    }
+
+    @Test
+    fun codexChatSendsOnlyFromAnEmptyDesktopComposer() = withTerminal(agent = "codex") { fixture ->
+        val events = recordInput(fixture)
+        fun showEditor(content: String, draft: String) {
+            val frame = "\u001b[2J\u001b[H\u001b[1m›\u001b[0m $content\r\n\r\n  ? for shortcuts\u001b[1;3H\u001b[?25h"
+            fixture.rex.datas.last().output(frame.toByteArray())
+            waitUntil { fixture.terminal.session.emulator?.let(ScreenReader::codexChatInput) == draft }
+        }
+        showEditor("draft on desktop", "draft on desktop")
+        rule.onNodeWithContentDescription("More").performClick()
+        rule.onNodeWithText("Chat view").performClick()
+        rule.onNode(hasSetTextAction()).performTextInput("Explain your next step")
+        val send = rule.onNodeWithContentDescription("Send chat message")
+        send.performClick()
+        rule.onNodeWithText("Clear the draft in Terminal view before sending.").assertIsDisplayed()
+        assertEquals(emptyList<String>(), events.toList())
+
+        showEditor("\u001b[2mAsk Codex to do anything\u001b[0m", "")
+        send.performClick()
+        waitUntil { events.size >= 3 }
+        val enter = RemoteKey.ENTER.key
+        assertEquals(listOf("paste:Explain your next step", "press:$enter", "release:$enter"), events.toList())
+        rule.onNodeWithText("Explain your next step").assertDoesNotExist()
+    }
+
+    @Test
+    fun approvalReplacesTheComposerWithoutSendingItsDraft() = withTerminal { fixture ->
+        val events = recordInput(fixture)
         rule.onNodeWithContentDescription("More").performClick()
         rule.onNodeWithText("Chat view").performClick()
         rule.onNode(hasSetTextAction()).performTextInput("Explain your next step")

@@ -335,10 +335,10 @@ internal fun toolSubject(tool: ChatTool): String {
         single.substringAfterLast('/') else single
 }
 
-internal fun chatSendProblem(blocked: Boolean, screen: ScreenInfo): String? = when {
+internal fun chatSendProblem(blocked: Boolean, screen: ScreenInfo, input: String? = screen.claudeInput): String? = when {
     blocked || screen.prompt != null || screen.survey != null -> "Answer the pending prompt before sending."
-    screen.claudeInput == null -> "Can’t verify the agent’s input. Use Terminal view to send."
-    screen.claudeInput.isNotEmpty() -> "Clear the draft in Terminal view before sending."
+    input == null -> "Can’t verify the agent’s input. Use Terminal view to send."
+    input.isNotEmpty() -> "Clear the draft in Terminal view before sending."
     else -> null
 }
 
@@ -442,6 +442,7 @@ internal fun sendChatToPane(
     chatOpen: Boolean,
     acceptsInput: Boolean,
     inputBlocked: Boolean,
+    agent: String?,
 ): String? {
     val remote = terminal ?: return "The pane isn’t ready."
     val now = conn.state.value
@@ -454,7 +455,12 @@ internal fun sendChatToPane(
     if (blocked || known.prompt != null || known.survey != null) return chatSendProblem(blocked, known)
     val emulator = remote.session.emulator ?: return "The pane isn’t ready."
     // Read at the tap, not from the last published UI frame.
-    chatSendProblem(false, ScreenReader.read(emulator))?.let { return it }
+    val screen = ScreenReader.read(emulator)
+    val input = when (agent) {
+        "codex" -> ScreenReader.codexChatInput(emulator)
+        else -> screen.claudeInput
+    }
+    chatSendProblem(false, screen, input)?.let { return it }
     remote.paste(text)
     remote.sendKey(RemoteKey.ENTER)
     return null

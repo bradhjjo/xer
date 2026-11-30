@@ -343,6 +343,25 @@ object ScreenReader {
     }
 
     /**
+     * Codex draws its empty composer's hint dimmed, with a visible cursor at the text origin.
+     * A menu, a disabled composer, or an unrecognized layout cannot prove the input is empty.
+     */
+    internal fun codexChatInput(emulator: TerminalEmulator): String? {
+        if (!emulator.isCursorEnabled) return null
+        val lines = visibleLines(emulator)
+        val row = emulator.cursorRow
+        val line = lines.getOrNull(row) ?: return null
+        if (!line.startsWith("› ") || dimAt(emulator, row, 0) || lines.indexOfLast { it.isNotBlank() } - row > 4) return null
+        val text = line.drop(2)
+        if (text != "Ask Codex to do anything") return text.takeIf { it.isNotBlank() }
+        val hint = (2 until line.length).all { dimAt(emulator, row, it) }
+        return if (hint && emulator.cursorCol == 2) "" else text
+    }
+
+    private fun dimAt(emulator: TerminalEmulator, row: Int, index: Int): Boolean =
+        TextStyle.decodeEffect(styleAt(emulator, row, index)) and TextStyle.CHARACTER_ATTRIBUTE_DIM != 0
+
+    /**
      * A note whose panel starts above the screen. Claude's classic renderer draws a panel as tall
      * as the screen when it has more rows than that, so its first rows scroll into the history,
      * just above the screen. They stay as they were when they scrolled there, with the panel at
