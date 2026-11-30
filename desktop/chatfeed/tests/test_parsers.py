@@ -72,6 +72,28 @@ class ParserTest(unittest.TestCase):
         self.assertTrue(all(row["partial"] is False for row in rows))
         self.assertEqual(len(rows[2]["tool"]["output"]), 240)
 
+    def test_codex_late_tool_events_do_not_replace_a_message_with_the_same_id(self):
+        def codex(kind, event, **payload):
+            return {"type": kind, "payload": {"type": event, **payload}}
+
+        end_events = (
+            codex("response_item", "function_call_output", call_id="shared", output="late result"),
+            codex("event_msg", "turn_aborted", turn_id="t"),
+        )
+        for end in end_events:
+            with self.subTest(event=end["payload"]["type"]):
+                parser = Parser("codex")
+                parser.feed(lines(
+                    codex("event_msg", "task_started", turn_id="t"),
+                    codex("response_item", "function_call", call_id="shared", name="read"),
+                    codex("event_msg", "item_completed", item={
+                        "type": "AgentMessage", "id": "shared",
+                        "content": [{"type": "Text", "text": "Still visible"}],
+                    }),
+                ))
+                self.assertEqual(parser.feed(lines(end)), [])
+                self.assertEqual(parser.items["shared"]["text"], "Still visible")
+
     def test_pi_tool_replacement_and_branch_reset(self):
         parser = Parser("pi")
 

@@ -96,8 +96,10 @@ class Rollout:
         yield from self.store(item_id, turn, 'tool', '', ts, tool)
 
     def finish(self, item_id, result, status):
-        row = self.items[item_id]
-        tool = row['tool']
+        row = self.items.get(item_id)
+        tool = row['tool'] if row else None
+        if tool is None or tool['status'] != 'running':
+            return
         yield from self.tool(item_id, row['turn'], tool['name'], tool['input'], result, status, row['ts'])
 
     def typed_tool(self, item, turn, ts):
@@ -164,7 +166,7 @@ class Rollout:
                 for key in list(self.pending):
                     if key[0] == turn:
                         item_id, _, _ = self.pending.pop(key)
-                        if sub == 'turn_aborted' and item_id and self.items[item_id]['tool']['status'] == 'running':
+                        if sub == 'turn_aborted':
                             yield from self.finish(item_id, 'Turn interrupted before a result was recorded', 'error')
                 if turn == self.turn:
                     self.turn = None
@@ -197,6 +199,6 @@ class Rollout:
                 if key not in self.pending:
                     return
                 item_id, _, approval = self.pending.pop(key)
-                if item_id and self.items[item_id]['tool']['status'] == 'running':
+                if item_id:
                     value = p.get('output')
                     yield from self.finish(item_id, output_text(value), outcome(value, approval=approval, flags=p))
