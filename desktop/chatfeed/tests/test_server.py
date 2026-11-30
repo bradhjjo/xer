@@ -1,0 +1,178 @@
+from contextlib import closing
+import http.client
+import json
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+from threading import Thread
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from chatfeed.resolver import SessionFile, Unsupported
+from chatfeed.server import Pane, Server, authorized, listen_address, node_login, parse_since, sse
+
+
+class FixedResolver:
+    session = None
+    calls = 0
+
+    def resolve(self, pane):
+        self.calls += 1
+        if self.session is None:
+            raise Unsupported("No supported agent")
+        return self.session
+
+
+def line(ident, message):
+    return json.dumps({"type": "user", "uuid": ident, "message": {"content": message}}) + "\n"
+
+
+class PaneTest(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / "example.jsonl"
+        self.path.write_text(line("u", "hello"))
+        self.resolver = FixedResolver()
+        self.resolver.session = SessionFile("claude", "s1", self.path)
+        self.pane = Pane("block:test", self.resolver)
+
+    def read(self, cursor=None, announced=False, reason=None):
+        return self.pane.events(cursor, announced=announced, previous_reason=reason)
+
+    def test_initial_backlog_and_resume(self):
+        rows, first, _, _ = self.read()
+        self.assertEqual([name for name, _ in rows], ["hello", "reset", "item", "synced"])
+        self.assertEqual(first[1], 1)
+        self.assertEqual(rows[-1][1], {"generation": first[0], "seq": 1})
+        with self.path.open("a") as output:
+            output.write(line("next", "new"))
+        rows, second, _, _ = self.read(first)
+        self.assertEqual([name for name, _ in rows], ["hello", "item", "synced"])
+        self.assertEqual(rows[1][1]["id"], "next")
+        self.assertEqual(second, (first[0], 2))
+        self.assertEqual(self.read(second, announced=True)[0], [])
+        self.assertEqual([name for name, _ in self.read(second)[0]], ["hello", "synced"])
+        with self.path.open("a") as output:
+            output.write(line("next", "replacement"))
+        rows, third, _, _ = self.read(second, announced=True)
+        self.assertEqual([(name, row["id"], row["seq"]) for name, row in rows], [("item", "next", 3)])
+        self.assertEqual(third, (first[0], 3))
+        for cursor in [(-1, 1), (first[0], 99)]:
+            self.assertEqual([name for name, _ in self.read(cursor)[0]],
+                             ["hello", "reset", "item", "item", "item", "synced"])
+
+    def test_session_change_and_unsupported_recovery(self):
+        with patch("chatfeed.server.time.monotonic") as clock:
+            clock.return_value = 0
+            _, first, _, _ = self.read()
+            self.resolver.session = None
+            clock.return_value = 1.99
+            self.assertEqual(self.read(first, announced=True)[0], [])
+            self.assertEqual(self.resolver.calls, 1)
+            clock.return_value = 2
+            rows, cursor, announced, reason = self.read(first, announced=True)
+            self.assertEqual(rows, [("unsupported", {"reason": "No supported agent"})])
+            self.assertFalse(announced)
+            self.assertEqual(self.read(cursor, announced, reason)[0], [])
+
+            new_log = self.path.with_name("new.jsonl")
+            new_log.write_text(line("fresh", "new session"))
+            self.resolver.session = SessionFile("claude", "s2", new_log)
+            clock.return_value = 4
+            rows, cursor, _, _ = self.read(cursor, announced, reason)
+            self.assertEqual([name for name, _ in rows], ["hello", "reset", "item", "synced"])
+            self.assertEqual(rows[0][1]["session"], "s2")
+            self.assertEqual(rows[2][1]["id"], "fresh")
+            self.assertNotEqual(first[0], cursor[0])
+
+    def test_rewrite_and_inode_replacement_rotate_generation(self):
+        _, first, _, _ = self.read()
+        self.path.write_text(line("v", "world"))
+        rows, second, _, _ = self.read(first, announced=True)
+        self.assertNotEqual(first[0], second[0])
+        self.assertEqual(rows[2][1]["text"], "world")
+        newer = self.path.with_name("new.jsonl")
+        newer.write_text(line("w", "replacement"))
+        newer.replace(self.path)
+        rows, third, _, _ = self.read(second, announced=True)
+        self.assertNotEqual(second[0], third[0])
+        self.assertEqual(rows[2][1]["seq"], 1)
+
+    def test_since_and_sse_encoding(self):
+        self.assertEqual(parse_since("17:12"), (17, 12))
+        for value in [None, "17", "17:-12", "17:7:8", ":1", "abc:1"]:
+            self.assertIsNone(parse_since(value))
+        frame = sse("item", {"text": "hi\n안녕"})
+        event, data, blank, end = frame.split(b"\n")
+        self.assertEqual((event, blank, end), (b"event: item", b"", b""))
+        self.assertEqual(json.loads(data[6:]), {"text": "hi\n안녕"})
+
+
+class AuthTest(unittest.TestCase):
+    def test_loopback_and_allowed_login_both_required(self):
+        allowed = {"owner@example.com"}
+        self.assertTrue(authorized("127.0.0.1", ["owner@example.com"], allowed))
+        self.assertTrue(authorized("::1", [], allowed, insecure=True))
+        for logins in [[], ["other@example.com"], ["owner@example.com", "other@example.com"]]:
+            self.assertFalse(authorized("127.0.0.1", logins, allowed))
+        for address in ["192.0.2.1", "100.64.1.2", "invalid"]:
+            self.assertFalse(authorized(address, ["owner@example.com"], allowed))
+            self.assertFalse(authorized(address, [], allowed, insecure=True))
+
+    def test_node_owner(self):
+        def command(args):
+            self.assertEqual(args, ["tailscale", "status", "--json"])
+            return {"Self": {"UserID": 12}, "User": {"12": {"LoginName": "owner@example.com"}}}
+
+        self.assertEqual(node_login(command), "owner@example.com")
+        with self.assertRaisesRegex(ValueError, "--allow-login"):
+            node_login(lambda args: {})
+
+    def test_listen_address(self):
+        self.assertEqual(listen_address("[::1]:8790"), ("::1", 8790))
+        with self.assertRaisesRegex(ValueError, "loopback"):
+            Server(("0.0.0.0", 0), FixedResolver(), {"owner"})
+
+
+class HttpTest(unittest.TestCase):
+    def test_health_stream_auth_and_ping(self):
+        resolver = FixedResolver()
+        with Server(("127.0.0.1", 0), resolver, {"owner"}) as server:
+            worker = Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                for path, headers, expected in [
+                    ("/v1/health", {}, 403),
+                    ("/v1/health", {"Tailscale-User-Login": "owner"}, 200),
+                    ("/v1/panes/block%3Ap/chat", {"Tailscale-User-Login": "other"}, 403),
+                ]:
+                    conn = http.client.HTTPConnection(*server.server_address, timeout=3)
+                    with closing(conn):
+                        conn.request("GET", path, headers=headers)
+                        with conn.getresponse() as response:
+                            self.assertEqual(response.status, expected)
+                            if expected == 200:
+                                self.assertEqual(json.load(response)["protocol"], 1)
+                with patch("chatfeed.server.PING_INTERVAL", 0.01):
+                    conn = http.client.HTTPConnection(*server.server_address, timeout=3)
+                    with closing(conn):
+                        conn.request("GET", "/v1/panes/block%3Ap/chat",
+                                     headers={"Tailscale-User-Login": "owner"})
+                        with conn.getresponse() as response:
+                            self.assertEqual(response.status, 200)
+                            self.assertEqual(response.headers["Content-Type"], "text/event-stream")
+                            self.assertEqual(response.readline(), b"event: unsupported\n")
+                            self.assertEqual(json.loads(response.readline()[6:]), {"reason": "No supported agent"})
+                            self.assertEqual(response.readline(), b"\n")
+                            self.assertEqual(response.readline(), b": ping\n")
+                            self.assertEqual(response.readline(), b"\n")
+            finally:
+                server.shutdown()
+                worker.join()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,11 @@
+[Unit]
+Description=xer Rex pane chat feed
+
+[Service]
+ExecStart=%h/.local/bin/xer-chatfeed
+Environment=PATH=%h/.local/bin:%h/.local/share/mise/shims:%h/.local/share/mise/command-wrappers/bin:/usr/local/bin:/usr/bin:/bin
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=default.target

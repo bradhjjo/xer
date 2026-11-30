@@ -1,0 +1,319 @@
+"""Resolve Rex foreground processes to local, unambiguous session files."""
+
+from dataclasses import dataclass
+from datetime import datetime
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import time
+
+
+class Unsupported(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Process:
+    pid: int
+    cwd: Path
+    ticks: int
+    started: float
+    argv: tuple
+    env: dict
+    executable: Path
+
+    @property
+    def agent(self):
+        name = Path(self.argv[0]).name
+        if name in {"node", "nodejs", "bun"}:
+            args = iter(self.argv[1:])
+            for arg in args:
+                if arg in {"-e", "--eval", "-p", "--print"}:
+                    return None
+                if arg in {"-r", "--require", "--import", "--loader", "--conditions"}:
+                    next(args, None)
+                elif not arg.startswith("-"):
+                    name = Path(arg).stem
+                    break
+        return name if name in {"claude", "codex", "pi"} else None
+
+    def option(self, *names):
+        for index, arg in enumerate(self.argv[1:], 1):
+            if arg == "--":
+                break
+            name, sep, value = arg.partition("=")
+            if name in names:
+                if sep:
+                    return value
+                return self.argv[index + 1] if index + 1 < len(self.argv) else None
+        return None
+
+    def directory(self, value):
+        return (self.cwd / Path(value).expanduser()).resolve()
+
+    @property
+    def home(self):
+        return Path(self.env.get("HOME") or Path.home())
+
+
+@dataclass(frozen=True)
+class SessionFile:
+    agent: str
+    session: str
+    path: Path
+
+
+class Proc:
+    def __init__(self):
+        self.hz = os.sysconf("SC_CLK_TCK")
+        self.boot = time.time() - time.clock_gettime(time.CLOCK_BOOTTIME)
+
+    def directory(self, pid):
+        return Path("/proc") / str(pid)
+
+    def ticks(self, pid):
+        fields = (self.directory(pid) / "stat").read_text().rpartition(")")[2].split()
+        return int(fields[19])
+
+    def process(self, pid):
+        root = self.directory(pid)
+        if root.stat().st_uid != os.getuid():
+            raise PermissionError
+        ticks = self.ticks(pid)
+        argv = tuple(os.fsdecode(arg) for arg in (root / "cmdline").read_bytes().rstrip(b"\0").split(b"\0"))
+        try:
+            pairs = (root / "environ").read_bytes().split(b"\0")
+        except PermissionError:
+            pairs = ()
+        env = dict(os.fsdecode(pair).split("=", 1) for pair in pairs if b"=" in pair)
+        cwd = Path(os.readlink(root / "cwd"))
+        executable = Path(os.readlink(root / "exe"))
+        if self.ticks(pid) != ticks:
+            raise ProcessLookupError
+        return Process(pid, cwd, ticks, self.boot + ticks / self.hz, argv, env, executable)
+
+    def children(self, pid):
+        for task in (self.directory(pid) / "task").glob("*"):
+            try:
+                children = (task / "children").read_text()
+            except OSError:
+                continue
+            yield from map(int, children.split())
+
+    def fds(self, pid):
+        for fd in (self.directory(pid) / "fd").glob("*"):
+            try:
+                target = Path(os.readlink(fd))
+                if target.is_absolute():
+                    yield target
+            except OSError:
+                continue
+
+
+def run_json(args, env=None):
+    result = subprocess.run(args, env=env, check=True, capture_output=True, timeout=1.5)
+    return json.loads(result.stdout)
+
+
+def head(path):
+    try:
+        if not stat.S_ISREG(path.stat().st_mode):
+            return {}
+        with path.open("rb") as source:
+            record = json.loads(source.readline(1024 * 1024))
+    except (OSError, ValueError, RecursionError):
+        return {}
+    return record if isinstance(record, dict) else {}
+
+
+def mtime(path):
+    try:
+        info = path.stat()
+        if stat.S_ISREG(info.st_mode):
+            return info.st_mtime
+    except OSError:
+        pass
+    return float("-inf")
+
+
+def epoch(value):
+    if isinstance(value, str):
+        try:
+            stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if stamp.tzinfo is not None:
+                return stamp.timestamp()
+        except (ValueError, OSError, OverflowError):
+            pass
+    return float("-inf")
+
+
+def safe_id(value):
+    return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]+", value)
+
+
+def unique(candidates, agent, kind="session file"):
+    iterator = iter(candidates)
+    candidate = next(iterator, None)
+    if candidate is not None and next(iterator, None) is not None:
+        raise Unsupported(f"Ambiguous {agent} {kind}")
+    return candidate
+
+
+class Resolver:
+    def __init__(self, rex="rex", proc=None, command=run_json):
+        self.rex = rex
+        self.proc = Proc() if proc is None else proc
+        self.command = command
+
+    def tree(self, root, stop_at_agent=False):
+        pending = [root]
+        seen = set()
+        while pending:
+            pid = pending.pop()
+            if pid in seen:
+                continue
+            seen.add(pid)
+            try:
+                process = self.proc.process(pid)
+                yield process
+                if not (stop_at_agent and process.agent):
+                    pending.extend(self.proc.children(pid))
+            except (OSError, ValueError, IndexError):
+                continue
+
+    def resolve(self, pane):
+        try:
+            info = self.command([self.rex, "block", "call", "-s", pane, "-b", pane, "process"])
+            foreground = info.get("foreground") or {}
+            if not isinstance(foreground.get("pid"), int):
+                raise Unsupported("No foreground process in Rex pane")
+        except (OSError, ValueError, subprocess.SubprocessError, AttributeError):
+            raise Unsupported("Rex pane unavailable") from None
+        pid = foreground["pid"]
+        try:
+            process = self.proc.process(pid)
+        except (OSError, ValueError, IndexError):
+            raise Unsupported("Foreground process is unavailable on this host") from None
+        if foreground.get("cwd") and Path(foreground["cwd"]) != process.cwd:
+            raise Unsupported("Rex foreground process changed")
+
+        # Rex can identify a foreground tool; its agent may be an ancestor in this pane.
+        candidates = []
+        for ref in info.get("ancestors") or []:
+            try:
+                ancestor = self.proc.process(ref["pid"])
+            except (OSError, KeyError, ValueError, IndexError):
+                continue
+            if ancestor.agent:
+                candidates.append(ancestor)
+                break
+        if not candidates:
+            candidates = (child for child in self.tree(pid, stop_at_agent=True) if child.agent)
+        agent = unique(candidates, "foreground", "agent process")
+        if agent is None:
+            raise Unsupported("No supported agent in Rex pane")
+
+        try:
+            result = getattr(self, agent.agent)(agent)
+            if self.proc.ticks(agent.pid) != agent.ticks:
+                raise Unsupported("Agent process changed")
+        except (OSError, ValueError, IndexError):
+            raise Unsupported(f"{agent.agent} process or session became unavailable") from None
+        return result
+
+    def claude(self, process):
+        config = process.directory(process.env.get("CLAUDE_CONFIG_DIR") or process.home / ".claude")
+        project = config / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(process.cwd))
+        binary = str(process.executable) if process.executable.name == "claude" else "claude"
+        try:
+            registry = self.command([binary, "agents", "--json"],
+                                    env={**os.environ, "CLAUDE_CONFIG_DIR": str(config)})
+        except (OSError, ValueError, subprocess.SubprocessError):
+            registry = []
+        if not isinstance(registry, list):
+            registry = []
+        # startedAt records CLI initialization, shortly after the kernel starts the PID.
+        session = unique({
+            row["sessionId"] for row in registry if isinstance(row, dict)
+            and row.get("kind") == "interactive" and row.get("pid") == process.pid
+            and row.get("cwd") == str(process.cwd) and isinstance(row.get("startedAt"), (int, float))
+            and -1 <= row["startedAt"] / 1000 - process.started <= 10
+            and safe_id(row.get("sessionId"))
+        }, "Claude", "registry entry")
+        if session is not None:
+            path = project / (session + ".jsonl")
+            if not path.is_file():
+                raise Unsupported("Claude session transcript is not available yet")
+            return SessionFile("claude", session, path)
+        path = unique((path for path in project.glob("*.jsonl") if mtime(path) >= process.started),
+                      "Claude")
+        if path is None:
+            raise Unsupported("No Claude transcript matches the process start")
+        return SessionFile("claude", path.stem, path)
+
+    def codex(self, process):
+        def read_rollout(path):
+            record = head(path)
+            meta = record.get("payload")
+            if record.get("type") == "session_meta" and isinstance(meta, dict):
+                session = meta.get("id") or meta.get("session_id")
+                if safe_id(session):
+                    return SessionFile("codex", session, path), meta
+            return None, {}
+
+        fds = {path for child in self.tree(process.pid)
+               for path in self.proc.fds(child.pid)
+               if path.name.startswith("rollout-") and path.suffix == ".jsonl"}
+        if fds:
+            path = unique(fds, "Codex", "open rollout")
+            session, _ = read_rollout(path)
+            if session is None:
+                raise Unsupported("Open Codex rollout has no session metadata yet")
+            return session
+        if process.option("--remote") is not None:
+            raise Unsupported("Remote Codex has no local rollout")
+        base = process.directory(process.env.get("CODEX_HOME") or process.home / ".codex")
+        cwd = process.directory(process.option("--cd", "-C") or process.cwd)
+
+        def fallbacks():
+            for path in (base / "sessions").rglob("rollout-*.jsonl"):
+                if mtime(path) < process.started:
+                    continue
+                session, meta = read_rollout(path)
+                if (session is not None and meta.get("cwd") == str(cwd)
+                        and epoch(meta.get("timestamp")) >= process.started):
+                    yield session
+
+        session = unique(fallbacks(), "Codex")
+        if session is None:
+            raise Unsupported("No Codex rollout matches the working directory and process start")
+        return session
+
+    def pi(self, process):
+        if "--no-session" in process.argv:
+            raise Unsupported("Pi was started without session logging")
+        configured = process.option("--session-dir") or process.env.get("PI_CODING_AGENT_SESSION_DIR")
+        if configured:
+            directory = process.directory(configured)
+        else:
+            base = process.directory(process.option("--agent-dir") or
+                                     process.env.get("PI_CODING_AGENT_DIR") or process.home / ".pi/agent")
+            escaped = re.sub(r"[/\\:]", "-", str(process.cwd).lstrip("/\\"))
+            directory = base / "sessions" / f"--{escaped}--"
+
+        def fallbacks():
+            for path in directory.glob("*.jsonl"):
+                if mtime(path) < process.started:
+                    continue
+                meta = head(path)
+                if (meta.get("type") == "session" and meta.get("cwd") == str(process.cwd)
+                        and safe_id(meta.get("id"))):
+                    yield SessionFile("pi", meta["id"], path)
+
+        session = unique(fallbacks(), "Pi")
+        if session is None:
+            raise Unsupported("No Pi session matches the working directory and process start")
+        return session

@@ -63,6 +63,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jeffarese.rexmobile.chat.normalizeChatFeedAddress
 import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.ConnStatus
 import com.jeffarese.rexmobile.model.HostConfig
@@ -214,6 +215,8 @@ internal fun checkHostAddress(address: String, hosts: List<HostConfig>, editing:
 private fun HostDialog(store: HostStore, host: HostConfig?, onClose: () -> Unit) {
     var label by remember(host) { mutableStateOf(host?.label ?: "") }
     var address by remember(host) { mutableStateOf(host?.url?.removePrefix("https://") ?: "") }
+    var chatAddress by remember(host) { mutableStateOf(host?.chatFeedUrl?.removePrefix("https://") ?: "") }
+    var chatAddressError by remember(host) { mutableStateOf(false) }
     var error by remember(host) { mutableStateOf<String?>(null) }
     var scanProgress by remember(host) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -229,7 +232,15 @@ private fun HostDialog(store: HostStore, host: HostConfig?, onClose: () -> Unit)
             is AddressCheck.Ok -> check.url
         }
         if (host == null) store.add(label.trim(), url)
-        else store.update(host.copy(label = label.trim().ifBlank { host.label }, url = url))
+        else {
+            val chatFeedUrl = try {
+                normalizeChatFeedAddress(chatAddress)
+            } catch (_: IllegalArgumentException) {
+                chatAddressError = true
+                return
+            }
+            store.update(host.copy(label = label.trim().ifBlank { host.label }, url = url, chatFeedUrl = chatFeedUrl))
+        }
         onClose()
     }
 
@@ -276,6 +287,13 @@ private fun HostDialog(store: HostStore, host: HostConfig?, onClose: () -> Unit)
                     supportingText = error?.let { { Text(it) } },
                     keyboardOptions = AddressKeyboard,
                     modifier = Modifier.focusRequester(focus),
+                )
+                if (host != null) OutlinedTextField(
+                    chatAddress, { chatAddress = it; chatAddressError = false },
+                    label = { Text("Chat feed address") }, placeholder = { Text("studio.tail1234.ts.net:8790") }, singleLine = true,
+                    isError = chatAddressError,
+                    supportingText = if (chatAddressError) ({ Text("Enter a host and port or an HTTPS URL") }) else null,
+                    keyboardOptions = AddressKeyboard,
                 )
                 OutlinedTextField(
                     label, { label = it },

@@ -1,0 +1,225 @@
+package com.jeffarese.rexmobile.ui
+
+import android.os.Looper
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTextInput
+import androidx.test.core.app.ApplicationProvider
+import com.jeffarese.rexmobile.FakeRex
+import com.jeffarese.rexmobile.RexMobileApp
+import com.jeffarese.rexmobile.chat.ChatFeed
+import com.jeffarese.rexmobile.chat.ChatFeedState
+import com.jeffarese.rexmobile.chat.ChatFeedStatus
+import com.jeffarese.rexmobile.chat.ChatItem
+import com.jeffarese.rexmobile.chat.ChatTool
+import com.jeffarese.rexmobile.model.AppModel
+import com.jeffarese.rexmobile.model.ConnStatus
+import com.jeffarese.rexmobile.rex.StreamState
+import com.jeffarese.rexmobile.rex.obj
+import com.jeffarese.rexmobile.rex.str
+import com.jeffarese.rexmobile.terminal.RemoteKey
+import com.jeffarese.rexmobile.terminal.RemoteTerminal
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.time.Duration
+import java.util.concurrent.CopyOnWriteArrayList
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w411dp-h914dp-xxhdpi")
+class ChatViewTest {
+    @get:Rule val rule = createComposeRule()
+
+    private class Feed : ChatFeed {
+        override val state = MutableStateFlow(ChatFeedState(ChatFeedStatus.Live, agent = "claude", items = listOf(
+            ChatItem("hello", role = "assistant", text = "From the live feed"),
+        )))
+        var closes = 0
+        override fun close() { closes++ }
+    }
+
+    private class TerminalFixture(val model: AppModel, val rex: FakeRex, val feed: Feed) {
+        lateinit var terminal: RemoteTerminal
+        lateinit var openPalette: () -> Unit
+    }
+
+    private fun withTerminal(screen: String = "", test: (TerminalFixture) -> Unit) {
+        val rex = FakeRex()
+        rex.block("b1").screen = screen
+        val model = AppModel(ApplicationProvider.getApplicationContext<RexMobileApp>(), rex)
+        val host = model.hostStore.add("Studio", "studio.test").copy(chatFeedUrl = "https://chat.example.test")
+        model.hostStore.update(host)
+        val fixture = TerminalFixture(model, rex, Feed())
+        try {
+            waitUntil { model.connection(host.id)?.config?.chatFeedUrl == host.chatFeedUrl }
+            val conn = checkNotNull(model.connection(host.id))
+            conn.connect()
+            waitUntil { conn.state.value.status == ConnStatus.ONLINE }
+            model.settings.phoneMode.value = false
+            rule.setContent { RexTheme {
+                TerminalScreen(model, Target(host.id, "s1", "w1", "b1"), onBack = {},
+                    registerPaletteShortcut = { if (it != null) fixture.openPalette = it },
+                    openChatFeed = { _, _ -> fixture.feed })
+            } }
+            waitUntil { model.cachedTerminal(conn, "s1", "b1")?.let {
+                it.view != null && it.streamState.value == StreamState.LIVE && !it.syncing.value
+            } == true }
+            fixture.terminal = checkNotNull(model.cachedTerminal(conn, "s1", "b1"))
+            test(fixture)
+        } finally {
+            model.connections.value.forEach { it.disconnect() }
+            model.scope.cancel()
+        }
+    }
+
+    private fun waitUntil(condition: () -> Boolean) = rule.waitUntil(5_000) {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(25))
+        condition()
+    }
+
+    @Test
+    fun menuAndPaletteShareTheChatAndPreserveTheViewportAndDraft() = withTerminal { fixture ->
+        val remote = fixture.terminal
+        val viewport = checkNotNull(remote.view)
+        val attachment = checkNotNull(remote.beforeFrameReplacement)
+        val connections = fixture.rex.datas.size
+        rule.runOnIdle { fixture.openPalette() }
+        rule.onNodeWithText("Chat view").performClick()
+        rule.onNodeWithText("From the live feed").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Escape").assertDoesNotExist()
+        rule.onNode(hasSetTextAction()).performTextInput("Unsent chat draft")
+        rule.runOnIdle {
+            assertSame(viewport, remote.view)
+            assertSame(remote.session, viewport.currentSession)
+            assertSame(attachment, remote.beforeFrameReplacement)
+            fixture.openPalette()
+        }
+        rule.onNodeWithText("Terminal view").performClick()
+        rule.onNodeWithContentDescription("Escape").assertIsDisplayed()
+        rule.onNodeWithText("From the live feed").assertDoesNotExist()
+        rule.runOnIdle {
+            assertSame(viewport, remote.view)
+            assertSame(attachment, remote.beforeFrameReplacement)
+            assertEquals(connections, fixture.rex.datas.size)
+            assertEquals(1, fixture.feed.closes)
+        }
+        rule.onNodeWithContentDescription("More").performClick()
+        rule.onNodeWithText("Chat view").performClick()
+        rule.onNodeWithText("From the live feed").assertIsDisplayed()
+        rule.onNodeWithText("Unsent chat draft").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Escape").assertDoesNotExist()
+    }
+
+    @Test
+    fun rendersEveryRoleAndToolStatusAndKeepsTheTranscriptOffline() {
+        var state by mutableStateOf(ChatFeedState(ChatFeedStatus.Live, agent = "claude", items = listOf(
+            ChatItem("user", role = "user", text = "A **bold** question"),
+            ChatItem("assistant", role = "assistant", text = "Some `code` and a [link](https://example.com)\n\n- Bullet\n1. First\n\n```sh\necho hi\n```"),
+            ChatItem("running", role = "tool", tool = ChatTool("Search", status = "running")),
+            ChatItem("completed", role = "tool", tool = ChatTool("Read", "file.txt", "File contents", "completed")),
+            ChatItem("error", role = "tool", tool = ChatTool("Write", status = "error")),
+            ChatItem("denied", role = "tool", tool = ChatTool("Edit", status = "denied")),
+            ChatItem("notice", role = "notice", text = "Agent notice"),
+        )))
+        val scroll = LazyListState()
+        rule.setContent { RexTheme { ChatView(state, scroll, true, {}, null, Modifier.fillMaxSize()) } }
+        listOf("A bold question", "Bullet", "First", "echo hi", "Agent notice", "Answering…").forEach {
+            rule.onNodeWithText(it).assertIsDisplayed()
+        }
+        listOf("4 tool calls", "Running", "and a link").forEach { rule.onNodeWithText(it, substring = true).assertIsDisplayed() }
+        rule.onNodeWithText("4 tool calls").performClick()
+        rule.onNodeWithText("Tool activity").assertIsDisplayed()
+        listOf("Completed", "Error", "Denied", "file.txt", "File contents").forEach {
+            rule.onNodeWithText(it).assertIsDisplayed()
+        }
+        rule.onNodeWithContentDescription("Close tool activity").performClick()
+        rule.runOnIdle { state = state.copy(status = ChatFeedStatus.Offline("retrying")) }
+        rule.onNodeWithText("Chat offline · retrying").assertIsDisplayed()
+        rule.onNodeWithText("Agent notice").assertIsDisplayed()
+        rule.onNodeWithText("4 tool calls").performClick()
+        rule.onNodeWithText("File contents").assertIsDisplayed()
+    }
+
+    @Test
+    fun followsTheLatestUntilTheReaderScrollsBack() {
+        fun line(number: Int) = ChatItem("$number", role = "notice", text = "Message $number")
+        var state by mutableStateOf(ChatFeedState(ChatFeedStatus.Live, items = (0..79).map(::line)))
+        val scroll = LazyListState()
+        rule.setContent { RexTheme { ChatView(state, scroll, false, {}, null, Modifier.fillMaxSize()) } }
+        val jump = rule.onNodeWithContentDescription("Jump to latest")
+        rule.onNodeWithText("Message 79").assertIsDisplayed()
+        rule.runOnIdle { state = state.copy(items = state.items + line(80)) }
+        rule.onNodeWithText("Message 80").assertIsDisplayed()
+        jump.assertDoesNotExist()
+
+        rule.onNodeWithTag("chat-transcript").performScrollToIndex(55)
+        rule.onNodeWithText("Message 25").assertIsDisplayed()
+        jump.assertIsDisplayed()
+        rule.runOnIdle { state = state.copy(items = state.items + line(81)) }
+        rule.onNodeWithText("Message 25").assertIsDisplayed()
+        rule.onNodeWithText("Message 81").assertDoesNotExist()
+        jump.performClick()
+        rule.onNodeWithText("Message 81").assertIsDisplayed()
+        jump.assertDoesNotExist()
+    }
+
+    @Test
+    fun approvalReplacesTheComposerWithoutSendingItsDraft() = withTerminal { fixture ->
+        val events = CopyOnWriteArrayList<String>()
+        fixture.rex.handle = { method, payload ->
+            if (method == "block.event") {
+                val event = payload.obj("event")
+                val details = event?.obj("payload")
+                when (event?.str("type")) {
+                    "paste" -> events.add("paste:${details?.str("text")}")
+                    "key" -> events.add("${details?.str("action")}:${details?.str("key")}")
+                }
+            }
+            fixture.rex.answer(method, payload)
+        }
+        rule.onNodeWithContentDescription("More").performClick()
+        rule.onNodeWithText("Chat view").performClick()
+        rule.onNode(hasSetTextAction()).performTextInput("Explain your next step")
+        val send = rule.onNodeWithContentDescription("Send chat message")
+        fixture.rex.datas.last().output("\u001b[2J\u001b[HAllow this action? [y/N]".toByteArray())
+        waitUntil { fixture.terminal.screenInfo.value.prompt != null }
+        rule.onNodeWithText("Allow this action?").assertIsDisplayed()
+        send.assertDoesNotExist()
+        assertEquals(emptyList<String>(), events.toList())
+
+        fun showEditor(draft: String) {
+            fixture.rex.datas.last().output("\u001b[2J\u001b[H${"─".repeat(40)}\r\n❯ $draft\r\n${"─".repeat(40)}".toByteArray())
+            waitUntil { fixture.terminal.screenInfo.value.let { it.prompt == null && it.claudeInput == draft } }
+        }
+        showEditor("draft on desktop")
+        rule.onNodeWithText("Explain your next step").assertIsDisplayed()
+        send.performClick()
+        rule.onNodeWithText("Clear the draft in Terminal view before sending.").assertIsDisplayed()
+        showEditor("")
+        assertEquals(emptyList<String>(), events.toList())
+        send.performClick()
+        waitUntil { events.size >= 3 }
+        val enter = RemoteKey.ENTER.key
+        assertEquals(listOf("paste:Explain your next step", "press:$enter", "release:$enter"), events.toList())
+        rule.onNodeWithText("Explain your next step").assertDoesNotExist()
+    }
+}

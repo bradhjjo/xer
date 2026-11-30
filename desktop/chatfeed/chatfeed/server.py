@@ -1,0 +1,274 @@
+"""HTTP transport and shared per-pane SSE history."""
+
+import argparse
+import ipaddress
+import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import os
+import re
+import socket
+import stat
+import subprocess
+from threading import Lock
+import time
+from urllib.parse import parse_qs, unquote, urlsplit
+
+from .parsers import Parser
+from .resolver import Resolver, Unsupported, run_json
+
+
+VERSION = "0.4.21"
+RESOLVE_INTERVAL = 2
+PING_INTERVAL = 15
+
+
+def sse(event, data):
+    # ASCII escaping keeps every payload on one line, even with unusual log characters.
+    payload = json.dumps(data, separators=(",", ":"))
+    return f"event: {event}\ndata: {payload}\n\n".encode("utf-8")
+
+
+def parse_since(value):
+    if not value:
+        return None
+    generation, sep, seq = value.partition(":")
+    if sep and re.fullmatch(r"[0-9]{1,18}", generation) and re.fullmatch(r"[0-9]{1,18}", seq):
+        return int(generation), int(seq)
+    return None
+
+
+def authorized(address, logins, allowed, insecure=False):
+    try:
+        loopback = ipaddress.ip_address(address).is_loopback
+    except ValueError:
+        return False
+    return loopback and (insecure or (len(logins) == 1 and logins[0] in allowed))
+
+
+def node_login(command=run_json):
+    try:
+        status = command(["tailscale", "status", "--json"])
+        owner = str(status["Self"]["UserID"])
+        login = status["User"][owner]["LoginName"]
+        if isinstance(login, str) and login:
+            return login
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        pass
+    raise ValueError("Cannot find the local Tailscale node owner. Use --allow-login.")
+
+
+_generation_lock = Lock()
+_last_generation = 0
+
+
+def next_generation():
+    global _last_generation
+    with _generation_lock:
+        _last_generation = max(_last_generation + 1, time.time_ns() // 1000)
+        return _last_generation
+
+
+class Pane:
+    def __init__(self, pane, resolver):
+        self.pane = pane
+        self.resolver = resolver
+        self.lock = Lock()
+        self.checked = float("-inf")
+        self.reason = None
+        self.session = None
+        self.generation = None
+        self.identity = None
+        self.offset = 0
+        self.anchor = b""
+        self.parser = None
+        self.history = []
+
+    def start_generation(self):
+        # An integer (xer keeps it as a Long) that a restarted service never repeats.
+        self.generation = next_generation()
+        self.history = []
+
+    def refresh(self, now):
+        if now - self.checked >= RESOLVE_INTERVAL:
+            self.checked = now
+            try:
+                session = self.resolver.resolve(self.pane)
+            except Unsupported as exc:
+                self.reason = str(exc)
+                self.session = None
+                self.parser = None
+                self.history.clear()
+                return
+            if session != self.session:
+                self.session = session
+                self.identity = None
+            self.reason = None
+        if self.session is None:
+            return
+
+        try:
+            self.read_log()
+        except OSError:
+            self.session = None
+            self.reason = "Session log is unavailable"
+            self.checked = float("-inf")
+
+    def read_log(self):
+        with self.session.path.open("rb") as source:
+            info = os.fstat(source.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                raise OSError("Session log is not a regular file")
+            identity = info.st_dev, info.st_ino
+            same_file = self.identity == identity and info.st_size >= self.offset
+            if same_file and self.anchor:
+                source.seek(self.offset - len(self.anchor))
+                same_file = source.read(len(self.anchor)) == self.anchor
+            if not same_file:
+                self.identity = identity
+                self.offset = 0
+                self.anchor = b""
+                self.parser = Parser(self.session.agent)
+                self.start_generation()
+
+            source.seek(self.offset)
+            remaining = info.st_size - self.offset
+            while remaining:
+                data = source.read(min(remaining, 256 * 1024))
+                if not data:
+                    break
+                self.offset += len(data)
+                self.anchor = (self.anchor + data)[-64:]
+                remaining -= len(data)
+                updates = self.parser.feed(data)
+                if self.parser.reset:
+                    self.start_generation()
+                for row in updates:
+                    self.history.append({**row, "seq": len(self.history) + 1})
+
+    def events(self, cursor, *, announced, previous_reason):
+        """Return a consistent set of events and the next streaming cursor."""
+        with self.lock:
+            self.refresh(time.monotonic())
+            if self.session is None:
+                events = [] if self.reason == previous_reason else [("unsupported", {"reason": self.reason})]
+                return events, cursor, False, self.reason
+
+            events = []
+            size = len(self.history)
+            generation = self.generation
+            valid = cursor is not None and cursor[0] == generation and cursor[1] <= size
+            if not announced or not valid:
+                events.append(("hello", {"pane": self.pane, "agent": self.session.agent,
+                                         "session": self.session.session, "generation": generation}))
+            if not valid:
+                events.append(("reset", {"generation": generation}))
+            start = cursor[1] if valid else 0
+            events.extend(("item", row) for row in self.history[start:])
+            if not announced or not valid:
+                events.append(("synced", {"generation": generation, "seq": size}))
+            return events, (generation, size), True, None
+
+
+class Server(ThreadingHTTPServer):
+    def __init__(self, address, resolver, allowed, insecure=False):
+        ip = ipaddress.ip_address(address[0])
+        if not ip.is_loopback:
+            raise ValueError("Chat feed must listen on a loopback address")
+        if ip.version == 6:
+            self.address_family = socket.AF_INET6
+        super().__init__(address, Handler)
+        self.resolver = resolver
+        self.allowed = frozenset(allowed)
+        self.insecure = insecure
+        self.panes = {}
+        self.lock = Lock()
+
+    def pane(self, pane):
+        with self.lock:
+            if pane not in self.panes:
+                self.panes[pane] = Pane(pane, self.resolver)
+            return self.panes[pane]
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if not authorized(self.client_address[0], self.headers.get_all("Tailscale-User-Login", []),
+                          self.server.allowed, self.server.insecure):
+            self.send_error(403)
+            return
+        try:
+            url = urlsplit(self.path)
+        except ValueError:
+            self.send_error(400)
+            return
+        if url.path == "/v1/health":
+            body = json.dumps({"ok": True, "version": VERSION, "protocol": 1}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        match = re.fullmatch(r"/v1/panes/([^/]+)/chat", url.path)
+        pane = unquote(match[1]) if match else ""
+        if not re.fullmatch(r"block:[A-Za-z0-9_-]+", pane):
+            self.send_error(404)
+            return
+        since = parse_qs(url.query).get("since", ())
+        cursor = parse_since(since[0]) if len(since) == 1 else None
+        try:
+            self.stream(self.server.pane(pane), cursor)
+        except (ConnectionError, TimeoutError):
+            pass
+
+    def stream(self, pane, cursor):
+        self.connection.settimeout(10)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "close")
+        self.end_headers()
+
+        announced, previous_reason = False, None
+        ping = time.monotonic() + PING_INTERVAL
+        while True:
+            events, cursor, announced, previous_reason = pane.events(
+                cursor, announced=announced, previous_reason=previous_reason)
+            for event, data in events:
+                self.wfile.write(sse(event, data))
+            now = time.monotonic()
+            if now >= ping:
+                self.wfile.write(b": ping\n\n")
+                ping = now + PING_INTERVAL
+            self.wfile.flush()
+            time.sleep(0.25)
+
+
+def listen_address(value):
+    try:
+        host, port = value.rsplit(":", 1)
+        ip = ipaddress.ip_address(host.removeprefix("[").removesuffix("]"))
+        port = int(port)
+        if ip.is_loopback and 0 < port < 65536:
+            return str(ip), port
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError("expected a loopback IP and port (e.g. 127.0.0.1:8790)")
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--listen", type=listen_address, default="127.0.0.1:8790",
+                     help="loopback IP and port (default: 127.0.0.1:8790)")
+    cli.add_argument("--allow-login", action="append", help="allow this Tailscale login (repeatable)")
+    cli.add_argument("--insecure-no-auth", action="store_true", help="skip login checks for local tests")
+    cli.add_argument("--rex", default="rex", help="path to Rex (default: rex on PATH)")
+    args = cli.parse_args()
+    try:
+        allowed = args.allow_login or ([] if args.insecure_no_auth else [node_login()])
+        with Server(args.listen, Resolver(args.rex), allowed, args.insecure_no_auth) as server:
+            server.serve_forever()
+    except KeyboardInterrupt:
+        return
+    except (OSError, ValueError) as exc:
+        cli.exit(1, f"{cli.prog}: {exc}\n")

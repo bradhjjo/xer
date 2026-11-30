@@ -1,0 +1,109 @@
+import json
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from chatfeed.parsers import Parser
+
+
+def lines(*records):
+    return b"".join(json.dumps(record, ensure_ascii=False).encode() + b"\n" for record in records)
+
+
+class ParserTest(unittest.TestCase):
+    def test_claude_tool_and_user_filters(self):
+        parser = Parser("claude")
+
+        def claude(kind, ident, content, **fields):
+            return dict(type=kind, uuid=ident, message={"content": content}, **fields)
+
+        tool = {"type": "tool_use", "id": "call", "name": "Bash", "input": {"command": "x" * 300}}
+        rows = parser.feed(lines(
+            claude("user", "hidden", "harness prompt", isMeta=True),
+            claude("user", "hidden2", "<system-reminder>context</system-reminder>"),
+            claude("user", "u", "안녕"),
+            claude("assistant", "a", [{"type": "thinking", "thinking": "hidden"}, tool]),
+        ))
+        self.assertEqual([row["id"] for row in rows], ["u", "call"])
+        self.assertEqual([row["turn"] for row in rows], ["u", "u"])
+        self.assertEqual(rows[1]["tool"]["status"], "running")
+        self.assertLessEqual(len(rows[1]["tool"]["input"]), 240)
+
+        denied = claude("user", "denial", [
+            {"type": "tool_result", "tool_use_id": "call", "is_error": True, "content": "No"}
+        ], toolDenialBeforeRun=True)
+        final, = parser.feed(lines(denied))
+        self.assertEqual((final["id"], final["tool"]["status"]), ("call", "denied"))
+        self.assertEqual(parser.feed(lines(denied)), [])
+
+    def test_codex_chunked_lines_and_tool_updates(self):
+        parser = Parser("codex")
+
+        def codex(kind, event, **payload):
+            return {"type": kind, "payload": {"type": event, **payload}}
+
+        start = lines(
+            codex("event_msg", "task_started", turn_id="t"),
+            codex("response_item", "message", role="user", content="hidden raw context"),
+            codex("event_msg", "item_completed",
+                  item={"type": "UserMessage", "id": "u", "content": [{"type": "text", "text": "안녕"}]}),
+        )
+        split = start.index("안".encode()) + 1
+        self.assertEqual(parser.feed(start[:split]), [])
+        user, = parser.feed(start[split:])
+        self.assertEqual((user["id"], user["text"], user["turn"]), ("u", "안녕", "t"))
+
+        rows = parser.feed(lines(
+            codex("response_item", "function_call", call_id="a", name="read", arguments="x" * 400),
+            codex("response_item", "custom_tool_call", call_id="b", name="exec_command",
+                  input='{"sandbox_permissions":"require_escalated"}'),
+            codex("response_item", "function_call_output", call_id="a", output="y" * 400),
+            codex("response_item", "custom_tool_call_output", call_id="b", output="aborted by user"),
+            codex("event_msg", "item_completed",
+                  item={"type": "AgentMessage", "id": "done", "content": [{"type": "Text", "text": "Done"}]}),
+            codex("response_item", "message", role="assistant", id="done",
+                  content=[{"type": "output_text", "text": "Done"}]),
+        ))
+        self.assertEqual([(row["id"], row["tool"]["status"] if row["tool"] else row["text"]) for row in rows],
+                         [("a", "running"), ("b", "running"), ("a", "completed"), ("b", "denied"),
+                          ("done", "Done")])
+        self.assertTrue(all(row["partial"] is False for row in rows))
+        self.assertEqual(len(rows[2]["tool"]["output"]), 240)
+
+    def test_pi_tool_replacement_and_branch_reset(self):
+        parser = Parser("pi")
+
+        def pi(ident, parent, role, content, **fields):
+            return dict(type="message", id=ident, parentId=parent,
+                        message=dict(role=role, content=content, **fields))
+
+        rows = parser.feed(lines(
+            dict(type="session", version=3),
+            pi("u", None, "user", "hello"),
+            pi("internal", "u", "system", "hidden"),
+            pi("a", "internal", "assistant", [
+                {"type": "thinking", "thinking": "hidden"},
+                {"type": "toolCall", "id": "call", "name": "read", "arguments": {}},
+            ]),
+            pi("r", "a", "toolResult", "Blocked by user", isError=True, toolCallId="call"),
+        ))
+        self.assertEqual([row["id"] for row in rows], ["u", "a:tool:1", "a:tool:1"])
+        self.assertEqual([row["tool"]["status"] for row in rows[1:]], ["running", "denied"])
+        self.assertFalse(parser.reset)
+        updated = parser.feed(lines(pi("b", "u", "assistant", [{"type": "text", "text": "new branch"}])))
+        self.assertTrue(parser.reset)
+        self.assertEqual([row["id"] for row in updated], ["u", "b"])
+        self.assertEqual(list(parser.items), ["u", "b"])
+
+    def test_invalid_json_and_unfinished_line(self):
+        parser = Parser("claude")
+        self.assertEqual(parser.feed(b'bad json\n{"type":"user","uuid":"u",'), [])
+        self.assertEqual(parser.feed(b'"message":{"content":"hi"}}'), [])
+        user, = parser.feed(b"\n")
+        self.assertEqual(user["text"], "hi")
+
+
+if __name__ == "__main__":
+    unittest.main()

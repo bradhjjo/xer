@@ -1,0 +1,61 @@
+# xer chat feed protocol (v1)
+
+The chat feed is a small desktop service. It reads the session log of the coding agent running in a
+Rex pane and streams that conversation to xer, so xer can show the pane as a chat. It never writes to
+the agent: xer sends messages the way it sends any input, through Rex into the pane.
+
+## Transport
+
+- The service listens on loopback only (default `127.0.0.1:8790`).
+- It is published to the tailnet with Tailscale Serve, for example
+  `tailscale serve --bg --https=8790 http://127.0.0.1:8790`, giving
+  `https://<desktop>.<tailnet>.ts.net:8790`. That base URL is what the user puts in xer's host settings.
+- Authorization: a request is served only when it comes from loopback **and** carries the
+  `Tailscale-User-Login` header that Tailscale Serve adds, and that login is allowed. Allowed logins
+  default to the login that owns this machine's Tailscale node (`tailscale status --json`), and can be
+  set with `--allow-login` (repeatable). Anything else gets `403`. `--insecure-no-auth` exists for tests.
+
+## Endpoints
+
+### `GET /v1/health`
+`200 {"ok": true, "version": "<service version>", "protocol": 1}`
+
+### `GET /v1/panes/{blockId}/chat?since=<generation>:<seq>`
+`{blockId}` is the Rex block id, such as `block:01a2…` (URL-encoded). `since` is optional.
+Response: `text/event-stream` (Server-Sent Events, UTF-8). Each event has an `event:` name and one
+`data:` line of JSON.
+
+| event | data | meaning |
+|---|---|---|
+| `hello` | `{"pane","agent","session","generation"}` | The pane runs a supported agent (`claude`, `codex`, `pi`) and this is its current session. Sent first, and again when the session changes. |
+| `reset` | `{"generation"}` | Drop every item you have: a new session (such as `/clear`) or a resume that can't continue from `since`. Items of the new generation follow. |
+| `item` | a chat item (below) | Add it, or replace the item with the same `id`. |
+| `synced` | `{"generation","seq"}` | The backlog has been sent; later items are live. |
+| `unsupported` | `{"reason"}` | No supported agent in the pane (or the pane is gone). The service keeps checking about every 2 s and sends `hello` when one appears. |
+
+A comment line `: ping` is sent every 15 s so dead connections are noticed.
+
+Resume: if `since` names the current generation, only items with a larger `seq` are sent (after
+`hello`). Otherwise the service sends `hello`, `reset`, then the whole conversation. `seq` grows by one
+for every `item` event in a generation, including re-sent (replaced) items.
+
+### Chat item
+```json
+{"id": "…", "turn": "… or null", "role": "user|assistant|tool|notice", "text": "markdown or plain",
+ "tool": null | {"name": "…", "input": "short summary", "output": "short summary or null",
+                 "status": "running|completed|error|denied"},
+ "ts": "ISO-8601 or null", "partial": false, "seq": 12}
+```
+Only what the agent's own TUI shows as conversation is sent: no system prompts, injected context,
+hooks, thinking or metadata. Tool input/output summaries are at most 240 characters.
+Session logs record a message when it is complete, so `partial` is false in v1; xer shows that the
+agent is still answering from Rex's program status, not from the feed.
+
+## Finding a pane's session
+
+1. `rex block call -b <blockId> process` gives the foreground process (pid, cwd) and its ancestry.
+2. The agent is detected from the command lines of the foreground process and its descendants.
+3. The session file is found per agent (open file descriptors, session-id naming, cwd and start
+   time), and checked again every 2 s so `/clear`, `/new` or `/resume` switch to the new file.
+   When it is ambiguous (two candidates), the service picks none and sends `unsupported` with the
+   reason rather than showing another conversation.

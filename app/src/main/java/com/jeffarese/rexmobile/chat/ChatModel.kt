@@ -1,0 +1,63 @@
+package com.jeffarese.rexmobile.chat
+
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.Serializable
+
+/**
+ * One entry of an agent's conversation as the desktop chat feed (desktop/chatfeed) sends it.
+ * The feed reads the agent's own session log, so this is what the agent recorded, not what
+ * its TUI happened to draw. An item that arrives again with the same [id] replaces the earlier
+ * one, such as a tool call that has finished.
+ */
+@Serializable
+data class ChatItem(
+    val id: String,
+    val turn: String? = null,
+    /** user, assistant, tool or notice. Unknown roles are shown as notices. */
+    val role: String,
+    /** Markdown for user and assistant items, plain text for notices, often empty for tools. */
+    val text: String = "",
+    val tool: ChatTool? = null,
+    /** ISO-8601, or null when the log has no time for it. */
+    val ts: String? = null,
+    val partial: Boolean = false,
+    /** The feed's order within one [ChatFeedState.generation]; used to resume after a drop. */
+    val seq: Long = 0,
+)
+
+@Serializable
+data class ChatTool(
+    val name: String,
+    val input: String? = null,
+    val output: String? = null,
+    /** running, completed, error or denied. */
+    val status: String,
+)
+
+sealed interface ChatFeedStatus {
+    /** The host has no chat feed address in its settings. */
+    data object NotConfigured : ChatFeedStatus
+    data object Connecting : ChatFeedStatus
+    /** Streaming: [ChatFeedState.items] holds the whole conversation so far. */
+    data object Live : ChatFeedStatus
+    /** The feed answered but has no supported agent in this pane, such as a plain shell. */
+    data class Unsupported(val reason: String) : ChatFeedStatus
+    /** The feed can't be reached or failed; it is retried with a backoff. */
+    data class Offline(val message: String) : ChatFeedStatus
+}
+
+data class ChatFeedState(
+    val status: ChatFeedStatus = ChatFeedStatus.Connecting,
+    /** claude, codex or pi, as the feed detected it. */
+    val agent: String? = null,
+    /** Changes when the agent starts another session (such as /clear); items are replaced, not merged. */
+    val generation: Long = 0,
+    /** In the order each id was first seen; a replaced item keeps its place. */
+    val items: List<ChatItem> = emptyList(),
+)
+
+/** The live conversation of one pane. Open it with [ChatFeeds.open] and close it when the chat view leaves. */
+interface ChatFeed {
+    val state: StateFlow<ChatFeedState>
+    fun close()
+}

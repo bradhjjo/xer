@@ -17,6 +17,8 @@ data class HostConfig(
     /** The server's base URL, such as https://studio-rex.tail1234.ts.net. */
     val url: String,
     val icon: String? = null,
+    /** The desktop chat feed's base URL, such as https://studio.tail1234.ts.net:8790, or null when not set up. */
+    val chatFeedUrl: String? = null,
 )
 
 /** The hosts this phone connects to, kept in shared preferences. */

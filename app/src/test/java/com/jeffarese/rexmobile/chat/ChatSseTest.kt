@@ -1,0 +1,26 @@
+package com.jeffarese.rexmobile.chat
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ChatSseTest {
+    @Test fun `parses comments multiline data and all line endings across chunks`() {
+        val stream = "\uFEFF: ping\r\nevent: hello\r\ndata: {\"agent\":\"pi\",\n" +
+            "data:  \"generation\":7}\r\r: ping\n\nevent: item\ndata: 값 🐈\n\n"
+        val parser = ChatSseParser()
+        val events = stream.flatMap { parser.feed(charArrayOf(it)) }
+        assertEquals(listOf(
+            ChatSseEvent("hello", "{\"agent\":\"pi\",\n \"generation\":7}"),
+            ChatSseEvent("item", "값 🐈"),
+        ), events)
+        assertEquals(ChatEvent.Hello("pi", 7), events.first().decode())
+    }
+
+    @Test fun `waits for blank line and distinguishes empty data from no data`() {
+        val parser = ChatSseParser()
+        assertTrue(parser.feed("event: unused\n\n: ping\nignored\ndata\n".toCharArray()).isEmpty())
+        assertEquals(listOf(ChatSseEvent("message", "")), parser.feed(charArrayOf('\n')))
+        assertTrue(parser.feed("event: item\ndata: unfinished".toCharArray()).isEmpty())
+    }
+}

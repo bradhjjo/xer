@@ -78,6 +78,9 @@ class AppModel(
 
     val hostStore = HostStore(context)
 
+    /** The chat view's source: each pane's conversation from the desktop chat feed. */
+    val chatFeeds = com.jeffarese.rexmobile.chat.ChatFeeds(scope, http)
+
     /** Small UI preferences, such as the terminal size mode. */
     val prefs = context.getSharedPreferences("ui", Context.MODE_PRIVATE)
 

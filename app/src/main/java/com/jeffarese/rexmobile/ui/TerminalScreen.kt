@@ -7,6 +7,8 @@ import android.content.res.Configuration
 import android.os.Build
 import android.os.SystemClock
 import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -93,8 +95,10 @@ import androidx.compose.ui.layout.VerticalAlignmentLine
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
@@ -103,8 +107,11 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.jeffarese.rexmobile.chat.ChatFeed
+import com.jeffarese.rexmobile.chat.ChatFeedStatus
 import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.ConnStatus
+import com.jeffarese.rexmobile.model.HostConfig
 import com.jeffarese.rexmobile.model.HostConnection
 import com.jeffarese.rexmobile.model.KeepScreenOn
 import com.jeffarese.rexmobile.rex.StreamState
@@ -117,6 +124,7 @@ import com.jeffarese.rexmobile.terminal.RemoteKey
 import com.jeffarese.rexmobile.terminal.RemoteTerminal
 import com.jeffarese.rexmobile.terminal.ScreenInfo
 import com.jeffarese.rexmobile.terminal.ScreenPrompt
+import com.jeffarese.rexmobile.terminal.ScreenReader
 import com.jeffarese.rexmobile.terminal.SurveyAnswer
 import com.jeffarese.rexmobile.terminal.TerminalViewport
 import kotlin.math.max
@@ -142,9 +150,11 @@ internal fun TerminalScreen(
     onSettings: () -> Unit = {},
     registerPaletteShortcut: (((() -> Unit)?) -> Unit)? = null,
     onOverview: () -> Unit = {},
-    onHosts: () -> Unit = {},
+    onHosts: (() -> Unit)? = null,
     routeActive: Boolean = true,
     inputHistory: PaneInputHistory = remember { PaneInputHistory() },
+    // Null means the app's feeds. A default that reads [model] fails ART's verifier in this composable.
+    openChatFeed: ((HostConfig, String) -> ChatFeed)? = null,
 ) {
     val conn = model.connection(target.hostId)
     if (conn == null) {
@@ -227,6 +237,9 @@ internal fun TerminalScreen(
     }
 
     val settings = model.settings
+    val chatPane = blockId?.let { remember(model, conn.id, it) { paneChat(model, conn.id, it) } }
+    val chatShown = chatPane?.shown == true
+    val chat = blockId?.let { observeChatFeed(conn.config, it, openChatFeed ?: model.chatFeeds::open, active && chatShown) }
     val phoneMode by settings.phoneMode.flow.collectOnMain()
     var directTyping by rememberSaveable { mutableStateOf(false) }
     var paletteShown by remember { mutableStateOf(false) }
@@ -374,9 +387,11 @@ internal fun TerminalScreen(
 
     val modifiers = remember { StickyModifiers() }
     viewport.onModifiersConsumed = { modifiers.clear() }
-    viewport.onTap = { if (directTyping) viewport.showKeyboard() }
+    viewport.onTap = { if (directTyping && !chatShown) viewport.showKeyboard() }
     // Esc from a hardware keyboard goes to the server as a key, encoded for the program's keyboard mode.
-    viewport.onRemoteKey = terminal?.let { t -> { key: RemoteKey -> if (active && !paneSwitch.inputBlocked) t.sendKey(key) } }
+    viewport.onRemoteKey = terminal?.let { t ->
+        { key: RemoteKey -> if (active && !chatShown && !paneSwitch.inputBlocked) t.sendKey(key) }
+    }
     LaunchedEffect(modifiers) {
         snapshotFlow { Triple(modifiers.shift, modifiers.ctrl, modifiers.alt) }.collect { (s, c, a) ->
             viewport.stickyShift = s
@@ -386,10 +401,19 @@ internal fun TerminalScreen(
     }
     val composerFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
     // Whether direct typing was on the last time it changed, so turning it off can be told from opening a tab.
     val typingBefore = remember { booleanArrayOf(false) }
-    LaunchedEffect(directTyping, terminal, active) {
+    SideEffect {
+        viewport.descendantFocusability = if (chatShown) ViewGroup.FOCUS_BLOCK_DESCENDANTS else ViewGroup.FOCUS_BEFORE_DESCENDANTS
+        viewport.importantForAccessibility = if (chatShown) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+    }
+    LaunchedEffect(directTyping, terminal, active, chatShown) {
         if (!active) return@LaunchedEffect
+        if (chatShown) {
+            viewport.hideKeyboard()
+            return@LaunchedEffect
+        }
         val leaving = typingBefore[0] && !directTyping
         typingBefore[0] = directTyping
         when {
@@ -440,7 +464,7 @@ internal fun TerminalScreen(
     val isClaude = claudeProgram || claudeFooter || footerSeen
     // Only while connected is the status and screen read current: a dropped connection leaves them as they were.
     val live = state.status == ConnStatus.ONLINE && streamState == StreamState.LIVE
-    val sideChatAvailable = ready && live && !syncing && !catchingUp && (claudeProgram || claudeFooter)
+    val sideChatAvailable = !chatShown && ready && live && !syncing && !catchingUp && (claudeProgram || claudeFooter)
     val sideChat = rememberSideChat(viewport, terminal, sideChatAvailable)
     val working = agentWorking(live, status?.state, interruptible)
     val keepScreenOn by settings.keepScreenOn.flow.collectOnMain()
@@ -473,6 +497,23 @@ internal fun TerminalScreen(
         else -> null
     }
     val agentPane = programOf(meta).startsWith("claude") || meta?.statuses?.isNotEmpty() == true
+    // The chat's decisions live outside this composable: it is at the size where one more local
+    // makes the compiler hand ART code its verifier rejects.
+    if (chatShown) SideEffect { noteChatSupport(chatPane, chat?.status, conn.config, programOf(meta)) }
+    val switchChat = {
+        if (chatPane != null) {
+            focus.clearFocus()
+            keyboard?.hide()
+            modifiers.clear()
+            chatPane.shown = !chatPane.shown
+        }
+    }
+    val chatToggle = chatPane?.let {
+        chatViewCommand(chatShown, chatUnavailable(it, conn.config, programOf(meta), isClaude), switchChat)
+    }
+    val sendChat = { text: String ->
+        sendChatToPane(text, terminal, conn, chatShown && chatPane.shown, acceptsInput, paneSwitch.inputBlocked)
+    }
 
     fun copy(text: String) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -537,7 +578,8 @@ internal fun TerminalScreen(
                 model = model, host = conn, sessionId = sid,
                 terminal = terminal, switch = paneSwitch, selectPane = selectPane,
                 active = active, paneOrder = paneIds, tabOrder = windows.map { it.windowId }, orderedTab = orderedTab && nextWindow != null,
-                modifier = Modifier.fillMaxSize().padding(top = TERMINAL_BAR_HEIGHT, bottom = handleHeight),
+                modifier = Modifier.fillMaxSize().padding(top = TERMINAL_BAR_HEIGHT, bottom = handleHeight)
+                    .then(if (chatShown) Modifier.clearAndSetSemantics { } else Modifier),
             )
             // The last screen stays while it reconnects, faded so it doesn't pass for current. Not at
             // once: a stream resumed on return reconnects in a few dozen milliseconds, which would flicker.
@@ -581,12 +623,26 @@ internal fun TerminalScreen(
                     modifier = Modifier.align(Alignment.TopCenter).padding(top = TERMINAL_BAR_HEIGHT),
                 )
             }
+            // Fade an opaque chat over the live viewport, not between two viewport owners.
+            key(chatPane) {
+                androidx.compose.animation.AnimatedVisibility(
+                    // Over the pane handle too: the chat runs down to its composer, as one panel.
+                    chatShown && chat != null, Modifier.fillMaxSize().padding(top = TERMINAL_BAR_HEIGHT),
+                    enter = fadeIn(Motion.fade()), exit = fadeOut(Motion.fade()),
+                ) {
+                    if (chatPane != null && chat != null) ChatView(
+                        chat, chatPane.scroll, working = status?.state == "working" && live,
+                        onTerminal = { if (chatPane.shown) switchChat() }, onHostSettings = onHosts,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
             BottomOverlay(
                 info = info,
-                // A prompt read before the stream dropped, or before it has redrawn, may be gone.
-                live = ready && live && !syncing,
-                blocked = status?.takeIf { it.state == "blocked" }?.let { it.msg ?: "Waiting for you" },
-                scrolledBack = { scrolledBack },
+                // Chat uses the current stream even when the covered viewport hasn't drawn yet.
+                live = live && !syncing && (ready || chatShown && acceptsInput && !catchingUp),
+                blocked = status?.takeIf { it.state == "blocked" && !chatShown }?.let { it.msg ?: "Waiting for you" },
+                scrolledBack = { !chatShown && scrolledBack },
                 onJump = viewport::scrollToBottom,
                 onChoose = controls::choose,
                 onHighlight = controls::highlight,
@@ -602,12 +658,15 @@ internal fun TerminalScreen(
                     terminal?.answerSurvey(survey, answer)
                     viewport.scrollToBottom()
                 },
+                promptsOnly = chatShown,
+                chatToolInput = chat?.items?.lastOrNull { it.tool?.status == "running" }?.tool?.input.takeIf { chatShown },
             )
-            commandsOverlay.content?.let { panel ->
+            commandsOverlay.content?.takeUnless { chatShown }?.let { panel ->
                 Box(Modifier.align(Alignment.BottomCenter).padding(bottom = handleHeight).keepTapsOffTerminal()) { panel() }
             }
             androidx.compose.animation.AnimatedVisibility(
-                handleShown, Modifier.align(Alignment.BottomCenter).height(handleHeight).clipToBounds(),
+                // The chat covers the handle's strip; switching panes waits for Terminal view.
+                handleShown && !chatShown, Modifier.align(Alignment.BottomCenter).height(handleHeight).clipToBounds(),
                 enter = fadeIn(Motion.fade()), exit = fadeOut(Motion.fade()),
             ) {
                 key(win?.windowId) {
@@ -621,7 +680,7 @@ internal fun TerminalScreen(
                     )
                 }
             }
-            PullUpGauge(sideChat.progress, Modifier.align(Alignment.BottomCenter).padding(bottom = handleHeight + 12.dp))
+            if (!chatShown) PullUpGauge(sideChat.progress, Modifier.align(Alignment.BottomCenter).padding(bottom = handleHeight + 12.dp))
             key(win?.windowId) {
                 PaneMap(
                     panes = placedPanes,
@@ -647,6 +706,14 @@ internal fun TerminalScreen(
                 modifier = Modifier.align(Alignment.TopCenter),
             ) {
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    chatToggle?.let { command ->
+                        DropdownMenuItem(text = {
+                            Column {
+                                Text(command.title)
+                                command.subtitle?.let { Text(it, color = Rex.textDim, fontSize = 12.sp) }
+                            }
+                        }, onClick = { menu = false; command.run() })
+                    }
                     DropdownMenuItem(text = { Text(addTab.title) }, enabled = opening == null, onClick = {
                         menu = false
                         addTab.run()
@@ -699,31 +766,39 @@ internal fun TerminalScreen(
             }
         }
 
-        // Input
-        InputPanel(
-            blockId = blockId,
-            model = model,
-            controls = controls,
-            info = info,
-            isClaude = isClaude,
-            working = working,
-            directTyping = directTyping,
-            hint = when {
-                noteInBox -> "Ask Claude about the note…"
-                agentPane -> "Message ${displayProgram(meta).ifBlank { "the agent" }}…"
-                else -> "Run a command…"
-            },
-            onPaste = {
-                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.let(controls::paste)
-            },
-            onToggleTyping = { directTyping = !directTyping },
-            overlay = commandsOverlay,
-            waiting = waiting,
-            shell = !agentPane && !isClaude,
-            composerFocus = composerFocus,
-            onTyped = touched,
-        )
+        AnimatedContent(chatShown, transitionSpec = { Motion.crossFade() }, label = "pane input") { showChat ->
+            if (showChat && chatPane != null) {
+                when (chat?.status) {
+                    ChatFeedStatus.NotConfigured, is ChatFeedStatus.Unsupported ->
+                        Spacer(Modifier.navigationBarsPadding())
+                    else -> ChatBottom(chatPane, sendChat, chatShown && active,
+                        awaitingApproval = live && !syncing && info.value.prompt?.claudeQuestion == false)
+                }
+            } else InputPanel(
+                blockId = blockId,
+                model = model,
+                controls = controls,
+                info = info,
+                isClaude = isClaude,
+                working = working,
+                directTyping = directTyping,
+                hint = when {
+                    noteInBox -> "Ask Claude about the note…"
+                    agentPane -> "Message ${displayProgram(meta).ifBlank { "the agent" }}…"
+                    else -> "Run a command…"
+                },
+                onPaste = {
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.let(controls::paste)
+                },
+                onToggleTyping = { directTyping = !directTyping },
+                overlay = commandsOverlay,
+                waiting = if (chatShown) "Chat view is open" else waiting,
+                shell = !agentPane && !isClaude,
+                composerFocus = composerFocus,
+                onTyped = touched,
+            )
+        }
         if (rootFeedback == null) ManagementSnackbarHost(feedback)
     }
 
@@ -735,6 +810,7 @@ internal fun TerminalScreen(
         current = Target(conn.id, sid, win?.windowId ?: target.windowId, blockId),
         actions = if (paletteShown) buildList {
             if (opening == null) addAll(listOfNotNull(addTab, splitRight, splitDown))
+            chatToggle?.let { add(it) }
             addAll(listOf(fit, copyScreen, copyAll, reconnect))
             if (win != null) add(renameTabCommand)
             if (blockId != null) add(closePane)
@@ -761,7 +837,7 @@ internal fun TerminalScreen(
             },
             onAddHost = {
                 overviewShown = false
-                onHosts()
+                onHosts?.invoke()
             },
             modifier = Modifier.statusBarsPadding().navigationBarsPadding()
                 .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
@@ -1215,12 +1291,14 @@ internal fun BottomOverlay(
     onFyi: (FyiNote, FyiAction) -> Unit = { _, _ -> },
     onReadFyi: () -> Unit = {},
     onSurvey: (ClaudeSurvey, SurveyAnswer) -> Unit = { _, _ -> },
+    promptsOnly: Boolean = false,
+    chatToolInput: String? = null,
 ) {
     val prompt = info.value.prompt?.takeIf { live }
     val haptics = rememberViewHaptics()
     // Claude's note shows when no prompt does. The same note opened or scrolled is the same card; a
     // new one opens again, and new buttons wait a moment, as Claude ignores their digits at first.
-    val fyi = info.value.fyi?.takeIf { live && prompt == null }
+    val fyi = info.value.fyi?.takeIf { !promptsOnly && live && prompt == null }
     var fyiCollapsed by remember(fyi?.headline) { mutableStateOf(false) }
     val fyiButtons = fyi?.let { it.headline to it.actions }
     var fyiReady by remember(fyiButtons) { mutableStateOf(false) }
@@ -1240,7 +1318,7 @@ internal fun BottomOverlay(
     // Claude's survey shows when no prompt does, over any note, which has no buttons meanwhile. Its
     // answers wait a moment too, and one tapped holds the rest until the survey changes, or for a
     // while if it doesn't.
-    val survey = info.value.survey?.takeIf { live && prompt == null }
+    val survey = info.value.survey?.takeIf { !promptsOnly && live && prompt == null }
     var surveyReady by remember(survey) { mutableStateOf(false) }
     LaunchedEffect(survey) {
         delay(FYI_ARM_MS)
@@ -1352,7 +1430,9 @@ internal fun BottomOverlay(
                         modifier = Modifier.keepTapsOffTerminal(),
                     )
                 } else {
-                    PromptCard(p, onChoose = choose, onCollapse = { collapsed = true }, modifier = Modifier.keepTapsOffTerminal())
+                    val display = if (p.context.isEmpty() && !chatToolInput.isNullOrBlank())
+                        p.copy(context = listOf(chatToolInput)) else p
+                    PromptCard(display, onChoose = choose, onCollapse = { collapsed = true }, modifier = Modifier.keepTapsOffTerminal())
                 }
             }
         }

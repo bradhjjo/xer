@@ -1,0 +1,1 @@
+Open Chat view from the terminal’s ⋯ menu or command palette. With a desktop chat feed configured, you can read Claude Code, Codex, and Pi conversations, inspect tool inputs and outputs, and reply. Switch back to Terminal view at any time. Unsent chat drafts are kept when switching views.

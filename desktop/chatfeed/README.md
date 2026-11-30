@@ -1,0 +1,58 @@
+# xer chat feed
+
+Run the feed on the Linux desktop that runs Rex and the agents. It needs Python 3.9+, access to
+the agents' files and `/proc` entries, and a Rex CLI that supports `block call … process`.
+Run it as the same desktop user as Rex and the agents.
+
+## Install
+
+From the repository root:
+
+```sh
+install -d ~/.local/lib/xer-chatfeed ~/.local/bin ~/.config/systemd/user
+cp -r desktop/chatfeed/chatfeed ~/.local/lib/xer-chatfeed/
+install -m 755 desktop/chatfeed/xer-chatfeed ~/.local/lib/xer-chatfeed/xer-chatfeed
+ln -sfn ~/.local/lib/xer-chatfeed/xer-chatfeed ~/.local/bin/xer-chatfeed
+install -m 644 desktop/chatfeed/xer-chatfeed.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now xer-chatfeed.service
+```
+
+The unit listens on `127.0.0.1:8790`. If systemd cannot find your Rex binary, use
+`systemctl --user edit xer-chatfeed.service` and set the full path in an override:
+
+```ini
+[Service]
+ExecStart=
+ExecStart=%h/.local/bin/xer-chatfeed --rex /absolute/path/to/rex
+```
+
+After editing, run `systemctl --user restart xer-chatfeed.service`. Check startup with
+`journalctl --user -u xer-chatfeed.service -n 30`.
+
+## Connect xer
+
+Publish the loopback port with Tailscale Serve on the desktop:
+
+```sh
+tailscale serve --bg --https=8790 http://127.0.0.1:8790
+```
+
+In xer, open **Hosts**, edit the matching Rex host, and enter the HTTPS base URL printed by Serve
+(for example, `https://desktop.example.ts.net:8790`) as the **Chat feed address**.
+
+## Access and session matching
+
+Requests must arrive on loopback with a Tailscale Serve login header. By default the service
+allows the owner of the desktop's Tailscale node. Repeat `--allow-login user@example.com` in the
+unit's `ExecStart` to set an explicit allowlist. Each allowed login can read chats from every
+resolvable pane. Keep the Serve endpoint private to your tailnet. Local processes can supply
+their own headers, so run the service on a machine where you trust other local users and
+processes. Use `--insecure-no-auth` only for local testing.
+
+The feed reads local session logs for Claude Code, Codex, and Pi. Panes with no matching file
+or multiple plausible files show an unsupported reason until the mapping becomes unambiguous.
+Sessions running on another host need the feed on that host. Pi tree changes are visible once
+the session log contains a new entry on the selected branch.
+
+See [PROTOCOL.md](PROTOCOL.md) for the HTTP contract.

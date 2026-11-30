@@ -1,0 +1,481 @@
+package com.jeffarese.rexmobile.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.material3.ripple
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.drawscope.clipPath
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.speech.RecognizerIntent
+import android.speech.tts.TextToSpeech
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.jeffarese.rexmobile.chat.ChatFeed
+import com.jeffarese.rexmobile.chat.ChatFeedState
+import com.jeffarese.rexmobile.chat.ChatFeedStatus
+import com.jeffarese.rexmobile.chat.ChatItem
+import com.jeffarese.rexmobile.chat.ChatTool
+import com.jeffarese.rexmobile.model.AppModel
+import com.jeffarese.rexmobile.model.HostConfig
+import com.jeffarese.rexmobile.terminal.ScreenInfo
+import com.jeffarese.rexmobile.terminal.ScreenReader
+import com.jeffarese.rexmobile.terminal.RemoteTerminal
+import com.jeffarese.rexmobile.terminal.RemoteKey
+import com.jeffarese.rexmobile.rex.StreamState
+import com.jeffarese.rexmobile.model.HostConnection
+import com.jeffarese.rexmobile.model.ConnStatus
+import kotlinx.coroutines.launch
+
+internal class PaneChatState {
+    var shown by mutableStateOf(false)
+    val scroll = LazyListState()
+    var draft by mutableStateOf("")
+    var error by mutableStateOf<String?>(null)
+    var unsupportedFor by mutableStateOf<Pair<String?, String>?>(null)
+}
+
+private val paneChats = java.util.WeakHashMap<AppModel, MutableMap<Pair<String, String>, PaneChatState>>()
+
+internal fun paneChat(model: AppModel, hostId: String, blockId: String): PaneChatState =
+    paneChats.getOrPut(model) { mutableMapOf() }.getOrPut(hostId to blockId) { PaneChatState() }
+
+internal fun chatViewCommand(shown: Boolean, unavailable: String?, toggle: () -> Unit) = PaletteCommand(
+    "chat-view", if (shown) "Terminal view" else "Chat view", unavailable.takeUnless { shown },
+    listOf("chat", "terminal", "toggle"), toggle,
+)
+
+@Composable
+internal fun observeChatFeed(
+    host: HostConfig,
+    blockId: String,
+    open: (HostConfig, String) -> ChatFeed,
+    enabled: Boolean,
+): ChatFeedState {
+    var feed by remember(host, blockId) { mutableStateOf<ChatFeed?>(null) }
+    var snapshot by remember(host, blockId) { mutableStateOf(ChatFeedState()) }
+    DisposableEffect(host, blockId, enabled) {
+        val opened = if (enabled && !host.chatFeedUrl.isNullOrBlank()) open(host, blockId) else null
+        feed = opened
+        onDispose { opened?.close() }
+    }
+    LaunchedEffect(feed) {
+        val opened = feed ?: return@LaunchedEffect
+        opened.state.collect { snapshot = it }
+    }
+    return if (host.chatFeedUrl.isNullOrBlank()) ChatFeedState(ChatFeedStatus.NotConfigured) else snapshot
+}
+
+@Composable
+internal fun ChatView(
+    state: ChatFeedState,
+    scroll: LazyListState,
+    working: Boolean,
+    onTerminal: () -> Unit,
+    onHostSettings: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    composer: (@Composable () -> Unit)? = null,
+) {
+    Box(modifier.background(ChatLook.outside).keepTapsOffTerminal().padding(horizontal = 8.dp, vertical = 4.dp)) {
+        val panelShape = RoundedCornerShape(12.dp)
+        Box(
+            // Clipped while drawing, not as a layer: a clipping layer also clips touches to its outline.
+            Modifier.fillMaxSize().background(ChatLook.panel, panelShape).border(1.dp, ChatLook.panelEdge, panelShape)
+                .drawWithContent {
+                    val outline = panelShape.createOutline(size, layoutDirection, this)
+                    clipPath(Path().apply { addOutline(outline) }) { this@drawWithContent.drawContent() }
+                },
+        ) {
+            when (val status = state.status) {
+                ChatFeedStatus.NotConfigured -> ChatExplanation("Chat isn’t configured for this host.", "Host settings", onHostSettings)
+                is ChatFeedStatus.Unsupported -> ChatExplanation(
+                    status.reason.ifBlank { "No supported agent in this pane." }, "Terminal view", onTerminal,
+                )
+                else -> {
+                    when {
+                        state.items.isNotEmpty() -> ChatTranscript(state, scroll, working, Modifier.fillMaxSize())
+                        status == ChatFeedStatus.Connecting -> ChatExplanation("Connecting to chat…")
+                        working -> Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.TopStart) {
+                            Text("Answering…", style = ChatLook.body.copy(color = ChatLook.muted))
+                        }
+                    }
+                    if (status is ChatFeedStatus.Offline) Text(
+                        status.message.takeIf { it.isNotBlank() }?.let { "Chat offline · $it" } ?: "Chat offline",
+                        color = ChatLook.error, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp, start = 20.dp, end = 20.dp),
+                    )
+                }
+            }
+            if (composer != null) Box(Modifier.align(Alignment.BottomCenter)) { composer() }
+        }
+    }
+}
+
+@Composable
+private fun ChatExplanation(message: String, action: String = "", onAction: (() -> Unit)? = null) {
+    Column(Modifier.fillMaxSize().padding(20.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+        Text(message, style = ChatLook.body.copy(color = ChatLook.muted))
+        if (onAction != null) TextButton(onClick = onAction) { Text(action, color = ChatLook.chipText, fontSize = 16.sp) }
+    }
+}
+
+/** Room under the conversation for the floating composer, so the last message can scroll clear of it. */
+private val COMPOSER_CLEARANCE = 16.dp
+
+@Composable
+private fun ChatTranscript(state: ChatFeedState, scroll: LazyListState, working: Boolean, modifier: Modifier) {
+    val scope = rememberCoroutineScope()
+    val atLatest by remember(scroll) { derivedStateOf { !scroll.canScrollBackward } }
+    // Reverse layout anchors a growing last message; stable keys anchor the reader when history moves.
+    // Before remeasurement, reclaim index 0 only if the user is already following the live edge.
+    DisposableEffect(scroll, state.items.lastOrNull()?.id, working) {
+        if (atLatest) scroll.requestScrollToItem(0)
+        onDispose { }
+    }
+    val items = state.items
+    val rows = remember(items) {
+        buildList<MutableList<ChatItem>> {
+            for (item in items) {
+                val last = lastOrNull()
+                if (item.role == "tool" && item.tool != null && last?.first()?.let { it.role == "tool" && it.tool != null } == true) last.add(item)
+                else add(mutableListOf(item))
+            }
+        }
+    }
+    val turnEnds = remember(items, working) {
+        buildSet {
+            items.forEachIndexed { i, item ->
+                if (item.role != "assistant") return@forEachIndexed
+                // The turn ends here only if the next entry, tool or not, is the user's, or nothing while idle.
+                val next = items.getOrNull(i + 1)
+                if (next?.role == "user" || next == null && !working) add(item.id)
+            }
+        }
+    }
+    Box(modifier) {
+        LazyColumn(
+            state = scroll, reverseLayout = true,
+            modifier = Modifier.fillMaxSize().testTag("chat-transcript"),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 20.dp, bottom = COMPOSER_CLEARANCE),
+        ) {
+            if (working) item(key = 0) {
+                Text("Answering…", style = ChatLook.body.copy(color = ChatLook.muted),
+                    modifier = Modifier.padding(top = 16.dp).animateItem(Motion.fade(), Motion.size(), Motion.fade()))
+            }
+            items(rows.size, key = { rows[rows.lastIndex - it].first().id }) { index ->
+                val position = rows.lastIndex - index
+                val row = rows[position]
+                val previous = rows.getOrNull(position - 1)?.last()
+                val modifier = Modifier.padding(top = if (previous == null) 0.dp else entryGap(previous, row.first()))
+                    .animateItem(Motion.fade(), Motion.size(), Motion.fade())
+                if (row.first().role == "tool" && row.first().tool != null) ChatToolRow(row.mapNotNull { it.tool }, modifier)
+                else ChatEntry(row.first(), row.first().id in turnEnds, modifier)
+            }
+        }
+        if (!atLatest) IconButton(
+            onClick = { scope.launch { scroll.scrollToItem(0) } },
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = COMPOSER_CLEARANCE - 8.dp).size(40.dp)
+                .background(ChatLook.panel, CircleShape).border(1.dp, ChatLook.chipEdge, CircleShape),
+        ) { Icon(Icons.Outlined.ArrowDownward, "Jump to latest", tint = ChatLook.text, modifier = Modifier.size(22.dp)) }
+    }
+}
+
+/** Keep each prompt near its answer, with more space around the other entries. */
+private fun entryGap(previous: ChatItem, item: ChatItem) = when {
+    previous.role == "user" && item.role == "assistant" -> 13.dp
+    previous.role == "assistant" && item.role == "user" -> 12.5.dp
+    else -> 16.dp
+}
+
+@Composable
+private fun ChatEntry(item: ChatItem, turnEnd: Boolean, modifier: Modifier) {
+    when (item.role) {
+        "user" -> Box(modifier.fillMaxWidth().padding(start = 32.dp), contentAlignment = Alignment.CenterEnd) {
+            ChatMarkdown(item.text, Modifier.clip(RoundedCornerShape(12.dp))
+                .background(ChatLook.bubble).padding(12.dp))
+        }
+        "assistant" -> Column(modifier.fillMaxWidth()) {
+            ChatMarkdown(item.text, Modifier.fillMaxWidth())
+            if (turnEnd) ChatActions(item.text)
+        }
+        else -> Text(item.text, modifier, style = ChatLook.body.copy(color = ChatLook.muted))
+    }
+}
+
+@Composable
+private fun ChatActions(text: String) {
+    val context = LocalContext.current
+    val speech = rememberSpeech()
+    Row(Modifier.padding(top = 2.dp).offset(x = (-7.2).dp)) {
+        ChatAction(Icons.Outlined.ContentCopy, "Copy") { copyText(context, text) }
+        ChatAction(OutlinedPlay, "Read aloud") { speech(text) }
+    }
+}
+
+@Composable
+private fun ChatAction(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Box(Modifier.size(32.dp).roundClickable(label, onClick = onClick), contentAlignment = Alignment.Center) {
+        Icon(icon, label, tint = ChatLook.icon, modifier = Modifier.size(16.dp))
+    }
+}
+
+/** Reads text aloud with the system's speech engine, started on first use and shut down with the screen. */
+@Composable
+private fun rememberSpeech(): (String) -> Unit {
+    val context = LocalContext.current
+    val holder = remember { arrayOfNulls<TextToSpeech>(1) }
+    DisposableEffect(Unit) { onDispose { holder[0]?.shutdown() } }
+    return { text ->
+        val plain = text.replace(Regex("""[`*_#>]"""), "")
+        holder[0]?.speak(plain, TextToSpeech.QUEUE_FLUSH, null, "chat")
+            ?: run { holder[0] = TextToSpeech(context.applicationContext) { ok ->
+                if (ok == TextToSpeech.SUCCESS) holder[0]?.speak(plain, TextToSpeech.QUEUE_FLUSH, null, "chat")
+            } }
+    }
+}
+
+@Composable
+private fun ChatToolRow(tools: List<ChatTool>, modifier: Modifier) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val tool = tools.last()
+    val subject = remember(tool) { toolSubject(tool) }
+    val running = tools.any { it.status == "running" }
+    val failed = tools.count { it.status == "denied" || it.status == "error" }
+    val shape = RoundedCornerShape(8.dp)
+    Row(
+        modifier.fillMaxWidth().clip(shape).background(Rex.surfaceHigh)
+            .clickable(role = Role.Button, onClickLabel = "Show tool activity") { open = true }
+            .heightIn(min = 44.dp).padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            if (tools.size == 1) listOf(tool.name, subject).filter(String::isNotBlank).joinToString(" ")
+            else "${tools.size} tool calls",
+            Modifier.weight(1f), style = ChatLook.body, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        val status = when {
+            running -> "Running"
+            tools.size == 1 && failed > 0 -> toolStatusLabel(tool.status)
+            failed > 0 -> "$failed unsuccessful"
+            else -> null
+        }
+        if (status != null) Text(status, Modifier.padding(start = 8.dp), color = if (running) Rex.working else Rex.error, fontSize = 12.sp)
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Rex.textDim, modifier = Modifier.size(20.dp))
+    }
+    if (open) ChatToolSheet(tools) { open = false }
+}
+
+/** A path's file name, or the command or summary itself on one line. */
+internal fun toolSubject(tool: ChatTool): String {
+    val input = tool.input?.trim().orEmpty()
+    if (input.isEmpty()) return ""
+    val single = input.lineSequence().first()
+    return if (tool.name in setOf("Read", "Edit", "Write", "MultiEdit", "NotebookEdit", "read", "edit", "write") && '/' in single)
+        single.substringAfterLast('/') else single
+}
+
+internal fun chatSendProblem(blocked: Boolean, screen: ScreenInfo): String? = when {
+    blocked || screen.prompt != null || screen.survey != null -> "Answer the pending prompt before sending."
+    screen.claudeInput == null -> "Can’t verify the agent’s input. Use Terminal view to send."
+    screen.claudeInput.isNotEmpty() -> "Clear the draft in Terminal view before sending."
+    else -> null
+}
+
+@Composable
+internal fun ChatComposer(
+    pane: PaneChatState,
+    onSend: (String) -> String?,
+    enabled: Boolean,
+) {
+    val context = LocalContext.current
+    val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val heard = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        if (!heard.isNullOrBlank()) pane.draft = if (pane.draft.isBlank()) heard else pane.draft.trimEnd() + " " + heard
+    }
+    val send = {
+        val draft = pane.draft
+        if (enabled && draft.isNotBlank()) {
+            pane.error = onSend(draft)
+            if (pane.error == null) pane.draft = ""
+        }
+    }
+    Column(Modifier.fillMaxWidth().background(ChatLook.panel).imePadding().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp)) {
+        pane.error?.let {
+            Text(it, color = ChatLook.error, fontSize = 13.sp,
+                modifier = Modifier.padding(bottom = 6.dp).background(ChatLook.panel, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 4.dp))
+        }
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(12.dp)).background(ChatLook.composer)
+                .border(1.dp, ChatLook.composerEdge, RoundedCornerShape(12.dp)).padding(horizontal = 5.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            ComposerCircle(Icons.Outlined.Add, "Paste", ChatLook.composerButton, ChatLook.plusIcon, enabled) {
+                val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
+                clip?.getItemAt(0)?.coerceToText(context)?.toString()?.let { pane.draft += it; pane.error = null }
+            }
+            BasicTextField(
+                value = pane.draft,
+                onValueChange = { pane.draft = it; pane.error = null },
+                enabled = enabled, maxLines = 5,
+                textStyle = ChatLook.body.copy(fontSize = 17.sp, lineHeight = 22.sp),
+                cursorBrush = SolidColor(ChatLook.text),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
+                modifier = Modifier.weight(1f).align(Alignment.CenterVertically).padding(horizontal = 12.dp),
+                decorationBox = { field ->
+                    Box {
+                        if (pane.draft.isEmpty()) Text("Reply or hold to talk", style = ChatLook.body.copy(fontSize = 17.sp,
+                            lineHeight = 22.sp, color = ChatLook.composerHint), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        field()
+                    }
+                },
+            )
+            ComposerCircle(Icons.Outlined.Mic, "Talk", ChatLook.composerButton, ChatLook.micIcon, enabled) {
+                runCatching {
+                    voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                        .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
+                }.onFailure { pane.error = "No voice input on this phone." }
+            }
+            Box(Modifier.width(6.dp))
+            val canSend = enabled && pane.draft.isNotBlank()
+            ComposerCircle(Icons.Outlined.ArrowUpward, "Send chat message",
+                if (canSend) Rex.accent else ChatLook.send, if (canSend) ChatLook.sendArrow else Rex.textDim, canSend, send)
+        }
+    }
+}
+
+@Composable
+private fun ComposerCircle(icon: ImageVector, label: String, fill: Color, tint: Color, enabled: Boolean, onClick: () -> Unit) {
+    Box(Modifier.size(42.dp).background(fill, CircleShape).roundClickable(label, enabled, onClick),
+        contentAlignment = Alignment.Center) {
+        Icon(icon, label, tint = tint, modifier = Modifier.size(24.dp))
+    }
+}
+
+/** Remembers that the feed found no supported agent for this host's feed and program, so the palette says so. */
+internal fun noteChatSupport(pane: PaneChatState?, status: ChatFeedStatus?, host: HostConfig, program: String) {
+    if (pane == null) return
+    when (status) {
+        is ChatFeedStatus.Unsupported -> pane.unsupportedFor = host.chatFeedUrl to program
+        ChatFeedStatus.Live -> pane.unsupportedFor = null
+        else -> Unit
+    }
+}
+
+/** Why the palette's Chat view can't help in this pane, or null when it can. */
+internal fun chatUnavailable(pane: PaneChatState, host: HostConfig, program: String, isClaude: Boolean): String? = when {
+    host.chatFeedUrl.isNullOrBlank() -> "Chat is not configured for this host"
+    pane.unsupportedFor == (host.chatFeedUrl to program) -> "No supported agent in this pane"
+    // The feed is authoritative; a shell or a wrapper can still host a supported agent.
+    program.isNotEmpty() && !isClaude && !program.startsWith("codex") && program != "pi" -> "No supported agent detected"
+    else -> null
+}
+
+/**
+ * Types [text] into the pane and presses Enter, the way side chat does, or says why not: only while the
+ * pane is live and its agent isn't waiting for an answer or holding a draft that Enter would send.
+ */
+internal fun sendChatToPane(
+    text: String,
+    terminal: RemoteTerminal?,
+    conn: HostConnection,
+    chatOpen: Boolean,
+    acceptsInput: Boolean,
+    inputBlocked: Boolean,
+): String? {
+    val remote = terminal ?: return "The pane isn’t ready."
+    val now = conn.state.value
+    if (!chatOpen || !acceptsInput || inputBlocked ||
+        now.status != ConnStatus.ONLINE || remote.streamState.value != StreamState.LIVE ||
+        remote.syncing.value || remote.catchingUp.value || remote.session.isUpdateHeld
+    ) return "The pane isn’t ready."
+    val blocked = now.blocks[remote.blockId]?.status?.state == "blocked"
+    val known = remote.screenInfo.value
+    if (blocked || known.prompt != null || known.survey != null) return chatSendProblem(blocked, known)
+    val emulator = remote.session.emulator ?: return "The pane isn’t ready."
+    // Read at the tap, not from the last published UI frame.
+    chatSendProblem(false, ScreenReader.read(emulator))?.let { return it }
+    remote.paste(text)
+    remote.sendKey(RemoteKey.ENTER)
+    return null
+}
+
+/** The Claude app's read-aloud icon: an outlined, rounded triangle rather than Material's filled one. */
+private val OutlinedPlay: ImageVector by lazy {
+    ImageVector.Builder("OutlinedPlay", 24.dp, 24.dp, 24f, 24f).apply {
+        addPath(
+            pathData = androidx.compose.ui.graphics.vector.PathParser().parsePathString(
+                "M7.5 5.2v13.6c0 .8.9 1.3 1.6.9l10.4-6.8c.6-.4.6-1.3 0-1.7L9.1 4.3c-.7-.4-1.6.1-1.6.9z").toNodes(),
+            fill = null, stroke = SolidColor(Color.White), strokeLineWidth = 1.8f,
+            strokeLineJoin = androidx.compose.ui.graphics.StrokeJoin.Round,
+        )
+    }.build()
+}
+
+/** A circular touch target with a round ripple, without a clipping layer (which would also clip touches). */
+internal fun Modifier.roundClickable(label: String, enabled: Boolean = true, onClick: () -> Unit): Modifier = composed {
+    clickable(
+        interactionSource = remember { MutableInteractionSource() }, indication = ripple(bounded = false),
+        enabled = enabled, onClickLabel = label, role = Role.Button, onClick = onClick,
+    )
+}
