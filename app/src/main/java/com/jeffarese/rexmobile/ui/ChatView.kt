@@ -14,10 +14,13 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.SystemClock
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
@@ -25,6 +28,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
@@ -39,7 +44,9 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
@@ -52,6 +59,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -81,14 +89,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextGeometricTransform
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -170,16 +181,22 @@ internal fun ChatView(
     screen: State<ScreenInfo>? = null,
     awaitingApproval: Boolean = false,
 ) {
-    // The Claude app's session screen: a rounded panel over a darker ground, the composer floating over the
-    // bottom of the conversation.
-    Box(modifier.background(ChatLook.outside).keepTapsOffTerminal().padding(top = 10.dp)) {
+    // The screen owns the composer slot. Extend only the transcript's paint/layout into it so scrollback
+    // can be seen through the bottom fade without changing the slot or the terminal's input layout.
+    val underlay = if (composer == null) 112.dp else 0.dp
+    Box(modifier.background(ChatLook.outside).keepTapsOffTerminal()) {
         val panelShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
         Box(
             // Clipped while drawing, not as a layer: a clipping layer also clips touches to its outline.
-            Modifier.fillMaxSize().background(ChatLook.panel, panelShape).border(1.dp, ChatLook.panelEdge, panelShape)
-                .drawWithContent {
-                    val outline = panelShape.createOutline(size, layoutDirection, this)
-                    clipPath(Path().apply { addOutline(outline) }) { this@drawWithContent.drawContent() }
+            Modifier.fillMaxSize().drawWithContent {
+                    val panelSize = Size(size.width, size.height + underlay.toPx())
+                    val outline = panelShape.createOutline(panelSize, layoutDirection, this)
+                    val path = Path().apply { addOutline(outline) }
+                    drawPath(path, ChatLook.panel)
+                    clipPath(path) { this@drawWithContent.drawContent() }
+                    clipRect(bottom = 26.dp.toPx()) {
+                        drawPath(path, ChatLook.panelEdge, style = Stroke(width = 1.dp.toPx()))
+                    }
                 },
         ) {
             when (val status = state.status) {
@@ -191,7 +208,7 @@ internal fun ChatView(
                     val verb = if (working && state.agent == "claude") screen?.value?.claudeSpinnerVerb else null
                     when {
                         state.items.isNotEmpty() ->
-                            ChatTranscript(state, scroll, working, verb, awaitingApproval, Modifier.fillMaxSize())
+                            ChatTranscript(state, scroll, working, verb, awaitingApproval, underlay, Modifier.fillMaxSize())
                         status == ChatFeedStatus.Connecting -> ChatExplanation("Connecting to chat…")
                         working -> Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.TopStart) {
                             ChatWorking(verb)
@@ -204,6 +221,9 @@ internal fun ChatView(
                     )
                 }
             }
+            // Shade content as it scrolls behind the lip without covering it with a touch target.
+            Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(10.dp)
+                .background(Brush.verticalGradient(listOf(ChatLook.panel, ChatLook.panel.copy(alpha = 0f)))))
             if (composer != null) Box(Modifier.align(Alignment.BottomCenter)) { composer() }
         }
     }
@@ -275,11 +295,12 @@ private fun ShimmerLabel(text: String, style: TextStyle, base: Color, highlight:
 }
 
 /** Room under the conversation for the floating composer, so the last message can scroll clear of it. */
-private val COMPOSER_CLEARANCE = 16.dp
+private val COMPOSER_CLEARANCE = 11.dp
 
 @Composable
 private fun ChatTranscript(
-    state: ChatFeedState, scroll: LazyListState, working: Boolean, verb: String?, awaitingApproval: Boolean, modifier: Modifier,
+    state: ChatFeedState, scroll: LazyListState, working: Boolean, verb: String?, awaitingApproval: Boolean,
+    underlay: Dp, modifier: Modifier,
 ) {
     val scope = rememberCoroutineScope()
     val atLatest by remember(scroll) { derivedStateOf { !scroll.canScrollBackward } }
@@ -313,9 +334,14 @@ private fun ChatTranscript(
     }
     Box(modifier) {
         LazyColumn(
-            state = scroll, reverseLayout = true,
-            modifier = Modifier.fillMaxSize().testTag("chat-transcript"),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 20.dp, bottom = COMPOSER_CLEARANCE),
+            state = scroll, reverseLayout = true, verticalArrangement = Arrangement.Top,
+            modifier = Modifier.fillMaxSize().layout { measurable, constraints ->
+                val viewport = constraints.maxHeight
+                val extended = viewport + underlay.roundToPx()
+                val list = measurable.measure(constraints.copy(minHeight = extended, maxHeight = extended))
+                layout(list.width, viewport) { list.placeRelative(0, 0) }
+            }.testTag("chat-transcript"),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 20.dp, bottom = COMPOSER_CLEARANCE + underlay),
         ) {
             if (working || footerDone != null) item(key = 0) {
                 val footer = Modifier.padding(top = 16.dp).animateItem(Motion.fade(), Motion.size(), Motion.fade())
@@ -331,18 +357,20 @@ private fun ChatTranscript(
                 else ChatEntry(row.first(), row.first().id in turnEnds, modifier)
             }
         }
-        if (!atLatest) IconButton(
-            onClick = { scope.launch { scroll.scrollToItem(0) } },
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = COMPOSER_CLEARANCE - 8.dp).size(40.dp)
-                .background(ChatLook.panel, CircleShape).border(1.dp, ChatLook.chipEdge, CircleShape),
-        ) { Icon(Icons.Outlined.ArrowDownward, "Jump to latest", tint = ChatLook.text, modifier = Modifier.size(22.dp)) }
+        if (!atLatest) Box(
+            Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp).size(40.dp)
+                .background(ChatLook.composer, CircleShape).border(1.dp, ChatLook.chipEdge, CircleShape)
+                .roundClickable("Jump to latest") { scope.launch { scroll.scrollToItem(0) } },
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Outlined.ArrowDownward, "Jump to latest", tint = ChatLook.text, modifier = Modifier.size(20.dp)) }
     }
 }
 
 /** Gaps between entries measured from the Claude app: about 16dp, a little less after a bubble's answer. */
 private fun entryGap(previous: ChatItem, item: ChatItem) = when {
-    previous.role == "user" && item.role == "assistant" -> 13.dp
-    previous.role == "assistant" && item.role == "user" -> 12.5.dp
+    previous.role == "user" && item.role == "assistant" -> 11.dp
+    previous.role == "user" && item.role == "tool" -> 14.dp
+    previous.role == "assistant" && item.role == "user" -> 11.5.dp
     else -> 16.dp
 }
 
@@ -352,10 +380,13 @@ private fun ChatEntry(item: ChatItem, turnEnd: Boolean, modifier: Modifier) {
         // A bubble from 86dp in to the right edge, whatever its length.
         "user" -> Box(modifier.fillMaxWidth().padding(start = 70.dp)) {
             ChatMarkdown(item.text, Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                .background(ChatLook.bubble).padding(12.dp))
+                .background(ChatLook.bubble).padding(horizontal = 12.dp, vertical = 12.5.dp))
         }
         "assistant" -> Column(modifier.fillMaxWidth()) {
-            ChatMarkdown(item.text, Modifier.fillMaxWidth())
+            // Keep the transcript gutter while avoiding orphaned glyphs with Android's wider fallback text.
+            ChatMarkdown(item.text, Modifier.fillMaxWidth(), ChatLook.body.copy(
+                textGeometricTransform = TextGeometricTransform(scaleX = 0.955f),
+            ))
             if (turnEnd) ChatActions(item.text)
         }
         "notice" -> ChatNotice(item, modifier)
@@ -367,7 +398,7 @@ private fun ChatEntry(item: ChatItem, turnEnd: Boolean, modifier: Modifier) {
 private fun ChatActions(text: String) {
     val context = LocalContext.current
     val speech = rememberSpeech()
-    Row(Modifier.padding(top = 2.dp).offset(x = (-7.2).dp)) {
+    Row(Modifier.padding(top = 1.dp).offset(x = (-7.2).dp)) {
         ChatAction(Icons.Outlined.ContentCopy, "Copy") { copyText(context, text) }
         ChatAction(OutlinedPlay, "Read aloud") { speech(text) }
     }
@@ -518,8 +549,10 @@ internal fun ChatComposer(
     onStop: () -> Unit,
 ) {
     val context = LocalContext.current
-    val circleSize = if (working) 36.dp else 42.dp
-    val pillShape = RoundedCornerShape(if (working) 28.dp else 26.dp)
+    val circleSize = 36.dp
+    val pillShape = RoundedCornerShape(28.dp)
+    val bottomInset = if (LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE ||
+        WindowInsets.ime.getBottom(LocalDensity.current) > 0) 12.dp else 40.dp
     // One Escape per Stop tap: the button stays dimmed until the interrupted turn ends or the guard
     // lapses, so a second tap can't pull Claude Code's queued message back into the terminal.
     LaunchedEffect(pane.stopSentAt, working) {
@@ -543,15 +576,18 @@ internal fun ChatComposer(
             if (pane.error == null) pane.draft = ""
         }
     }
-    Column(Modifier.fillMaxWidth().background(ChatLook.panel).imePadding().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp)) {
+    Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(
+        0f to ChatLook.panel.copy(alpha = 0.12f), 0.8f to ChatLook.panel,
+    )).imePadding().navigationBarsPadding()
+        .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = bottomInset)) {
         pane.error?.let {
             Text(it, color = ChatLook.error, fontSize = 13.sp,
                 modifier = Modifier.padding(bottom = 6.dp).background(ChatLook.panel, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 4.dp))
         }
         Row(
-            Modifier.fillMaxWidth().heightIn(min = if (working) 56.dp else 52.dp)
-                .clip(pillShape).background(ChatLook.composer).border(1.dp, ChatLook.composerEdge, pillShape)
-                .padding(if (working) 10.dp else 5.dp),
+            Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                .clip(pillShape).background(ChatLook.composer.copy(alpha = 0.96f)).border(1.dp, ChatLook.composerEdge, pillShape)
+                .padding(10.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
             ComposerCircle(Icons.Outlined.Add, "Paste", ChatLook.composerButton, ChatLook.plusIcon, enabled, circleSize) {
@@ -581,7 +617,7 @@ internal fun ChatComposer(
                         .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
                 }.onFailure { pane.error = "No voice input on this phone." }
             }
-            Box(Modifier.width(if (working) 12.dp else 6.dp))
+            Box(Modifier.width(12.dp))
             if (working && pane.draft.isBlank()) {
                 ComposerCircle(OutlinedStop, "Stop", Color(0xff313131), Color(0xfff0efeb),
                     enabled && stopEnabled, circleSize, dimWhenDisabled = true, onClick = onStop)

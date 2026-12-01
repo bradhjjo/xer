@@ -630,7 +630,7 @@ internal fun TerminalScreen(
             key(chatPane) {
                 androidx.compose.animation.AnimatedVisibility(
                     // Over the pane handle too: the chat runs down to its composer, as one panel.
-                    chatShown && chat != null, Modifier.fillMaxSize().padding(top = TERMINAL_BAR_HEIGHT),
+                    chatShown && chat != null, Modifier.fillMaxSize().padding(top = CHAT_HEADER_HEIGHT),
                     enter = fadeIn(Motion.fade()), exit = fadeOut(Motion.fade()),
                 ) {
                     if (chatPane != null && chat != null) ChatView(
@@ -710,6 +710,7 @@ internal fun TerminalScreen(
                     menu = true
                 },
                 modifier = Modifier.align(Alignment.TopCenter),
+                chat = chatShown,
             ) {
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     chatToggle?.let { command ->
@@ -896,8 +897,13 @@ internal fun TerminalTopBar(
     titleLabel: String = "Open tab overview",
     moreEnabled: Boolean = true,
     workingColor: Color? = null,
+    chat: Boolean = false,
     menu: @Composable () -> Unit = {},
 ) {
+    if (chat) {
+        ChatHeader(title, session, onBack, onOverview, onPalette, onMore, modifier, menu)
+        return
+    }
     Row(
         modifier.fillMaxWidth().height(TERMINAL_BAR_HEIGHT)
             .then(if (onPalette != null) Modifier.pullForPalette(onOpen = onPalette) else Modifier)

@@ -11,6 +11,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
@@ -25,6 +26,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.jeffarese.rexmobile.FakeRex
 import com.jeffarese.rexmobile.RexMobileApp
@@ -46,6 +48,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -116,6 +119,7 @@ class ChatViewTest {
         rule.runOnIdle { fixture.openPalette() }
         rule.onNodeWithText("Chat view").performClick()
         rule.onNodeWithText("From the live feed").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Tabs").assertIsDisplayed()
         rule.onNodeWithContentDescription("Escape").assertDoesNotExist()
         rule.onNode(hasSetTextAction()).performTextInput("Unsent chat draft")
         rule.runOnIdle {
@@ -125,6 +129,7 @@ class ChatViewTest {
             fixture.openPalette()
         }
         rule.onNodeWithText("Terminal view").performClick()
+        rule.onNodeWithContentDescription("Tabs").assertDoesNotExist()
         rule.onNodeWithContentDescription("Escape").assertIsDisplayed()
         rule.onNodeWithText("From the live feed").assertDoesNotExist()
         rule.runOnIdle {
@@ -138,6 +143,36 @@ class ChatViewTest {
         rule.onNodeWithText("From the live feed").assertIsDisplayed()
         rule.onNodeWithText("Unsent chat draft").assertIsDisplayed()
         rule.onNodeWithContentDescription("Escape").assertDoesNotExist()
+    }
+
+    @Test
+    fun shortTranscriptStartsAtTheTopAndDoesNotOfferJump() {
+        rule.setContent { RexTheme {
+            ChatView(ChatFeedState(ChatFeedStatus.Live, items = listOf(
+                ChatItem("prompt", role = "user", text = "First prompt"),
+            )), LazyListState(), working = false, onTerminal = {}, onHostSettings = null,
+                modifier = Modifier.fillMaxSize())
+        } }
+        val transcript = rule.onNodeWithTag("chat-transcript").getUnclippedBoundsInRoot()
+        val prompt = rule.onNodeWithText("First prompt").getUnclippedBoundsInRoot()
+        assertTrue(prompt.top - transcript.top in 20.dp..40.dp)
+        rule.onNodeWithContentDescription("Jump to latest").assertDoesNotExist()
+    }
+
+    @Test
+    fun workingAndIdleComposersKeepTheSamePosition() {
+        var working by mutableStateOf(false)
+        val pane = PaneChatState()
+        rule.setContent { RexTheme {
+            ChatComposer(pane, onSend = { null }, enabled = true, working = working,
+                stopEnabled = true, onStop = {})
+        } }
+        val paste = rule.onNodeWithContentDescription("Paste")
+        val idlePaste = paste.getUnclippedBoundsInRoot()
+        val idleAction = rule.onNodeWithContentDescription("Send chat message").getUnclippedBoundsInRoot()
+        rule.runOnIdle { working = true }
+        assertEquals(idlePaste, paste.getUnclippedBoundsInRoot())
+        assertEquals(idleAction, rule.onNodeWithContentDescription("Stop").getUnclippedBoundsInRoot())
     }
 
     @Test
