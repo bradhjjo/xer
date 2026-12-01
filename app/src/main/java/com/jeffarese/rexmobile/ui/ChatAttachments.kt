@@ -1,0 +1,302 @@
+package com.jeffarese.rexmobile.ui
+
+import android.content.ContentResolver
+import android.net.Uri
+import android.os.Build
+import android.provider.OpenableColumns
+import android.text.format.Formatter
+import android.util.Size
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
+import com.jeffarese.rexmobile.rex.TerminalUploadFile
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
+import java.io.File
+import java.io.IOException
+
+internal const val MAX_CHAT_ATTACHMENTS = 10
+internal const val MAX_CHAT_ATTACHMENT_BYTES = 25_000_000L
+
+internal fun attachmentLimitProblem(count: Int, size: Long, name: String): String? = when {
+    count >= MAX_CHAT_ATTACHMENTS -> "Attach up to 10 files."
+    size > MAX_CHAT_ATTACHMENT_BYTES -> "$name is larger than 25 MB."
+    else -> null
+}
+
+internal data class ChatAttachment(
+    val uri: Uri,
+    val name: String,
+    val size: Long,
+    val image: Boolean,
+    val cameraFile: File? = null,
+) {
+    fun discard() { cameraFile?.delete() }
+
+    fun upload(resolver: ContentResolver) = TerminalUploadFile(uploadName(name), size, {
+        resolver.openInputStream(uri) ?: throw IOException("Can’t open $name.")
+    }, image = image)
+}
+
+// Keep basename and extension, but avoid shell metacharacters/control bytes in the pasted path.
+internal fun uploadName(name: String): String = name.map {
+    if (it.isLetterOrDigit() || it in " ._-") it else '_'
+}.joinToString("").trim().takeUnless { it in setOf("", ".", "..") } ?: "attachment"
+
+internal class ChatAttachmentDraft {
+    var files by mutableStateOf(emptyList<ChatAttachment>())
+        private set
+    var uploading by mutableStateOf(false)
+        private set
+    var picking by mutableStateOf(false)
+    var menu by mutableStateOf(false)
+    var pendingCamera: File? = null
+    var job: Job? = null
+
+    fun add(attachment: ChatAttachment): String? {
+        val problem = attachmentLimitProblem(files.size, attachment.size, attachment.name)
+        if (problem == null) files = files + attachment else attachment.discard()
+        return problem
+    }
+
+    fun remove(attachment: ChatAttachment) {
+        files = files.filterNot { it === attachment }
+        attachment.discard()
+    }
+
+    fun discard() {
+        job?.cancel()
+        pendingCamera?.delete()
+        pendingCamera = null
+        clearFiles()
+    }
+
+    private fun clearFiles() {
+        files.forEach(ChatAttachment::discard)
+        files = emptyList()
+    }
+
+    suspend fun send(
+        pane: PaneChatState,
+        check: () -> String?,
+        uploadAndSend: suspend (List<ChatAttachment>, String, () -> Unit) -> Unit,
+    ) {
+        if (uploading || files.isEmpty()) return
+        pane.error = check()
+        if (pane.error != null) return
+        uploading = true
+        var mayHavePasted = false
+        try {
+            uploadAndSend(files, pane.draft) { mayHavePasted = true }
+            clearFiles()
+            pane.draft = ""
+        } catch (e: Exception) {
+            val error = when (e) {
+                is TimeoutCancellationException -> "Attachment upload or paste confirmation timed out."
+                is CancellationException -> throw e
+                else -> e.message ?: "Couldn’t send attachments."
+            }
+            pane.error = error + if (mayHavePasted) " Rex may have pasted paths. Check and clear Terminal view before retrying." else ""
+        } finally {
+            uploading = false
+        }
+    }
+}
+
+private fun readAttachment(resolver: ContentResolver, uri: Uri, camera: File?): ChatAttachment {
+    var name = camera?.name ?: "Attachment"
+    var size = camera?.length() ?: -1L
+    if (camera == null) resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use {
+        if (it.moveToFirst()) {
+            it.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { index -> index >= 0 }?.let { index ->
+                name = it.getString(index)?.takeUnless(String::isBlank) ?: name
+            }
+            it.getColumnIndex(OpenableColumns.SIZE).takeIf { index -> index >= 0 && !it.isNull(index) }?.let { index ->
+                size = it.getLong(index)
+            }
+        }
+    }
+    if (size < 0) {
+        // Some document providers omit SIZE. Count to the limit without retaining content.
+        size = resolver.openInputStream(uri)?.use { input ->
+            var total = 0L
+            val bytes = ByteArray(64 * 1024)
+            while (total <= MAX_CHAT_ATTACHMENT_BYTES) {
+                val count = input.read(bytes)
+                if (count < 0) break
+                if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                total += count
+            }
+            total
+        } ?: throw IOException("Can’t open $name.")
+    }
+    val image = camera != null || resolver.getType(uri)?.startsWith("image/") == true
+    return ChatAttachment(uri, name, size, image, camera)
+}
+
+@Composable
+internal fun rememberChatAttachmentDraft(pane: PaneChatState): ChatAttachmentDraft {
+    val draft = remember(pane, pane.shown) { ChatAttachmentDraft() }
+    DisposableEffect(draft) { onDispose(draft::discard) }
+    return draft
+}
+
+@Composable
+internal fun AttachmentMenu(pane: PaneChatState, draft: ChatAttachmentDraft, button: @Composable (() -> Unit) -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val resolver = context.contentResolver
+    fun picked(uris: List<Uri>, camera: File? = null) {
+        if (!pane.shown || uris.isEmpty()) {
+            camera?.delete()
+            draft.picking = false
+            return
+        }
+        draft.picking = true
+        scope.launch {
+            try {
+                pane.error = null
+                for (uri in uris) {
+                    if (draft.files.size >= MAX_CHAT_ATTACHMENTS) {
+                        pane.error = attachmentLimitProblem(draft.files.size, 0, "")
+                        break
+                    }
+                    try {
+                        val file = runInterruptible(Dispatchers.IO) { readAttachment(resolver, uri, camera) }
+                        if (!pane.shown) break
+                        draft.add(file)?.let { pane.error = it }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        pane.error = "Couldn’t read the selected attachment."
+                    }
+                }
+            } finally {
+                if (camera != null && draft.files.none { it.cameraFile == camera }) camera.delete()
+                draft.picking = false
+            }
+        }
+    }
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_CHAT_ATTACHMENTS)) { picked(it) }
+    val documents = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { picked(it) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val file = draft.pendingCamera
+        draft.pendingCamera = null
+        if (ok && file != null && file.length() > 0) picked(listOf(cameraUri(context, file)), file)
+        else picked(emptyList(), file)
+    }
+    fun launchPicker(action: () -> Unit) {
+        draft.menu = false
+        val problem = attachmentLimitProblem(draft.files.size, 0, "")
+        if (problem != null) {
+            pane.error = problem
+            return
+        }
+        try {
+            draft.picking = true
+            action()
+        } catch (_: Exception) {
+            draft.pendingCamera?.delete()
+            draft.pendingCamera = null
+            draft.picking = false
+            pane.error = "Couldn’t open the attachment picker."
+        }
+    }
+    Box {
+        button { draft.menu = true }
+        DropdownMenu(expanded = draft.menu, onDismissRequest = { draft.menu = false }, containerColor = ChatLook.composer) {
+            DropdownMenuItem(text = { Text("Photos", color = ChatLook.text) }, onClick = {
+                launchPicker { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+            })
+            DropdownMenuItem(text = { Text("Camera", color = ChatLook.text) }, onClick = {
+                launchPicker {
+                    val directory = File(context.cacheDir, "chat-camera").apply { mkdirs() }
+                    val file = File.createTempFile("Photo-", ".jpg", directory)
+                    draft.pendingCamera = file
+                    camera.launch(cameraUri(context, file))
+                }
+            })
+            DropdownMenuItem(text = { Text("Files", color = ChatLook.text) }, onClick = {
+                launchPicker { documents.launch(arrayOf("*/*")) }
+            })
+        }
+    }
+}
+
+private fun cameraUri(context: android.content.Context, file: File): Uri =
+    FileProvider.getUriForFile(context, "${context.packageName}.chat-attachments", file)
+
+@Composable
+internal fun AttachmentChips(draft: ChatAttachmentDraft, enabled: Boolean) {
+    if (draft.files.isEmpty()) return
+    LazyRow(Modifier.fillMaxWidth().padding(bottom = 5.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        items(draft.files) { attachment ->
+            val context = LocalContext.current
+            val thumbnail by produceState<ImageBitmap?>(null, attachment) {
+                value = if (attachment.image && Build.VERSION.SDK_INT >= 29) runInterruptible(Dispatchers.IO) {
+                    runCatching { context.contentResolver.loadThumbnail(attachment.uri, Size(96, 96), null).asImageBitmap() }.getOrNull()
+                } else null
+            }
+            val shape = RoundedCornerShape(12.dp)
+            Row(Modifier.clip(shape).background(ChatLook.composer).border(1.dp, ChatLook.composerEdge, shape)
+                .padding(start = 8.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                thumbnail?.let { Image(it, null, Modifier.size(30.dp).clip(RoundedCornerShape(5.dp)), contentScale = ContentScale.Crop) }
+                Column(Modifier.widthIn(max = 135.dp)) {
+                    Text(attachment.name, color = ChatLook.text, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(Formatter.formatFileSize(context, attachment.size), color = ChatLook.composerHint, fontSize = 11.sp)
+                }
+                Box(Modifier.size(32.dp).clickable(enabled = enabled && !draft.uploading && !draft.picking,
+                    onClickLabel = "Remove ${attachment.name}") { draft.remove(attachment) }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.Close, "Remove ${attachment.name}", Modifier.size(16.dp), tint = ChatLook.text)
+                }
+            }
+        }
+    }
+    if (draft.uploading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 5.dp), color = ChatLook.text)
+}

@@ -46,6 +46,7 @@ class ControlConnection(
     val baseUrl: String,
     private val listener: ControlListener,
     reconnectToken: String?,
+    apiRevision: Int = API_REVISION,
 ) {
     private val nextId = AtomicLong(1)
     private val pending = ConcurrentHashMap<String, Pending>()
@@ -64,8 +65,8 @@ class ControlConnection(
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 val hello = buildJsonObject {
                     put("type", "hello")
-                    put("api_revision", API_REVISION)
-                    put("api_min_revision", API_REVISION)
+                    put("api_revision", apiRevision)
+                    put("api_min_revision", apiRevision)
                     putJsonObject("client") {
                         put("kind", "app")
                         put("platform", "other")
