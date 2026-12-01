@@ -32,6 +32,10 @@ import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -137,8 +141,10 @@ internal fun ChatView(
     modifier: Modifier = Modifier,
     composer: (@Composable () -> Unit)? = null,
 ) {
-    Box(modifier.background(ChatLook.outside).keepTapsOffTerminal().padding(horizontal = 8.dp, vertical = 4.dp)) {
-        val panelShape = RoundedCornerShape(12.dp)
+    // The Claude app's session screen: a rounded panel over a darker ground, the composer floating over the
+    // bottom of the conversation.
+    Box(modifier.background(ChatLook.outside).keepTapsOffTerminal().padding(top = 10.dp)) {
+        val panelShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
         Box(
             // Clipped while drawing, not as a layer: a clipping layer also clips touches to its outline.
             Modifier.fillMaxSize().background(ChatLook.panel, panelShape).border(1.dp, ChatLook.panelEdge, panelShape)
@@ -157,7 +163,7 @@ internal fun ChatView(
                         state.items.isNotEmpty() -> ChatTranscript(state, scroll, working, Modifier.fillMaxSize())
                         status == ChatFeedStatus.Connecting -> ChatExplanation("Connecting to chat…")
                         working -> Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.TopStart) {
-                            Text("Answering…", style = ChatLook.body.copy(color = ChatLook.muted))
+                            ChatWorking()
                         }
                     }
                     if (status is ChatFeedStatus.Offline) Text(
@@ -177,6 +183,15 @@ private fun ChatExplanation(message: String, action: String = "", onAction: (() 
     Column(Modifier.fillMaxSize().padding(20.dp), Arrangement.Center, Alignment.CenterHorizontally) {
         Text(message, style = ChatLook.body.copy(color = ChatLook.muted))
         if (onAction != null) TextButton(onClick = onAction) { Text(action, color = ChatLook.chipText, fontSize = 16.sp) }
+    }
+}
+
+/** Claude Code's working line in the Claude app: orange dots and the verb, here a fixed one. */
+@Composable
+private fun ChatWorking(modifier: Modifier = Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Text("··", style = ChatLook.body.copy(color = ChatLook.working, fontWeight = FontWeight.Bold))
+        Text("Working…", Modifier.padding(start = 12.dp), style = ChatLook.body.copy(color = ChatLook.working, fontSize = 17.sp))
     }
 }
 
@@ -220,8 +235,7 @@ private fun ChatTranscript(state: ChatFeedState, scroll: LazyListState, working:
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 20.dp, bottom = COMPOSER_CLEARANCE),
         ) {
             if (working) item(key = 0) {
-                Text("Answering…", style = ChatLook.body.copy(color = ChatLook.muted),
-                    modifier = Modifier.padding(top = 16.dp).animateItem(Motion.fade(), Motion.size(), Motion.fade()))
+                ChatWorking(Modifier.padding(top = 16.dp).animateItem(Motion.fade(), Motion.size(), Motion.fade()))
             }
             items(rows.size, key = { rows[rows.lastIndex - it].first().id }) { index ->
                 val position = rows.lastIndex - index
@@ -241,7 +255,7 @@ private fun ChatTranscript(state: ChatFeedState, scroll: LazyListState, working:
     }
 }
 
-/** Keep each prompt near its answer, with more space around the other entries. */
+/** Gaps between entries measured from the Claude app: about 16dp, a little less after a bubble's answer. */
 private fun entryGap(previous: ChatItem, item: ChatItem) = when {
     previous.role == "user" && item.role == "assistant" -> 13.dp
     previous.role == "assistant" && item.role == "user" -> 12.5.dp
@@ -251,8 +265,9 @@ private fun entryGap(previous: ChatItem, item: ChatItem) = when {
 @Composable
 private fun ChatEntry(item: ChatItem, turnEnd: Boolean, modifier: Modifier) {
     when (item.role) {
-        "user" -> Box(modifier.fillMaxWidth().padding(start = 32.dp), contentAlignment = Alignment.CenterEnd) {
-            ChatMarkdown(item.text, Modifier.clip(RoundedCornerShape(12.dp))
+        // A bubble from 86dp in to the right edge, whatever its length.
+        "user" -> Box(modifier.fillMaxWidth().padding(start = 70.dp)) {
+            ChatMarkdown(item.text, Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
                 .background(ChatLook.bubble).padding(12.dp))
         }
         "assistant" -> Column(modifier.fillMaxWidth()) {
@@ -295,35 +310,65 @@ private fun rememberSpeech(): (String) -> Unit {
     }
 }
 
+/**
+ * One line for a run of tools, as the Claude app shows them: "Read package.json ›" for one, a summary such as
+ * "Read 2 files, ran 2 commands ›" for several, and "Running ›" while one runs. Tapping it shows the details.
+ */
 @Composable
 private fun ChatToolRow(tools: List<ChatTool>, modifier: Modifier) {
     var open by rememberSaveable { mutableStateOf(false) }
-    val tool = tools.last()
-    val subject = remember(tool) { toolSubject(tool) }
-    val running = tools.any { it.status == "running" }
-    val failed = tools.count { it.status == "denied" || it.status == "error" }
-    val shape = RoundedCornerShape(8.dp)
+    val single = tools.singleOrNull()
+    val subject = remember(single) { single?.let(::toolSubject).orEmpty() }
+    val label = remember(tools) { toolRowLabel(tools) }
     Row(
-        modifier.fillMaxWidth().clip(shape).background(Rex.surfaceHigh)
-            .clickable(role = Role.Button, onClickLabel = "Show tool activity") { open = true }
-            .heightIn(min = 44.dp).padding(horizontal = 10.dp, vertical = 6.dp),
+        modifier.clickable(role = Role.Button, onClickLabel = "Show tool activity") { open = true }.padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            if (tools.size == 1) listOf(tool.name, subject).filter(String::isNotBlank).joinToString(" ")
-            else "${tools.size} tool calls",
-            Modifier.weight(1f), style = ChatLook.body, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            buildAnnotatedString {
+                withStyle(SpanStyle(color = ChatLook.muted)) { append(label ?: single!!.name) }
+                if (label == null && subject.isNotEmpty()) {
+                    append(" ")
+                    withStyle(SpanStyle(fontFamily = RexFonts.monoFamily(), fontSize = 13.5.sp, color = ChatLook.text,
+                        fontFeatureSettings = ChatLook.NO_LIGATURES)) { append(subject) }
+                }
+            },
+            Modifier.weight(1f, fill = false), style = ChatLook.body, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
-        val status = when {
-            running -> "Running"
-            tools.size == 1 && failed > 0 -> toolStatusLabel(tool.status)
-            failed > 0 -> "$failed unsuccessful"
-            else -> null
-        }
-        if (status != null) Text(status, Modifier.padding(start = 8.dp), color = if (running) Rex.working else Rex.error, fontSize = 12.sp)
-        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Rex.textDim, modifier = Modifier.size(20.dp))
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = ChatLook.muted,
+            modifier = Modifier.padding(start = 6.dp).size(22.dp))
     }
     if (open) ChatToolSheet(tools) { open = false }
+}
+
+/**
+ * The row's text when it isn't one finished tool's name and subject: "Running" while any runs, else counts by
+ * kind in the order they first ran. "Ran N commands" and "Read N files" are the Claude app's wording; the other
+ * kinds follow their pattern.
+ */
+internal fun toolRowLabel(tools: List<ChatTool>): String? {
+    if (tools.any { it.status == "running" }) return "Running"
+    if (tools.size == 1) return null
+    val counts = LinkedHashMap<ToolKind, Int>()
+    for (tool in tools) counts.merge(toolKind(tool.name), 1, Int::plus)
+    return counts.entries.joinToString(", ") { (kind, n) -> kind.phrase(n) }.replaceFirstChar { it.uppercase() }
+}
+
+internal enum class ToolKind(private val one: String, private val many: String) {
+    COMMAND("ran 1 command", "ran %d commands"),
+    READ("read 1 file", "read %d files"),
+    EDIT("edited 1 file", "edited %d files"),
+    SEARCH("searched 1 pattern", "searched %d patterns"),
+    OTHER("used 1 tool", "used %d tools");
+    fun phrase(n: Int) = if (n == 1) one else many.format(n)
+}
+
+internal fun toolKind(name: String): ToolKind = when (name.lowercase()) {
+    "bash", "shell", "exec_command", "local_shell", "bashoutput" -> ToolKind.COMMAND
+    "read", "view", "notebookread" -> ToolKind.READ
+    "edit", "multiedit", "write", "notebookedit", "apply_patch" -> ToolKind.EDIT
+    "grep", "glob", "find", "ls", "websearch" -> ToolKind.SEARCH
+    else -> ToolKind.OTHER
 }
 
 /** A path's file name, or the command or summary itself on one line. */
@@ -342,6 +387,7 @@ internal fun chatSendProblem(blocked: Boolean, screen: ScreenInfo, input: String
     else -> null
 }
 
+/** The Claude app's composer: a floating pill with a plus button, the field, a mic and a round send button. */
 @Composable
 internal fun ChatComposer(
     pane: PaneChatState,
@@ -366,8 +412,8 @@ internal fun ChatComposer(
                 modifier = Modifier.padding(bottom = 6.dp).background(ChatLook.panel, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 4.dp))
         }
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(12.dp)).background(ChatLook.composer)
-                .border(1.dp, ChatLook.composerEdge, RoundedCornerShape(12.dp)).padding(horizontal = 5.dp, vertical = 5.dp),
+            Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(26.dp)).background(ChatLook.composer)
+                .border(1.dp, ChatLook.composerEdge, RoundedCornerShape(26.dp)).padding(horizontal = 5.dp, vertical = 5.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
             ComposerCircle(Icons.Outlined.Add, "Paste", ChatLook.composerButton, ChatLook.plusIcon, enabled) {
@@ -399,7 +445,7 @@ internal fun ChatComposer(
             Box(Modifier.width(6.dp))
             val canSend = enabled && pane.draft.isNotBlank()
             ComposerCircle(Icons.Outlined.ArrowUpward, "Send chat message",
-                if (canSend) Rex.accent else ChatLook.send, if (canSend) ChatLook.sendArrow else Rex.textDim, canSend, send)
+                if (canSend) ChatLook.text else ChatLook.send, ChatLook.sendArrow, canSend, send)
         }
     }
 }

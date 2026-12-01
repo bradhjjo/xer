@@ -49,34 +49,40 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+/*
+ * The chat draws an agent's Markdown the way the Claude app draws a Claude Code session, measured from
+ * its screenshots at the same size: 16sp text on 21.6dp lines, inline code as an outlined chip, fenced
+ * code under a header with the language, highlighted and wrapped rather than scrolled sideways.
+ */
 internal object ChatLook {
-    val outside get() = Rex.bg
-    val panel get() = Rex.surface
-    val panelEdge get() = Rex.divider
-    val text get() = Rex.text
-    val muted get() = Rex.textDim
-    val icon get() = Rex.textDim
-    val bubble get() = Rex.accentSoft
-    val chip get() = Rex.surfaceHigh
-    val chipEdge get() = Rex.divider
-    val chipText get() = Rex.accent
-    val codeHeader get() = Rex.surfaceHigh
-    val codeBody get() = Rex.bg
-    val codeText get() = Rex.text
-    val composer get() = Rex.bg
-    val composerEdge get() = Rex.divider
-    val composerHint get() = Rex.textDim
-    val composerButton get() = Rex.surfaceHigh
-    val plusIcon get() = Rex.text
-    val micIcon get() = Rex.text
-    val send get() = Rex.keyBg
-    val sendArrow get() = Rex.onAccent
-    val error get() = Rex.error
+    val outside = Color(0xff0b0b0b)
+    val panel = Color(0xff151515)
+    val panelEdge = Color(0xff2c2c2c)
+    val text = Color(0xfff5f5f3)
+    val muted = Color(0xff9a9893)
+    val icon = Color(0xffc2c2b8)
+    val bubble = Color(0xff0d0d0d)
+    val chip = Color(0xff262626)
+    val chipEdge = Color(0xff3d3d3b)
+    val chipText = Color(0xff73a5df)
+    val codeHeader = Color(0xff0d0d0d)
+    val codeBody = Color(0xff111111)
+    val codeText = Color(0xffebecf0)
+    val composer = Color(0xff222220)
+    val composerEdge = Color(0xff42413d)
+    val composerHint = Color(0xff97958e)
+    val composerButton = Color(0xff2f2f2f)
+    val plusIcon = Color(0xffe4e3e0)
+    val micIcon = Color(0xffbcbcb2)
+    val send = Color(0xff777777)
+    val sendArrow = Color(0xff21211f)
+    val error = Color(0xffffa9a9)
+    val working = Color(0xffd97757)
 
-    val body get() = TextStyle(fontSize = 15.sp, lineHeight = 22.sp, color = text)
+    val body = TextStyle(fontSize = 14.5.sp, lineHeight = 21.6.sp, color = text)
     val code get() = TextStyle(fontFamily = RexFonts.monoFamily(), fontSize = 11.5.sp, lineHeight = 15.8.sp, color = codeText, fontFeatureSettings = NO_LIGATURES)
     val inlineCode get() = SpanStyle(fontFamily = RexFonts.monoFamily(), fontSize = 13.sp, color = chipText, fontFeatureSettings = NO_LIGATURES)
-    /** Show the original characters in code and terminal output. */
+    /** JetBrains Mono joins => into one arrow; the Claude app shows the characters. */
     const val NO_LIGATURES = "liga 0, calt 0"
 }
 
@@ -162,7 +168,7 @@ internal fun ChatMarkdown(text: String, modifier: Modifier = Modifier, style: Te
     Column(modifier) {
         blocks.forEachIndexed { index, block ->
             if (index > 0) {
-                // Keep consecutive list items closer than separate blocks.
+                // 4dp between list items, 7.5dp between other blocks and 8dp before code, as measured.
                 val previous = blocks[index - 1]
                 val gap = when {
                     block is MarkdownBlock.ListLine && previous is MarkdownBlock.ListLine -> 4.dp
@@ -189,8 +195,7 @@ internal fun ChatMarkdown(text: String, modifier: Modifier = Modifier, style: Te
 
 @Composable
 private fun MarkdownLine(text: String, style: TextStyle) {
-    val accent = ChatLook.chipText
-    val annotated = remember(text, accent) { buildAnnotatedString { appendInline(text) } }
+    val annotated = remember(text) { buildAnnotatedString { appendInline(text) } }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val density = LocalDensity.current
     Text(
@@ -232,8 +237,7 @@ private fun chipBoxes(layout: TextLayoutResult, start: Int, end: Int): List<Pair
 internal fun ChatCodeBlock(language: String, text: String, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     var wide by remember { mutableStateOf(false) }
-    val dark = Rex.palette.dark
-    val highlighted = remember(text, dark) { if (dark) highlightCode(text) else AnnotatedString(text) }
+    val highlighted = remember(text, language) { highlightCode(text) }
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(ChatLook.codeBody)) {
         Row(
             Modifier.fillMaxWidth().background(ChatLook.codeHeader).height(40.dp).padding(start = 16.dp, end = 13.5.dp),
@@ -280,7 +284,7 @@ private val keywords = setOf(
     "False", "fun", "val", "when", "is", "object", "interface", "type", "enum", "struct", "impl", "fn", "pub",
     "use", "mod", "match", "self", "static", "public", "private", "protected", "package", "go", "func", "defer",
 )
-/** Builtins highlighted as types. */
+/** Builtins the Claude app shows in the type color, such as require. */
 private val builtins = setOf("require", "module", "exports", "console", "process", "print", "len", "range")
 
 private val codeToken = Regex(
