@@ -1090,6 +1090,21 @@ class RemoteTerminal(
         input.offer(InputQueue.Item.Paste(text))
     }
 
+    internal suspend fun sendChat(
+        steps: List<ChatPasteStep>, read: (Boolean) -> String?, onPaste: (Boolean) -> Unit,
+    ) {
+        stopWheel()
+        val settled = CompletableDeferred<Unit>()
+        if (!inputPump.isActive || !input.offer(InputQueue.Item.Chat(steps, read, onPaste, settled))) {
+            throw java.io.IOException("The pane isn’t ready.")
+        }
+        try {
+            settled.await()
+        } finally {
+            settled.cancel()
+        }
+    }
+
     /**
      * Press a key, in order with typed text and pastes. Unlike raw bytes, a lone Escape can't merge
      * with the keys after it, and keys reach programs that turned on the Kitty keyboard protocol in
@@ -1679,6 +1694,12 @@ internal class InputQueue(private val link: Link) {
         class Bytes(val data: ByteArray) : Item
         class Paste(val text: String) : Item
         class Key(val key: RemoteKey) : Item
+        class Chat(
+            val steps: List<ChatPasteStep>,
+            val read: (Boolean) -> String?,
+            val onPaste: (Boolean) -> Unit,
+            val settled: CompletableDeferred<Unit>,
+        ) : Item
         class Answer(
             val read: suspend () -> AnswerFrame?,
             val prepare: (ScreenPrompt) -> List<AnswerStep>?,
@@ -1688,6 +1709,7 @@ internal class InputQueue(private val link: Link) {
 
     private val items = Channel<Item>(Channel.UNLIMITED, onUndeliveredElement = {
         if (it is Item.Answer) it.settled.cancel()
+        if (it is Item.Chat) it.settled.completeExceptionally(java.io.IOException("The pane isn’t ready."))
     })
     /** The last event sent; once it is answered, so are the ones before it. */
     private var lastEvent: Job? = null
@@ -1725,6 +1747,12 @@ internal class InputQueue(private val link: Link) {
                     is Item.Key -> {
                         sendText(leftover)
                         key(item.key)
+                    }
+                    is Item.Chat -> try {
+                        sendText(leftover)
+                        sendChat(item)
+                    } finally {
+                        item.settled.completeExceptionally(java.io.IOException("Lost the pane before confirming the send."))
                     }
                     is Item.Answer -> try {
                         sendText(leftover)
@@ -1772,6 +1800,29 @@ internal class InputQueue(private val link: Link) {
     private suspend fun write(text: String) {
         awaitEvents()
         runCatching { link.write(text) }
+    }
+
+    private suspend fun sendChat(item: Item.Chat) {
+        try {
+            awaitEvents()
+            if (!item.settled.isActive) return
+            val wire = link.answerLink()
+            withContext(Dispatchers.Main.immediate) {
+                sendChatSequence(item.steps, read = { allowPasted ->
+                    if (!item.settled.isActive) throw java.io.IOException("Chat send cancelled.")
+                    item.read(allowPasted)
+                }, onPaste = item.onPaste, paste = { text ->
+                    wire.event("paste", buildJsonObject { put("text", text) })
+                }, enter = {
+                    // A single press is the submission; don’t send a follow-up event to the new screen.
+                    wire.event("key", keyPayload(RemoteKey.ENTER, "press"))
+                })
+                item.settled.complete(Unit)
+            }
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            item.settled.completeExceptionally(e)
+        }
     }
 
     private suspend fun sendAnswer(item: Item.Answer) {

@@ -624,8 +624,8 @@ class HostConnection(
         call("$TERMINAL_CREATOR.$method", blockPayload(sid, bid, args), timeoutMs)
 
     internal suspend fun uploadChatFiles(
-        sid: String, bid: String, files: List<TerminalUploadFile>, check: () -> Unit, beforePaste: () -> Unit,
-    ) = uploadTerminalFiles(client, ready().baseUrl, sid, bid, files, check, beforePaste)
+        sid: String, files: List<TerminalUploadFile>,
+    ) = uploadTerminalFiles(client, ready().baseUrl, sid, files)
 
     suspend fun dataTicket(sid: String, bid: String): String {
         val r = call("data.connect", buildJsonObject {

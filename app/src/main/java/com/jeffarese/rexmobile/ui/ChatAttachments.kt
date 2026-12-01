@@ -33,10 +33,10 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -52,16 +52,32 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import com.jeffarese.rexmobile.rex.TerminalUploadFile
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 
 internal const val MAX_CHAT_ATTACHMENTS = 10
 internal const val MAX_CHAT_ATTACHMENT_BYTES = 25_000_000L
+private const val CAMERA_MAX_AGE_MS = 24 * 60 * 60 * 1000L
+private val cameraCleanup = CoroutineScope(Dispatchers.IO)
+
+private fun discardCamera(file: File?) {
+    if (file != null) cameraCleanup.launch { runCatching { file.delete() } }
+}
+
+internal fun cleanOldCameraFiles(directory: File, now: Long, retained: Set<File> = emptySet()) {
+    directory.listFiles()?.forEach { file ->
+        if (file !in retained && file.name.startsWith("Photo-") && file.extension == "jpg" &&
+            file.isFile && file.lastModified() < now - CAMERA_MAX_AGE_MS
+        ) file.delete()
+    }
+}
 
 internal fun attachmentLimitProblem(count: Int, size: Long, name: String): String? = when {
     count >= MAX_CHAT_ATTACHMENTS -> "Attach up to 10 files."
@@ -76,17 +92,13 @@ internal data class ChatAttachment(
     val image: Boolean,
     val cameraFile: File? = null,
 ) {
-    fun discard() { cameraFile?.delete() }
+    fun discard() = discardCamera(cameraFile)
 
-    fun upload(resolver: ContentResolver) = TerminalUploadFile(uploadName(name), size, {
+    // Keep the provider's display name on the chip; sanitize separately for the server.
+    fun upload(resolver: ContentResolver) = TerminalUploadFile(name, size, {
         resolver.openInputStream(uri) ?: throw IOException("Can’t open $name.")
     }, image = image)
 }
-
-// Keep basename and extension, but avoid shell metacharacters/control bytes in the pasted path.
-internal fun uploadName(name: String): String = name.map {
-    if (it.isLetterOrDigit() || it in " ._-") it else '_'
-}.joinToString("").trim().takeUnless { it in setOf("", ".", "..") } ?: "attachment"
 
 internal class ChatAttachmentDraft {
     var files by mutableStateOf(emptyList<ChatAttachment>())
@@ -109,11 +121,13 @@ internal class ChatAttachmentDraft {
         attachment.discard()
     }
 
-    fun discard() {
+    fun closeComposer() {
         job?.cancel()
-        pendingCamera?.delete()
+        job = null
+        discardCamera(pendingCamera)
         pendingCamera = null
-        clearFiles()
+        menu = false
+        picking = false
     }
 
     private fun clearFiles() {
@@ -124,24 +138,31 @@ internal class ChatAttachmentDraft {
     suspend fun send(
         pane: PaneChatState,
         check: () -> String?,
-        uploadAndSend: suspend (List<ChatAttachment>, String, () -> Unit) -> Unit,
+        uploadAndSend: suspend (List<ChatAttachment>, String, (Boolean) -> Unit) -> Unit,
     ) {
-        if (uploading || files.isEmpty()) return
+        if (uploading || picking || (files.isEmpty() && pane.draft.isBlank())) return
         pane.error = check()
         if (pane.error != null) return
         uploading = true
-        var mayHavePasted = false
+        var pasteAcknowledged: Boolean? = null
         try {
-            uploadAndSend(files, pane.draft) { mayHavePasted = true }
+            uploadAndSend(files, pane.draft) { acknowledged ->
+                if (pasteAcknowledged != true) pasteAcknowledged = acknowledged
+            }
             clearFiles()
             pane.draft = ""
         } catch (e: Exception) {
             val error = when (e) {
-                is TimeoutCancellationException -> "Attachment upload or paste confirmation timed out."
-                is CancellationException -> throw e
-                else -> e.message ?: "Couldn’t send attachments."
+                is TimeoutCancellationException -> "The send timed out."
+                is CancellationException -> "Chat send cancelled."
+                else -> e.message ?: "Couldn’t send the message."
             }
-            pane.error = error + if (mayHavePasted) " Rex may have pasted paths. Check and clear Terminal view before retrying." else ""
+            pane.error = error + when (pasteAcknowledged) {
+                true -> " Some or all of the message was pasted. Check Terminal view before retrying."
+                false -> " The message may have been pasted. Check Terminal view before retrying."
+                null -> ""
+            }
+            if (e is CancellationException && e !is TimeoutCancellationException) throw e
         } finally {
             uploading = false
         }
@@ -151,6 +172,7 @@ internal class ChatAttachmentDraft {
 private fun readAttachment(resolver: ContentResolver, uri: Uri, camera: File?): ChatAttachment {
     var name = camera?.name ?: "Attachment"
     var size = camera?.length() ?: -1L
+    if (camera != null && size == 0L) throw IOException("The camera did not save a photo.")
     if (camera == null) resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use {
         if (it.moveToFirst()) {
             it.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { index -> index >= 0 }?.let { index ->
@@ -181,8 +203,17 @@ private fun readAttachment(resolver: ContentResolver, uri: Uri, camera: File?): 
 
 @Composable
 internal fun rememberChatAttachmentDraft(pane: PaneChatState): ChatAttachmentDraft {
-    val draft = remember(pane, pane.shown) { ChatAttachmentDraft() }
-    DisposableEffect(draft) { onDispose(draft::discard) }
+    val context = LocalContext.current
+    val draft = pane.attachments
+    LaunchedEffect(draft, pane.shown) {
+        if (pane.shown) {
+            val retained = retainedChatCameraFiles()
+            withContext(Dispatchers.IO) {
+                runCatching { cleanOldCameraFiles(File(context.cacheDir, "chat-camera"), System.currentTimeMillis(), retained) }
+            }
+        }
+    }
+    DisposableEffect(draft, pane.shown) { onDispose(draft::closeComposer) }
     return draft
 }
 
@@ -193,7 +224,7 @@ internal fun AttachmentMenu(pane: PaneChatState, draft: ChatAttachmentDraft, but
     val resolver = context.contentResolver
     fun picked(uris: List<Uri>, camera: File? = null) {
         if (!pane.shown || uris.isEmpty()) {
-            camera?.delete()
+            discardCamera(camera)
             draft.picking = false
             return
         }
@@ -217,7 +248,7 @@ internal fun AttachmentMenu(pane: PaneChatState, draft: ChatAttachmentDraft, but
                     }
                 }
             } finally {
-                if (camera != null && draft.files.none { it.cameraFile == camera }) camera.delete()
+                if (camera != null && draft.files.none { it.cameraFile == camera }) discardCamera(camera)
                 draft.picking = false
             }
         }
@@ -227,24 +258,28 @@ internal fun AttachmentMenu(pane: PaneChatState, draft: ChatAttachmentDraft, but
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         val file = draft.pendingCamera
         draft.pendingCamera = null
-        if (ok && file != null && file.length() > 0) picked(listOf(cameraUri(context, file)), file)
+        if (ok && file != null) picked(listOf(cameraUri(context, file)), file)
         else picked(emptyList(), file)
     }
-    fun launchPicker(action: () -> Unit) {
+    fun launchPicker(action: suspend () -> Unit) {
         draft.menu = false
         val problem = attachmentLimitProblem(draft.files.size, 0, "")
         if (problem != null) {
             pane.error = problem
             return
         }
-        try {
-            draft.picking = true
-            action()
-        } catch (_: Exception) {
-            draft.pendingCamera?.delete()
-            draft.pendingCamera = null
-            draft.picking = false
-            pane.error = "Couldn’t open the attachment picker."
+        draft.picking = true
+        scope.launch {
+            try {
+                action()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                discardCamera(draft.pendingCamera)
+                draft.pendingCamera = null
+                draft.picking = false
+                pane.error = "Couldn’t open the attachment picker."
+            }
         }
     }
     Box {
@@ -255,10 +290,25 @@ internal fun AttachmentMenu(pane: PaneChatState, draft: ChatAttachmentDraft, but
             })
             DropdownMenuItem(text = { Text("Camera", color = ChatLook.text) }, onClick = {
                 launchPicker {
-                    val directory = File(context.cacheDir, "chat-camera").apply { mkdirs() }
-                    val file = File.createTempFile("Photo-", ".jpg", directory)
-                    draft.pendingCamera = file
-                    camera.launch(cameraUri(context, file))
+                    var created: File? = null
+                    var launched = false
+                    try {
+                        val file = withContext(Dispatchers.IO) {
+                            val directory = File(context.cacheDir, "chat-camera").apply { mkdirs() }
+                            File.createTempFile("Photo-", ".jpg", directory).also { created = it }
+                        }
+                        if (pane.shown) {
+                            draft.pendingCamera = file
+                            camera.launch(cameraUri(context, file))
+                            launched = true
+                        }
+                    } finally {
+                        if (!launched) {
+                            discardCamera(created)
+                            draft.pendingCamera = null
+                            draft.picking = false
+                        }
+                    }
                 }
             })
             DropdownMenuItem(text = { Text("Files", color = ChatLook.text) }, onClick = {

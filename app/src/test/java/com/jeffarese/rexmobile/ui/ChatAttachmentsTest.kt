@@ -2,10 +2,14 @@ package com.jeffarese.rexmobile.ui
 
 import android.net.Uri
 import android.os.Looper
-import com.jeffarese.rexmobile.rex.TerminalUploadFile
+import com.jeffarese.rexmobile.rex.UploadedChatFile
+import com.jeffarese.rexmobile.terminal.ChatPasteStep
+import com.jeffarese.rexmobile.terminal.sendChatSequence
 import com.jeffarese.rexmobile.terminal.ScreenInfo
 import com.jeffarese.rexmobile.terminal.ScreenPrompt
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
@@ -60,24 +64,82 @@ class ChatAttachmentsTest {
         }
     }
 
-    @Test fun failurePreservesBothDraftsAndReportsPossiblePaste() = runBlocking {
+    @Test fun uploadFailureNeverPastesOrEnters() = runBlocking {
+        val state = ChatAttachmentDraft().apply { add(file()) }
+        val pane = PaneChatState().apply { draft = "retry me" }
+        val calls = mutableListOf<String>()
+        state.send(pane, check = { null }) { _, text, onPaste ->
+            suspend fun upload(): List<UploadedChatFile> { calls += "upload"; throw IOException("Upload failed.") }
+            val steps = chatPasteSteps(upload(), text, "claude")
+            sendChatSequence(steps, { "" }, onPaste, { calls += "paste" }, { calls += "enter" })
+        }
+        assertEquals(listOf("upload"), calls)
+        assertEquals("Upload failed.", pane.error)
+        assertEquals(1, state.files.size)
+        assertEquals("retry me", pane.draft)
+    }
+
+    @Test fun failedDraftPasteAfterImageNeverEnters() = failedSequence(
+        read = { "[Image #1]" }, paste = { index -> if (index == 2) throw IOException("Paste failed.") },
+        errorText = "Paste failed.", pastes = 2,
+    )
+
+    @Test fun menuOnFinalReadAfterVisiblePasteNeverEnters() = failedSequence(
+        read = { if (it == 4) throw IOException("Answer the pending prompt before sending.") else if (it < 3) "[Image #1]" else "[Image #1] retry me" },
+        errorText = "Answer the pending prompt", pastes = 2,
+    )
+
+    @Test fun missingPasteEchoNeverEnters() = failedSequence(
+        read = { "[Image #1]" }, errorText = "Couldn’t verify the pasted message", pastes = 2,
+    )
+
+    @Test fun textOnlyPasteFailureKeepsDraft() = runBlocking {
+        val state = ChatAttachmentDraft()
+        val pane = PaneChatState().apply { draft = "retry me" }
+        state.send(pane, check = { null }) { _, text, onPaste ->
+            sendChatSequence(chatPasteSteps(emptyList(), text, "claude"), { "" }, onPaste,
+                { throw IOException("Paste failed.") }, { fail("must not Enter") })
+        }
+        assertTrue(pane.error!!.contains("may have been pasted"))
+        assertEquals("retry me", pane.draft)
+    }
+
+    @Test fun enterRpcFailureKeepsDraftAndAttachments() = runBlocking {
         val state = ChatAttachmentDraft().apply { add(file()) }
         val pane = PaneChatState().apply { draft = "retry me" }
         val files = state.files
-        state.send(pane, check = { null }) { attachments, text, beforePaste ->
-            assertSame(files, attachments)
-            assertEquals("retry me", text)
-            assertTrue(state.uploading)
-            beforePaste()
-            throw IOException("Lost the stream.")
+        state.send(pane, check = { null }) { _, text, onPaste ->
+            sendChatSequence(chatPasteSteps(emptyList(), text, "claude"), { if (it) text else "" }, onPaste,
+                {}, { throw IOException("Enter not acknowledged.") })
         }
-        assertTrue(pane.error!!.contains("Rex may have pasted paths"))
+        assertTrue(pane.error!!.contains("Enter not acknowledged."))
+        assertTrue(pane.error!!.contains("was pasted"))
+        assertEquals("retry me", pane.draft)
+        assertSame(files, state.files)
+    }
+
+    private fun failedSequence(read: (Int) -> String, paste: (Int) -> Unit = {}, errorText: String, pastes: Int) = runBlocking {
+        val state = ChatAttachmentDraft().apply { add(file()) }
+        val pane = PaneChatState().apply { draft = "retry me" }
+        val files = state.files
+        var pasteCalls = 0
+        var reads = 0
+        var enters = 0
+        state.send(pane, check = { null }) { _, text, onPaste ->
+            val steps = chatPasteSteps(listOf(UploadedChatFile("/home/test/sample.png", true)), text, "claude")
+            sendChatSequence(steps, { allowPasted -> if (allowPasted) read(++reads) else "" }, onPaste,
+                { paste(++pasteCalls) }, { enters++ }, confirmationMs = 100)
+        }
+        assertEquals(pastes, pasteCalls)
+        assertEquals(0, enters)
+        assertTrue(pane.error!!.contains(errorText))
+        assertTrue(pane.error!!.contains("was pasted"))
         assertSame(files, state.files)
         assertEquals("retry me", pane.draft)
         assertFalse(state.uploading)
     }
 
-    @Test fun attachmentOnlySuccessAndDiscardDeleteCameraFiles() = runBlocking {
+    @Test fun attachmentOnlySuccessAndRemovalDeleteCameraFiles() = runBlocking {
         val state = ChatAttachmentDraft()
         val pane = PaneChatState()
         val one = File.createTempFile("test-camera", ".jpg")
@@ -87,30 +149,54 @@ class ChatAttachmentsTest {
             assertTrue(text.isEmpty())
             assertTrue(one.exists())
         }
-        assertFalse(one.exists())
+        withTimeout(2_000) { while (one.exists()) delay(10) }
         assertTrue(state.files.isEmpty())
         val two = File.createTempFile("test-camera", ".jpg")
-        state.add(file(camera = two))
-        state.discard()
-        assertFalse(two.exists())
+        val attachment = file(camera = two)
+        state.add(attachment)
+        state.closeComposer()
+        assertEquals(listOf(attachment), state.files)
+        assertTrue(two.exists())
+        state.remove(attachment)
+        withTimeout(2_000) { while (two.exists()) delay(10) }
     }
 
-    @Test fun verifiesWholePasteInOrderWithWrappedPathsAndClaudeImageTokens() {
-        val png = TerminalUploadFile("photo.png", 324, { error("unused") }, image = true)
-        val note = TerminalUploadFile("demo note.txt", 12, { error("unused") })
-        val files = listOf(png, note)
-        val first = "/tmp/uploads/host/id/${png.id}/photo.png"
-        val second = "/tmp/uploads/host/id/${note.id}/demo\\ note.txt"
-        assertTrue(hasUploadPaste("$first $second", "block:id", files, "codex"))
-        assertTrue(hasUploadPaste("[Image #3]${second.chunked(20).joinToString("\n  ")}", "block:id", files, "claude"))
-        assertFalse(hasUploadPaste("$second $first", "block:id", files, "claude"))
-        assertFalse(hasUploadPaste("[Image #3]$second unrelated text", "block:id", files, "claude"))
-        assertFalse(hasUploadPaste("[Image #3]$second", "block:id", files, "pi"))
-        assertFalse(hasUploadPaste("[Image #3]", "block:id", files, "claude"))
-        val length = first.length + second.length + 1
-        assertTrue(hasUploadPaste("[paste #2 $length chars]", "block:id", files, "pi"))
-        assertTrue(hasUploadPaste("[Pasted Content $length chars]", "block:id", files, "codex"))
-        assertFalse(hasUploadPaste("[paste #2 8 chars]", "block:id", files, "pi"))
+    @Test fun verifiesImageTokenAndWholeDraftIncludingWrappedPaths() {
+        val first = "/home/test/.cache/xer-uploads/batch/photo.png"
+        val second = "/home/test/.cache/xer-uploads/batch/demo note.txt"
+        val escaped = second.replace(" ", "\\ ")
+        val files = listOf(UploadedChatFile(first, true), UploadedChatFile(second, false))
+        val claude = chatPasteSteps(files, "reply please", "claude")
+        assertEquals(listOf(first, " $escaped reply please"), claude.map(ChatPasteStep::text))
+        assertTrue(claude[0].visibleIn("[Image #3]"))
+        assertFalse(claude[0].visibleIn(first))
+        assertTrue(claude[1].visibleIn("[Image #3] ${escaped.chunked(20).joinToString("\n  ")} reply please"))
+        assertFalse(claude[1].visibleIn("[Image #3] $escaped"))
+        assertFalse(claude[1].visibleIn("[Image #3] $escaped replyplease"))
+        assertFalse(claude[1].visibleIn("[Image #3] $escaped reply please plus my other draft"))
+        for (agent in listOf("codex", "pi")) {
+            val step = chatPasteSteps(files, "reply please", agent).single()
+            assertTrue(step.visibleIn("$first\n$escaped reply please"))
+            assertFalse(step.visibleIn("$escaped $first reply please"))
+            assertFalse(step.visibleIn("[Pasted Content ${step.text.length} chars]"))
+        }
+    }
+
+    @Test fun onlyOrphanedCameraFilesOlderThanADayAreRemoved() {
+        val dir = kotlin.io.path.createTempDirectory().toFile()
+        try {
+            val now = System.currentTimeMillis()
+            val cutoff = now - 24 * 60 * 60 * 1000L
+            val old = File(dir, "Photo-old.jpg").apply { writeText("old"); setLastModified(cutoff - 1_000) }
+            val recent = File(dir, "Photo-recent.jpg").apply { writeText("new"); setLastModified(cutoff + 1_000) }
+            val unrelated = File(dir, "unrelated.jpg").apply { writeText("keep"); setLastModified(cutoff - 1_000) }
+            val retained = File(dir, "Photo-attached.jpg").apply { writeText("keep"); setLastModified(cutoff - 1_000) }
+            cleanOldCameraFiles(dir, now, setOf(retained))
+            assertFalse(old.exists())
+            assertTrue(recent.exists())
+            assertTrue(unrelated.exists())
+            assertTrue(retained.exists())
+        } finally { dir.deleteRecursively() }
     }
 
     @Test fun piEditorMustEncloseVisibleCursorNearScreenBottom() {
