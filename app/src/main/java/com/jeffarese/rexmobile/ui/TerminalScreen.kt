@@ -467,6 +467,8 @@ internal fun TerminalScreen(
     val sideChatAvailable = !chatShown && ready && live && !syncing && !catchingUp && (claudeProgram || claudeFooter)
     val sideChat = rememberSideChat(viewport, terminal, sideChatAvailable)
     val working = agentWorking(live, status?.state, interruptible)
+    // Stop's one-Escape guard ends with the turn, even while the chat view is closed.
+    LaunchedEffect(working) { if (!working) chatPane?.stopSentAt = 0L }
     val keepScreenOn by settings.keepScreenOn.flow.collectOnMain()
     // A touch or a key restarts the time an agent's work keeps the screen on. Read only by the effect,
     // so a touch doesn't redraw the screen.
@@ -511,9 +513,7 @@ internal fun TerminalScreen(
     val chatToggle = chatPane?.let {
         chatViewCommand(chatShown, chatUnavailable(it, conn.config, programOf(meta), isClaude), switchChat)
     }
-    val sendChat = { text: String ->
-        sendChatToPane(text, terminal, conn, chatShown && chatPane.shown, acceptsInput, paneSwitch.inputBlocked, chat?.agent)
-    }
+    val chatInput = ChatPaneInput(terminal, conn, chatPane, acceptsInput, paneSwitch, chat?.agent, controls)
 
     fun copy(text: String) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -773,8 +773,9 @@ internal fun TerminalScreen(
                 when (chat?.status) {
                     ChatFeedStatus.NotConfigured, is ChatFeedStatus.Unsupported ->
                         Spacer(Modifier.navigationBarsPadding())
-                    else -> ChatBottom(chatPane, sendChat, chatShown && active,
-                        awaitingApproval = live && !syncing && info.value.prompt?.claudeQuestion == false)
+                    else -> ChatBottom(chatPane, chatInput, chatShown && active,
+                        awaitingApproval = live && !syncing && info.value.prompt?.claudeQuestion == false,
+                        working = working, screen = info.value)
                 }
             } else InputPanel(
                 blockId = blockId,

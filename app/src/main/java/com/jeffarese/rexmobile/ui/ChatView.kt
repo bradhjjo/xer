@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -77,6 +78,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
@@ -88,6 +90,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jeffarese.rexmobile.chat.ChatFeed
@@ -105,6 +108,7 @@ import com.jeffarese.rexmobile.terminal.RemoteKey
 import com.jeffarese.rexmobile.rex.StreamState
 import com.jeffarese.rexmobile.model.HostConnection
 import com.jeffarese.rexmobile.model.ConnStatus
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
@@ -116,7 +120,12 @@ internal class PaneChatState {
     var draft by mutableStateOf("")
     var error by mutableStateOf<String?>(null)
     var unsupportedFor by mutableStateOf<Pair<String?, String>?>(null)
+    /** When Stop last sent Escape here, on [SystemClock.uptimeMillis]; 0 once the guard ends. */
+    var stopSentAt by mutableStateOf(0L)
 }
+
+/** How long a Stop tap keeps further taps quiet after sending Escape, if the turn hasn't ended first. */
+internal const val STOP_GUARD_MS = 3_000L
 
 private val paneChats = java.util.WeakHashMap<AppModel, MutableMap<Pair<String, String>, PaneChatState>>()
 
@@ -466,14 +475,31 @@ internal fun chatSendProblem(blocked: Boolean, screen: ScreenInfo, input: String
     else -> null
 }
 
-/** The Claude app's composer: a floating pill with a plus button, the field, a mic and a round send button. */
+/** The Claude app's composer: a floating pill with a plus button, the field, a mic and a round action. */
 @Composable
 internal fun ChatComposer(
     pane: PaneChatState,
     onSend: (String) -> String?,
     enabled: Boolean,
+    working: Boolean,
+    stopEnabled: Boolean,
+    onStop: () -> Unit,
 ) {
     val context = LocalContext.current
+    val circleSize = if (working) 36.dp else 42.dp
+    val pillShape = RoundedCornerShape(if (working) 28.dp else 26.dp)
+    // One Escape per Stop tap: the button stays dimmed until the interrupted turn ends or the guard
+    // lapses, so a second tap can't pull Claude Code's queued message back into the terminal.
+    LaunchedEffect(pane.stopSentAt, working) {
+        val sentAt = pane.stopSentAt
+        if (sentAt == 0L) return@LaunchedEffect
+        if (!working) {
+            pane.stopSentAt = 0L
+            return@LaunchedEffect
+        }
+        delay((sentAt + STOP_GUARD_MS - SystemClock.uptimeMillis()).coerceAtLeast(0))
+        if (pane.stopSentAt == sentAt) pane.stopSentAt = 0L
+    }
     val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val heard = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
         if (!heard.isNullOrBlank()) pane.draft = if (pane.draft.isBlank()) heard else pane.draft.trimEnd() + " " + heard
@@ -491,11 +517,12 @@ internal fun ChatComposer(
                 modifier = Modifier.padding(bottom = 6.dp).background(ChatLook.panel, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 4.dp))
         }
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(26.dp)).background(ChatLook.composer)
-                .border(1.dp, ChatLook.composerEdge, RoundedCornerShape(26.dp)).padding(horizontal = 5.dp, vertical = 5.dp),
+            Modifier.fillMaxWidth().heightIn(min = if (working) 56.dp else 52.dp)
+                .clip(pillShape).background(ChatLook.composer).border(1.dp, ChatLook.composerEdge, pillShape)
+                .padding(if (working) 10.dp else 5.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
-            ComposerCircle(Icons.Outlined.Add, "Paste", ChatLook.composerButton, ChatLook.plusIcon, enabled) {
+            ComposerCircle(Icons.Outlined.Add, "Paste", ChatLook.composerButton, ChatLook.plusIcon, enabled, circleSize) {
                 val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
                 clip?.getItemAt(0)?.coerceToText(context)?.toString()?.let { pane.draft += it; pane.error = null }
             }
@@ -509,29 +536,39 @@ internal fun ChatComposer(
                 modifier = Modifier.weight(1f).align(Alignment.CenterVertically).padding(horizontal = 12.dp),
                 decorationBox = { field ->
                     Box {
-                        if (pane.draft.isEmpty()) Text("Reply or hold to talk", style = ChatLook.body.copy(fontSize = 17.sp,
+                        if (pane.draft.isEmpty()) Text(if (working) "Queue a message" else "Reply or hold to talk",
+                            style = ChatLook.body.copy(fontSize = 17.sp,
                             lineHeight = 22.sp, color = ChatLook.composerHint), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         field()
                     }
                 },
             )
-            ComposerCircle(Icons.Outlined.Mic, "Talk", ChatLook.composerButton, ChatLook.micIcon, enabled) {
+            ComposerCircle(Icons.Outlined.Mic, "Talk", ChatLook.composerButton, ChatLook.micIcon, enabled, circleSize) {
                 runCatching {
                     voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                         .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
                 }.onFailure { pane.error = "No voice input on this phone." }
             }
-            Box(Modifier.width(6.dp))
-            val canSend = enabled && pane.draft.isNotBlank()
-            ComposerCircle(Icons.Outlined.ArrowUpward, "Send chat message",
-                if (canSend) ChatLook.text else ChatLook.send, ChatLook.sendArrow, canSend, send)
+            Box(Modifier.width(if (working) 12.dp else 6.dp))
+            if (working && pane.draft.isBlank()) {
+                ComposerCircle(OutlinedStop, "Stop", Color(0xff313131), Color(0xfff0efeb),
+                    enabled && stopEnabled, circleSize, dimWhenDisabled = true, onClick = onStop)
+            } else {
+                val canSend = enabled && pane.draft.isNotBlank()
+                ComposerCircle(Icons.Outlined.ArrowUpward, "Send chat message",
+                    if (canSend) ChatLook.text else ChatLook.send, ChatLook.sendArrow, canSend, circleSize, onClick = send)
+            }
         }
     }
 }
 
 @Composable
-private fun ComposerCircle(icon: ImageVector, label: String, fill: Color, tint: Color, enabled: Boolean, onClick: () -> Unit) {
-    Box(Modifier.size(42.dp).background(fill, CircleShape).roundClickable(label, enabled, onClick),
+private fun ComposerCircle(
+    icon: ImageVector, label: String, fill: Color, tint: Color, enabled: Boolean, size: Dp,
+    dimWhenDisabled: Boolean = false, onClick: () -> Unit,
+) {
+    val circleAlpha = if (dimWhenDisabled && !enabled) 0.4f else 1f
+    Box(Modifier.size(size).alpha(circleAlpha).background(fill, CircleShape).roundClickable(label, enabled, onClick),
         contentAlignment = Alignment.Center) {
         Icon(icon, label, tint = tint, modifier = Modifier.size(24.dp))
     }
@@ -556,11 +593,56 @@ internal fun chatUnavailable(pane: PaneChatState, host: HostConfig, program: Str
     else -> null
 }
 
+private fun RemoteTerminal.chatInputReady() =
+    streamState.value == StreamState.LIVE && !syncing.value && !catchingUp.value && !session.isUpdateHeld
+
+internal class ChatPaneInput(
+    private val terminal: RemoteTerminal?,
+    private val conn: HostConnection,
+    private val pane: PaneChatState?,
+    private val acceptsInput: Boolean,
+    private val paneSwitch: PaneSwitchState,
+    private val agent: String?,
+    private val controls: TerminalControls,
+) {
+    fun send(text: String): String? =
+        sendChatToPane(text, terminal, conn, pane?.shown == true, acceptsInput, paneSwitch.inputBlocked, agent)
+
+    /** Whether Stop can send now: the pane can take an interrupt and no Escape is still settling. */
+    fun stopEnabled(screen: ScreenInfo, working: Boolean): Boolean =
+        working && pane?.stopSentAt == 0L && canStop(screen)
+
+    fun canStop(screen: ScreenInfo): Boolean {
+        if (!acceptsInput || paneSwitch.inputBlocked || pane?.shown != true ||
+            terminal == null || !terminal.chatInputReady()
+        ) return false
+        val now = conn.state.value
+        return now.status == ConnStatus.ONLINE && now.blocks[terminal.blockId]?.status?.state != "blocked" &&
+            screen.prompt == null && screen.survey == null
+    }
+
+    /** Check live state and the current frame again at the tap, including during the chat exit animation. */
+    fun stop() {
+        val remote = terminal ?: return
+        val chat = pane ?: return
+        // A tap already in flight when the first Escape went out must not send another.
+        if (chat.stopSentAt != 0L) return
+        if (!canStop(remote.screenInfo.value)) return
+        val emulator = remote.session.emulator ?: return
+        val screen = ScreenReader.read(emulator)
+        val state = conn.state.value.blocks[remote.blockId]?.status?.state
+        if (screen.prompt == null && screen.survey == null && agentWorking(true, state, screen.interruptible)) {
+            controls.interrupt()
+            chat.stopSentAt = SystemClock.uptimeMillis()
+        }
+    }
+}
+
 /**
  * Types [text] into the pane and presses Enter, the way side chat does, or says why not: only while the
  * pane is live and its agent isn't waiting for an answer or holding a draft that Enter would send.
  */
-internal fun sendChatToPane(
+private fun sendChatToPane(
     text: String,
     terminal: RemoteTerminal?,
     conn: HostConnection,
@@ -572,8 +654,7 @@ internal fun sendChatToPane(
     val remote = terminal ?: return "The pane isn’t ready."
     val now = conn.state.value
     if (!chatOpen || !acceptsInput || inputBlocked ||
-        now.status != ConnStatus.ONLINE || remote.streamState.value != StreamState.LIVE ||
-        remote.syncing.value || remote.catchingUp.value || remote.session.isUpdateHeld
+        now.status != ConnStatus.ONLINE || !remote.chatInputReady()
     ) return "The pane isn’t ready."
     val blocked = now.blocks[remote.blockId]?.status?.state == "blocked"
     val known = remote.screenInfo.value
@@ -589,6 +670,16 @@ internal fun sendChatToPane(
     remote.paste(text)
     remote.sendKey(RemoteKey.ENTER)
     return null
+}
+
+private val OutlinedStop: ImageVector by lazy {
+    ImageVector.Builder("OutlinedStop", 24.dp, 24.dp, 24f, 24f).apply {
+        addPath(
+            pathData = androidx.compose.ui.graphics.vector.PathParser().parsePathString(
+                "M8.5 7h7a1.5 1.5 0 0 1 1.5 1.5v7a1.5 1.5 0 0 1 -1.5 1.5h-7A1.5 1.5 0 0 1 7 15.5v-7A1.5 1.5 0 0 1 8.5 7z").toNodes(),
+            stroke = SolidColor(Color.White), strokeLineWidth = 1.2f,
+        )
+    }.build()
 }
 
 /** The Claude app's read-aloud icon: an outlined, rounded triangle rather than Material's filled one. */

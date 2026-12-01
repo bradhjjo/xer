@@ -23,19 +23,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
+import com.jeffarese.rexmobile.terminal.ScreenInfo
 import com.jeffarese.rexmobile.chat.ChatTool
 
 @Composable
 internal fun ChatBottom(
     pane: PaneChatState,
-    onSend: (String) -> String?,
+    input: ChatPaneInput,
     enabled: Boolean,
     awaitingApproval: Boolean,
+    working: Boolean,
+    screen: ScreenInfo,
 ) {
     // The approval card overlays the transcript. Holding the composer's space avoids resizing a
     // phone-sized terminal and reflowing the very prompt that is being answered.
     Box(if (awaitingApproval) Modifier.alpha(0f).clearAndSetSemantics { } else Modifier) {
-        ChatComposer(pane, onSend, enabled && !awaitingApproval)
+        ChatComposer(pane, input::send, enabled && !awaitingApproval, working,
+            input.stopEnabled(screen, working), input::stop)
     }
 }
 

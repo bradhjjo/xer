@@ -91,16 +91,19 @@ internal object ChatLook {
     const val NO_LIGATURES = "liga 0, calt 0"
 }
 
-private sealed interface MarkdownBlock {
+internal sealed interface MarkdownBlock {
     data class Paragraph(val text: String) : MarkdownBlock
+    data class Heading(val text: String) : MarkdownBlock
     data class ListLine(val marker: String, val text: String) : MarkdownBlock
     data class Code(val language: String, val text: String) : MarkdownBlock
 }
 
 private val listLine = Regex("""^\s*([-*+]|\d+[.)])\s+(.*)$""")
+private val headingLine = Regex("""^ {0,3}#{1,6}(?:[ \t]+(.*))?$""")
+private val headingClosing = Regex("""(?:^|[ \t]+)#+[ \t]*$""")
 private val inlineToken = Regex("""`([^`\n]+)`|\*\*(.+?)\*\*|__([^\n]+?)__|\[([^\]\n]+)]\(([^)\n]+)\)""")
 
-private fun markdownBlocks(text: String) = buildList {
+internal fun markdownBlocks(text: String): List<MarkdownBlock> = buildList {
     val buffer = StringBuilder()
     var fence = ""
     var language = ""
@@ -123,6 +126,14 @@ private fun markdownBlocks(text: String) = buildList {
             fence = trimmed.takeWhile { it == trimmed[0] }
             language = trimmed.drop(fence.length).trim().substringBefore(' ')
             continue
+        }
+        if (trimmed.startsWith('#')) {
+            val heading = headingLine.matchEntire(line)
+            if (heading != null) {
+                flushParagraph()
+                add(MarkdownBlock.Heading(heading.groupValues[1].replace(headingClosing, "").trimEnd()))
+                continue
+            }
         }
         val list = listLine.matchEntire(line)
         when {
@@ -184,6 +195,7 @@ internal fun ChatMarkdown(text: String, modifier: Modifier = Modifier, style: Te
             }
             when (block) {
                 is MarkdownBlock.Paragraph -> MarkdownLine(block.text, style)
+                is MarkdownBlock.Heading -> MarkdownLine(block.text, style.copy(fontWeight = FontWeight.Bold))
                 // A 6dp dot 7.7dp in, the text at 18dp, as measured; numbered items keep their number.
                 is MarkdownBlock.ListLine -> Row(Modifier.padding(start = 7.7.dp)) {
                     if (block.marker == "•") Box(Modifier.width(10.3.dp).height(with(LocalDensity.current) { style.lineHeight.toDp() }),

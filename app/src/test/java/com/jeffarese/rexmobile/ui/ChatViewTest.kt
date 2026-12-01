@@ -9,6 +9,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -262,7 +264,7 @@ class ChatViewTest {
     }
 
     @Test
-    fun approvalReplacesTheComposerWithoutSendingItsDraft() = withTerminal { fixture ->
+    fun approvalAndDesktopDraftBlockSendingUntilTheWorkingComposerIsSafe() = withTerminal { fixture ->
         val events = recordInput(fixture)
         rule.onNodeWithContentDescription("More").performClick()
         rule.onNodeWithText("Chat view").performClick()
@@ -275,11 +277,12 @@ class ChatViewTest {
         assertEquals(emptyList<String>(), events.toList())
 
         fun showEditor(draft: String) {
-            fixture.rex.datas.last().output("\u001b[2J\u001b[H${"─".repeat(40)}\r\n❯ $draft\r\n${"─".repeat(40)}".toByteArray())
-            waitUntil { fixture.terminal.screenInfo.value.let { it.prompt == null && it.claudeInput == draft } }
+            fixture.rex.datas.last().output("\u001b[2J\u001b[H✶ Musing… (3s · thinking with high effort)\r\n${"─".repeat(40)}\r\n❯ $draft\r\n${"─".repeat(40)}".toByteArray())
+            waitUntil { fixture.terminal.screenInfo.value.let { it.prompt == null && it.interruptible && it.claudeInput == draft } }
         }
         showEditor("draft on desktop")
         rule.onNodeWithText("Explain your next step").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Stop").assertDoesNotExist()
         send.performClick()
         rule.onNodeWithText("Clear the draft in Terminal view before sending.").assertIsDisplayed()
         showEditor("")
@@ -289,5 +292,145 @@ class ChatViewTest {
         val enter = RemoteKey.ENTER.key
         assertEquals(listOf("paste:Explain your next step", "press:$enter", "release:$enter"), events.toList())
         rule.onNodeWithText("Explain your next step").assertDoesNotExist()
+    }
+
+    @Test
+    fun workingComposerStopsOnlyInTheLiveChatWithoutAPrompt() = withTerminal { fixture ->
+        val events = recordInput(fixture)
+        val remote = fixture.terminal
+        val data = fixture.rex.datas.last()
+        fun show(frame: String) = data.output("\u001b[2J\u001b[H$frame".toByteArray())
+        fun open(view: String) {
+            rule.onNodeWithContentDescription("More").performClick()
+            rule.onNodeWithText(view).performClick()
+        }
+        val spinner = "✶ Musing… (3s · thinking with high effort)\r\n\r\n❯ "
+        val stop = rule.onNodeWithContentDescription("Stop")
+        open("Chat view")
+        rule.onNodeWithText("Reply or hold to talk").assertIsDisplayed()
+        stop.assertDoesNotExist()
+        show(spinner)
+        waitUntil { remote.screenInfo.value.interruptible }
+        rule.onNodeWithText("Queue a message").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Send chat message").assertDoesNotExist()
+        val staleTap = checkNotNull(stop.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+
+        show("Allow this action? [y/N]")
+        waitUntil { remote.screenInfo.value.prompt != null }
+        rule.onNodeWithText("Allow this action?").assertIsDisplayed()
+        stop.assertDoesNotExist()
+        rule.runOnIdle { staleTap() }
+
+        show(spinner)
+        waitUntil { remote.screenInfo.value.let { it.prompt == null && it.interruptible } }
+        open("Terminal view")
+        rule.onNodeWithText("Queue a message").assertDoesNotExist()
+        rule.runOnIdle { staleTap() }
+
+        open("Chat view")
+        stop.performClick()
+        waitUntil { events.size >= 2 }
+        val escape = RemoteKey.ESCAPE.key
+        assertEquals(listOf("press:$escape", "release:$escape"), events.toList())
+
+        fixture.rex.refuses = { !it.encodedPath.endsWith("/api/control") }
+        data.drop()
+        waitUntil { remote.streamState.value != StreamState.LIVE }
+        rule.onNodeWithText("Reply or hold to talk").assertIsDisplayed()
+        stop.assertDoesNotExist()
+        rule.runOnIdle { staleTap() }
+        assertEquals(listOf("press:$escape", "release:$escape"), events.toList())
+    }
+
+    @Test
+    fun oneEscapePerStopTapUntilTheTurnEnds() = withTerminal { fixture ->
+        val events = recordInput(fixture)
+        val remote = fixture.terminal
+        val data = fixture.rex.datas.last()
+        fun show(frame: String) = data.output("\u001b[2J\u001b[H$frame".toByteArray())
+        fun open(view: String) {
+            rule.onNodeWithContentDescription("More").performClick()
+            rule.onNodeWithText(view).performClick()
+        }
+        val spinner = "✶ Musing… (3s · thinking with high effort)\r\n\r\n❯ "
+        val escape = listOf("press:${RemoteKey.ESCAPE.key}", "release:${RemoteKey.ESCAPE.key}")
+        open("Chat view")
+        show(spinner)
+        waitUntil { remote.screenInfo.value.interruptible }
+        val stop = rule.onNodeWithContentDescription("Stop")
+        val staleTap = checkNotNull(stop.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+
+        stop.performClick()
+        waitUntil { events.size >= 2 }
+        assertEquals(escape, events.toList())
+        // Dimmed and disabled while the interrupt settles: a tap already in flight sends nothing.
+        stop.assertIsNotEnabled()
+        rule.runOnIdle { staleTap() }
+        assertEquals(escape, events.toList())
+
+        // Switching views and back doesn't reset the guard.
+        open("Terminal view")
+        rule.runOnIdle { staleTap() }
+        open("Chat view")
+        stop.assertIsNotEnabled()
+        rule.runOnIdle { staleTap() }
+        assertEquals(escape, events.toList())
+
+        // The turn ends: the guard clears at once, and Stop gives way to Send.
+        show("❯ ")
+        waitUntil { !remote.screenInfo.value.interruptible }
+        rule.onNodeWithContentDescription("Stop").assertDoesNotExist()
+        rule.onNodeWithText("Reply or hold to talk").assertIsDisplayed()
+
+        // A later turn gets its own single Escape.
+        show(spinner)
+        waitUntil { remote.screenInfo.value.interruptible }
+        rule.onNodeWithContentDescription("Stop").assertIsEnabled().performClick()
+        waitUntil { events.size >= 4 }
+        assertEquals(escape + escape, events.toList())
+    }
+
+    @Test
+    fun stopGuardLapsesAfterThreeSecondsWithoutTheTurnEnding() = withTerminal { fixture ->
+        val events = recordInput(fixture)
+        val remote = fixture.terminal
+        val data = fixture.rex.datas.last()
+        val spinner = "✶ Musing… (3s · thinking with high effort)\r\n\r\n❯ "
+        val escape = listOf("press:${RemoteKey.ESCAPE.key}", "release:${RemoteKey.ESCAPE.key}")
+        rule.onNodeWithContentDescription("More").performClick()
+        rule.onNodeWithText("Chat view").performClick()
+        data.output("\u001b[2J\u001b[H$spinner".toByteArray())
+        waitUntil { remote.screenInfo.value.interruptible }
+        rule.onNodeWithContentDescription("Stop").performClick()
+        rule.waitForIdle()
+
+        // The turn is still running: the guard holds the button dimmed until its time is up.
+        rule.onNodeWithContentDescription("Stop").assertIsNotEnabled()
+        rule.mainClock.autoAdvance = false
+        rule.mainClock.advanceTimeBy(STOP_GUARD_MS + 100)
+        rule.mainClock.autoAdvance = true
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Stop").assertIsEnabled().performClick()
+        waitUntil { events.size >= 4 }
+        assertEquals(escape + escape, events.toList())
+    }
+
+    @Test
+    fun atxHeadingsBreakParagraphsWithoutEatingCodeOrHashtags() {
+        val headings = (1..6).joinToString("\n") { "${"#".repeat(it)} Level $it ###" }
+        val blocks = markdownBlocks(
+            "Opening\n$headings\n#tag ####### Literal\n`## Inline` is literal\n\n" +
+                "```sh\n## Fenced\n```\n   ### Keep #inside and `#code` ##",
+        )
+        assertEquals(
+            listOf(MarkdownBlock.Paragraph("Opening")) +
+                (1..6).map { MarkdownBlock.Heading("Level $it") } +
+                listOf(
+                    MarkdownBlock.Paragraph("#tag ####### Literal `## Inline` is literal"),
+                    MarkdownBlock.Code("sh", "## Fenced"),
+                    MarkdownBlock.Heading("Keep #inside and `#code`"),
+                ),
+            blocks,
+        )
     }
 }
