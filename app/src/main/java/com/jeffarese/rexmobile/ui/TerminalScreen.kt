@@ -631,18 +631,19 @@ internal fun TerminalScreen(
             key(chatPane) {
                 androidx.compose.animation.AnimatedVisibility(
                     // Over the pane handle too: the chat runs down to its composer, as one panel.
-                    chatShown && chat != null, Modifier.fillMaxSize().padding(top = TERMINAL_BAR_HEIGHT),
+                    chatShown && chat != null, Modifier.fillMaxSize().padding(top = CHAT_HEADER_HEIGHT),
                     enter = fadeIn(Motion.fade()), exit = fadeOut(Motion.fade()),
                 ) {
-                    if (chatPane != null && chat != null) Column(Modifier.fillMaxSize()) {
-                        // Reserve room for the chat card inside the chat layer, without resizing the terminal underneath.
+                    if (chatPane != null && chat != null) ChatCardLayout(Modifier.fillMaxSize(), transcript = { cardBelow ->
                         ChatView(
                             chat, chatPane.scroll, working = status?.state == "working" && live,
                             onTerminal = { if (chatPane.shown) switchChat() }, onHostSettings = onHosts,
-                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            modifier = Modifier.fillMaxSize(),
                             screen = info,
                             awaitingApproval = live && status?.state == "blocked",
+                            composerUnderlay = !cardBelow,
                         )
+                    }, card = {
                         if (chat.status != ChatFeedStatus.NotConfigured && chat.status !is ChatFeedStatus.Unsupported) {
                             BottomOverlay(
                                 info = info,
@@ -662,7 +663,7 @@ internal fun TerminalScreen(
                                     terminal.screenInfo.value.prompt == p },
                             )
                         }
-                    }
+                    })
                 }
             }
             BottomOverlay(
@@ -734,6 +735,7 @@ internal fun TerminalScreen(
                     menu = true
                 },
                 modifier = Modifier.align(Alignment.TopCenter),
+                chat = chatShown,
             ) {
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     chatToggle?.let { command ->
@@ -922,8 +924,13 @@ internal fun TerminalTopBar(
     titleLabel: String = "Open tab overview",
     moreEnabled: Boolean = true,
     workingColor: Color? = null,
+    chat: Boolean = false,
     menu: @Composable () -> Unit = {},
 ) {
+    if (chat) {
+        ChatHeader(title, session, onBack, onOverview, onPalette, onMore, modifier, workingColor, menu)
+        return
+    }
     Row(
         modifier.fillMaxWidth().height(TERMINAL_BAR_HEIGHT)
             .then(if (onPalette != null) Modifier.pullForPalette(onOpen = onPalette) else Modifier)
