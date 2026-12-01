@@ -8,7 +8,11 @@ internal sealed interface MarkdownBlock {
     data class ListLine(val marker: String, val blocks: List<MarkdownBlock>, val checked: Boolean?) : MarkdownBlock
     data class Quote(val blocks: List<MarkdownBlock>) : MarkdownBlock
     data class Code(val language: String, val text: String) : MarkdownBlock
-    data class Table(val rows: List<List<String>>, val alignments: List<ColumnAlignment>) : MarkdownBlock
+    data class Table(
+        val rows: List<List<String>>,
+        val alignments: List<ColumnAlignment>,
+        val isTruncated: Boolean = false,
+    ) : MarkdownBlock
     data object Rule : MarkdownBlock
 }
 
@@ -20,7 +24,11 @@ private val headingLine = Regex("""^ {0,3}(#{1,6})(?:[ \t]+(.*))?$""")
 private val headingClosing = Regex("""(?:^|[ \t]+)#+[ \t]*$""")
 private val fenceOpening = Regex("""^( {0,3})(\x60{3,}|~{3,})(.*)$""")
 private val quoteLine = Regex("""^ {0,3}>[ \t]?(.*)$""")
-private val ruleLine = Regex("""^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$""")
+// The renderer eagerly measures and composes every cell, including padded empty cells.
+private const val MAX_TABLE_COLUMNS = 12
+private const val MAX_TABLE_ROWS = 32 // Includes the header.
+private const val MAX_TABLE_CELLS = 192
+
 private val setextLine = Regex("""^ {0,3}(=+|-+)[ \t]*$""")
 private val tableDelimiter = Regex(""":?-+:?""")
 
@@ -83,25 +91,33 @@ private fun parseBlocks(lines: List<String>, depth: Int = 0): List<MarkdownBlock
             }
             header.size == delimiter.size && delimiter.isNotEmpty() && delimiter.all(tableDelimiter::matches) -> {
                 index++
-                val rows = mutableListOf(header)
+                val columns = minOf(header.size, MAX_TABLE_COLUMNS)
+                val rowLimit = minOf(MAX_TABLE_ROWS, MAX_TABLE_CELLS / columns)
+                var truncated = columns < header.size
+                val rows = mutableListOf(header.take(columns))
                 while (index < lines.size && '|' in lines[index] && !startsBlock(lines[index])) {
-                    val cells = tableCells(lines[index++])
-                    rows += List(header.size) { cells.getOrElse(it) { "" } }
+                    val bodyLine = lines[index++]
+                    if (rows.size == rowLimit) {
+                        truncated = true
+                        continue
+                    }
+                    val cells = tableCells(bodyLine, columns)
+                    rows += List(columns) { cells.getOrElse(it) { "" } }
                 }
-                val alignments = delimiter.map {
+                val alignments = delimiter.take(columns).map {
                     when {
                         it.startsWith(':') && it.endsWith(':') -> ColumnAlignment.Center
                         it.endsWith(':') -> ColumnAlignment.Right
                         else -> ColumnAlignment.Left
                     }
                 }
-                add(MarkdownBlock.Table(rows, alignments))
+                add(MarkdownBlock.Table(rows, alignments, truncated))
             }
             setext != null && paragraph.isNotEmpty() -> {
                 add(MarkdownBlock.Heading(paragraph.toString(), if (setext.groupValues[1][0] == '=') 1 else 2))
                 paragraph.clear()
             }
-            ruleLine.matches(line) -> {
+            isRuleLine(line) -> {
                 flushParagraph()
                 add(MarkdownBlock.Rule)
             }
@@ -141,9 +157,25 @@ private fun parseBlocks(lines: List<String>, depth: Int = 0): List<MarkdownBlock
 }
 
 private fun startsBlock(line: String): Boolean = headingLine.matches(line) ||
-    fenceOpening.matches(line) || quoteLine.matches(line) || ruleLine.matches(line) || listLine.matches(line)
+    fenceOpening.matches(line) || quoteLine.matches(line) || isRuleLine(line) || listLine.matches(line)
 
-private fun tableCells(line: String): List<String> {
+private fun isRuleLine(line: String): Boolean {
+    var start = 0
+    while (start < 3 && line.getOrNull(start) == ' ') start++
+    val marker = line.getOrNull(start)
+    if (marker != '-' && marker != '*' && marker != '_') return false
+    var count = 0
+    for (index in start until line.length) {
+        when (line[index]) {
+            marker -> count++
+            ' ', '\t' -> Unit
+            else -> return false
+        }
+    }
+    return count >= 3
+}
+
+private fun tableCells(line: String, limit: Int = Int.MAX_VALUE): List<String> {
     val cells = mutableListOf<String>()
     val cell = StringBuilder()
     val content = line.trim().removePrefix("|")
@@ -158,7 +190,7 @@ private fun tableCells(line: String): List<String> {
             char == '|' -> {
                 cells += cell.toString().trim()
                 cell.clear()
-                if (index == content.length) return cells
+                if (index == content.length || cells.size == limit) return cells
             }
             else -> cell.append(char)
         }

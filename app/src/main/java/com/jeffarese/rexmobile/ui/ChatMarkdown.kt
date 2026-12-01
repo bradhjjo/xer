@@ -111,6 +111,9 @@ internal object ChatLook {
 private const val CHIP = "chip"
 private const val CHIP_PAD = " "
 
+// Inline regex alternatives retry overlapping delimiter runs. Cap their work on streamed text.
+private const val MAX_INLINE_LENGTH = 2_048
+
 private val inlineToken = Regex(
     """(?<escape>\\[!"#$%&'()*+,\-./:;<=>?@\[\]\\^_\x60{|}~])|""" +
         """(?<ticks>\x60+)(?!\x60)(?<code>.*?)\k<ticks>(?!\x60)|""" +
@@ -145,7 +148,7 @@ private fun trimBareUrl(url: String): String {
 internal fun markdownInline(text: String): AnnotatedString = buildAnnotatedString { appendInline(text) }
 
 private fun AnnotatedString.Builder.appendInline(text: String, allowLinks: Boolean = true, depth: Int = 0) {
-    if (depth >= 16) {
+    if (depth >= 16 || text.length > MAX_INLINE_LENGTH) {
         append(text)
         return
     }
@@ -272,7 +275,12 @@ private fun MarkdownBlocks(blocks: List<MarkdownBlock>, style: TextStyle) {
                 }.padding(start = 11.dp)) {
                     MarkdownBlocks(block.blocks, style.copy(color = ChatLook.muted))
                 }
-                is MarkdownBlock.Table -> MarkdownTable(block, style)
+                is MarkdownBlock.Table -> {
+                    MarkdownTable(block, style)
+                    if (block.isTruncated) {
+                        Text("Table truncated", Modifier.padding(top = 4.dp), style = style.copy(color = ChatLook.muted))
+                    }
+                }
                 MarkdownBlock.Rule -> HorizontalDivider(color = ChatLook.panelEdge)
             }
         }
@@ -426,13 +434,39 @@ private val keywords = setOf(
 /** Builtins the Claude app shows in the type color, such as require. */
 private val builtins = setOf("require", "module", "exports", "console", "process", "print", "len", "range")
 
+private const val MAX_HIGHLIGHT_LINE_LENGTH = 2_048
+
 private val codeToken = Regex(
-    """(//[^\n]*|#[^\n]*|/\*[\s\S]*?\*/)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|""" +
+    """(//[^\n]*|#[^\n]*|/\*[\s\S]*?\*/)|("(?:\\.|[^"\\\n])*+"|'(?:\\.|[^'\\\n])*+'|`(?:\\.|[^`\\])*+`)|""" +
         """\b(\d+(?:\.\d+)?)\b|([A-Za-z_$][\w$]*)""",
 )
 
 /** A small highlighter: comments, strings, numbers, keywords, calls, object keys and type-like names. */
 internal fun highlightCode(text: String): AnnotatedString = buildAnnotatedString {
+    // Preserve multiline tokens across ordinary lines; don't tokenize exceptionally long lines.
+    var batchStart = 0
+    var lineStart = 0
+    while (lineStart < text.length) {
+        val newline = text.indexOf('\n', lineStart)
+        val lineEnd = if (newline < 0) text.length else newline
+        val next = if (newline < 0) text.length else newline + 1
+        if (lineEnd - lineStart > MAX_HIGHLIGHT_LINE_LENGTH) {
+            if (batchStart < lineStart) appendHighlightedCode(text.substring(batchStart, lineStart))
+            append(text, lineStart, next)
+            batchStart = next
+        }
+        lineStart = next
+    }
+    if (batchStart < text.length) appendHighlightedCode(text.substring(batchStart))
+}
+
+private fun AnnotatedString.Builder.appendHighlightedCode(text: String) {
+    fun nextNonSpace(offset: Int): Int {
+        var index = offset
+        while (index < text.length && text[index] == ' ') index++
+        return index
+    }
+
     var start = 0
     for (match in codeToken.findAll(text)) {
         append(text, start, match.range.first)
@@ -441,16 +475,16 @@ internal fun highlightCode(text: String): AnnotatedString = buildAnnotatedString
             comment.isNotEmpty() -> if (comment.startsWith("#") && match.range.first > 0 && text[match.range.first - 1] != '\n' &&
                 text.substring(text.lastIndexOf('\n', match.range.first - 1) + 1, match.range.first).isNotBlank()) null else commentColor
             // A quoted key, as in JSON, takes the key color.
-            string.isNotEmpty() -> if (text.substring(match.range.last + 1).trimStart(' ').startsWith(":")) propertyColor else stringColor
+            string.isNotEmpty() -> if (text.getOrNull(nextNonSpace(match.range.last + 1)) == ':') propertyColor else stringColor
             number.isNotEmpty() -> numberColor
             word in keywords -> keywordColor
             word in builtins -> typeColor
             else -> {
-                val rest = text.substring(match.range.last + 1).trimStart(' ')
+                val next = nextNonSpace(match.range.last + 1)
                 when {
                     word.first().isUpperCase() -> typeColor
-                    rest.startsWith("(") -> callColor
-                    rest.startsWith(":") && !rest.startsWith("::") -> propertyColor
+                    text.getOrNull(next) == '(' -> callColor
+                    text.getOrNull(next) == ':' && text.getOrNull(next + 1) != ':' -> propertyColor
                     else -> null
                 }
             }
