@@ -757,7 +757,7 @@ internal class ChatPaneInput(
         }
         val screen = ScreenReader.read(emulator)
         val text = when (paneAgent(remote.blockId)) {
-            "codex" -> if (allowPasted) attachmentCodexInput(emulator) else ScreenReader.codexChatInput(emulator)
+            "codex" -> ScreenReader.codexChatInput(emulator, allowMultiline = allowPasted)
             "pi" -> attachmentPiInput(emulator)
             else -> screen.claudeInput
         }
@@ -778,7 +778,7 @@ internal class ChatPaneInput(
         checked(false)
         val paths = if (files.isEmpty()) emptyList() else conn.uploadChatFiles(remote.sessionId, files)
         val steps = chatPasteSteps(paths, text, targetAgent)
-        val needsBracketedPaste = steps.any { step -> step.text.any { it == '\n' || it == '\t' } }
+        val needsBracketedPaste = steps.any { step -> step.mayCollapse || step.text.any { it == '\n' || it == '\t' } }
         remote.sendChat(steps, { checked(it, needsBracketedPaste) }, onPaste)
     }
 

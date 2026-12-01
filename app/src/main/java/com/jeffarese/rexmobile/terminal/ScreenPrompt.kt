@@ -374,17 +374,32 @@ object ScreenReader {
      * Codex draws its empty composer's hint dimmed, with a visible cursor at the text origin.
      * A menu, a disabled composer, or an unrecognized layout cannot prove the input is empty.
      */
-    internal fun codexChatInput(emulator: TerminalEmulator): String? {
+    internal fun codexChatInput(emulator: TerminalEmulator, allowMultiline: Boolean = false): String? {
         if (!emulator.isCursorEnabled) return null
         val lines = visibleLines(emulator)
-        val row = emulator.cursorRow
-        val line = lines.getOrNull(row) ?: return null
-        if (!line.startsWith("› ") || dimAt(emulator, row, 0) || lines.indexOfLast { it.isNotBlank() } - row > 4) return null
+        val cursor = emulator.cursorRow
+        val last = lines.indexOfLast { it.isNotBlank() }
+        // Only read through the cursor at the end of the editor: there's a blank separator and
+        // then the footer, not another draft line that the cursor has moved above.
+        if (last - cursor !in 2..4 || lines[cursor + 1].isNotBlank() ||
+            lines.subList(cursor + 2, last + 1).any { it.isNotBlank() && !codexFooter.matches(it.trim()) }
+        ) return null
+        val first = (cursor downTo if (allowMultiline) maxOf(0, cursor - 40) else cursor)
+            .firstOrNull { lines[it].startsWith("› ") } ?: return null
+        if (dimAt(emulator, first, 0)) return null
+        val line = lines[first]
         val text = line.drop(2)
+        if (first != cursor) {
+            val rest = lines.subList(first + 1, cursor + 1)
+            if (rest.any { it.isNotEmpty() && !it.startsWith("  ") }) return null
+            return (listOf(text) + rest.map { it.drop(2) }).joinToString("\n")
+        }
         if (text != "Ask Codex to do anything") return text.takeIf { it.isNotBlank() }
-        val hint = (2 until line.length).all { dimAt(emulator, row, it) }
+        val hint = (2 until line.length).all { dimAt(emulator, first, it) }
         return if (hint && emulator.cursorCol == 2) "" else text
     }
+
+    private val codexFooter = Regex("""(?:Context \d+(?:\.\d+)?% (?:used|left).*|(?:← for agents · )?\? for shortcuts.*)""")
 
     private fun dimAt(emulator: TerminalEmulator, row: Int, index: Int): Boolean =
         TextStyle.decodeEffect(styleAt(emulator, row, index)) and TextStyle.CHARACTER_ATTRIBUTE_DIM != 0
@@ -455,6 +470,16 @@ object ScreenReader {
         val line = emulator.screen.allocateFullLineIfNecessary(row)
         return line.getStyle(line.findColumnOfIndex(index).coerceIn(0, emulator.mColumns - 1))
     }
+
+    /** Highest numbered Claude paste or image placeholder anywhere in the current screen. */
+    internal fun claudeVisibleMarkerFloor(lines: List<String>): java.math.BigInteger {
+        // Ignore wrap/indent whitespace so a marker split across rows still counts against freshness.
+        val screen = lines.joinToString("") { row -> row.filterNot(Char::isWhitespace) }
+        return claudeNumberedMarker.findAll(screen).map { it.groupValues[1].toBigInteger() }.maxOrNull()
+            ?: java.math.BigInteger.ZERO
+    }
+
+    private val claudeNumberedMarker = Regex("""\[(?:Pastedtext#|Image#)([0-9]+)(?:\+[0-9]+lines)?]""")
 
     fun visibleLines(emulator: TerminalEmulator): List<String> {
         val screen = emulator.screen

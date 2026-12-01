@@ -168,17 +168,19 @@ class ChatAttachmentsTest {
         val files = listOf(UploadedChatFile(first, true), UploadedChatFile(second, false))
         val claude = chatPasteSteps(files, "reply please", "claude")
         assertEquals(listOf(first, " $escaped reply please"), claude.map(ChatPasteStep::text))
-        assertTrue(claude[0].visibleIn("[Image #3]"))
-        assertFalse(claude[0].visibleIn(first))
-        assertTrue(claude[1].visibleIn("[Image #3] ${escaped.chunked(20).joinToString("\n  ")} reply please"))
-        assertFalse(claude[1].visibleIn("[Image #3] $escaped"))
-        assertFalse(claude[1].visibleIn("[Image #3] $escaped replyplease"))
-        assertFalse(claude[1].visibleIn("[Image #3] $escaped reply please plus my other draft"))
+        val image = "[Image #3]"
+        assertTrue(claude[0].visibleIn(image, ""))
+        assertFalse(claude[0].visibleIn(first, ""))
+        assertTrue(claude[1].visibleIn("$image ${escaped.chunked(20).joinToString("\n  ")} reply please", image))
+        assertFalse(claude[1].visibleIn("$image $escaped", image))
+        assertFalse(claude[1].visibleIn("$image $escaped replyplease", image))
+        assertFalse(claude[1].visibleIn("$image $escaped reply please plus my other draft", image))
+        assertFalse(claude[1].visibleIn("[Image #4] $escaped reply please", image))
         for (agent in listOf("codex", "pi")) {
             val step = chatPasteSteps(files, "reply please", agent).single()
-            assertTrue(step.visibleIn("$first\n$escaped reply please"))
-            assertFalse(step.visibleIn("$escaped $first reply please"))
-            assertFalse(step.visibleIn("[Pasted Content ${step.text.length} chars]"))
+            assertTrue(step.visibleIn("$first\n$escaped reply please", ""))
+            assertFalse(step.visibleIn("$escaped $first reply please", ""))
+            assertFalse(step.visibleIn("[Pasted Content ${step.text.length} chars]", ""))
         }
     }
 

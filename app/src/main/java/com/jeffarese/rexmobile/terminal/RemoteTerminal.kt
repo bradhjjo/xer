@@ -1095,7 +1095,10 @@ class RemoteTerminal(
     ) {
         stopWheel()
         val settled = CompletableDeferred<Unit>()
-        if (!inputPump.isActive || !input.offer(InputQueue.Item.Chat(steps, read, onPaste, settled))) {
+        val markerFloor = {
+            session.emulator?.let { ScreenReader.claudeVisibleMarkerFloor(ScreenReader.visibleLines(it)) }
+        }
+        if (!inputPump.isActive || !input.offer(InputQueue.Item.Chat(steps, read, onPaste, settled, markerFloor))) {
             throw java.io.IOException("The pane isn’t ready.")
         }
         try {
@@ -1699,6 +1702,7 @@ internal class InputQueue(private val link: Link) {
             val read: (Boolean) -> String?,
             val onPaste: (Boolean) -> Unit,
             val settled: CompletableDeferred<Unit>,
+            val visibleMarkerFloor: () -> java.math.BigInteger?,
         ) : Item
         class Answer(
             val read: suspend () -> AnswerFrame?,
@@ -1816,7 +1820,7 @@ internal class InputQueue(private val link: Link) {
                 }, enter = {
                     // A single press is the submission; don’t send a follow-up event to the new screen.
                     wire.event("key", keyPayload(RemoteKey.ENTER, "press"))
-                })
+                }, visibleMarkerFloor = item.visibleMarkerFloor)
                 item.settled.complete(Unit)
             }
         } catch (e: Exception) {
