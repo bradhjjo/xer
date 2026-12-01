@@ -1,6 +1,7 @@
 package com.jeffarese.rexmobile.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -24,41 +25,44 @@ internal class PromptAnswers {
 
     fun mark(prompt: ScreenPrompt, delivery: Deferred<Boolean>) { pending = Pending(prompt, delivery) }
 
-    fun observe(prompt: ScreenPrompt?) {
+    fun observe(prompt: ScreenPrompt?, live: Boolean) {
         // A reconnect clears the cache, but doesn't prove the previous menu left.
-        if (prompt != null && !blocks(prompt)) pending = null
+        if ((live || prompt != null) && prompt?.let(::blocks) != true) pending = null
     }
 
-    fun expire(answer: Pending) {
-        if (pending === answer) pending = null
+    suspend fun recheckAfterDelivery(answer: Pending, refresh: (() -> ScreenInfo?)?) {
+        if (!answer.delivery.await()) return
+        delay(1500L) // Start the retry delay only once delivery has finished.
+        if (refresh != null) {
+            // Don't re-arm from the cache or poll indefinitely when the stream stays offline.
+            repeat(5) { attempt ->
+                if (attempt > 0) delay(120L)
+                if (pending !== answer) return
+                if (refresh() != null) {
+                    if (pending === answer) pending = null
+                    return
+                }
+            }
+        } else if (pending === answer) pending = null
     }
 }
 
 @Composable
 internal fun rememberPromptAnswers(info: State<ScreenInfo>, terminal: RemoteTerminal? = null): PromptAnswers {
     val answers = remember(info, terminal) { PromptAnswers() }
-    LaunchedEffect(info, answers) {
-        snapshotFlow { info.value.prompt }.collect(answers::observe)
+    if (terminal != null) {
+        DisposableEffect(terminal, answers) {
+            terminal.onLivePromptRead = { answers.observe(it, live = true) }
+            onDispose { terminal.onLivePromptRead = null }
+        }
+    } else {
+        LaunchedEffect(info, answers) {
+            snapshotFlow { info.value.prompt }.collect { answers.observe(it, live = false) }
+        }
     }
     val pending = answers.pending
     LaunchedEffect(pending) {
-        if (pending != null && pending.delivery.await()) {
-            delay(1500L) // Start the existing retry delay only once delivery has finished.
-            if (terminal != null) {
-                // Don't re-arm from the debounced cache or in the middle of a redraw.
-                var live = terminal.refreshPromptInfo()
-                while (live == null) {
-                    delay(120L)
-                    live = terminal.refreshPromptInfo()
-                }
-                if (live.prompt?.sameAnswerMenu(pending.prompt) != true) {
-                    // refreshPromptInfo has already removed/replaced the old card.
-                    answers.expire(pending)
-                    return@LaunchedEffect
-                }
-            }
-            answers.expire(pending)
-        }
+        if (pending != null) answers.recheckAfterDelivery(pending, terminal?.let { it::refreshPromptInfo })
     }
     return answers
 }

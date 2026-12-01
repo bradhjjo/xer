@@ -151,6 +151,9 @@ class RemoteTerminal(
      */
     val screenInfo: StateFlow<ScreenInfo> = _screenInfo
 
+    // Main thread only. Unlike the UI cache, this reports even a brief live gap between menus.
+    internal var onLivePromptRead: ((ScreenPrompt?) -> Unit)? = null
+
     var view: TerminalView? = null
         set(value) {
             field?.setWheelSink(null)
@@ -267,7 +270,10 @@ class RemoteTerminal(
         // Not from a frame half drawn: it is whole within SYNC_UPDATE_TIMEOUT_MS.
         if (session.isUpdateHeld) return@Runnable scheduleScreenRead()
         val emulator = session.emulator
-        if (phase == Phase.LIVE && streamLive && emulator != null) publishScreenInfo(withFyiSoFar(ScreenReader.read(emulator)))
+        if (phase == Phase.LIVE && streamLive && emulator != null) {
+            val read = withFyiSoFar(ScreenReader.read(emulator))
+            publishScreenInfo(read, live = promptStreamLive() && !promptOutputPending())
+        }
     }
 
     private val sessionClient = SessionClient { view }
@@ -855,28 +861,32 @@ class RemoteTerminal(
      * Claude Code hides its spinner while a reply streams in, but reports "working" to Rex for the
      * whole turn, so either one makes the program interruptible.
      */
-    private fun publishScreenInfo(read: ScreenInfo) {
+    private fun publishScreenInfo(read: ScreenInfo, live: Boolean = false) {
         if (read.survey != null && read.survey != lastRead.survey) surveySince = SystemClock.uptimeMillis()
         lastRead = read
         // A question too tall for the screen has its top filled in from what Claude told Rex it asks.
         val info = read.prompt?.withAsked(asked)?.let { if (it == read.prompt) read else read.copy(prompt = it) } ?: read
         _screenInfo.value = if (programWorking && !info.interruptible) info.copy(interruptible = true) else info
+        if (live) onLivePromptRead?.invoke(info.prompt)
     }
+
+    private fun promptStreamLive() = !closed && !paused && streamLive && streamState.value == StreamState.LIVE && phase == Phase.LIVE
+
+    private fun promptOutputPending() = (waitingForResizeOutput && SystemClock.uptimeMillis() < resizeOutputDeadline) ||
+        synchronized(pending) { freshPending || resizesQueued > 0 || pending.size() > 0 }
 
     /** Read a whole live frame, including output already queued to the main thread, and update the card. */
     internal fun refreshPromptInfo(): ScreenInfo? {
         check(Looper.myLooper() == Looper.getMainLooper())
-        if (closed || paused || !streamLive || streamState.value != StreamState.LIVE || phase != Phase.LIVE) return null
-        fun outputPending() = synchronized(pending) { freshPending || resizesQueued > 0 || pending.size() > 0 }
+        if (!promptStreamLive()) return null
         flush()
-        if (session.isUpdateHeld || (waitingForResizeOutput && SystemClock.uptimeMillis() < resizeOutputDeadline) ||
-            outputPending()) return null
+        if (session.isUpdateHeld || promptOutputPending()) return null
         val emulator = session.emulator ?: return null
-        val read = ScreenReader.read(emulator)
-        if (outputPending() || streamState.value != StreamState.LIVE) return null
+        val read = withFyiSoFar(ScreenReader.read(emulator))
+        if (promptOutputPending() || !promptStreamLive()) return null
         main.removeCallbacks(readScreenInfo)
         readBy = 0L
-        publishScreenInfo(withFyiSoFar(read))
+        publishScreenInfo(read, live = true)
         return _screenInfo.value
     }
 
@@ -1048,13 +1058,6 @@ class RemoteTerminal(
             return (mode?.get("canonical") as? JsonPrimitive)?.booleanOrNull
         }
 
-        override suspend fun cursorLine(): CursorLine? = withContext(Dispatchers.Main) {
-            session.emulator?.let { e ->
-                val row = e.cursorRow
-                CursorLine(row, e.cursorCol, e.screen.getSelectedText(0, row, e.mColumns - 1, row).trimEnd())
-            }
-        }
-
         override suspend fun relaysInput(): Boolean? {
             val fg = (host.blockMethod(sessionId, blockId, "process", timeoutMs = 5_000) as? JsonObject)?.obj("foreground") ?: return null
             val name = (fg.str("argv0") ?: fg.str("name"))?.substringAfterLast('/')?.removePrefix("-")?.lowercase() ?: return null
@@ -1211,12 +1214,25 @@ class RemoteTerminal(
     private fun submitAnswer(
         prompt: ScreenPrompt, plan: (ScreenPrompt) -> List<InputQueue.AnswerStep>?,
     ): Deferred<Boolean>? {
-        fun prepare() = refreshPromptInfo()?.prompt?.takeIf { it.sameAnswerMenu(prompt) }?.let(plan)
+        fun prepare(current: ScreenPrompt) = current.takeIf { it.sameAnswerMenu(prompt) }?.let(plan)
         // Check at the tap, and again when the queue and connection are ready. The highlight
         // can move while queued, so build the key sequence from that second live read.
-        if (prepare() == null || !inputPump.isActive || answerInFlight?.isCompleted == false) return null
+        if (refreshPromptInfo()?.prompt?.let(::prepare) == null || !inputPump.isActive || answerInFlight?.isCompleted == false) return null
         stopWheel()
-        return input.offerAnswer { withContext(Dispatchers.Main.immediate) { prepare() } }.also { answerInFlight = it }
+        return input.offerAnswer(
+            read = { withContext(Dispatchers.Main.immediate) { readAnswerFrame(prompt.kind) } },
+            prepare = ::prepare,
+        ).also { answerInFlight = it }
+    }
+
+    private fun readAnswerFrame(kind: ScreenPrompt.Kind): InputQueue.AnswerFrame? {
+        val info = refreshPromptInfo() ?: return null
+        val line = if (kind == ScreenPrompt.Kind.YES_NO) session.emulator?.let { e ->
+            val row = e.cursorRow
+            val text = ScreenReader.cursorLine(e) ?: e.screen.getSelectedText(0, row, e.mColumns - 1, row).trimEnd()
+            CursorLine(row, e.cursorCol, text)
+        } else null
+        return InputQueue.AnswerFrame(info.prompt, line)
     }
 
     /**
@@ -1641,9 +1657,6 @@ internal class InputQueue(private val link: Link) {
         /** Whether the terminal hands input to the program a line at a time; null if the server can't tell. */
         suspend fun canonical(): Boolean?
 
-        /** Where the cursor is, or null if the screen isn't known. */
-        suspend fun cursorLine(): CursorLine?
-
         /** Whether the program in front passes input on to another terminal, as ssh and tmux do; null if unknown. */
         suspend fun relaysInput(): Boolean?
     }
@@ -1660,11 +1673,17 @@ internal class InputQueue(private val link: Link) {
         class YesNo(val text: String) : AnswerStep
     }
 
+    data class AnswerFrame(val prompt: ScreenPrompt?, val cursorLine: CursorLine? = null)
+
     sealed interface Item {
         class Bytes(val data: ByteArray) : Item
         class Paste(val text: String) : Item
         class Key(val key: RemoteKey) : Item
-        class Answer(val prepare: suspend () -> List<AnswerStep>?, val settled: CompletableDeferred<Boolean>) : Item
+        class Answer(
+            val read: suspend () -> AnswerFrame?,
+            val prepare: (ScreenPrompt) -> List<AnswerStep>?,
+            val settled: CompletableDeferred<Boolean>,
+        ) : Item
     }
 
     private val items = Channel<Item>(Channel.UNLIMITED, onUndeliveredElement = {
@@ -1676,9 +1695,9 @@ internal class InputQueue(private val link: Link) {
     fun offer(item: Item): Boolean = items.trySend(item).isSuccess
 
     /** True once sent or definitely failed; false when the connection lost the outcome. */
-    fun offerAnswer(prepare: suspend () -> List<AnswerStep>?): Deferred<Boolean>? {
+    fun offerAnswer(read: suspend () -> AnswerFrame?, prepare: (ScreenPrompt) -> List<AnswerStep>?): Deferred<Boolean>? {
         val settled = CompletableDeferred<Boolean>()
-        return settled.takeIf { offer(Item.Answer(prepare, it)) }
+        return settled.takeIf { offer(Item.Answer(read, prepare, it)) }
     }
 
     /** Sends the items as they come, until cancelled. */
@@ -1765,16 +1784,57 @@ internal class InputQueue(private val link: Link) {
             return
         }
         try {
-            for (step in item.prepare().orEmpty()) when (step) {
-                is AnswerStep.Key -> wire.key(step.key)
-                is AnswerStep.Text -> wire.write(step.text)
-                is AnswerStep.YesNo -> answer(wire, step.text) { item.prepare() != null }
-            }
+            val start = item.read()
+            val prompt = start?.prompt
+            val steps = prompt?.let(item.prepare).orEmpty()
+            if (start != null && prompt != null) sendSteps(wire, start, prompt, steps, item.read)
             item.settled.complete(true)
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
             // A lost reply is not proof of non-delivery. Do not re-arm the same card.
             item.settled.complete(e !is TimeoutCancellationException && e !is ConnectionClosedException)
+        }
+    }
+
+    private suspend fun sendSteps(
+        wire: AnswerLink, start: AnswerFrame, prompt: ScreenPrompt, steps: List<AnswerStep>, read: suspend () -> AnswerFrame?,
+    ) {
+        var expected = prompt
+        for ((index, step) in steps.withIndex()) {
+            if (index > 0) {
+                val current = read()?.prompt ?: return
+                if (!current.sameAnswerMenu(expected) || current.options.map { it.selected } != expected.options.map { it.selected }) return
+            }
+            when (step) {
+                is AnswerStep.Key -> wire.key(step.key)
+                is AnswerStep.Text -> wire.write(step.text)
+                is AnswerStep.YesNo -> answer(wire, step.text, start, read)
+            }
+            if (index < steps.lastIndex) expected = expected.afterStep(step) ?: return
+        }
+    }
+
+    /** Predict only the menu changes that our own keys are supposed to make. */
+    private fun ScreenPrompt.afterStep(step: AnswerStep): ScreenPrompt? {
+        val from = options.indexOfFirst { it.selected }
+        return when (step) {
+            is AnswerStep.Key -> {
+                val to = when (step.key) {
+                    RemoteKey.UP -> if (from >= 0) from - 1 else return null
+                    RemoteKey.DOWN -> if (from >= 0) from + 1 else return null
+                    // A digit before a write can only be answerOwn highlighting its empty field.
+                    else -> options.indexOfFirst { option ->
+                        option.role == PromptOption.Role.OWN && option.number?.takeIf { it in 1..9 }?.let(RemoteKey::digit) == step.key
+                    }
+                }
+                if (to !in options.indices) return null
+                copy(options = options.mapIndexed { i, option -> option.copy(selected = i == to) })
+            }
+            is AnswerStep.Text -> {
+                if (options.getOrNull(from)?.role != PromptOption.Role.OWN) return null
+                copy(options = options.mapIndexed { i, option -> if (i == from) option.copy(label = step.text.trimStart('\u007f')) else option })
+            }
+            is AnswerStep.YesNo -> null
         }
     }
 
@@ -1793,25 +1853,27 @@ internal class InputQueue(private val link: Link) {
      * answer the shell puts the terminal back in line mode for the commands after it. The mode after
      * the answer must agree. When the server can't tell, as on Windows, the screen decides.
      */
-    private suspend fun answer(wire: AnswerLink, text: String, stillLive: suspend () -> Boolean) {
+    private suspend fun answer(wire: AnswerLink, text: String, start: AnswerFrame, read: suspend () -> AnswerFrame?) {
         val before = mode()
         // Behind ssh, tmux and the like the question is read on the far side, so the terminal here
         // is raw whatever that side does: only the screen can tell.
         val relayed = before == false && runCatching { link.relaysInput() }.getOrNull() == true
-        val lineBefore = if (before == null || relayed) cursorLine() else null
-        if (!stillLive()) return
+        val question = read()?.takeIf { it == start } ?: return
+        val lineBefore = question.cursorLine ?: return
         wire.write(text)
         val after = if (before == true) mode() else null
-        val enter = (if (relayed) null else AnswerEnter.fromMode(before, after)) ?: run {
-            delay(ECHO_WAIT_MS)
-            AnswerEnter.fromScreen(lineBefore, cursorLine(), text)
-        }
-        if (enter) wire.key(RemoteKey.ENTER)
+        val modeNeedsEnter = if (relayed) null else AnswerEnter.fromMode(before, after)
+        if (modeNeedsEnter == false) return
+        if (modeNeedsEnter == null) delay(ECHO_WAIT_MS)
+        val live = read() ?: return
+        // An echo can make the yes/no parser stop recognizing the prompt. In that case the
+        // original cursor line plus our exact answer is the evidence that it hasn't changed.
+        if (live.prompt != null && live.prompt != question.prompt) return
+        val echoed = AnswerEnter.fromScreen(lineBefore, live.cursorLine, text)
+        if (echoed || (modeNeedsEnter == true && live == question)) wire.key(RemoteKey.ENTER)
     }
 
     private suspend fun mode() = runCatching { link.canonical() }.getOrNull()
-
-    private suspend fun cursorLine() = runCatching { link.cursorLine() }.getOrNull()
 
     companion object {
         /** How long a program has to echo an answer, when the screen must tell whether it waits for Enter. */
@@ -1839,14 +1901,14 @@ private val RELAYS = setOf(
 internal object AnswerEnter {
     /**
      * From whether the terminal read input a line at a time before the answer and, for a line read,
-     * after it, each null if the server couldn't tell: only a line read needs Enter. Null when the
-     * mode before is unknown, since the mode after alone can't tell a line read from a single-key
-     * read whose shell has gone back to line mode.
+     * after it, each null if the server couldn't tell: only a line read needs Enter. An unknown
+     * mode before or during a line read needs screen evidence. The mode after alone can't tell
+     * a line read from a single-key read whose shell has gone back to line mode.
      */
     fun fromMode(before: Boolean?, after: Boolean?): Boolean? = when (before) {
         null -> null
         false -> false
-        true -> after != false
+        true -> after
     }
 
     /**
