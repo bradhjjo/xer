@@ -86,7 +86,7 @@ class ParserTest(unittest.TestCase):
                 {"type": "tool_use", "id": "call", "name": "Bash"},
             ]}),
             user("tool-stop", [{"type": "tool_result", "tool_use_id": "call", "is_error": True,
-                                "content": "[Request interrupted by user for tool use]"}]),
+                                "content": "[Request interrupted by user for tool use]"}], interruptedMessageId="a"),
             user("stop-again", "[Request interrupted by user]", rowSource="harness"),
             dict(type="system", subtype="turn_duration", durationMs=500),
             user("next", "Next"),
@@ -134,30 +134,50 @@ class ParserTest(unittest.TestCase):
         )))
         self.assertEqual((row["role"], row["text"]), ("notice", "Output <system-reminder> keep this"))
 
-    def test_claude_successful_tool_stdout_does_not_interrupt_turn(self):
-        for marker, mixed_content in (
-            ("[Request interrupted by user]", False),
-            ("[Request interrupted by user for tool use]", True),
-        ):
-            with self.subTest(marker=marker, mixed_content=mixed_content):
-                parser = Parser("claude")
-                blocks = [{"type": "tool_result", "tool_use_id": "call", "is_error": False, "content": marker}]
-                if mixed_content:
-                    blocks.insert(0, {"type": "text", "text": marker})
-                rows = parser.feed(lines(
-                    dict(type="user", uuid="u", message={"content": "Continue"}),
-                    dict(type="assistant", uuid="a", message={"content": [
-                        {"type": "tool_use", "id": "call", "name": "Bash"},
-                    ]}),
-                    dict(type="user", uuid="result", message={"content": blocks}),
-                    dict(type="assistant", uuid="reply", message={"content": [{"type": "text", "text": "Done"}]}),
-                    dict(type="system", subtype="turn_duration", durationMs=500),
-                ))
-                self.assertEqual([row["id"] for row in rows], ["u", "call", "call", "reply", "u"])
-                self.assertEqual(rows[2]["tool"]["status"], "completed")
-                self.assertEqual(rows[2]["tool"]["output"], marker)
-                self.assertEqual(rows[3]["turn"], "u")
-                self.assertEqual(rows[4]["durationMs"], 500)
+    def test_claude_tool_output_without_interrupt_metadata_does_not_interrupt_turn(self):
+        for is_error in (False, True):
+            for marker, mixed_content in (
+                ("[Request interrupted by user]", False),
+                ("[Request interrupted by user for tool use]", True),
+            ):
+                with self.subTest(marker=marker, mixed_content=mixed_content, is_error=is_error):
+                    parser = Parser("claude")
+                    blocks = [{"type": "tool_result", "tool_use_id": "call", "is_error": is_error, "content": marker}]
+                    if mixed_content:
+                        blocks.insert(0, {"type": "text", "text": marker})
+                    rows = parser.feed(lines(
+                        dict(type="user", uuid="u", message={"content": "Continue"}),
+                        dict(type="assistant", uuid="a", message={"content": [
+                            {"type": "tool_use", "id": "call", "name": "Bash"},
+                        ]}),
+                        dict(type="user", uuid="result", message={"content": blocks}),
+                        dict(type="assistant", uuid="reply", message={"content": [{"type": "text", "text": "Done"}]}),
+                        dict(type="system", subtype="turn_duration", durationMs=500),
+                    ))
+                    self.assertEqual([row["id"] for row in rows], ["u", "call", "call", "reply", "u"])
+                    self.assertEqual(rows[2]["tool"]["status"], "error" if is_error else "completed")
+                    self.assertEqual(rows[2]["tool"]["output"], marker)
+                    self.assertEqual(rows[3]["turn"], "u")
+                    self.assertEqual(rows[4]["durationMs"], 500)
+
+    def test_claude_harness_stop_after_tool_result_still_interrupts(self):
+        parser = Parser("claude")
+        marker = "[Request interrupted by user for tool use]"
+        rows = parser.feed(lines(
+            dict(type="user", uuid="u", message={"content": "Continue"}),
+            dict(type="assistant", uuid="a", message={"content": [
+                {"type": "tool_use", "id": "call", "name": "Bash"},
+            ]}),
+            dict(type="user", uuid="result", message={"content": [
+                {"type": "tool_result", "tool_use_id": "call", "is_error": True, "content": marker},
+            ]}),
+            dict(type="user", uuid="stop", rowSource="harness", interruptedMessageId="a", message={"content": [
+                {"type": "text", "text": marker},
+            ]}),
+        ))
+        self.assertEqual([row["id"] for row in rows], ["u", "call", "call", "stop"])
+        self.assertEqual(rows[-1]["noticeKind"], "turn_interrupted")
+        self.assertEqual(rows[-1]["turn"], "u")
 
     def test_codex_chunked_lines_and_tool_updates(self):
         parser = Parser("codex")

@@ -95,11 +95,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.style.TextGeometricTransform
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -169,6 +169,26 @@ internal fun observeChatFeed(
     return if (host.chatFeedUrl.isNullOrBlank()) ChatFeedState(ChatFeedStatus.NotConfigured) else snapshot
 }
 
+/** Measure the lower slot first: even a card currently animating out owns its occupied space. */
+@Composable
+internal fun ChatCardLayout(
+    modifier: Modifier,
+    transcript: @Composable (cardBelow: Boolean) -> Unit,
+    card: @Composable () -> Unit,
+) {
+    SubcomposeLayout(modifier) { constraints ->
+        val lower = subcompose("card") { Box { card() } }.single()
+            .measure(constraints.copy(minHeight = 0))
+        val transcriptHeight = constraints.maxHeight - lower.height
+        val upper = subcompose("transcript") { transcript(lower.height != 0) }.single()
+            .measure(constraints.copy(minHeight = transcriptHeight, maxHeight = transcriptHeight))
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            upper.placeRelative(0, 0)
+            lower.placeRelative(0, transcriptHeight)
+        }
+    }
+}
+
 @Composable
 internal fun ChatView(
     state: ChatFeedState,
@@ -180,10 +200,12 @@ internal fun ChatView(
     composer: (@Composable () -> Unit)? = null,
     screen: State<ScreenInfo>? = null,
     awaitingApproval: Boolean = false,
+    composerUnderlay: Boolean = false,
 ) {
     // The screen owns the composer slot. Extend only the transcript's paint/layout into it so scrollback
     // can be seen through the bottom fade without changing the slot or the terminal's input layout.
-    val underlay = if (composer == null) 112.dp else 0.dp
+    val hasComposerSlot = state.status != ChatFeedStatus.NotConfigured && state.status !is ChatFeedStatus.Unsupported
+    val underlay = if (composerUnderlay && composer == null && hasComposerSlot) 112.dp else 0.dp
     Box(modifier.background(ChatLook.outside).keepTapsOffTerminal()) {
         val panelShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
         Box(
@@ -383,10 +405,7 @@ private fun ChatEntry(item: ChatItem, turnEnd: Boolean, modifier: Modifier) {
                 .background(ChatLook.bubble).padding(horizontal = 12.dp, vertical = 12.5.dp))
         }
         "assistant" -> Column(modifier.fillMaxWidth()) {
-            // Keep the transcript gutter while avoiding orphaned glyphs with Android's wider fallback text.
-            ChatMarkdown(item.text, Modifier.fillMaxWidth(), ChatLook.body.copy(
-                textGeometricTransform = TextGeometricTransform(scaleX = 0.955f),
-            ))
+            ChatMarkdown(item.text, Modifier.fillMaxWidth())
             if (turnEnd) ChatActions(item.text)
         }
         "notice" -> ChatNotice(item, modifier)

@@ -20,9 +20,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -39,6 +42,7 @@ internal fun ChatHeader(
     onPalette: (() -> Unit)?,
     onMore: () -> Unit,
     modifier: Modifier,
+    workingColor: Color?,
     menu: @Composable () -> Unit,
 ) {
     Row(
@@ -50,12 +54,13 @@ internal fun ChatHeader(
         ChatHeaderButton(Icons.AutoMirrored.Outlined.ArrowBack, "Back", CircleShape, onBack)
         Box(
             Modifier.weight(1f).height(48.dp).padding(start = 12.dp, end = 8.dp)
-                .clickable(role = Role.Button, onClickLabel = "Open tab overview", onClick = onOverview),
+                .clickable(role = Role.Button, onClickLabel = "Open tab overview", onClick = onOverview)
+                .semantics { if (workingColor != null) stateDescription = "Working" },
             contentAlignment = Alignment.CenterStart,
         ) {
             Column {
                 TitleText(title, color = ChatLook.text, fontSize = 16.sp, fontWeight = FontWeight.Medium,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, workingColor = workingColor)
                 TitleText(session, color = ChatLook.icon, fontSize = 14.sp, maxLines = 1,
                     overflow = TextOverflow.Ellipsis)
             }

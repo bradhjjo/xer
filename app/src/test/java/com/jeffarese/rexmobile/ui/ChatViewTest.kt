@@ -1,13 +1,23 @@
 package com.jeffarese.rexmobile.ui
 
 import android.os.Looper
+import android.provider.Settings
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -26,6 +36,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.jeffarese.rexmobile.FakeRex
@@ -55,6 +66,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -160,6 +172,63 @@ class ChatViewTest {
     }
 
     @Test
+    fun composerUnderlayIsZeroWithAnyLowerCardIncludingDuringExit() {
+        var showCard by mutableStateOf(false)
+        val scroll = LazyListState()
+        val state = ChatFeedState(ChatFeedStatus.Live, items = listOf(ChatItem("prompt", role = "user", text = "Prompt")))
+        rule.setContent { RexTheme {
+            ChatCardLayout(Modifier.fillMaxSize(), transcript = { cardBelow ->
+                ChatView(state, scroll, false, {}, null, Modifier.fillMaxSize(), composerUnderlay = !cardBelow)
+            }, card = {
+                AnimatedVisibility(showCard, exit = fadeOut(tween(300))) { Box(Modifier.height(100.dp)) }
+            })
+        } }
+        val full = rule.runOnIdle { scroll.layoutInfo.viewportSize.height }
+        val density = rule.density
+        val reserved = full - with(density) { 112.dp.roundToPx() + 100.dp.roundToPx() }
+        rule.runOnIdle { showCard = true }
+        rule.runOnIdle { assertEquals(reserved, scroll.layoutInfo.viewportSize.height) }
+        rule.mainClock.autoAdvance = false
+        rule.runOnIdle { showCard = false }
+        rule.mainClock.advanceTimeBy(100)
+        rule.runOnIdle { assertEquals(reserved, scroll.layoutInfo.viewportSize.height) }
+        rule.mainClock.advanceTimeBy(400)
+        rule.runOnIdle { assertEquals(full, scroll.layoutInfo.viewportSize.height) }
+    }
+
+    @Test
+    fun chatTitleUsesTheSameWorkingAccentAsTerminalWithAnimationsOff() {
+        val resolver = ApplicationProvider.getApplicationContext<RexMobileApp>().contentResolver
+        val key = Settings.Global.ANIMATOR_DURATION_SCALE
+        val original = Settings.Global.getString(resolver, key)
+        val accent = Color(0xffd97757)
+        var chat by mutableStateOf(false)
+        var workingColor by mutableStateOf<Color?>(accent)
+        Settings.Global.putFloat(resolver, key, 0f)
+        try {
+            rule.setContent { RexTheme {
+                TerminalTopBar("Session title", "Desk", "claude", {}, {}, null, {},
+                    workingColor = workingColor, chat = chat)
+            } }
+            fun titleColor(): Color {
+                val layouts = mutableListOf<TextLayoutResult>()
+                rule.onNodeWithText("Session title", useUnmergedTree = true)
+                    .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                return layouts.single().layoutInput.style.color
+            }
+            assertEquals(accent, titleColor())
+            rule.runOnIdle { chat = true }
+            assertEquals(accent, titleColor())
+            rule.onNodeWithText("Session title")
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Working"))
+            rule.runOnIdle { workingColor = null }
+            assertEquals(ChatLook.text, titleColor())
+        } finally {
+            Settings.Global.putString(resolver, key, original)
+        }
+    }
+
+    @Test
     fun workingAndIdleComposersKeepTheSamePosition() {
         var working by mutableStateOf(false)
         val pane = PaneChatState()
@@ -239,6 +308,42 @@ class ChatViewTest {
         rule.onNodeWithText("echo two").assertIsDisplayed()
         rule.onNodeWithText("first line").assertIsDisplayed()
         rule.onNodeWithText("second line").assertIsDisplayed()
+    }
+
+    @Test
+    fun oversizedTableShowsTheWholeRawSourceInScrollableCode() {
+        val rows = (1..40).map { row -> (1..13).joinToString("|") { col -> "R${row}C$col" } }
+        val text = (listOf(rows.first(), List(13) { "---" }.joinToString("|")) + rows).joinToString("\n")
+        rule.setContent { RexTheme { ChatMarkdown(text) } }
+        rule.onNodeWithContentDescription("Wrap lines").assertIsDisplayed()
+        rule.onNodeWithText(text).assertIsDisplayed()
+    }
+
+    @Test
+    fun singleRunningSheetStaysOnTheSameToolAsTheRowGrowsAndBackClosesIt() {
+        val first = ChatItem("a", role = "tool", tool = ChatTool("Bash", "echo first", status = "running"))
+        val second = ChatItem("b", role = "tool", tool = ChatTool("Read", "second.txt", status = "completed"))
+        var state by mutableStateOf(ChatFeedState(ChatFeedStatus.Live, items = listOf(first)))
+        val scroll = LazyListState()
+        rule.setContent { RexTheme { ChatView(state, scroll, true, {}, null, Modifier.fillMaxSize()) } }
+        rule.onNode(hasText("Running") and hasClickAction()).performClick()
+        rule.onNodeWithText("echo first").assertIsDisplayed()
+        val dialog = checkNotNull(ShadowDialog.getLatestDialog())
+        rule.runOnIdle {
+            val completed = first.copy(tool = first.tool!!.copy(status = "completed", output = "first result"))
+            state = state.copy(items = listOf(completed, second))
+        }
+        rule.onNodeWithText("first result").assertIsDisplayed()
+        rule.onNodeWithText("2 tools").assertDoesNotExist()
+        rule.runOnIdle {
+            assertSame(dialog, ShadowDialog.getLatestDialog())
+            @Suppress("DEPRECATION")
+            dialog.onBackPressed()
+        }
+        rule.onNodeWithText("first result").assertDoesNotExist()
+        rule.onNodeWithText("2 tools").assertDoesNotExist()
+        rule.onNodeWithText("Read 1 file, ran 1 command").performClick()
+        rule.onNodeWithText("2 tools").assertIsDisplayed()
     }
 
     @Test

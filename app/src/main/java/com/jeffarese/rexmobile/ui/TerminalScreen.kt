@@ -76,6 +76,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -633,13 +634,36 @@ internal fun TerminalScreen(
                     chatShown && chat != null, Modifier.fillMaxSize().padding(top = CHAT_HEADER_HEIGHT),
                     enter = fadeIn(Motion.fade()), exit = fadeOut(Motion.fade()),
                 ) {
-                    if (chatPane != null && chat != null) ChatView(
-                        chat, chatPane.scroll, working = status?.state == "working" && live,
-                        onTerminal = { if (chatPane.shown) switchChat() }, onHostSettings = onHosts,
-                        modifier = Modifier.fillMaxSize(),
-                        screen = info,
-                        awaitingApproval = live && status?.state == "blocked",
-                    )
+                    if (chatPane != null && chat != null) ChatCardLayout(Modifier.fillMaxSize(), transcript = { cardBelow ->
+                        ChatView(
+                            chat, chatPane.scroll, working = status?.state == "working" && live,
+                            onTerminal = { if (chatPane.shown) switchChat() }, onHostSettings = onHosts,
+                            modifier = Modifier.fillMaxSize(),
+                            screen = info,
+                            awaitingApproval = live && status?.state == "blocked",
+                            composerUnderlay = !cardBelow,
+                        )
+                    }, card = {
+                        if (chat.status != ChatFeedStatus.NotConfigured && chat.status !is ChatFeedStatus.Unsupported) {
+                            BottomOverlay(
+                                info = info,
+                                live = chatShown && live && !syncing && acceptsInput && !catchingUp,
+                                blocked = null, scrolledBack = { false }, onJump = {}, onChoose = controls::choose,
+                                modifier = Modifier.background(ChatLook.panel),
+                                promptsOnly = true, chatApprovalsOnly = true,
+                                claudeApprovals = isClaude || chat.agent == "claude",
+                                chatToolName = chat.takeIf { it.status == ChatFeedStatus.Live }?.items
+                                    ?.lastOrNull { it.tool?.status == "running" }?.tool?.name,
+                                chatContext = { p ->
+                                    if (p.context.isNotEmpty()) p.context else terminal?.session?.emulator?.let {
+                                        approvalContext(p, ScreenReader.visibleLines(it))
+                                    }.orEmpty()
+                                },
+                                chatCanChoose = { p -> chatPane.shown && terminal?.streamState?.value == StreamState.LIVE &&
+                                    terminal.screenInfo.value.prompt == p },
+                            )
+                        }
+                    })
                 }
             }
             BottomOverlay(
@@ -664,7 +688,8 @@ internal fun TerminalScreen(
                     viewport.scrollToBottom()
                 },
                 promptsOnly = chatShown,
-                chatToolInput = chat?.items?.lastOrNull { it.tool?.status == "running" }?.tool?.input.takeIf { chatShown },
+                approvalsInChatBottom = chatShown && chat?.status != ChatFeedStatus.NotConfigured &&
+                    chat?.status !is ChatFeedStatus.Unsupported,
             )
             commandsOverlay.content?.takeUnless { chatShown }?.let { panel ->
                 Box(Modifier.align(Alignment.BottomCenter).padding(bottom = handleHeight).keepTapsOffTerminal()) { panel() }
@@ -779,8 +804,10 @@ internal fun TerminalScreen(
                     ChatFeedStatus.NotConfigured, is ChatFeedStatus.Unsupported ->
                         Spacer(Modifier.navigationBarsPadding())
                     else -> ChatBottom(chatPane, chatInput, chatShown && active,
-                        awaitingApproval = live && !syncing && info.value.prompt?.claudeQuestion == false,
+                        awaitingApproval = chatShown && live && !syncing && acceptsInput && !catchingUp &&
+                            info.value.prompt?.claudeQuestion == false,
                         working = working, screen = info.value)
+
                 }
             } else InputPanel(
                 blockId = blockId,
@@ -901,7 +928,7 @@ internal fun TerminalTopBar(
     menu: @Composable () -> Unit = {},
 ) {
     if (chat) {
-        ChatHeader(title, session, onBack, onOverview, onPalette, onMore, modifier, menu)
+        ChatHeader(title, session, onBack, onOverview, onPalette, onMore, modifier, workingColor, menu)
         return
     }
     Row(
@@ -1307,9 +1334,22 @@ internal fun BottomOverlay(
     onReadFyi: () -> Unit = {},
     onSurvey: (ClaudeSurvey, SurveyAnswer) -> Unit = { _, _ -> },
     promptsOnly: Boolean = false,
-    chatToolInput: String? = null,
+    approvalsInChatBottom: Boolean = false,
+    chatApprovalsOnly: Boolean = false,
+    claudeApprovals: Boolean = false,
+    chatToolName: String? = null,
+    chatContext: (ScreenPrompt) -> List<String> = { it.context },
+    chatCanChoose: (ScreenPrompt) -> Boolean = { true },
 ) {
-    val prompt = info.value.prompt?.takeIf { live }
+    val current = info.value.prompt?.takeUnless {
+        (approvalsInChatBottom && !it.claudeQuestion) || (chatApprovalsOnly && it.claudeQuestion)
+    }
+    val prompt = current?.takeIf { live }
+    val latestLive by rememberUpdatedState(live)
+    val latestCanChoose by rememberUpdatedState(chatCanChoose)
+    val latestToolName by rememberUpdatedState(chatToolName)
+    val latestContext by rememberUpdatedState(chatContext)
+    val chatContextNow = if (claudeApprovals) current?.let(chatContext) else null
     val haptics = rememberViewHaptics()
     // Claude's note shows when no prompt does. The same note opened or scrolled is the same card; a
     // new one opens again, and new buttons wait a moment, as Claude ignores their digits at first.
@@ -1373,26 +1413,30 @@ internal fun BottomOverlay(
     }
     // A new question opens the card again; the highlight or ticks changing within the same one don't.
     // However the question wrapped, or whether Rex filled in its top, as the keyboard shrinks the screen and back.
-    val key = prompt?.let { p -> Triple(p.question?.filterNot { it.isWhitespace() }, p.options.map { it.label }, p.context) }
+    val key = prompt?.let { p -> Triple(p.question?.filterNot { it.isWhitespace() }, p.options.map { it.label }, chatContextNow ?: p.context) }
+    val armKey = if (chatApprovalsOnly) key to chatToolName else key
+    // Cancel an in-progress tap when the approval is replaced, even if the same labels return later.
+    val cardToken = remember(armKey) { Any() }.takeIf { chatApprovalsOnly }
+    val latestCardToken by rememberUpdatedState(cardToken)
     var collapsed by remember(key) { mutableStateOf(false) }
-    // The prompt as it was when answered. While the screen still shows it, the card is hidden and
-    // ignores taps, so a double tap can't answer twice; it comes back after a while in case the
-    // answer was lost. Ticks in a multi-select question aren't answers and leave the card up.
+    // A chat approval is single-use while its menu is on screen. In Terminal view the existing
+    // retry timeout still applies. Ticks in a multi-select question don't count as answers.
     var answered by remember { mutableStateOf<ScreenPrompt?>(null) }
-    LaunchedEffect(prompt) { if (answered?.let { a -> prompt?.sameAs(a) } != true) answered = null }
+    val answerScreen = if (chatApprovalsOnly) current?.let { it.copy(context = chatContextNow ?: it.context) } else prompt
+    LaunchedEffect(answerScreen) { if (answered?.let { a -> answerScreen?.sameAs(a) } != true) answered = null }
     LaunchedEffect(answered) {
-        if (answered != null) {
+        if (answered != null && !chatApprovalsOnly) {
             delay(ANSWERED_HIDE_MS)
             answered = null
         }
     }
     // Nor can the second tap answer a prompt that appeared right after the first.
-    var ready by remember(key) { mutableStateOf(false) }
-    LaunchedEffect(key) {
+    var ready by remember(armKey) { mutableStateOf(false) }
+    LaunchedEffect(armKey) {
         delay(CARD_ARM_MS)
         ready = true
     }
-    val shown = prompt?.takeIf { p -> answered?.let { p.sameAs(it) } != true }
+    val shown = prompt?.takeIf { p -> chatApprovalsOnly || answered?.let { p.sameAs(it) } != true }
     val lastShown = remember { arrayOfNulls<ScreenPrompt>(1) }
     if (shown != null) lastShown[0] = shown
 
@@ -1410,44 +1454,53 @@ internal fun BottomOverlay(
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.Outlined.ArrowDownward, "Jump to the bottom", tint = Rex.text, modifier = Modifier.size(20.dp)) }
         }
-        AnimatedVisibility(shown != null && !collapsed, enter = slideInVertically { it / 3 } + fadeIn(), exit = fadeOut()) {
-            lastShown[0]?.let { p ->
-                // Only the card the screen still shows, once settled, and not after it was answered.
-                fun live() = ready && answered == null && info.value.prompt == p
-                val choose: (PromptOption) -> Unit = choose@{ option ->
-                    if (!live()) return@choose
-                    haptics.confirm()
-                    if (!(p.multiSelect && option.checked != null)) answered = p
-                    onChoose(p, option)
-                }
-                if (p.claudeQuestion) {
-                    QuestionCard(
-                        p,
-                        onChoose = choose,
-                        // Shows another option's preview: no answer, so the card stays.
-                        onHighlight = highlight@{ option ->
-                            if (!live() || option.selected) return@highlight
-                            haptics.keyTap()
-                            onHighlight(p, option)
-                        },
-                        onTab = tab@{ i ->
-                            if (!live()) return@tab
-                            onTab(p, i)
-                        },
-                        // A single choice is answered with it; in a multi-select question it is one more tick.
-                        onOwn = own@{ text ->
-                            if (!live()) return@own
-                            haptics.confirm()
-                            if (!p.multiSelect) answered = p
-                            onOwn(p, text)
-                        },
-                        onCollapse = { collapsed = true },
-                        modifier = Modifier.keepTapsOffTerminal(),
-                    )
-                } else {
-                    val display = if (p.context.isEmpty() && !chatToolInput.isNullOrBlank())
-                        p.copy(context = listOf(chatToolInput)) else p
-                    PromptCard(display, onChoose = choose, onCollapse = { collapsed = true }, modifier = Modifier.keepTapsOffTerminal())
+        key(cardToken) {
+            AnimatedVisibility(shown != null && !collapsed, enter = slideInVertically { it / 3 } + fadeIn(), exit = fadeOut()) {
+                lastShown[0]?.let { p ->
+                    // Only the card the screen still shows, once settled, and not after it was answered.
+                    val context = chatContextNow ?: p.context
+                    val displayPrompt = p.copy(context = context)
+                    val approval = if (claudeApprovals) chatApproval(displayPrompt, chatToolName) else null
+                    fun live() = ready && answered == null && info.value.prompt == p &&
+                        (!chatApprovalsOnly || latestLive && !collapsed && latestCardToken === cardToken && latestCanChoose(p) &&
+                            (!claudeApprovals || latestContext(p) == context && chatApproval(displayPrompt, latestToolName) == approval))
+                    val choose: (PromptOption) -> Unit = choose@{ option ->
+                        if (!live()) return@choose
+                        haptics.confirm()
+                        if (!(p.multiSelect && option.checked != null)) answered = displayPrompt
+                        onChoose(p, option)
+                    }
+                    when {
+                        p.claudeQuestion -> QuestionCard(
+                            p,
+                            onChoose = choose,
+                            // Shows another option's preview: no answer, so the card stays.
+                            onHighlight = highlight@{ option ->
+                                if (!live() || option.selected) return@highlight
+                                haptics.keyTap()
+                                onHighlight(p, option)
+                            },
+                            onTab = tab@{ i ->
+                                if (!live()) return@tab
+                                onTab(p, i)
+                            },
+                            // A single choice is answered with it; in a multi-select question it is one more tick.
+                            onOwn = own@{ text ->
+                                if (!live()) return@own
+                                haptics.confirm()
+                                if (!p.multiSelect) answered = p
+                                onOwn(p, text)
+                            },
+                            onCollapse = { collapsed = true },
+                            modifier = Modifier.keepTapsOffTerminal(),
+                        )
+                        approval != null -> ChatApprovalCard(
+                            approval, onChoose = choose, modifier = Modifier.keepTapsOffTerminal(), enabled = ready && answered == null,
+                        )
+                        else -> PromptCard(
+                            displayPrompt, onChoose = choose, onCollapse = { collapsed = true }, modifier = Modifier.keepTapsOffTerminal(),
+                        )
+                    }
                 }
             }
         }
