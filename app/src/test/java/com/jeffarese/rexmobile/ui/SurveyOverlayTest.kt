@@ -49,7 +49,7 @@ class SurveyOverlayTest {
             RexTheme {
                 Box(Modifier.fillMaxSize()) {
                     BottomOverlay(
-                        info = info, live = true, blocked = null, scrolledBack = { false }, onJump = {}, onChoose = { _, _ -> },
+                        info = info, live = true, blocked = null, scrolledBack = { false }, onJump = {}, onChoose = { _, _ -> false },
                         modifier = Modifier.align(Alignment.BottomCenter),
                         onFyi = { _, a -> pressed += a.label },
                         onSurvey = { _, a -> answered += a.label },

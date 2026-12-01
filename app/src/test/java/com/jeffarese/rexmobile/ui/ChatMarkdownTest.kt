@@ -68,10 +68,36 @@ class ChatMarkdownTest {
     }
 
     @Test
+    fun inlineDelimiterRunsUseCommonMarkFlankingIncludingKoreanParticles() {
+        for (literal in listOf("src/_internal_helper.kt", "2 *(-3)*4", "__배포__는", "**선택(기본값)**은")) {
+            val formatted = markdownInline(literal)
+            assertEquals(literal, formatted.text)
+            assertTrue(formatted.spanStyles.isEmpty())
+        }
+        val formatted = markdownInline("**배포**는 (__배포__) 그리고 *(-3)*.")
+        assertEquals("배포는 (배포) 그리고 (-3).", formatted.text)
+        assertEquals(listOf("배포", "배포", "(-3)"), formatted.spanStyles.map { formatted.text.substring(it.start, it.end) })
+    }
+
+    @Test
+    fun escapesAndCodeConsumeTheirDelimitersBeforeEmphasis() {
+        val escaped = markdownInline("*a \\* b*")
+        assertEquals("a * b", escaped.text)
+        assertEquals(escaped.length, escaped.spanStyles.single().end)
+        assertEquals("a \\ b", markdownInline("*a \\\\ b*").text)
+        val code = markdownInline("**use `a**b` now** and *`a\\`* tail")
+        assertEquals("use  a**b  now and  a\\  tail", code.text)
+        assertEquals(2, code.getStringAnnotations(CHIP, 0, code.length).size)
+        val bold = code.spanStyles.first { it.item.fontWeight == FontWeight.Bold }
+        assertEquals("use  a**b  now", code.text.substring(bold.start, bold.end))
+    }
+
+    @Test
     fun longUnfinishedInlineDelimitersStayLiteralAndFast() {
         // Warm up the annotation path before measuring the report's 32,768-character cases.
         markdownInline("plain *italic* text")
-        for (delimiters in listOf("`".repeat(32_768), "[".repeat(32_768), "[".repeat(32_768) + "](broken")) {
+        for (delimiters in listOf("`".repeat(32_768), "[".repeat(32_768), "[".repeat(32_768) + "](broken",
+            "*".repeat(32_768), "2 *(-3)*4 ".repeat(2900))) {
             val input = "plain " + delimiters
             lateinit var rendered: String
             val elapsed = measureNanoTime { rendered = markdownInline(input).text }

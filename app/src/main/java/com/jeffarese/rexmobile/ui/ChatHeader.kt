@@ -1,5 +1,6 @@
 package com.jeffarese.rexmobile.ui
 
+import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -23,6 +25,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -31,7 +35,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-internal val CHAT_HEADER_HEIGHT = 70.dp
+@Composable
+internal fun chatLandscape(): Boolean =
+    LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+@Composable
+internal fun chatHeaderHeight() = with(LocalDensity.current) {
+    if (chatLandscape()) maxOf(40.dp, 21.sp.toDp()) else maxOf(70.dp, 22.sp.toDp() + 20.sp.toDp() + 12.dp)
+}
 
 @Composable
 internal fun ChatHeader(
@@ -45,24 +56,31 @@ internal fun ChatHeader(
     workingColor: Color?,
     menu: @Composable () -> Unit,
 ) {
+    val compact = chatLandscape()
     Row(
-        modifier.fillMaxWidth().height(CHAT_HEADER_HEIGHT).background(ChatLook.outside)
+        modifier.fillMaxWidth().height(chatHeaderHeight()).background(ChatLook.outside)
             .then(if (onPalette == null) Modifier else Modifier.pullForPalette(onOpen = onPalette))
-            .padding(start = 16.dp, end = 16.dp, top = 8.dp),
+            .padding(start = 16.dp, end = 16.dp, top = if (compact) 0.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ChatHeaderButton(Icons.AutoMirrored.Outlined.ArrowBack, "Back", CircleShape, onBack)
         Box(
-            Modifier.weight(1f).height(48.dp).padding(start = 12.dp, end = 8.dp)
+            Modifier.weight(1f).padding(start = 12.dp, end = 8.dp)
                 .clickable(role = Role.Button, onClickLabel = "Open tab overview", onClick = onOverview)
                 .semantics { if (workingColor != null) stateDescription = "Working" },
             contentAlignment = Alignment.CenterStart,
         ) {
-            Column {
-                TitleText(title, color = ChatLook.text, fontSize = 16.sp, fontWeight = FontWeight.Medium,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, workingColor = workingColor)
-                TitleText(session, color = ChatLook.icon, fontSize = 14.sp, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis)
+            if (compact) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ChatTitle(title, workingColor, Modifier.weight(2f, fill = false))
+                    Box(Modifier.width(12.dp))
+                    ChatSession(session, Modifier.weight(1f, fill = false))
+                }
+            } else {
+                Column {
+                    ChatTitle(title, workingColor)
+                    ChatSession(session)
+                }
             }
         }
         ChatHeaderButton(Icons.Outlined.ViewAgenda, "Tabs", RoundedCornerShape(topStart = 24.dp,
@@ -76,9 +94,22 @@ internal fun ChatHeader(
 }
 
 @Composable
+private fun ChatTitle(title: String, workingColor: Color?, modifier: Modifier = Modifier) {
+    TitleText(title, color = ChatLook.text, fontSize = 16.sp, fontWeight = FontWeight.Medium,
+        modifier = modifier, maxLines = 1, overflow = TextOverflow.Ellipsis, workingColor = workingColor)
+}
+
+@Composable
+private fun ChatSession(session: String, modifier: Modifier = Modifier) {
+    TitleText(session, color = ChatLook.icon, fontSize = 14.sp, maxLines = 1,
+        modifier = modifier, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
 private fun ChatHeaderButton(icon: ImageVector, label: String, shape: Shape, onClick: () -> Unit) {
-    IconButton(onClick = onClick, modifier = Modifier.size(44.dp)) {
-        Box(Modifier.size(44.dp).background(ChatLook.composerButton, shape), contentAlignment = Alignment.Center) {
+    val size = if (chatLandscape()) 36.dp else 44.dp
+    IconButton(onClick = onClick, modifier = Modifier.size(size)) {
+        Box(Modifier.size(size).background(ChatLook.composerButton, shape), contentAlignment = Alignment.Center) {
             Icon(icon, label, tint = ChatLook.text, modifier = Modifier.size(22.dp))
         }
     }

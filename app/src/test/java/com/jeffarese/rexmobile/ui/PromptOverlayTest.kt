@@ -111,10 +111,10 @@ class PromptOverlayTest {
                     Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { underTaps++ } })
                     BottomOverlay(
                         info = info, live = live(), blocked = blocked, scrolledBack = { false }, onJump = {},
-                        onChoose = { _, o -> chosen += o.label },
+                        onChoose = { _, o -> chosen.add(o.label) },
                         onHighlight = { _, o -> chosen += "see ${o.label}" },
                         onTab = { _, i -> chosen += "tab $i" },
-                        onOwn = { _, text -> chosen += "own $text" },
+                        onOwn = { _, text -> chosen.add("own $text") },
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
                 }

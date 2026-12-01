@@ -442,10 +442,10 @@ internal fun TerminalScreen(
 
     val ready = active && terminal != null && paneSwitch.revealed === terminal
     val acceptsInput = active && !paneSwitch.inputBlocked
-    val controls = remember(terminal, acceptsInput) { TerminalControls(ScreenSink(viewport, terminal.takeIf { acceptsInput }), modifiers) }
     val commandsOverlay = remember { CommandsOverlay() }
     // Read the screen narrowly: this composable already redraws for every host state change.
     val info = (terminal?.screenInfo ?: NO_INFO).collectOnMain()
+    val controls = rememberScreenControls(info, viewport, terminal, acceptsInput, modifiers)
     val claudeFooter by remember(info) { derivedStateOf { info.value.claudeMode != null || info.value.claudeEffort != null } }
     val interruptible by remember(info) { derivedStateOf { info.value.interruptible } }
     val fullscreen by remember(info) { derivedStateOf { info.value.fullscreen } }
@@ -631,7 +631,7 @@ internal fun TerminalScreen(
             key(chatPane) {
                 androidx.compose.animation.AnimatedVisibility(
                     // Over the pane handle too: the chat runs down to its composer, as one panel.
-                    chatShown && chat != null, Modifier.fillMaxSize().padding(top = CHAT_HEADER_HEIGHT),
+                    chatShown && chat != null, Modifier.fillMaxSize().padding(top = chatHeaderHeight()),
                     enter = fadeIn(Motion.fade()), exit = fadeOut(Motion.fade()),
                 ) {
                     if (chatPane != null && chat != null) ChatCardLayout(Modifier.fillMaxSize(), transcript = { cardBelow ->
@@ -651,6 +651,7 @@ internal fun TerminalScreen(
                                 blocked = null, scrolledBack = { false }, onJump = {}, onChoose = controls::choose,
                                 modifier = Modifier.background(ChatLook.panel),
                                 promptsOnly = true, chatApprovalsOnly = true,
+                                answers = controls.promptAnswers, onReviewInTerminal = switchChat,
                                 claudeApprovals = isClaude || chat.agent == "claude",
                                 chatToolName = chat.takeIf { it.status == ChatFeedStatus.Live }?.items
                                     ?.lastOrNull { it.tool?.status == "running" }?.tool?.name,
@@ -688,6 +689,9 @@ internal fun TerminalScreen(
                     viewport.scrollToBottom()
                 },
                 promptsOnly = chatShown,
+                answers = controls.promptAnswers,
+                onReviewInTerminal = switchChat.takeIf { chatShown },
+                chatCanChoose = { (chatPane?.shown == true) == chatShown },
                 approvalsInChatBottom = chatShown && chat?.status != ChatFeedStatus.NotConfigured &&
                     chat?.status !is ChatFeedStatus.Unsupported,
             )
@@ -997,6 +1001,17 @@ internal suspend fun closeTab(
     return true
 }
 
+@Composable
+private fun rememberScreenControls(
+    info: State<ScreenInfo>, viewport: TerminalViewport, terminal: RemoteTerminal?,
+    acceptsInput: Boolean, modifiers: StickyModifiers,
+): TerminalControls {
+    val answers = rememberPromptAnswers(info, terminal)
+    return remember(terminal, acceptsInput, answers) {
+        TerminalControls(ScreenSink(viewport, terminal.takeIf { acceptsInput }), modifiers, answers)
+    }
+}
+
 /** Input from the screen's controls goes to the terminal, which then shows its live screen again. */
 private class ScreenSink(private val viewport: TerminalViewport, private val terminal: RemoteTerminal?) : TerminalSink {
     override fun key(code: Int, ctrl: Boolean, alt: Boolean, shift: Boolean) = sent {
@@ -1008,10 +1023,12 @@ private class ScreenSink(private val viewport: TerminalViewport, private val ter
         terminal?.typeBytes(viewport.encodeTyped(text, ctrl, alt, shift) ?: typedBytes(text, ctrl = ctrl, alt = alt))
     }
     override fun paste(text: String) = sent { terminal?.paste(text) }
-    override fun choose(prompt: ScreenPrompt, option: PromptOption) = sent { terminal?.choose(prompt, option) }
+    override fun choose(prompt: ScreenPrompt, option: PromptOption): Boolean =
+        (terminal?.choose(prompt, option) == true).also { viewport.scrollToBottom() }
     override fun highlight(prompt: ScreenPrompt, option: PromptOption) = sent { terminal?.highlight(prompt, option) }
     override fun goToTab(prompt: ScreenPrompt, index: Int) = sent { terminal?.goToTab(prompt, index) }
-    override fun answerOwn(prompt: ScreenPrompt, text: String) = sent { terminal?.answerOwn(prompt, text) }
+    override fun answerOwn(prompt: ScreenPrompt, text: String): Boolean =
+        (terminal?.answerOwn(prompt, text) == true).also { viewport.scrollToBottom() }
 
     private inline fun sent(send: () -> Unit) {
         send()
@@ -1293,9 +1310,6 @@ private val CONFIRMED_COMMANDS = setOf("/clear", "/exit")
 /** How long a card that just appeared ignores taps: the enter animation, and then some. */
 private const val CARD_ARM_MS = 500L
 
-/** How long an answered card stays hidden if the screen still shows the same prompt, as when the answer was lost. */
-private const val ANSWERED_HIDE_MS = 1500L
-
 /** Claude Code ignores a note's digits for 600 ms after its buttons show, and a survey's keys after it does. */
 private const val FYI_ARM_MS = 700L
 
@@ -1325,11 +1339,11 @@ internal fun BottomOverlay(
     blocked: String?,
     scrolledBack: () -> Boolean,
     onJump: () -> Unit,
-    onChoose: (ScreenPrompt, PromptOption) -> Unit,
+    onChoose: (ScreenPrompt, PromptOption) -> Boolean,
     modifier: Modifier = Modifier,
     onHighlight: (ScreenPrompt, PromptOption) -> Unit = { _, _ -> },
     onTab: (ScreenPrompt, Int) -> Unit = { _, _ -> },
-    onOwn: (ScreenPrompt, String) -> Unit = { _, _ -> },
+    onOwn: (ScreenPrompt, String) -> Boolean = { _, _ -> false },
     onFyi: (FyiNote, FyiAction) -> Unit = { _, _ -> },
     onReadFyi: () -> Unit = {},
     onSurvey: (ClaudeSurvey, SurveyAnswer) -> Unit = { _, _ -> },
@@ -1340,6 +1354,8 @@ internal fun BottomOverlay(
     chatToolName: String? = null,
     chatContext: (ScreenPrompt) -> List<String> = { it.context },
     chatCanChoose: (ScreenPrompt) -> Boolean = { true },
+    answers: PromptAnswers = rememberPromptAnswers(info),
+    onReviewInTerminal: (() -> Unit)? = null,
 ) {
     val current = info.value.prompt?.takeUnless {
         (approvalsInChatBottom && !it.claudeQuestion) || (chatApprovalsOnly && it.claudeQuestion)
@@ -1414,33 +1430,26 @@ internal fun BottomOverlay(
     // A new question opens the card again; the highlight or ticks changing within the same one don't.
     // However the question wrapped, or whether Rex filled in its top, as the keyboard shrinks the screen and back.
     val key = prompt?.let { p -> Triple(p.question?.filterNot { it.isWhitespace() }, p.options.map { it.label }, chatContextNow ?: p.context) }
-    val armKey = if (chatApprovalsOnly) key to chatToolName else key
+    val inChat = onReviewInTerminal != null
+    val armKey = if (inChat) Triple(key, prompt?.options?.map { it.copy(selected = false) }, chatToolName) else key
     // Cancel an in-progress tap when the approval is replaced, even if the same labels return later.
-    val cardToken = remember(armKey) { Any() }.takeIf { chatApprovalsOnly }
+    val cardToken = remember(armKey) { Any() }.takeIf { inChat }
     val latestCardToken by rememberUpdatedState(cardToken)
     var collapsed by remember(key) { mutableStateOf(false) }
-    // A chat approval is single-use while its menu is on screen. In Terminal view the existing
-    // retry timeout still applies. Ticks in a multi-select question don't count as answers.
-    var answered by remember { mutableStateOf<ScreenPrompt?>(null) }
-    val answerScreen = if (chatApprovalsOnly) current?.let { it.copy(context = chatContextNow ?: it.context) } else prompt
-    LaunchedEffect(answerScreen) { if (answered?.let { a -> answerScreen?.sameAs(a) } != true) answered = null }
-    LaunchedEffect(answered) {
-        if (answered != null && !chatApprovalsOnly) {
-            delay(ANSWERED_HIDE_MS)
-            answered = null
-        }
-    }
     // Nor can the second tap answer a prompt that appeared right after the first.
     var ready by remember(armKey) { mutableStateOf(false) }
     LaunchedEffect(armKey) {
         delay(CARD_ARM_MS)
         ready = true
     }
-    val shown = prompt?.takeIf { p -> chatApprovalsOnly || answered?.let { p.sameAs(it) } != true }
+    val shown = prompt?.takeIf { p -> (onReviewInTerminal != null && !p.claudeQuestion) || !answers.blocks(p) }
     val lastShown = remember { arrayOfNulls<ScreenPrompt>(1) }
     if (shown != null) lastShown[0] = shown
 
-    Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(
+        modifier.fillMaxWidth().then(if (onReviewInTerminal != null) Modifier.keepTapsOffTerminal() else Modifier),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
         AnimatedVisibility(
             scrolledBack(), enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut(),
             modifier = Modifier.align(Alignment.End),
@@ -1461,14 +1470,15 @@ internal fun BottomOverlay(
                     val context = chatContextNow ?: p.context
                     val displayPrompt = p.copy(context = context)
                     val approval = if (claudeApprovals) chatApproval(displayPrompt, chatToolName) else null
-                    fun live() = ready && answered == null && info.value.prompt == p &&
-                        (!chatApprovalsOnly || latestLive && !collapsed && latestCardToken === cardToken && latestCanChoose(p) &&
+                    fun live() = ready && !answers.blocks(p) && info.value.prompt == p && latestLive && latestCanChoose(p) &&
+                        (!inChat || !collapsed && latestCardToken === cardToken &&
                             (!claudeApprovals || latestContext(p) == context && chatApproval(displayPrompt, latestToolName) == approval))
                     val choose: (PromptOption) -> Unit = choose@{ option ->
                         if (!live()) return@choose
-                        haptics.confirm()
-                        if (!(p.multiSelect && option.checked != null)) answered = displayPrompt
-                        onChoose(p, option)
+                        if (onChoose(p, option)) {
+                            haptics.confirm()
+                            if (!(p.multiSelect && option.checked != null)) answers.mark(p)
+                        }
                     }
                     when {
                         p.claudeQuestion -> QuestionCard(
@@ -1487,15 +1497,19 @@ internal fun BottomOverlay(
                             // A single choice is answered with it; in a multi-select question it is one more tick.
                             onOwn = own@{ text ->
                                 if (!live()) return@own
-                                haptics.confirm()
-                                if (!p.multiSelect) answered = p
-                                onOwn(p, text)
+                                if (onOwn(p, text)) {
+                                    haptics.confirm()
+                                    if (!p.multiSelect) answers.mark(p)
+                                }
                             },
                             onCollapse = { collapsed = true },
                             modifier = Modifier.keepTapsOffTerminal(),
                         )
-                        approval != null -> ChatApprovalCard(
-                            approval, onChoose = choose, modifier = Modifier.keepTapsOffTerminal(), enabled = ready && answered == null,
+                        onReviewInTerminal != null -> ChatApprovalCard(
+                            approval, fallback = unreadableChatApproval(displayPrompt), onChoose = choose,
+                            modifier = Modifier.keepTapsOffTerminal(), enabled = ready && !answers.blocks(p),
+                            onReviewInTerminal = onReviewInTerminal,
+                            onCollapse = { collapsed = true },
                         )
                         else -> PromptCard(
                             displayPrompt, onChoose = choose, onCollapse = { collapsed = true }, modifier = Modifier.keepTapsOffTerminal(),
@@ -1577,12 +1591,6 @@ internal fun ScrollLagNote(onDismiss: () -> Unit, onNever: () -> Unit, modifier:
         }
     }
 }
-
-/** The same prompt whatever its highlight, which the arrow keys sent to answer it move, and with it the preview shown. */
-private fun ScreenPrompt.sameAs(other: ScreenPrompt): Boolean =
-    this == other || unhighlighted() == other.unhighlighted()
-
-private fun ScreenPrompt.unhighlighted() = copy(options = options.map { it.copy(selected = false) }, preview = preview?.let { emptyList() })
 
 /** Takes taps that land here, so they don't reach the terminal under it as mouse clicks for the program. */
 internal fun Modifier.keepTapsOffTerminal(): Modifier = pointerInput(Unit) { detectTapGestures { } }

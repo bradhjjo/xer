@@ -276,7 +276,7 @@ class SettingsScreenTest {
             override fun key(code: Int, ctrl: Boolean, alt: Boolean, shift: Boolean) = Unit
             override fun bytes(bytes: ByteArray) = Unit
             override fun paste(text: String) = Unit
-            override fun choose(prompt: com.jeffarese.rexmobile.terminal.ScreenPrompt, option: com.jeffarese.rexmobile.terminal.PromptOption) = Unit
+            override fun choose(prompt: com.jeffarese.rexmobile.terminal.ScreenPrompt, option: com.jeffarese.rexmobile.terminal.PromptOption) = false
         }, StickyModifiers())
         rule.setContent { RexTheme { KeyBar(controls, directTyping = false, onPaste = {}, onToggleTyping = {}, keys = KEY_BAR_IDS - setOf("pgup", "~")) } }
         rule.onNodeWithText("pgup").assertDoesNotExist()

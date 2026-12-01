@@ -64,9 +64,7 @@ private class RecordingSink : TerminalSink {
     override fun paste(text: String) {
         sent += "paste $text"
     }
-    override fun choose(prompt: ScreenPrompt, option: PromptOption) {
-        sent += "choose ${option.label}"
-    }
+    override fun choose(prompt: ScreenPrompt, option: PromptOption) = sent.add("choose ${option.label}")
 }
 
 @RunWith(RobolectricTestRunner::class)
