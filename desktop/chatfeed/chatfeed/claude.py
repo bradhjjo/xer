@@ -1,7 +1,8 @@
 """Normalize a Claude Code 2.1.332 transcript into chat JSONL."""
 
-import json
 import re
+
+from .detail import detail, display_text
 
 
 _COMMAND_TAG = r"command-(?:name|message|args)|local-command-[\w-]+"
@@ -75,10 +76,8 @@ def tool_input(name, value):
         else:
             preferred = None
         if isinstance(preferred, str) and preferred:
-            return summary(preferred, 160)
-    if value is None:
-        return ""
-    return summary(value if isinstance(value, str) else json.dumps(value, ensure_ascii=False), 160)
+            return display_text(preferred)
+    return display_text(value)
 
 
 def tool_result(record, block):
@@ -99,7 +98,8 @@ def tool_result(record, block):
             text = "\n".join(
                 result[key] for key in ("stdout", "stderr") if isinstance(result.get(key), str)
             )
-    return {"status": status, "output": summary(text, 200) or None}
+    text = display_text(text) or ""
+    return {"status": status, "output": summary(text, 200) or None, **detail("output", text)}
 
 
 class Transcript:
@@ -198,7 +198,10 @@ class Transcript:
                     continue
                 previous = self.items.get(tool_id)
                 tool = dict(previous["tool"]) if previous else {"output": None, "status": "running"}
-                tool.update(name=name, input=tool_input(name, block.get("input")))
+                text = tool_input(name, block.get("input")) or ""
+                tool.pop("inputDetail", None)
+                tool.pop("inputTruncated", None)
+                tool.update(name=name, input=summary(text, 160), **detail("input", text))
                 item = self.item(tool_id, record, "tool", tool=tool)
                 if previous:
                     item["turn"], item["ts"] = previous["turn"], previous["ts"]
@@ -230,7 +233,9 @@ class Transcript:
             tool_id = block.get("tool_use_id")
             item = self.items.get(tool_id) if isinstance(tool_id, str) else None
             if item and item["role"] == "tool":
-                yield {**item, "tool": {**item["tool"], **result}}
+                tool = {key: value for key, value in item["tool"].items()
+                        if key not in ("outputDetail", "outputTruncated")}
+                yield {**item, "tool": {**tool, **result}}
         if has_results:
             if interrupted:
                 yield from self.notice("turn_interrupted", record, offset)

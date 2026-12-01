@@ -1,12 +1,46 @@
 package com.jeffarese.rexmobile.chat
 
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatReducerTest {
     private fun item(id: String, seq: Long, text: String = id) = ChatEvent.Item(ChatItem(id = id, role = "tool", text = text, seq = seq))
+
+    @Serializable
+    private data class LegacyTool(val name: String, val input: String, val output: String, val status: String)
+
+    @Test fun `tool detail is optional and backward compatible`() {
+        val legacy = """{"name":"Read","input":"file","output":"42 x","status":"completed"}"""
+        val modern = legacy.dropLast(1) + ""","outputDetail":"   42\t x\n","outputTruncated":true}"""
+        val json = Json { ignoreUnknownKeys = true }
+        val oldTool = json.decodeFromString<ChatTool>(legacy)
+        assertNull(oldTool.outputDetail)
+        assertFalse(oldTool.outputTruncated)
+        val newTool = (ChatSseEvent("item", """{"id":"a","role":"tool","tool":$modern}""").decode() as ChatEvent.Item).item.tool!!
+        assertEquals("42 x", newTool.output)
+        assertEquals("   42\t x\n", newTool.outputDetail)
+        assertTrue(newTool.outputTruncated)
+        assertEquals(json.decodeFromString<LegacyTool>(legacy), json.decodeFromString<LegacyTool>(modern))
+    }
+
+    @Test fun `older details leave the cache but summaries and published snapshots survive`() {
+        val tool = ChatTool("Read", output = "short", status = "completed", outputDetail = "long", outputTruncated = true)
+        fun reading(seq: Long, id: String = "t$seq") = ChatEvent.Item(ChatItem(id, role = "tool", tool = tool, seq = seq))
+        val original = ChatTimeline().reduce(listOf(ChatEvent.Hello("claude", 1)) + (1L..64L).map { reading(it) })
+        val newer = original.reduce(listOf(reading(65, "t1"), reading(66)))
+        assertEquals(65, newer.state.items.size)
+        assertEquals(64, newer.state.items.count { it.tool?.hasDetail == true })
+        assertEquals(tool, newer.state.items[0].tool)
+        assertEquals(tool.withoutDetail(), newer.state.items[1].tool)
+        assertEquals(tool, original.state.items[1].tool)
+        val reset = newer.reduce(listOf(ChatEvent.Reset(2), reading(1)))
+        assertEquals(tool, reset.state.items.single().tool)
+    }
 
     @Test fun `new timing fields override timestamps but old feed items still give elapsed time`() {
         fun user(extra: String = "") = (ChatSseEvent("item",

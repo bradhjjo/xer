@@ -1,6 +1,6 @@
 """Normalize Pi session messages."""
 
-import json
+from .detail import detail, display_text
 
 
 SUMMARY_LIMIT = 240
@@ -67,7 +67,10 @@ class Conversation:
             call_id = msg.get("toolCallId")
             old = self.calls.get(call_id) if isinstance(call_id, str) else None
             tool = dict(old["tool"]) if old else tool_info(msg.get("toolName", "tool"))
-            tool.update(output=summary(output) or None, status=status)
+            output = display_text(output)
+            tool.pop("outputDetail", None)
+            tool.pop("outputTruncated", None)
+            tool.update(output=summary(output) or None, status=status, **detail("output", output))
             if old:
                 row = {**old, "tool": tool}
                 self.calls[call_id] = row
@@ -76,7 +79,10 @@ class Conversation:
                 yield item(entry, ident, self.turn, "tool", tool=tool)
         elif role == "bashExecution":
             status = "error" if msg.get("cancelled") or msg.get("exitCode") not in (None, 0) else "completed"
-            tool = tool_info("bash", summary(msg.get("command", "")), summary(msg.get("output", "")) or None, status)
+            command, output = (display_text(msg[key]) if isinstance(msg.get(key), str) else None
+                               for key in ("command", "output"))
+            tool = tool_info("bash", summary(command), summary(output) or None, status)
+            tool.update(detail("input", command), **detail("output", output))
             yield item(entry, ident, None, "tool", tool=tool)
 
     def assistant(self, entry, content):
@@ -93,8 +99,9 @@ class Conversation:
                     yield item(entry, text_id, self.turn, "assistant", "\n".join(text_parts))
                     text_parts.clear()
                     text_index += 1
-                args = json.dumps(block.get("arguments", {}), ensure_ascii=False, separators=(",", ":"))
+                args = display_text(block.get("arguments", {}), compact=True)
                 tool = tool_info(block.get("name", "tool"), summary(args))
+                tool.update(detail("input", args))
                 row = item(entry, f"{ident}:tool:{index}", self.turn, "tool", tool=tool)
                 if isinstance(block.get("id"), str):
                     self.calls[block["id"]] = row

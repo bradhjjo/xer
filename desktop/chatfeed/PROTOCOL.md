@@ -36,8 +36,16 @@ Response: `text/event-stream` (Server-Sent Events, UTF-8). Each event has an `ev
 A comment line `: ping` is sent every 15 s so dead connections are noticed.
 
 Resume: if `since` names the current generation, only items with a larger `seq` are sent (after
-`hello`). Otherwise the service sends `hello`, `reset`, then the whole conversation. `seq` grows by one
-for every `item` event in a generation, including re-sent (replaced) items.
+`hello`) as long as the next item is still in the replay window. Otherwise the service sends
+`hello`, `reset`, the retained suffix of the conversation, and `synced`. `seq` grows by one for
+each new `item` event in a generation, including replacements. The first replayed `seq` need
+not be 1. A slow consumer whose cursor falls out of the window gets the same reset and replay.
+
+The total replay is at most **4 MiB** on the wire (3.25 MiB of `item` frames, with room for
+`hello`, `reset` and `synced`). The oldest frames are evicted first. Each SSE event is at most
+**256 KiB** including JSON escaping and SSE framing. Oversized ordinary message text is shortened
+with an ellipsis; exceptionally long metadata is shortened as well. xer skips out-of-limit
+frames from older feeds without buffering the rest of the frame.
 
 ### Chat item
 ```json
@@ -60,7 +68,16 @@ plain notices. `/clear` still resets the generation if the log changes; a detect
 can lead the new generation's backlog. Compaction and interruption do not reset the generation.
 
 Only what the agent's own TUI shows as conversation is sent: no system prompts, injected context,
-hooks, thinking content or other metadata. Tool input/output summaries are at most 240 characters.
+hooks, thinking content, or structured file/image attachments. `input` and `output` are the legacy
+summaries (Claude: at most 160 and 200 characters respectively; Codex and Pi: 240 each).
+
+A tool may also have `inputDetail` and/or `outputDetail`: text from the same display sources as the
+summaries, with whitespace preserved. Each string is limited to **16 KiB (16,384 UTF-8 bytes)**
+before JSON escaping and ends at a complete character. The corresponding optional boolean
+`inputTruncated` or `outputTruncated` is `true` if the string was clipped; no ellipsis is added to
+the detail itself. Older clients ignore these fields; newer clients use the short summaries when
+a detail is absent, including after older details are evicted locally. xer keeps details for its
+64 most recently updated tools (up to 2 MiB of UTF-8 detail) without evicting their summaries.
 Session logs record a message when it is complete, so `partial` is false in v1; xer shows that the
 agent is still answering from Rex's program status, not from the feed.
 

@@ -23,16 +23,18 @@ internal fun ChatSseEvent.decode(): ChatEvent? = try {
         "unsupported" -> chatJson.decodeFromString<ChatEvent.Unsupported>(data)
         else -> null
     }
-} catch (e: IllegalArgumentException) {
-    throw IOException("Invalid $name event from the chat feed", e)
+} catch (_: IllegalArgumentException) {
+    // Serialization exceptions can include the input payload.
+    throw IOException("Invalid $name event from the chat feed")
 }
 
 internal class ChatTimeline private constructor(
     val state: ChatFeedState,
     private val seq: Long?,
     private val index: Map<String, Int>,
+    private val detailPositions: Set<Int>,
 ) {
-    constructor() : this(ChatFeedState(), null, emptyMap())
+    constructor() : this(ChatFeedState(), null, emptyMap(), emptySet())
 
     val cursor: String? get() = seq?.let { "${state.generation}:$it" }
 
@@ -49,6 +51,8 @@ internal class ChatTimeline private constructor(
         var index = this.index
         var editedItems: MutableList<ChatItem>? = null
         var editedIndex: MutableMap<String, Int>? = null
+        var details = detailPositions
+        var editedDetails: MutableSet<Int>? = null
 
         fun reset(newGeneration: Long) {
             generation = newGeneration
@@ -57,6 +61,8 @@ internal class ChatTimeline private constructor(
             index = emptyMap()
             editedItems = null
             editedIndex = null
+            details = emptySet()
+            editedDetails = null
         }
 
         for (event in events) when (event) {
@@ -73,12 +79,26 @@ internal class ChatTimeline private constructor(
                 val item = event.item
                 if (seq == null || item.seq <= seq) continue
                 val list = editedItems ?: items.toMutableList().also { editedItems = it }
-                val position = (editedIndex ?: index)[item.id]
-                if (position == null) {
+                val prior = (editedIndex ?: index)[item.id]
+                val position = prior ?: list.size
+                if (prior == null) {
                     val positions = editedIndex ?: index.toMutableMap().also { editedIndex = it }
                     positions[item.id] = list.size
                     list.add(item)
                 } else list[position] = item
+                if (item.tool?.hasDetail == true || position in (editedDetails ?: details)) {
+                    val recent = editedDetails ?: details.toMutableSet().also { editedDetails = it }
+                    recent.remove(position)
+                    if (item.tool?.hasDetail == true) recent.add(position)
+                    // Keep older items, but only the most recent 2 MiB of optional detail
+                    // (64 tools, each with up to two 16 KiB fields).
+                    if (recent.size > 64) {
+                        val oldest = recent.first()
+                        recent.remove(oldest)
+                        val oldItem = list[oldest]
+                        list[oldest] = oldItem.copy(tool = oldItem.tool?.withoutDetail())
+                    }
+                }
                 seq = item.seq
             }
             is ChatEvent.Synced -> if (seq != null && generation == event.generation) {
@@ -90,6 +110,7 @@ internal class ChatTimeline private constructor(
                 status = ChatFeedStatus.Unsupported(event.reason)
             }
         }
-        return ChatTimeline(ChatFeedState(status, agent, generation, editedItems ?: items), seq, editedIndex ?: index)
+        return ChatTimeline(ChatFeedState(status, agent, generation, editedItems ?: items), seq,
+            editedIndex ?: index, editedDetails ?: details)
     }
 }

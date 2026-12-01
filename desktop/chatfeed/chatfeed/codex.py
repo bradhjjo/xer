@@ -1,7 +1,8 @@
 """Read a Codex CLI rollout, not exec --json or app-server notifications."""
 from datetime import datetime, timezone
-import json
 import re
+
+from .detail import detail, display_text
 
 
 TEXT_TYPES = {'Text', 'text', 'input_text', 'output_text'}
@@ -29,8 +30,6 @@ def fragments(value):
 def short(value):
     if value is None:
         return None
-    if not isinstance(value, str):
-        value = json.dumps(value, ensure_ascii=False, separators=(',', ':'))
     value = ' '.join(value.split())
     return value if len(value) <= 240 else value[:239] + '…'
 
@@ -92,7 +91,9 @@ class Rollout:
             yield row
 
     def tool(self, item_id, turn, name, args, result, status, ts):
-        tool = dict(name=name, input=short(args) or '', output=short(result), status=status)
+        args, result = display_text(args, compact=True), display_text(result, compact=True)
+        tool = dict(name=name, input=short(args) or '', output=short(result), status=status,
+                    **detail('input', args), **detail('output', result))
         yield from self.store(item_id, turn, 'tool', '', ts, tool)
 
     def finish(self, item_id, result, status):
@@ -100,7 +101,9 @@ class Rollout:
         tool = row['tool'] if row else None
         if tool is None or tool['status'] != 'running':
             return
-        yield from self.tool(item_id, row['turn'], tool['name'], tool['input'], result, status, row['ts'])
+        result = display_text(result, compact=True)
+        finished = {**tool, 'output': short(result), 'status': status, **detail('output', result)}
+        yield from self.store(item_id, row['turn'], 'tool', '', row['ts'], finished)
 
     def typed_tool(self, item, turn, ts):
         kind, native_id = item['type'], item.get('id')

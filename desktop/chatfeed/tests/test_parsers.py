@@ -5,7 +5,8 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from chatfeed.parsers import Parser
+from chatfeed.detail import LIMIT, detail
+from chatfeed.parsers import DETAIL_ROWS, Parser
 
 
 def lines(*records):
@@ -37,6 +38,48 @@ class ParserTest(unittest.TestCase):
         final, = parser.feed(lines(denied))
         self.assertEqual((final["id"], final["tool"]["status"]), ("call", "denied"))
         self.assertEqual(parser.feed(lines(denied)), [])
+
+    def test_claude_preserves_numbered_read_text_not_reminders_or_attachments(self):
+        parser = Parser('claude')
+        start, end = parser.feed(lines(
+            dict(type='assistant', message={'content': [
+                dict(type='tool_use', id='read', name='Read', input={
+                    'file_path': '/a/b  c.json', 'system_prompt': 'hidden prompt',
+                }),
+            ]}),
+            dict(type='user', toolUseResult={'stdout': 'hidden extra'}, message={'content': [
+                dict(type='tool_result', tool_use_id='read', content=[
+                    dict(type='text', text='   41\t   hello\n   42\t\n<system-reminder>hidden</system-reminder>'),
+                    dict(type='image', source={'data': 'hidden base64'}),
+                ]),
+            ]}),
+        ))
+        self.assertEqual(start['tool']['input'], '/a/b c.json')
+        self.assertEqual(end['tool']['inputDetail'], '/a/b  c.json')
+        self.assertEqual(end['tool']['output'], '41 hello 42')
+        self.assertEqual(end['tool']['outputDetail'], '   41\t   hello\n   42\t\n')
+        self.assertIs(end['tool']['outputTruncated'], False)
+        self.assertNotIn('hidden', repr(end))
+
+    def test_detail_caps_utf8_at_codepoint_boundaries(self):
+        prefix = 'x' * (LIMIT - 3)
+        self.assertEqual(detail('output', prefix + '😀'), {
+            'outputDetail': prefix, 'outputTruncated': True,
+        })
+        exact = '값' + prefix
+        self.assertEqual(detail('input', exact), {'inputDetail': exact, 'inputTruncated': False})
+        self.assertEqual(len(detail('input', '😀' * LIMIT)['inputDetail'].encode()), LIMIT)
+        self.assertEqual(detail('output', '\n\tx\n')['outputDetail'], '\n\tx\n')
+
+    def test_parser_cache_evicts_details_without_mutating_published_rows(self):
+        parser = Parser('claude')
+        results = parser.feed(lines(*(dict(type='assistant', message={'content': [
+            dict(type='tool_use', id=str(i), name='Bash', input={'command': 'a\nb'}),
+        ]}) for i in range(DETAIL_ROWS + 1))))
+        self.assertEqual(results[0]['tool']['inputDetail'], 'a\nb')
+        self.assertNotIn('inputDetail', parser.items['0']['tool'])
+        self.assertEqual(parser.items['0']['tool']['input'], 'a b')
+        self.assertEqual(len(parser.detailed), DETAIL_ROWS)
 
     def test_claude_turn_timings_update_the_original_user_and_do_not_leak(self):
         parser = Parser("claude")
@@ -212,6 +255,28 @@ class ParserTest(unittest.TestCase):
                           ("done", "Done")])
         self.assertTrue(all(row["partial"] is False for row in rows))
         self.assertEqual(len(rows[2]["tool"]["output"]), 240)
+        self.assertEqual(rows[2]["tool"]["inputDetail"], "x" * 400)
+        self.assertEqual(rows[2]["tool"]["outputDetail"], "y" * 400)
+
+    def test_codex_typed_and_raw_tools_filter_nontext_payloads(self):
+        def codex(kind, event, **payload):
+            return {'type': kind, 'payload': {'type': event, **payload}}
+
+        image = dict(type='image', data='hidden bytes', mimeType='image/png')
+        rows = Parser('codex').feed(lines(
+            codex('response_item', 'function_call', call_id='a', name='echo', arguments='hi\n\tthere'),
+            codex('response_item', 'function_call_output', call_id='a', output=json.dumps([image])),
+            codex('event_msg', 'item_completed', item={
+                'type': 'McpToolCall', 'id': 'b', 'tool': 'list', 'server': 'sample',
+                'arguments': {'systemPrompt': 'hidden prompt', 'path': '/'},
+                'result': {'content': [image, dict(type='text', text='x\n  y')]},
+            }),
+        ))
+        self.assertEqual(rows[1]['tool']['inputDetail'], 'hi\n\tthere')
+        self.assertNotIn('outputDetail', rows[1]['tool'])
+        self.assertEqual(rows[2]['tool']['outputDetail'], 'x\n  y')
+        self.assertEqual(rows[2]['tool']['inputDetail'], '{"path":"/"}')
+        self.assertNotIn('hidden', repr(rows))
 
     def test_codex_late_tool_events_do_not_replace_a_message_with_the_same_id(self):
         def codex(kind, event, **payload):
@@ -254,6 +319,8 @@ class ParserTest(unittest.TestCase):
         ))
         self.assertEqual([row["id"] for row in rows], ["u", "a:tool:1", "a:tool:1"])
         self.assertEqual([row["tool"]["status"] for row in rows[1:]], ["running", "denied"])
+        self.assertEqual(rows[2]['tool']['inputDetail'], '{}')
+        self.assertEqual(rows[2]['tool']['outputDetail'], 'Blocked by user')
         self.assertFalse(parser.reset)
         updated = parser.feed(lines(pi("b", "u", "assistant", [{"type": "text", "text": "new branch"}])))
         self.assertTrue(parser.reset)
