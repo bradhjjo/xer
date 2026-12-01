@@ -7,11 +7,13 @@ import com.jeffarese.rexmobile.model.ConnStatus
 import com.jeffarese.rexmobile.model.HostConnection
 import com.jeffarese.rexmobile.rex.BlockStream
 import com.jeffarese.rexmobile.rex.BlockStreamListener
+import com.jeffarese.rexmobile.rex.ConnectionClosedException
 import com.jeffarese.rexmobile.rex.FormatResult
 import com.jeffarese.rexmobile.rex.ProgramStatus
 import com.jeffarese.rexmobile.rex.RexCallException
 import com.jeffarese.rexmobile.rex.RexJson
 import com.jeffarese.rexmobile.rex.StreamState
+import com.jeffarese.rexmobile.rex.TERMINAL_CREATOR
 import com.jeffarese.rexmobile.rex.int
 import com.jeffarese.rexmobile.rex.obj
 import com.jeffarese.rexmobile.rex.str
@@ -20,14 +22,18 @@ import com.jeffarese.rexmobile.terminal.emulator.TerminalSession
 import com.jeffarese.rexmobile.terminal.emulator.TerminalSessionClient
 import com.jeffarese.rexmobile.terminal.emulator.TextStyle
 import com.jeffarese.rexmobile.terminal.view.TerminalView
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -857,6 +863,23 @@ class RemoteTerminal(
         _screenInfo.value = if (programWorking && !info.interruptible) info.copy(interruptible = true) else info
     }
 
+    /** Read a whole live frame, including output already queued to the main thread, and update the card. */
+    internal fun refreshPromptInfo(): ScreenInfo? {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        if (closed || paused || !streamLive || streamState.value != StreamState.LIVE || phase != Phase.LIVE) return null
+        fun outputPending() = synchronized(pending) { freshPending || resizesQueued > 0 || pending.size() > 0 }
+        flush()
+        if (session.isUpdateHeld || (waitingForResizeOutput && SystemClock.uptimeMillis() < resizeOutputDeadline) ||
+            outputPending()) return null
+        val emulator = session.emulator ?: return null
+        val read = ScreenReader.read(emulator)
+        if (outputPending() || streamState.value != StreamState.LIVE) return null
+        main.removeCallbacks(readScreenInfo)
+        readBy = 0L
+        publishScreenInfo(withFyiSoFar(read))
+        return _screenInfo.value
+    }
+
     /** Read the screen 120 ms after output settles, and at least every 400 ms while it keeps coming. */
     private fun scheduleScreenRead() {
         // Nobody sees it while hidden: it is read when a view shows it.
@@ -996,6 +1019,24 @@ class RemoteTerminal(
 
         override suspend fun write(text: String) {
             host.blockMethod(sessionId, blockId, "write", buildJsonObject { put("data", text) })
+        }
+
+        override suspend fun answerLink(): InputQueue.AnswerLink {
+            // Never send the rest of an answer on a new connection after a disconnect.
+            val conn = host.ready()
+            return object : InputQueue.AnswerLink {
+                override suspend fun event(type: String, payload: JsonObject) {
+                    conn.call("block.event", eventPayload(type, payload))
+                }
+
+                override suspend fun write(text: String) {
+                    conn.call("$TERMINAL_CREATOR.write", buildJsonObject {
+                        put("session_id", sessionId)
+                        put("block_id", blockId)
+                        putJsonObject("args") { put("data", text) }
+                    })
+                }
+            }
         }
 
         override suspend fun awaitOthers() {
@@ -1156,23 +1197,26 @@ class RemoteTerminal(
      * Does nothing unless [prompt] is still the one on screen, as read from a live stream: a card
      * drawn from an older screen could otherwise answer a different question. Main thread.
      */
-    fun choose(prompt: ScreenPrompt, option: PromptOption): Boolean {
-        val current = _screenInfo.value.prompt
-        if (!streamLive || phase != Phase.LIVE || !inputPump.isActive || current == null || !current.sameQuestion(prompt)) return false
+    internal fun choose(prompt: ScreenPrompt, option: PromptOption): Deferred<Boolean>? = submitAnswer(prompt) { current ->
         val to = prompt.options.indexOf(option)
-        val chosen = current.options.getOrNull(to) ?: return false
-        // Report queue acceptance, not delivery. The UI can retry if the live menu doesn't go away.
-        return when (current.kind) {
-            ScreenPrompt.Kind.YES_NO -> {
-                stopWheel()
-                input.offer(InputQueue.Item.Answer(chosen.answer ?: chosen.label.take(1).lowercase()))
-            }
-            ScreenPrompt.Kind.MENU -> {
-                val keys = current.menuKeys(to) ?: return false
-                stopWheel()
-                keys.all { input.offer(InputQueue.Item.Key(it)) }
-            }
+        val chosen = current.options.getOrNull(to) ?: return@submitAnswer null
+        when (current.kind) {
+            ScreenPrompt.Kind.YES_NO -> listOf(InputQueue.AnswerStep.YesNo(chosen.answer ?: chosen.label.take(1).lowercase()))
+            ScreenPrompt.Kind.MENU -> current.menuKeys(to)?.map { InputQueue.AnswerStep.Key(it) }
         }
+    }
+
+    private var answerInFlight: Deferred<Boolean>? = null // main thread only
+
+    private fun submitAnswer(
+        prompt: ScreenPrompt, plan: (ScreenPrompt) -> List<InputQueue.AnswerStep>?,
+    ): Deferred<Boolean>? {
+        fun prepare() = refreshPromptInfo()?.prompt?.takeIf { it.sameAnswerMenu(prompt) }?.let(plan)
+        // Check at the tap, and again when the queue and connection are ready. The highlight
+        // can move while queued, so build the key sequence from that second live read.
+        if (prepare() == null || !inputPump.isActive || answerInFlight?.isCompleted == false) return null
+        stopWheel()
+        return input.offerAnswer { withContext(Dispatchers.Main.immediate) { prepare() } }.also { answerInFlight = it }
     }
 
     /**
@@ -1203,25 +1247,21 @@ class RemoteTerminal(
      * it, and ticks it in a multi-select question. A single choice is then sent with Enter; a
      * multi-select one waits for Submit, like the other ticks.
      */
-    fun answerOwn(prompt: ScreenPrompt, text: String): Boolean {
-        val current = _screenInfo.value.prompt
-        if (!streamLive || phase != Phase.LIVE || !inputPump.isActive || current == null || !current.sameQuestion(prompt)) return false
+    internal fun answerOwn(prompt: ScreenPrompt, text: String): Deferred<Boolean>? = submitAnswer(prompt) { current ->
         val own = current.options.indexOfFirst { it.role == PromptOption.Role.OWN }
-        val from = current.options.indexOfFirst { it.selected }
         val line = text.replace(Regex("""\s*\n\s*"""), " ").trim()
-        if (own < 0 || line.isEmpty()) return false
+        if (own < 0 || line.isEmpty()) return@submitAnswer null
         val option = current.options[own]
-        when {
-            from >= 0 -> repeat(abs(own - from)) { sendKey(if (own > from) RemoteKey.DOWN else RemoteKey.UP) }
-            // With the highlight off the top of the screen, a single choice's empty option is reached by its
-            // number, which only highlights it: one with text in it would be answered with that.
-            !current.multiSelect && !option.hidden && option.typed == null && option.number in 1..9 -> sendKey(RemoteKey.digit(option.number!!))
-            else -> return false
+        val movement = current.moveKeys(own) ?: if (!current.multiSelect && !option.hidden && option.typed == null && option.number in 1..9) {
+            // An empty option's number only highlights it when the current highlight is off screen.
+            listOf(RemoteKey.digit(option.number!!))
+        } else return@submitAnswer null
+        buildList {
+            movement.forEach { add(InputQueue.AnswerStep.Key(it)) }
+            val delete = option.typed?.let { "\u007f".repeat(it.codePointCount(0, it.length)) }.orEmpty()
+            add(InputQueue.AnswerStep.Text(delete + line))
+            if (!current.multiSelect) add(InputQueue.AnswerStep.Key(RemoteKey.ENTER))
         }
-        current.options[own].typed?.let { old -> typeBytes(ByteArray(old.codePointCount(0, old.length)) { 0x7f }) }
-        typeText(line)
-        if (!current.multiSelect) sendKey(RemoteKey.ENTER)
-        return true
     }
 
     /** The same question with the same options, whichever is highlighted or ticked now. */
@@ -1580,10 +1620,9 @@ internal data class CursorLine(val row: Int, val column: Int, val text: String)
  * A block's input, sent one item at a time in the order it was given.
  *
  * Keys and pastes go as block.event calls, which the server runs one at a time in the order they
- * arrive on a connection, so a key goes out without waiting for the answer to the one before it: a
- * menu choice of a few arrow keys and Enter takes about one round trip rather than two per key.
- * Typed text goes by terminal.write, which the server may run alongside them, so it waits until
- * every event sent before it has been answered.
+ * arrive on a connection. Ordinary keys are pipelined; card answers instead await each RPC so an
+ * unsuccessful movement or write cannot be followed by Enter. Typed text goes by terminal.write,
+ * which the server may run alongside events, so it waits until earlier events have been answered.
  */
 internal class InputQueue(private val link: Link) {
     interface Link {
@@ -1592,6 +1631,9 @@ internal class InputQueue(private val link: Link) {
 
         /** Types text with terminal.write, returning once that is answered. */
         suspend fun write(text: String)
+
+        /** Open a single connection for a card answer, returning before any of its keys are sent. */
+        suspend fun answerLink(): AnswerLink
 
         /** Waits for the ordered calls sent outside the queue, such as wheel events, to be answered. */
         suspend fun awaitOthers()
@@ -1606,22 +1648,47 @@ internal class InputQueue(private val link: Link) {
         suspend fun relaysInput(): Boolean?
     }
 
+    interface AnswerLink {
+        suspend fun event(type: String, payload: JsonObject)
+        suspend fun write(text: String)
+    }
+
+    sealed interface AnswerStep {
+        class Key(val key: RemoteKey) : AnswerStep
+        class Text(val text: String) : AnswerStep
+        /** A yes/no answer, entered only if the program reads a whole line. */
+        class YesNo(val text: String) : AnswerStep
+    }
+
     sealed interface Item {
         class Bytes(val data: ByteArray) : Item
         class Paste(val text: String) : Item
         class Key(val key: RemoteKey) : Item
-        /** A yes/no question's answer, such as "y", entered only if the program reads a whole line. */
-        class Answer(val text: String) : Item
+        class Answer(val prepare: suspend () -> List<AnswerStep>?, val settled: CompletableDeferred<Boolean>) : Item
     }
 
-    private val items = Channel<Item>(Channel.UNLIMITED)
+    private val items = Channel<Item>(Channel.UNLIMITED, onUndeliveredElement = {
+        if (it is Item.Answer) it.settled.cancel()
+    })
     /** The last event sent; once it is answered, so are the ones before it. */
     private var lastEvent: Job? = null
 
     fun offer(item: Item): Boolean = items.trySend(item).isSuccess
 
+    /** True once sent or definitely failed; false when the connection lost the outcome. */
+    fun offerAnswer(prepare: suspend () -> List<AnswerStep>?): Deferred<Boolean>? {
+        val settled = CompletableDeferred<Boolean>()
+        return settled.takeIf { offer(Item.Answer(prepare, it)) }
+    }
+
     /** Sends the items as they come, until cancelled. */
-    suspend fun run() {
+    suspend fun run() = try {
+        drain()
+    } finally {
+        items.cancel()
+    }
+
+    private suspend fun drain() {
         val leftover = ByteArrayOutputStream()
         for (first in items) {
             var next: Item? = first
@@ -1640,9 +1707,12 @@ internal class InputQueue(private val link: Link) {
                         sendText(leftover)
                         key(item.key)
                     }
-                    is Item.Answer -> {
+                    is Item.Answer -> try {
                         sendText(leftover)
-                        answer(item.text)
+                        sendAnswer(item)
+                    } finally {
+                        // If the pump was cancelled mid-answer, never start its retry timer.
+                        item.settled.cancel()
                     }
                 }
                 next = items.tryReceive().getOrNull()
@@ -1685,6 +1755,34 @@ internal class InputQueue(private val link: Link) {
         runCatching { link.write(text) }
     }
 
+    private suspend fun sendAnswer(item: Item.Answer) {
+        awaitEvents()
+        val wire = try {
+            link.answerLink()
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            item.settled.complete(true) // No answer RPC was started.
+            return
+        }
+        try {
+            for (step in item.prepare().orEmpty()) when (step) {
+                is AnswerStep.Key -> wire.key(step.key)
+                is AnswerStep.Text -> wire.write(step.text)
+                is AnswerStep.YesNo -> answer(wire, step.text) { item.prepare() != null }
+            }
+            item.settled.complete(true)
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            // A lost reply is not proof of non-delivery. Do not re-arm the same card.
+            item.settled.complete(e !is TimeoutCancellationException && e !is ConnectionClosedException)
+        }
+    }
+
+    private suspend fun AnswerLink.key(key: RemoteKey) {
+        event("key", keyPayload(key, "press"))
+        event("key", keyPayload(key, "release"))
+    }
+
     /**
      * Types a yes/no answer, then Enter only if the program reads a whole line. A program that reads
      * a single key, as zsh's `read -q` or bash's `read -n 1`, takes the answer alone, and an Enter
@@ -1695,20 +1793,20 @@ internal class InputQueue(private val link: Link) {
      * answer the shell puts the terminal back in line mode for the commands after it. The mode after
      * the answer must agree. When the server can't tell, as on Windows, the screen decides.
      */
-    private suspend fun answer(text: String) {
-        awaitEvents()
+    private suspend fun answer(wire: AnswerLink, text: String, stillLive: suspend () -> Boolean) {
         val before = mode()
         // Behind ssh, tmux and the like the question is read on the far side, so the terminal here
         // is raw whatever that side does: only the screen can tell.
         val relayed = before == false && runCatching { link.relaysInput() }.getOrNull() == true
         val lineBefore = if (before == null || relayed) cursorLine() else null
-        write(text)
+        if (!stillLive()) return
+        wire.write(text)
         val after = if (before == true) mode() else null
         val enter = (if (relayed) null else AnswerEnter.fromMode(before, after)) ?: run {
             delay(ECHO_WAIT_MS)
             AnswerEnter.fromScreen(lineBefore, cursorLine(), text)
         }
-        if (enter) key(RemoteKey.ENTER)
+        if (enter) wire.key(RemoteKey.ENTER)
     }
 
     private suspend fun mode() = runCatching { link.canonical() }.getOrNull()

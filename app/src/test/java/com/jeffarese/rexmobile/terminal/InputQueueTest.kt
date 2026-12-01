@@ -1,5 +1,6 @@
 package com.jeffarese.rexmobile.terminal
 
+import com.jeffarese.rexmobile.rex.ConnectionClosedException
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -23,6 +24,7 @@ class InputQueueTest {
         /** Event calls not answered yet; answered at once unless [holdEvents]. */
         val unanswered = mutableListOf<CompletableJob>()
         var holdEvents = false
+        var reject: ((String) -> Exception?)? = null
         /** What input_mode answers, in turn: canonical or not, or null for a server that can't tell. */
         val modes = ArrayDeque<Boolean?>()
         val cursor = ArrayDeque<CursorLine?>()
@@ -32,11 +34,18 @@ class InputQueueTest {
         override suspend fun event(type: String, payload: JsonObject): Job {
             val what = (payload["key"] ?: payload["text"]) as JsonPrimitive
             log += listOfNotNull(type, what.content, (payload["action"] as? JsonPrimitive)?.content).joinToString(" ")
+            reject?.invoke(log.last())?.let { throw it }
             return Job().also { if (holdEvents) unanswered += it else it.complete() }
+        }
+
+        override suspend fun answerLink() = object : InputQueue.AnswerLink {
+            override suspend fun event(type: String, payload: JsonObject) { this@FakeLink.event(type, payload).join() }
+            override suspend fun write(text: String) = this@FakeLink.write(text)
         }
 
         override suspend fun write(text: String) {
             log += "write $text"
+            reject?.invoke(log.last())?.let { throw it }
         }
 
         override suspend fun awaitOthers() = Unit
@@ -108,10 +117,58 @@ class InputQueueTest {
     }
 
     @Test
+    fun cardAnswerSettlesOnlyAfterEarlierPasteAndItsOwnLastReply() = withQueue { queue, link ->
+        link.holdEvents = true
+        queue.offer(InputQueue.Item.Paste("earlier"))
+        val delivery = queue.offerAnswer { listOf(InputQueue.AnswerStep.Key(RemoteKey.ENTER)) }!!
+        settle()
+        assertFalse(delivery.isCompleted)
+        assertEquals(listOf("paste earlier"), link.log)
+        link.answerAll()
+        delay(100)
+        assertEquals(listOf("paste earlier", "key enter press"), link.log)
+        assertFalse(delivery.isCompleted)
+        link.answerAll()
+        settle()
+        assertFalse(delivery.isCompleted)
+        assertEquals(listOf("paste earlier") + keys("enter"), link.log)
+        link.answerAll()
+        assertTrue(delivery.await())
+    }
+
+    @Test
+    fun aFailedMovementOrWriteDropsEnterAndOnlyTheRestOfThatAnswer() = withQueue { queue, link ->
+        for (failure in listOf("key arrow_down press", "write custom")) {
+            link.log.clear()
+            link.reject = { if (it == failure) IllegalStateException("rejected") else null }
+            val delivery = queue.offerAnswer {
+                listOf(InputQueue.AnswerStep.Key(RemoteKey.DOWN), InputQueue.AnswerStep.Text("custom"),
+                    InputQueue.AnswerStep.Key(RemoteKey.ENTER))
+            }!!
+            queue.offer(InputQueue.Item.Key(RemoteKey.ESCAPE))
+            assertTrue(delivery.await()) // Definitively finished, even on rejection.
+            settle()
+            assertEquals((if (failure.startsWith("key")) emptyList() else keys("arrow_down")) + failure + keys("escape"), link.log)
+        }
+    }
+
+    @Test
+    fun lostReplyDoesNotSettleAnAnswerForRetry() = withQueue { queue, link ->
+        link.reject = { if (it == "key arrow_down release") ConnectionClosedException("lost") else null }
+        val delivery = queue.offerAnswer {
+            listOf(InputQueue.AnswerStep.Key(RemoteKey.DOWN), InputQueue.AnswerStep.Key(RemoteKey.ENTER))
+        }!!
+        assertFalse(delivery.await())
+        assertEquals(keys("arrow_down"), link.log)
+    }
+
+    private fun InputQueue.offerYesNo(text: String) = offerAnswer { listOf(InputQueue.AnswerStep.YesNo(text)) }
+
+    @Test
     fun lineReadGetsEnter() = withQueue { queue, link ->
         // zsh's `read`: the terminal reads a line at a time before and after the answer.
         link.modes += listOf(true, true)
-        queue.offer(InputQueue.Item.Answer("y"))
+        queue.offerYesNo("y")
         queue.offer(InputQueue.Item.Bytes("ls".toByteArray()))
         settle()
         // Nothing typed after the card slips in between the answer and its Enter.
@@ -123,7 +180,7 @@ class InputQueueTest {
         // zsh's `read -q`: a key at a time while it waits. Afterwards the shell may be back in line
         // mode for the next command, so the mode after the answer isn't even asked.
         link.modes += listOf(false, true)
-        queue.offer(InputQueue.Item.Answer("y"))
+        queue.offerYesNo("y")
         settle()
         assertEquals(listOf("input_mode", "process", "write y"), link.log)
     }
@@ -136,7 +193,7 @@ class InputQueueTest {
         link.relays = true
         link.cursor += CursorLine(5, 34, "Do you want to continue? [Y/n]")
         link.cursor += CursorLine(5, 35, "Do you want to continue? [Y/n] y")
-        queue.offer(InputQueue.Item.Answer("y"))
+        queue.offerYesNo("y")
         delay(InputQueue.ECHO_WAIT_MS + 150)
         assertEquals(listOf("input_mode", "process", "write y") + keys("enter"), link.log)
     }
@@ -148,7 +205,7 @@ class InputQueueTest {
         link.modes += listOf(null, true)
         link.cursor += CursorLine(5, 24, "Delete build? (y/n)")
         link.cursor += CursorLine(6, 24, "Delete cache? (y/n)")
-        queue.offer(InputQueue.Item.Answer("y"))
+        queue.offerYesNo("y")
         delay(InputQueue.ECHO_WAIT_MS + 150)
         assertEquals(listOf("input_mode", "write y"), link.log)
     }
@@ -156,7 +213,7 @@ class InputQueueTest {
     @Test
     fun noEnterIfTheModeChangesWithTheAnswer() = withQueue { queue, link ->
         link.modes += listOf(true, false)
-        queue.offer(InputQueue.Item.Answer("yes"))
+        queue.offerYesNo("yes")
         settle()
         assertEquals(listOf("input_mode", "write yes", "input_mode"), link.log)
     }
@@ -167,7 +224,7 @@ class InputQueueTest {
         link.modes += listOf(null, null)
         link.cursor += CursorLine(5, 16, "Continue? [y/N]")
         link.cursor += CursorLine(5, 17, "Continue? [y/N] y")
-        queue.offer(InputQueue.Item.Answer("y"))
+        queue.offerYesNo("y")
         delay(InputQueue.ECHO_WAIT_MS + 150)
         assertEquals(listOf("input_mode", "write y") + keys("enter"), link.log)
     }
@@ -177,7 +234,7 @@ class InputQueueTest {
         link.modes += listOf(null, null)
         link.cursor += CursorLine(5, 22, "Overwrite file? (y/n)")
         link.cursor += CursorLine(7, 2, "❯")
-        queue.offer(InputQueue.Item.Answer("y"))
+        queue.offerYesNo("y")
         delay(InputQueue.ECHO_WAIT_MS + 150)
         assertEquals(listOf("input_mode", "write y"), link.log)
     }

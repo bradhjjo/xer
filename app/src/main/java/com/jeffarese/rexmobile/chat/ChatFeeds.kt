@@ -126,7 +126,10 @@ class ChatFeeds internal constructor(
                 val buffer = CharArray(8_192)
                 while (isActive) {
                     val size = reader.read(buffer)
-                    if (size < 0) break
+                    if (size < 0) {
+                        parser.endOfStream()?.decode()?.let { onEvents(listOf(it)) }
+                        break
+                    }
                     val events = parser.feed(buffer, size).mapNotNull { it.decode() }
                     if (events.isNotEmpty()) onEvents(events)
                 }

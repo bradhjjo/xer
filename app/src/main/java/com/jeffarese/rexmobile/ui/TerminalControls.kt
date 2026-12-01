@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.input.TextFieldValue
 import com.jeffarese.rexmobile.terminal.PromptOption
 import com.jeffarese.rexmobile.terminal.ScreenPrompt
+import kotlinx.coroutines.Deferred
 
 /** Where the terminal screen's controls send input: the terminal on screen, or a stand-in in tests. */
 interface TerminalSink {
@@ -24,8 +25,8 @@ interface TerminalSink {
     /** Text the way the program expects pastes. */
     fun paste(text: String)
 
-    /** Queue an answer to the prompt on screen. False if nothing was queued. */
-    fun choose(prompt: ScreenPrompt, option: PromptOption): Boolean
+    /** Queue an answer to the prompt on screen. Null if nothing was queued. */
+    fun choose(prompt: ScreenPrompt, option: PromptOption): Deferred<Boolean>? = null
 
     /** Move the highlight of the menu on screen to [option], as in one of Claude's questions with previews, to show its preview. */
     fun highlight(prompt: ScreenPrompt, option: PromptOption) {}
@@ -34,7 +35,7 @@ interface TerminalSink {
     fun goToTab(prompt: ScreenPrompt, index: Int) {}
 
     /** Queue an answer to one of Claude's questions in the user's own words. */
-    fun answerOwn(prompt: ScreenPrompt, text: String): Boolean = false
+    fun answerOwn(prompt: ScreenPrompt, text: String): Deferred<Boolean>? = null
 }
 
 /**

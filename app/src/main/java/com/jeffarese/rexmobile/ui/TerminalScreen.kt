@@ -128,11 +128,11 @@ import com.jeffarese.rexmobile.terminal.RemoteKey
 import com.jeffarese.rexmobile.terminal.RemoteTerminal
 import com.jeffarese.rexmobile.terminal.ScreenInfo
 import com.jeffarese.rexmobile.terminal.ScreenPrompt
-import com.jeffarese.rexmobile.terminal.ScreenReader
 import com.jeffarese.rexmobile.terminal.SurveyAnswer
 import com.jeffarese.rexmobile.terminal.TerminalViewport
 import kotlin.math.max
 import kotlin.math.min
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -655,11 +655,7 @@ internal fun TerminalScreen(
                                 claudeApprovals = isClaude || chat.agent == "claude",
                                 chatToolName = chat.takeIf { it.status == ChatFeedStatus.Live }?.items
                                     ?.lastOrNull { it.tool?.status == "running" }?.tool?.name,
-                                chatContext = { p ->
-                                    if (p.context.isNotEmpty()) p.context else terminal?.session?.emulator?.let {
-                                        approvalContext(p, ScreenReader.visibleLines(it))
-                                    }.orEmpty()
-                                },
+                                chatContext = { p -> p.context.ifEmpty { p.recoveredContext } },
                                 chatCanChoose = { p -> chatPane.shown && terminal?.streamState?.value == StreamState.LIVE &&
                                     terminal.screenInfo.value.prompt == p },
                             )
@@ -1023,12 +1019,12 @@ private class ScreenSink(private val viewport: TerminalViewport, private val ter
         terminal?.typeBytes(viewport.encodeTyped(text, ctrl, alt, shift) ?: typedBytes(text, ctrl = ctrl, alt = alt))
     }
     override fun paste(text: String) = sent { terminal?.paste(text) }
-    override fun choose(prompt: ScreenPrompt, option: PromptOption): Boolean =
-        (terminal?.choose(prompt, option) == true).also { viewport.scrollToBottom() }
+    override fun choose(prompt: ScreenPrompt, option: PromptOption) =
+        terminal?.choose(prompt, option).also { viewport.scrollToBottom() }
     override fun highlight(prompt: ScreenPrompt, option: PromptOption) = sent { terminal?.highlight(prompt, option) }
     override fun goToTab(prompt: ScreenPrompt, index: Int) = sent { terminal?.goToTab(prompt, index) }
-    override fun answerOwn(prompt: ScreenPrompt, text: String): Boolean =
-        (terminal?.answerOwn(prompt, text) == true).also { viewport.scrollToBottom() }
+    override fun answerOwn(prompt: ScreenPrompt, text: String) =
+        terminal?.answerOwn(prompt, text).also { viewport.scrollToBottom() }
 
     private inline fun sent(send: () -> Unit) {
         send()
@@ -1339,11 +1335,11 @@ internal fun BottomOverlay(
     blocked: String?,
     scrolledBack: () -> Boolean,
     onJump: () -> Unit,
-    onChoose: (ScreenPrompt, PromptOption) -> Boolean,
+    onChoose: (ScreenPrompt, PromptOption) -> Deferred<Boolean>?,
     modifier: Modifier = Modifier,
     onHighlight: (ScreenPrompt, PromptOption) -> Unit = { _, _ -> },
     onTab: (ScreenPrompt, Int) -> Unit = { _, _ -> },
-    onOwn: (ScreenPrompt, String) -> Boolean = { _, _ -> false },
+    onOwn: (ScreenPrompt, String) -> Deferred<Boolean>? = { _, _ -> null },
     onFyi: (FyiNote, FyiAction) -> Unit = { _, _ -> },
     onReadFyi: () -> Unit = {},
     onSurvey: (ClaudeSurvey, SurveyAnswer) -> Unit = { _, _ -> },
@@ -1475,10 +1471,9 @@ internal fun BottomOverlay(
                             (!claudeApprovals || latestContext(p) == context && chatApproval(displayPrompt, latestToolName) == approval))
                     val choose: (PromptOption) -> Unit = choose@{ option ->
                         if (!live()) return@choose
-                        if (onChoose(p, option)) {
-                            haptics.confirm()
-                            if (!(p.multiSelect && option.checked != null)) answers.mark(p)
-                        }
+                        val delivery = onChoose(p, option) ?: return@choose
+                        haptics.confirm()
+                        if (!(p.multiSelect && option.checked != null)) answers.mark(p, delivery)
                     }
                     when {
                         p.claudeQuestion -> QuestionCard(
@@ -1497,10 +1492,9 @@ internal fun BottomOverlay(
                             // A single choice is answered with it; in a multi-select question it is one more tick.
                             onOwn = own@{ text ->
                                 if (!live()) return@own
-                                if (onOwn(p, text)) {
-                                    haptics.confirm()
-                                    if (!p.multiSelect) answers.mark(p)
-                                }
+                                val delivery = onOwn(p, text) ?: return@own
+                                haptics.confirm()
+                                if (!p.multiSelect) answers.mark(p, delivery)
                             },
                             onCollapse = { collapsed = true },
                             modifier = Modifier.keepTapsOffTerminal(),
