@@ -1,0 +1,1 @@
+Tap + in Chat to attach photos, take a camera shot or add files instead of pasting the clipboard. Rex sends attachments to the pane’s machine and pastes their paths before your message. Claude Code question cards now appear even when the question is taller than the terminal, and the review shows each answer separately.
