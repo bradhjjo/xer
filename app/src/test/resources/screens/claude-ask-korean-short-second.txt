@@ -1,0 +1,23 @@
+# cursor_row=0 columns=58 rows=22 (Rex capture)
+
+  브랜치 병합까지만 하고 릴리스는 나중에"}]}]}
+──────────────────────────────────────────────────────────
+←  ☐ + 버튼  ☐ 릴리스  ✔ Submit  →
+
+고친 뒤 바로 0.4.24로 GitHub 릴리스까지 할까?
+
+❯ 1. 수정·검증 후 릴리스
+     워커 수정 → 독립 검증 → 내 검수 → GitHub 릴리스 (Play
+     제외)
+  2. 병합까지만
+     로컬 브랜치 병합까지만 하고 릴리스는 나중에
+  3. Type something.
+──────────────────────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · Tab/Arrow keys to navigate · Esc to
+cancel
+
+
+
+ ↑ 3 more lines

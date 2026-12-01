@@ -185,6 +185,62 @@ class ScreenReaderTest {
         assertFalse(fixture("claude-permission-bash").prompt!!.claudeQuestion)
     }
 
+    private val koreanFirst = "Chat 입력창의 + 버튼은 0.4.21부터 '붙여넣기' 버튼으로 만들어져 있었어(버그라기보다 의도된 동작인데 " +
+        "Claude 앱과 달라서 헷갈리는 상태). xer엔 사진·파일 첨부 기능이 아직 없어. + 를 어떻게 할까?"
+    private val koreanSecond = "고친 뒤 바로 0.4.24로 GitHub 릴리스까지 할까?"
+    private val koreanLabels = listOf("메뉴로 바꾸기 (추천)", "+ 버튼 제거", "사진·파일 첨부 구현")
+
+    @Test
+    fun koreanQuestionSurvivesClassicOverflowBeforeKeyHints() {
+        val short = fixture("claude-ask-korean-short-first").prompt!!
+        val tall = fixture("claude-ask-korean-first").prompt!!
+        assertTrue(short.claudeQuestion)
+        assertEquals(koreanFirst, tall.question)
+        assertTrue(koreanFirst.endsWith(short.question!!))
+        assertTrue(short.tabs.isEmpty()) // The Ask menu is scroll-clipped above the first option.
+        assertEquals(listOf("+ 버튼", "릴리스", "Submit"), tall.tabs.map { it.label })
+        assertEquals(tall.options, short.options)
+        assertEquals(koreanLabels + listOf("Type something.", "Chat about this"), short.options.map { it.label })
+        assertEquals(
+            "+ 누르면 Claude 앱처럼 작은 메뉴가 뜨고, 지금은 'Paste from clipboard' 한 항목만. " +
+                "실수로 붙여넣는 일은 없어지고 나중에 첨부 항목을 추가하기 쉬워",
+            short.options.first().detail,
+        )
+        assertEquals(listOf(RemoteKey.digit(1)), short.menuKeys(0))
+        assertTrue(short.context.isEmpty())
+    }
+
+    @Test
+    fun koreanSecondTabSurvivesClassicOverflowAfterKeyHints() {
+        val p = fixture("claude-ask-korean-short-second").prompt!!
+        assertTrue(p.claudeQuestion)
+        assertEquals(koreanSecond, p.question)
+        assertEquals(listOf("+ 버튼", "릴리스", "Submit"), p.tabs.map { it.label })
+        assertEquals(listOf("수정·검증 후 릴리스", "병합까지만", "Type something.", "Chat about this"), p.options.map { it.label })
+        assertEquals("워커 수정 → 독립 검증 → 내 검수 → GitHub 릴리스 (Play 제외)", p.options.first().detail)
+        assertEquals(listOf(RemoteKey.digit(2)), p.menuKeys(1))
+    }
+
+    @Test
+    fun koreanSubmitTabShowsBothReviewedAnswersWithoutReadinessLine() {
+        for (name in listOf("claude-ask-korean-review", "claude-ask-korean-short-review")) {
+            val p = fixture(name).prompt!!
+            assertTrue(p.claudeQuestion)
+            assertEquals("Review your answers", p.question)
+            assertEquals(listOf(ReviewedAnswer(koreanFirst, koreanLabels[0]), ReviewedAnswer(koreanSecond, "병합까지만")), p.review)
+            assertEquals(listOf("Submit answers", "Cancel"), p.options.map { it.label })
+            assertEquals(listOf(RemoteKey.digit(1)), p.menuKeys(0))
+        }
+    }
+
+    @Test
+    fun overflowExceptionDoesNotAdmitOtherMenuTails() {
+        val lines = javaClass.getResource("/screens/claude-ask-korean-short-first.txt")!!.readText().lines().drop(1)
+        assertNull(read(lines.map { it.replace("↑ 3 more lines", "Unexpected output") }, -1).prompt)
+        assertNull(read(lines.map { it.replace("Chat about this", "No, and cancel") }, -1).prompt)
+        assertNull(read(lines.map { if (it.startsWith("─")) "" else it }, -1).prompt)
+    }
+
     /** What Claude Code 2.1.318 tells Rex while it asks the claude-ask-cut/long-46x* question. */
     private val askedRelease = "answer: Which fix should we ship first in this release? Pick the one that carries the most " +
         "risk or user impact. The others can follow in later releases. (Login crash fix · Data sync fix · Payment retry fix · " +
