@@ -7,19 +7,6 @@ import com.jeffarese.rexmobile.terminal.emulator.TerminalEmulator
 import com.jeffarese.rexmobile.terminal.emulator.TextStyle
 import java.io.IOException
 
-/** Codex continuation lines have the same two-cell inset as the first line's prompt. */
-internal fun attachmentCodexInput(emulator: TerminalEmulator): String? {
-    ScreenReader.codexChatInput(emulator)?.let { return it }
-    if (!emulator.isCursorEnabled) return null
-    val lines = ScreenReader.visibleLines(emulator)
-    val cursor = emulator.cursorRow
-    val first = (cursor downTo maxOf(0, cursor - 40)).firstOrNull { lines[it].startsWith("› ") } ?: return null
-    val continuation = lines.subList(first + 1, cursor + 1)
-    if (continuation.any { !it.startsWith("  ") }) return null
-    if (lines.indexOfLast { it.isNotBlank() } - cursor > 4) return null
-    return (listOf(lines[first].drop(2)) + continuation.map { it.drop(2) }).joinToString("\n")
-}
-
 /** pi shows either a hardware cursor or a single inverse cell inside the two editor rules. */
 internal fun attachmentPiInput(emulator: TerminalEmulator): String? {
     val lines = ScreenReader.visibleLines(emulator)
@@ -35,17 +22,25 @@ internal fun attachmentPiInput(emulator: TerminalEmulator): String? {
 }
 
 private val piStats = Regex("""(?:\d+(?:\.\d+)?%|\?)/\d""")
+private val piCompactStats = Regex(""" · ctx [\d.kKmM]+/[\d.kKmM]+ \((?:\d+(?:\.\d+)?%|\?)\)""")
 
 internal fun piEditorInput(lines: List<String>, columns: Int, hasCursor: (Int) -> Boolean): String? {
     fun rule(row: Int) = lines[row].length >= columns - 1 && lines[row].length >= 3 && lines[row].all { it == '─' }
     val last = lines.indexOfLast { it.isNotBlank() }
-    // The default pi footer is two lines (cwd and context stats) plus optional extension status.
-    val bottom = (last - 2 downTo maxOf(2, last - 3)).firstOrNull { rule(it) && piStats.containsMatchIn(lines[it + 2]) }
-        ?: return null
+    // The default footer is cwd and stats; the compact footer combines both into one row.
+    val bottom = (last - 1 downTo maxOf(2, last - 3)).firstOrNull { row ->
+        rule(row) && (piCompactStats.containsMatchIn(lines[row + 1]) ||
+            (row + 2 <= last && piStats.containsMatchIn(lines[row + 2])))
+    } ?: return null
     val top = (bottom - 2 downTo maxOf(0, bottom - 41)).firstOrNull(::rule) ?: return null
     val rows = top + 1 until bottom
     if (rows.count(hasCursor) != 1) return null
-    return lines.subList(top + 1, bottom).joinToString("\n").trim()
+    val editor = lines.subList(top + 1, bottom)
+    if (!piCompactStats.containsMatchIn(lines[bottom + 1])) return editor.joinToString("\n").trim()
+    val first = editor.first()
+    if (first != "❯" && !first.startsWith("❯ ")) return null
+    if (editor.drop(1).any { it.isNotEmpty() && !it.startsWith("  ") }) return null
+    return (listOf(first.drop(2)) + editor.drop(1).map { it.drop(2) }).joinToString("\n").trim()
 }
 
 /** POSIX absolute paths, with the same backslash-space form as Rex's previous path paste.
@@ -59,37 +54,112 @@ internal fun chatPasteSteps(files: List<UploadedChatFile>, draft: String, agent:
     }
     val body = draft.replace("\r\n", "\n").replace('\r', '\n')
     if (body.any { it.isISOControl() && it != '\n' && it != '\t' }) throw IOException("The draft contains unsupported control characters.")
-    val tail = (regular.map(::escaped) + listOf(body).filter(String::isNotBlank)).joinToString(" ")
+    val paths = regular.joinToString(" ", transform = ::escaped)
+    val message = body.takeUnless(String::isBlank).orEmpty()
     return buildList {
         // Claude only converts a standalone image path paste to an actual image. Keep them in
         // the same queued send, ahead of the regular paths and draft, without submitting midway.
         images.forEachIndexed { index, file ->
-            add(ChatPasteStep(escaped(file)) { matchesChatPaste(it, index + 1, "") })
+            add(ChatPasteStep(escaped(file)) { input, before ->
+                val old = composer(before, index)
+                val new = composer(input, index + 1)
+                old?.text == "" && new?.text == "" && new.images.dropLast(1) == old.images &&
+                    new.images.last() !in old.images
+            })
         }
+        val tail = listOf(paths, message).filter(String::isNotEmpty).joinToString(" ")
+        val lead = if (images.isEmpty()) "" else " "
         if (tail.isNotEmpty()) {
-            val expected = tail.trim().replace(whitespace, " ")
-            add(ChatPasteStep(if (images.isEmpty()) tail else " $tail") { matchesChatPaste(it, images.size, expected) })
+            if (paths.isNotEmpty() && message.isNotEmpty() && collapsedPaste(agent, lead + tail) != null) {
+                // Don't let the agent hide uploaded paths inside a collapsed body. Verify them
+                // separately; the second paste includes the separator even if the marker hides it.
+                add(bodyStep(lead + paths, images.size, "", paths))
+                val paste = " $message"
+                add(bodyStep(paste, images.size, paths, tail, collapsedPaste(agent, paste)))
+            } else {
+                add(bodyStep(lead + tail, images.size, "", tail,
+                    collapsedPaste(agent, lead + tail).takeIf { paths.isEmpty() }))
+            }
         }
     }
 }
 
-/** Compare the whole composer, allowing soft wraps. Opaque paste placeholders fail closed. */
-private fun matchesChatPaste(input: String?, images: Int, text: String): Boolean {
-    if (input.isNullOrBlank()) return false
+private fun bodyStep(paste: String, images: Int, prefix: String, text: String, marker: CollapsedPaste? = null): ChatPasteStep {
+    return ChatPasteStep(paste, mayCollapse = marker != null) { input, before ->
+        val old = composer(before, images)
+        val new = composer(input, images)
+        if (old == null || new == null || old.images != new.images || !matchesText(old.text, prefix)) {
+            false
+        } else if (matchesText(new.text, text)) {
+            true
+        } else {
+            val token = marker?.renderedIn(new.text)
+            token != null && token.compact() !in old.text.compact() && matchesText(new.text, prefix + token)
+        }
+    }
+}
+
+private data class Composer(val images: List<String>, val text: String)
+
+private fun composer(input: String?, imageCount: Int): Composer? {
+    if (input == null) return null
     val rendered = input.lineSequence().map { it.trim().replace(spaces, " ") }.joinToString("\n").trim()
+    val images = mutableListOf<String>()
     var offset = 0
-    repeat(images) {
-        val token = imageToken.matchAt(rendered, offset) ?: return false
+    repeat(imageCount) {
+        val token = imageToken.matchAt(rendered, offset) ?: return null
+        images += token.value
         offset += token.value.length
         while (rendered.getOrNull(offset)?.isWhitespace() == true) offset++
     }
-    for (ch in text) {
+    return Composer(images, rendered.substring(offset))
+}
+
+/** Compare the whole composer, allowing soft wraps. */
+private fun matchesText(rendered: String, text: String): Boolean {
+    var offset = 0
+    for (ch in text.trim().replace(whitespace, " ")) {
         var wrapped = false
         while (rendered.getOrNull(offset) == '\n') { offset++; wrapped = true }
         if (wrapped && ch == ' ') continue
         if (rendered.getOrNull(offset++) != ch) return false
     }
     return offset == rendered.length
+}
+
+// Observed in bracketed-paste mode. Unknown or count-less markers aren't proof of delivery.
+private fun collapsedPaste(agent: String, paste: String): CollapsedPaste? {
+    val newlines = paste.count { it == '\n' }
+    return when (agent) {
+        "claude" -> if (newlines > 0 && (newlines >= 3 || paste.length > 800)) {
+            CollapsedPaste("[Pasted text #", " +$newlines lines]")
+        } else null // A long single line renders [Pasted text #ID], with no count to verify.
+        "codex" -> paste.codePointCount(0, paste.length).takeIf { it > 1_000 }
+            ?.let { CollapsedPaste("[Pasted Content $it chars]") }
+        "pi" -> {
+            val length = paste.length + 3 * paste.count { it == '\t' } // pi expands each tab to four spaces.
+            when {
+                newlines >= 10 -> CollapsedPaste("[paste #", " +${newlines + 1} lines]")
+                length > 1_000 -> CollapsedPaste("[paste #", " $length chars]")
+                else -> null
+            }
+        }
+        else -> null
+    }
+}
+
+private fun String.compact() = filterNot(Char::isWhitespace)
+
+private class CollapsedPaste(private val start: String, private val end: String? = null) {
+    private val numbered = end?.let {
+        Regex(Regex.escape(start.compact()) + "([1-9][0-9]*)" + Regex.escape(it.compact()) + "$")
+    }
+
+    fun renderedIn(text: String): String? = if (numbered == null) start else {
+        // Discover only the ID across soft wraps. The full composer comparison then verifies
+        // its position, exact spelling/count, and that there's no unrelated text.
+        numbered.find(text.compact())?.groupValues?.get(1)?.let { start + it + end }
+    }
 }
 
 private val safePath = Regex("/[\\p{L}\\p{N}/._ -]+")
