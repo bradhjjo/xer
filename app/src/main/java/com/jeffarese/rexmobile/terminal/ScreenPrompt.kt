@@ -441,7 +441,7 @@ object ScreenReader {
      * The cursor's row joined with the rows above it that the emulator wrapped onto the next one, as
      * a question longer than the screen is wide; null if the row carries on from none.
      */
-    private fun cursorLine(emulator: TerminalEmulator): String? {
+    internal fun cursorLine(emulator: TerminalEmulator): String? {
         val screen = emulator.screen
         val row = emulator.cursorRow
         var start = row

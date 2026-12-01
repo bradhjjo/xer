@@ -8,6 +8,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -55,8 +56,6 @@ class InputQueueTest {
             return modes.removeFirstOrNull()
         }
 
-        override suspend fun cursorLine(): CursorLine? = cursor.removeFirstOrNull()
-
         override suspend fun relaysInput(): Boolean? {
             log += "process"
             return relays
@@ -82,6 +81,14 @@ class InputQueueTest {
     private suspend fun settle() = repeat(50) { yield() }
 
     private fun keys(vararg names: String) = names.flatMap { listOf("key $it press", "key $it release") }
+
+    private fun menuAt(index: Int, own: String = "Type something.") = InputQueue.AnswerFrame(
+        ScreenPrompt(ScreenPrompt.Kind.MENU, "Pick one", listOf(
+            PromptOption(1, "Yes", selected = index == 0),
+            PromptOption(2, "No", selected = index == 1),
+            PromptOption(3, own, selected = index == 2, role = PromptOption.Role.OWN),
+        ), preview = listOf("Preview $index")),
+    )
 
     @Test
     fun keysGoOutWithoutWaitingForAnswers() = withQueue { queue, link ->
@@ -120,7 +127,7 @@ class InputQueueTest {
     fun cardAnswerSettlesOnlyAfterEarlierPasteAndItsOwnLastReply() = withQueue { queue, link ->
         link.holdEvents = true
         queue.offer(InputQueue.Item.Paste("earlier"))
-        val delivery = queue.offerAnswer { listOf(InputQueue.AnswerStep.Key(RemoteKey.ENTER)) }!!
+        val delivery = queue.offerAnswer({ menuAt(1) }) { listOf(InputQueue.AnswerStep.Key(RemoteKey.ENTER)) }!!
         settle()
         assertFalse(delivery.isCompleted)
         assertEquals(listOf("paste earlier"), link.log)
@@ -141,7 +148,8 @@ class InputQueueTest {
         for (failure in listOf("key arrow_down press", "write custom")) {
             link.log.clear()
             link.reject = { if (it == failure) IllegalStateException("rejected") else null }
-            val delivery = queue.offerAnswer {
+            val screens = ArrayDeque(listOf(menuAt(1), menuAt(2)))
+            val delivery = queue.offerAnswer({ screens.removeFirstOrNull() }) {
                 listOf(InputQueue.AnswerStep.Key(RemoteKey.DOWN), InputQueue.AnswerStep.Text("custom"),
                     InputQueue.AnswerStep.Key(RemoteKey.ENTER))
             }!!
@@ -155,20 +163,82 @@ class InputQueueTest {
     @Test
     fun lostReplyDoesNotSettleAnAnswerForRetry() = withQueue { queue, link ->
         link.reject = { if (it == "key arrow_down release") ConnectionClosedException("lost") else null }
-        val delivery = queue.offerAnswer {
+        val delivery = queue.offerAnswer({ menuAt(0) }) {
             listOf(InputQueue.AnswerStep.Key(RemoteKey.DOWN), InputQueue.AnswerStep.Key(RemoteKey.ENTER))
         }!!
         assertFalse(delivery.await())
         assertEquals(keys("arrow_down"), link.log)
     }
 
-    private fun InputQueue.offerYesNo(text: String) = offerAnswer { listOf(InputQueue.AnswerStep.YesNo(text)) }
+    @Test
+    fun eachMenuStepRequiresTheSameMenuAndExpectedHighlight() = withQueue { queue, link ->
+        val changed = menuAt(2).let { it.copy(prompt = it.prompt!!.copy(question = "Other menu")) }
+        val scenarios = listOf(
+            listOf(menuAt(0), menuAt(1), changed, menuAt(2)) to keys("arrow_down", "arrow_down"),
+            listOf(menuAt(0), menuAt(1), menuAt(0)) to keys("arrow_down", "arrow_down"),
+            listOf(menuAt(0), menuAt(1), InputQueue.AnswerFrame(null), menuAt(2)) to keys("arrow_down", "arrow_down"),
+            listOf(menuAt(0), menuAt(1), null, menuAt(2)) to keys("arrow_down", "arrow_down", "enter"),
+            listOf(menuAt(0), menuAt(0), menuAt(2)) to keys("arrow_down"),
+            listOf(menuAt(0), menuAt(1), menuAt(2)) to keys("arrow_down", "arrow_down", "enter"),
+        )
+        for ((frames, expected) in scenarios) {
+            link.log.clear()
+            val screens = ArrayDeque(frames)
+            assertTrue(queue.offerAnswer({ screens.removeFirstOrNull() }) { menu ->
+                menu.menuKeys(2)?.map { InputQueue.AnswerStep.Key(it) }
+            }!!.await())
+            assertEquals(expected, link.log)
+        }
+    }
+
+    @Test
+    fun delayedRedrawAfterEachArrowStillLetsTheAnswerReachEnter() = withQueue { queue, link ->
+        var highlight = 0
+        val beforeRedraw = mutableListOf<Int>()
+        link.reject = { call ->
+            if (call == "key arrow_down release") launch {
+                delay(120)
+                highlight++
+            }
+            null
+        }
+        val delivery = queue.offerAnswer({
+            beforeRedraw += highlight
+            menuAt(highlight)
+        }) { menu -> menu.menuKeys(2)?.map { InputQueue.AnswerStep.Key(it) } }!!
+        assertTrue(withTimeout(3000L) { delivery.await() })
+        assertEquals(keys("arrow_down", "arrow_down", "enter"), link.log)
+        assertTrue(beforeRedraw.count { it == 0 } > 1)
+        assertTrue(beforeRedraw.count { it == 1 } > 1)
+    }
+
+    @Test
+    fun ownAnswerChecksTheSameMenuWithItsExpectedTextBeforeEnter() = withQueue { queue, link ->
+        val screens = ArrayDeque(listOf(menuAt(1), menuAt(2), menuAt(2), menuAt(2, "cus"), menuAt(2, "custom")))
+        assertTrue(queue.offerAnswer({ screens.removeFirstOrNull() }) {
+            listOf(InputQueue.AnswerStep.Key(RemoteKey.DOWN), InputQueue.AnswerStep.Text("custom"),
+                InputQueue.AnswerStep.Key(RemoteKey.ENTER))
+        }!!.await())
+        assertEquals(keys("arrow_down") + "write custom" + keys("enter"), link.log)
+    }
+
+    private fun InputQueue.offerYesNo(link: FakeLink, text: String) = offerAnswer(read = {
+        val before = "write $text" !in link.log
+        val line = if (before) link.cursor.firstOrNull() ?: CursorLine(5, 16, "Continue? [y/N]") else {
+            link.cursor.removeFirstOrNull()
+            link.cursor.removeFirstOrNull()
+        }
+        val prompt = line?.let { ScreenReader.read(listOf(it.text), 0).prompt }
+        InputQueue.AnswerFrame(prompt, line)
+    }) { listOf(InputQueue.AnswerStep.YesNo(text)) }!!
 
     @Test
     fun lineReadGetsEnter() = withQueue { queue, link ->
         // zsh's `read`: the terminal reads a line at a time before and after the answer.
         link.modes += listOf(true, true)
-        queue.offerYesNo("y")
+        link.cursor += CursorLine(5, 16, "Continue? [y/N]")
+        link.cursor += CursorLine(5, 17, "Continue? [y/N] y")
+        queue.offerYesNo(link, "y")
         queue.offer(InputQueue.Item.Bytes("ls".toByteArray()))
         settle()
         // Nothing typed after the card slips in between the answer and its Enter.
@@ -180,7 +250,7 @@ class InputQueueTest {
         // zsh's `read -q`: a key at a time while it waits. Afterwards the shell may be back in line
         // mode for the next command, so the mode after the answer isn't even asked.
         link.modes += listOf(false, true)
-        queue.offerYesNo("y")
+        queue.offerYesNo(link, "y")
         settle()
         assertEquals(listOf("input_mode", "process", "write y"), link.log)
     }
@@ -193,7 +263,7 @@ class InputQueueTest {
         link.relays = true
         link.cursor += CursorLine(5, 34, "Do you want to continue? [Y/n]")
         link.cursor += CursorLine(5, 35, "Do you want to continue? [Y/n] y")
-        queue.offerYesNo("y")
+        queue.offerYesNo(link, "y")
         delay(InputQueue.ECHO_WAIT_MS + 150)
         assertEquals(listOf("input_mode", "process", "write y") + keys("enter"), link.log)
     }
@@ -205,7 +275,7 @@ class InputQueueTest {
         link.modes += listOf(null, true)
         link.cursor += CursorLine(5, 24, "Delete build? (y/n)")
         link.cursor += CursorLine(6, 24, "Delete cache? (y/n)")
-        queue.offerYesNo("y")
+        queue.offerYesNo(link, "y")
         delay(InputQueue.ECHO_WAIT_MS + 150)
         assertEquals(listOf("input_mode", "write y"), link.log)
     }
@@ -213,7 +283,7 @@ class InputQueueTest {
     @Test
     fun noEnterIfTheModeChangesWithTheAnswer() = withQueue { queue, link ->
         link.modes += listOf(true, false)
-        queue.offerYesNo("yes")
+        queue.offerYesNo(link, "yes")
         settle()
         assertEquals(listOf("input_mode", "write yes", "input_mode"), link.log)
     }
@@ -224,7 +294,7 @@ class InputQueueTest {
         link.modes += listOf(null, null)
         link.cursor += CursorLine(5, 16, "Continue? [y/N]")
         link.cursor += CursorLine(5, 17, "Continue? [y/N] y")
-        queue.offerYesNo("y")
+        queue.offerYesNo(link, "y")
         delay(InputQueue.ECHO_WAIT_MS + 150)
         assertEquals(listOf("input_mode", "write y") + keys("enter"), link.log)
     }
@@ -234,9 +304,32 @@ class InputQueueTest {
         link.modes += listOf(null, null)
         link.cursor += CursorLine(5, 22, "Overwrite file? (y/n)")
         link.cursor += CursorLine(7, 2, "❯")
-        queue.offerYesNo("y")
+        queue.offerYesNo(link, "y")
         delay(InputQueue.ECHO_WAIT_MS + 150)
         assertEquals(listOf("input_mode", "write y"), link.log)
+    }
+
+    @Test
+    fun canonicalModeDoesNotAuthorizeEnterOnAnotherQuestion() = withQueue { queue, link ->
+        link.modes += listOf(true, true)
+        link.cursor += CursorLine(5, 16, "Continue? [y/N]")
+        link.cursor += CursorLine(5, 16, "Continue? [Y/n]")
+        assertTrue(queue.offerYesNo(link, "n").await())
+        assertEquals(listOf("input_mode", "write n", "input_mode"), link.log)
+    }
+
+    @Test
+    fun lostModeAfterWriteRequiresPositiveScreenEvidence() = withQueue { queue, link ->
+        val before = CursorLine(5, 16, "Continue? [Y/n]")
+        for (after in listOf(null, before, before.copy(column = 17, text = "Continue? [Y/n] n"))) {
+            link.log.clear()
+            link.modes += listOf(true, null)
+            link.cursor += before
+            link.cursor += after
+            assertTrue(queue.offerYesNo(link, "n").await())
+            val enter = if (after?.column == 17) keys("enter") else emptyList()
+            assertEquals(listOf("input_mode", "write n", "input_mode") + enter, link.log)
+        }
     }
 
     @Test
@@ -245,7 +338,7 @@ class InputQueueTest {
         assertEquals(false, AnswerEnter.fromMode(false, true))
         assertEquals(false, AnswerEnter.fromMode(true, false))
         assertEquals(false, AnswerEnter.fromMode(false, null))
-        assertEquals(true, AnswerEnter.fromMode(true, null))
+        assertNull(AnswerEnter.fromMode(true, null))
         assertNull(AnswerEnter.fromMode(null, true))
         assertNull(AnswerEnter.fromMode(null, false))
         assertNull(AnswerEnter.fromMode(null, null))
