@@ -4,18 +4,43 @@ import json
 import re
 
 
-_CLEAR_COMMAND = re.compile(r"^\s*<command-name>\s*/clear\s*</command-name>")
-_COMMAND_WRAPPER = re.compile(r"</?(?:command-(?:name|message|args)|local-command-[\w-]+)\b")
-_INJECTED_TEXT = re.compile(
-    r"<(?P<tag>system-reminder|claude-code-hook[\w-]*|user-prompt-submit-hook[\w-]*)\b[^>]*>"
-    r".*?(?:</(?P=tag)\s*>|\Z)", re.DOTALL
-)
+_COMMAND_TAG = r"command-(?:name|message|args)|local-command-[\w-]+"
+_INJECTED_TAG = r"system-reminder|claude-code-hook[\w-]*|user-prompt-submit-hook[\w-]*"
 _INTERRUPTIONS = {"[Request interrupted by user]", "[Request interrupted by user for tool use]"}
 _NOTICE_TEXT = {
     "context_cleared": "Context cleared",
     "context_compacted": "Context compacted",
     "turn_interrupted": "Turn interrupted",
 }
+
+
+def _wrappers(tags):
+    # Match complete wrappers only. A second opening tag of the same kind must not
+    # let the first, unclosed tag consume everything up to the second one's close.
+    return re.compile(
+        rf"<(?P<tag>{tags})(?:\s+[^<>]*?)?(?:\s*/>|>"
+        r"(?P<body>(?:(?!<(?P=tag)(?=[\s/>])).)*?)</(?P=tag)\s*>)", re.DOTALL
+    )
+
+
+_INJECTED_TEXT = _wrappers(_INJECTED_TAG)
+_USER_WRAPPER = _wrappers(f"{_COMMAND_TAG}|{_INJECTED_TAG}")
+
+
+def _whole_message_wrappers(text):
+    """Recognize a transcript envelope, not XML-like text embedded in a prompt."""
+    wrappers = []
+    pos = 0
+    while pos < len(text):
+        if text[pos].isspace():
+            pos += 1
+            continue
+        match = _USER_WRAPPER.match(text, pos)
+        if not match:
+            return []
+        wrappers.append(match)
+        pos = match.end()
+    return wrappers
 
 
 def text_content(content):
@@ -140,7 +165,7 @@ class Transcript:
                     if isinstance(content, str):
                         match = re.fullmatch(r"\s*<local-command-stdout>(.*?)</local-command-stdout>\s*", content, re.DOTALL)
                         text = _INJECTED_TEXT.sub("", match[1]).strip() if match else ""
-                        if text and not _COMMAND_WRAPPER.search(text) and isinstance(record.get("uuid"), str):
+                        if text and not _whole_message_wrappers(text) and isinstance(record.get("uuid"), str):
                             yield self.item(record["uuid"], record, "notice", text)
             return
 
@@ -186,31 +211,35 @@ class Transcript:
                     yield self.item(item_id, record, role, text)
 
     def user(self, record, record_id, content, blocks, offset):
-        text = _INJECTED_TEXT.sub("", text_content(content))
-        if _CLEAR_COMMAND.match(text):
-            yield from self.notice("context_cleared", record, offset)
-            return
-        if text.strip() in _INTERRUPTIONS:
-            yield from self.notice("turn_interrupted", record, offset)
-            return
-        if record.get("isMeta") is True:
-            return
-
+        is_meta = record.get("isMeta") is True
+        synthetic = is_meta or record.get("rowSource") == "harness"
         has_results = interrupted = False
         for block in blocks:
             if not isinstance(block, dict) or block.get("type") != "tool_result":
                 continue
             has_results = True
-            interrupted |= text_content(block.get("content")).strip() in _INTERRUPTIONS
+            if is_meta:
+                continue
+            result = tool_result(record, block)
+            interrupted |= result["status"] != "completed" and text_content(block.get("content")).strip() in _INTERRUPTIONS
             tool_id = block.get("tool_use_id")
             item = self.items.get(tool_id) if isinstance(tool_id, str) else None
             if item and item["role"] == "tool":
-                yield {**item, "tool": {**item["tool"], **tool_result(record, block)}}
-        if interrupted:
-            yield from self.notice("turn_interrupted", record, offset)
-        if has_results or not isinstance(record_id, str) or not text.strip():
+                yield {**item, "tool": {**item["tool"], **result}}
+        if has_results:
+            if interrupted:
+                yield from self.notice("turn_interrupted", record, offset)
             return
-        if record.get("rowSource") == "harness" or _COMMAND_WRAPPER.search(text):
+
+        text = text_content(content)
+        wrappers = _whole_message_wrappers(text)
+        if any(match["tag"] == "command-name" and (match["body"] or "").strip() == "/clear" for match in wrappers):
+            yield from self.notice("context_cleared", record, offset)
+            return
+        if synthetic and _INJECTED_TEXT.sub("", text).strip() in _INTERRUPTIONS:
+            yield from self.notice("turn_interrupted", record, offset)
+            return
+        if synthetic or wrappers or not isinstance(record_id, str) or not text.strip():
             return
 
         self.turn = next(

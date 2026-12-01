@@ -6,6 +6,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import kotlin.system.measureNanoTime
 import org.junit.Test
 
 class ChatMarkdownTest {
@@ -13,12 +15,64 @@ class ChatMarkdownTest {
     fun tableRetainsAlignmentEscapedPipesAndPartialRows() {
         val blocks = markdownBlocks("Name | Count | Status\n:--- | ---: | :---:\nA\\|B | 42 | Ready\nNext |")
         val table = blocks.single() as MarkdownBlock.Table
+        assertTrue(!table.isTruncated)
         assertEquals(listOf(ColumnAlignment.Left, ColumnAlignment.Right, ColumnAlignment.Center), table.alignments)
         assertEquals(
             listOf(listOf("Name", "Count", "Status"), listOf("A|B", "42", "Ready"), listOf("Next", "", "")),
             table.rows,
         )
         assertEquals(listOf(MarkdownBlock.Paragraph("Name | Count |")), markdownBlocks("Name | Count |"))
+    }
+
+    @Test
+    fun longRuleLinesAreSafeInBlocksAndTableLookahead() {
+        val rule = "- ".repeat(10_000)
+        assertEquals(listOf(MarkdownBlock.Rule), markdownBlocks(rule))
+
+        val tableRule = "_ ".repeat(10_000)
+        val blocks = markdownBlocks("Name | Count\n--- | ---\n$tableRule| 42\n\n***")
+        val table = blocks.first() as MarkdownBlock.Table
+        assertEquals(listOf(tableRule.trimEnd(), "42"), table.rows[1])
+        assertEquals(MarkdownBlock.Rule, blocks.last())
+    }
+
+    @Test
+    fun oversizedTablesBoundEachDimensionAndKeepFollowingBlocks() {
+        for ((columns, bodyRows) in listOf(256 to 1, 2 to 1000, 10 to 25, 256 to 1000)) {
+            val header = List(columns) { "H$it" }.joinToString("|")
+            val delimiter = List(columns) { "---" }.joinToString("|")
+            val blocks = markdownBlocks("$header\n$delimiter\n" + "a|\n".repeat(bodyRows) + "\nAfter")
+            val table = blocks.first() as MarkdownBlock.Table
+            assertTrue(table.isTruncated)
+            assertTrue(table.alignments.size <= 12)
+            assertTrue(table.rows.size <= 32)
+            assertTrue(table.rows.sumOf { it.size } <= 192)
+            assertEquals("H0", table.rows[0][0])
+            assertEquals("a", table.rows[1][0])
+            assertEquals(MarkdownBlock.Paragraph("After"), blocks.last())
+        }
+    }
+
+    @Test
+    fun longUnfinishedInlineDelimitersFallBackQuickly() {
+        // Warm up the annotation path before measuring the report's 32,768-character cases.
+        markdownInline("plain *italic* text")
+        for (delimiter in listOf('`', '[')) {
+            val input = "plain " + delimiter.toString().repeat(32_768)
+            lateinit var rendered: String
+            val elapsed = measureNanoTime { rendered = markdownInline(input).text }
+            assertEquals(input, rendered)
+            assertTrue("$delimiter took ${elapsed / 1_000_000} ms", elapsed < 200_000_000)
+        }
+    }
+
+    @Test
+    fun longQuotedCodeLineIsPlainWithoutLosingNearbyHighlighting() {
+        val longLine = "\"" + "a".repeat(10_000) + "\""
+        val source = "val a = 1\n$longLine\nreturn a"
+        val highlighted = highlightCode(source)
+        assertEquals(source, highlighted.text)
+        assertEquals(listOf("val", "1", "return"), highlighted.spanStyles.map { source.substring(it.start, it.end) })
     }
 
     @Test
