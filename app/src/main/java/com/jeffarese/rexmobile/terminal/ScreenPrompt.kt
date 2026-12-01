@@ -574,10 +574,16 @@ object ScreenReader {
         // Off the top of the screen, the highlight may be too.
         val highlighted = items.count { it.selected }
         if (highlighted > 1 || (highlighted == 0 && hidden == 0)) return null
-        if (!onlyHints(rows.subList(j, rows.size), width)) return null
         val options = List(hidden) { PromptOption(it + 1, "", hidden = true) } + items.map { it.toOption() }
         // Claude's question has "Chat about this" last, under a rule, even when its tabs are off the screen.
         val asks = options.lastOrNull { it.number != null }?.label == CHAT
+        val questionDivider = asks && (lastIdx - 1 downTo first).firstOrNull { !rows[it].blank }?.let { rows[it].rule } == true
+        val tabsRow = if (hidden == 0) tabsAbove(rows, first) else null
+        val tabs = tabsRow?.let { readTabs(rows[it].text, it, style) }.orEmpty()
+        val submitReview = tabsRow != null && tabs.lastOrNull()?.state == QuestionTab.State.SUBMIT &&
+            options.map { it.label } == listOf("Submit answers", "Cancel") &&
+            (tabsRow + 1 until first).firstOrNull { !rows[it].blank }?.let { rows[it].text == REVIEW_TITLE } == true
+        if (!onlyHints(rows.subList(j, rows.size), width, allowQuestionOverflow = questionDivider || submitReview)) return null
         if (hidden > 0) {
             // What is above it on screen is the end of an option; the question, the tabs and the
             // rest of the options are further up. Only Claude's questions are that tall: any other
@@ -586,13 +592,17 @@ object ScreenReader {
             return ScreenPrompt(ScreenPrompt.Kind.MENU, null, withRoles(options))
         }
         val above = paragraphsAbove(rows, first, max = MAX_PARAGRAPHS)
-        val tabsRow = tabsAbove(rows, first)
-        val tabs = tabsRow?.let { readTabs(rows[it].text, it, style) }.orEmpty()
-        val review = if (tabsRow == null) emptyList() else reviewIn(rows, tabsRow + 1, above.firstOrNull()?.first ?: first, width)
-        // Claude's question whole, every paragraph of it, from its tabs or the top of the screen. Not
-        // its review, which is a menu of its own without "Chat about this".
-        val question = if (asks && review.isEmpty()) wholeQuestion(rows, above.filter { tabsRow == null || it.first > tabsRow }, width)
-        else questionIn(rows, above.take(4), width)
+        val nearest = above.firstOrNull()?.first ?: first
+        // Newer Claude builds don't draw "Ready to submit your answers?" after the review, so
+        // the nearest paragraph can be the review itself, including its first answer.
+        val reviewAtEnd = submitReview && REVIEW_QUESTION.matches(rows[nearest].text.trim())
+        val review = if (tabsRow == null) emptyList() else reviewIn(rows, tabsRow + 1, if (reviewAtEnd) first else nearest, width)
+        // Claude's question whole, every paragraph of it, from its tabs or the top of the screen.
+        val question = when {
+            asks && review.isEmpty() -> wholeQuestion(rows, above.filter { tabsRow == null || it.first > tabsRow }, width)
+            reviewAtEnd && review.isNotEmpty() -> REVIEW_TITLE
+            else -> questionIn(rows, above.take(4), width)
+        }
         val context = above.firstOrNull()?.takeUnless { asks || tabs.isNotEmpty() }
             ?.let { contextAbove(rows, it.first, width) }
         return ScreenPrompt(
@@ -618,6 +628,7 @@ object ScreenReader {
 
     /** A tab over Claude's question: ☐ for one not answered, ☒ for one answered, ✔ for Submit. */
     private val TAB = Regex("""^([☐☒✔]) (\S.*)$""")
+    private const val REVIEW_TITLE = "Review your answers"
     private val REVIEW_QUESTION = Regex("""^● +(\S.*)$""")
     private val REVIEW_ANSWER = Regex("""^→ +(\S.*)$""")
     private const val MAX_TABS_UP = 30
@@ -925,12 +936,17 @@ object ScreenReader {
     /** True for a line such as "hello.txt" or "/Users/me/My Files/a.txt", rather than a sentence. */
     private fun looksLikePath(line: String) = ' ' !in line || line.startsWith("/") || line.startsWith("~")
 
+    private val QUESTION_OVERFLOW = Regex("""^↑ [1-9][0-9]* more lines?$""")
+
     /** True if [tail], what is below a menu, holds nothing but key hints such as "Esc to cancel", wrapped or not. */
-    private fun onlyHints(tail: List<Row>, width: Int): Boolean {
-        if (tail.count { !it.blank && !it.rule } > 4) return false
+    private fun onlyHints(tail: List<Row>, width: Int, allowQuestionOverflow: Boolean = false): Boolean {
+        // Claude can draw this status before or after the key hints in a short question menu.
+        // Never exempt it from the tail check for a permission prompt or another numbered menu.
+        val overflow = if (allowQuestionOverflow) tail.singleOrNull { QUESTION_OVERFLOW.matches(it.text.trim()) } else null
+        if (tail.count { !it.blank && !it.rule && it !== overflow } > 4) return false
         var prev: Row? = null
         for (r in tail) {
-            if (r.blank || r.rule) {
+            if (r === overflow || r.blank || r.rule) {
                 prev = null
                 continue
             }
