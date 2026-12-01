@@ -6,6 +6,7 @@ import com.jeffarese.rexmobile.terminal.ScreenReader
 import com.jeffarese.rexmobile.terminal.emulator.TerminalEmulator
 import com.jeffarese.rexmobile.terminal.emulator.TextStyle
 import java.io.IOException
+import java.math.BigInteger
 
 /** pi shows either a hardware cursor or a single inverse cell inside the two editor rules. */
 internal fun attachmentPiInput(emulator: TerminalEmulator): String? {
@@ -60,7 +61,7 @@ internal fun chatPasteSteps(files: List<UploadedChatFile>, draft: String, agent:
         // Claude only converts a standalone image path paste to an actual image. Keep them in
         // the same queued send, ahead of the regular paths and draft, without submitting midway.
         images.forEachIndexed { index, file ->
-            add(ChatPasteStep(escaped(file)) { input, before ->
+            add(ChatPasteStep(escaped(file)) { input, before, _ ->
                 val old = composer(before, index)
                 val new = composer(input, index + 1)
                 old?.text == "" && new?.text == "" && new.images.dropLast(1) == old.images &&
@@ -85,7 +86,10 @@ internal fun chatPasteSteps(files: List<UploadedChatFile>, draft: String, agent:
 }
 
 private fun bodyStep(paste: String, images: Int, prefix: String, text: String, marker: CollapsedPaste? = null): ChatPasteStep {
-    return ChatPasteStep(paste, mayCollapse = marker != null) { input, before ->
+    val verifyBefore: ((String?) -> Boolean)? = if (marker?.requiresFreshNumber == true) {
+        { input -> composer(input, images)?.let { matchesText(it.text, prefix) } == true }
+    } else null
+    return ChatPasteStep(paste, mayCollapse = marker != null, verifyBeforeUncountedPaste = verifyBefore) { input, before, floor ->
         val old = composer(before, images)
         val new = composer(input, images)
         if (old == null || new == null || old.images != new.images || !matchesText(old.text, prefix)) {
@@ -93,7 +97,7 @@ private fun bodyStep(paste: String, images: Int, prefix: String, text: String, m
         } else if (matchesText(new.text, text)) {
             true
         } else {
-            val token = marker?.renderedIn(new.text)
+            val token = marker?.renderedIn(new.text, floor)
             token != null && token.compact() !in old.text.compact() && matchesText(new.text, prefix + token)
         }
     }
@@ -127,13 +131,15 @@ private fun matchesText(rendered: String, text: String): Boolean {
     return offset == rendered.length
 }
 
-// Observed in bracketed-paste mode. Unknown or count-less markers aren't proof of delivery.
+// Observed in bracketed-paste mode. A count-less Claude marker needs a new sequence number.
 private fun collapsedPaste(agent: String, paste: String): CollapsedPaste? {
     val newlines = paste.count { it == '\n' }
     return when (agent) {
-        "claude" -> if (newlines > 0 && (newlines >= 3 || paste.length > 800)) {
-            CollapsedPaste("[Pasted text #", " +$newlines lines]")
-        } else null // A long single line renders [Pasted text #ID], with no count to verify.
+        "claude" -> when {
+            newlines == 0 && paste.length > 800 -> CollapsedPaste("[Pasted text #", "]", requiresFreshNumber = true)
+            newlines > 0 && (newlines >= 3 || paste.length > 800) -> CollapsedPaste("[Pasted text #", " +$newlines lines]")
+            else -> null
+        }
         "codex" -> paste.codePointCount(0, paste.length).takeIf { it > 1_000 }
             ?.let { CollapsedPaste("[Pasted Content $it chars]") }
         "pi" -> {
@@ -150,15 +156,22 @@ private fun collapsedPaste(agent: String, paste: String): CollapsedPaste? {
 
 private fun String.compact() = filterNot(Char::isWhitespace)
 
-private class CollapsedPaste(private val start: String, private val end: String? = null) {
+private class CollapsedPaste(
+    private val start: String,
+    private val end: String? = null,
+    val requiresFreshNumber: Boolean = false,
+) {
     private val numbered = end?.let {
         Regex(Regex.escape(start.compact()) + "([1-9][0-9]*)" + Regex.escape(it.compact()) + "$")
     }
 
-    fun renderedIn(text: String): String? = if (numbered == null) start else {
+    fun renderedIn(text: String, floor: BigInteger?): String? {
+        if (numbered == null) return start
         // Discover only the ID across soft wraps. The full composer comparison then verifies
         // its position, exact spelling/count, and that there's no unrelated text.
-        numbered.find(text.compact())?.groupValues?.get(1)?.let { start + it + end }
+        val id = numbered.find(text.compact())?.groupValues?.get(1) ?: return null
+        if (requiresFreshNumber && (floor == null || id.toBigInteger() <= floor)) return null
+        return start + id + end
     }
 }
 

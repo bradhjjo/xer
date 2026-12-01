@@ -101,6 +101,77 @@ class CollapsedChatPasteTest {
         assertFalse(codex.visibleIn("$path[Pasted Content 3000 chars]", path))
     }
 
+    @Test fun claudeCapturedUncountedMarkerMustExceedEveryVisibleNumber() {
+        val rule = "─".repeat(58)
+        val before = listOf(
+            "  [Pasted text #11]", "  [Pasted text #13 +39", "  lines]", "  [Image #14]",
+            rule, "❯\u00a0", rule, "  ⏸ manual mode on",
+        )
+        val after = before.toMutableList().apply {
+            this[5] = "❯\u00a0[Pasted text #15]"
+            this[7] = "  paste again to expand"
+        }
+        val floor = ScreenReader.claudeVisibleMarkerFloor(before)
+        assertEquals(14.toBigInteger(), floor)
+        assertEquals(0.toBigInteger(), ScreenReader.claudeVisibleMarkerFloor(listOf("❯\u00a0")))
+        val empty = ScreenReader.read(before, cursorRow = 5).claudeInput
+        val echo = ScreenReader.read(after, cursorRow = 5).claudeInput
+        val step = chatPasteSteps(emptyList(), "x".repeat(3000), "claude").single()
+        assertTrue(step.visibleIn(echo, empty, floor))
+        assertFalse(step.visibleIn(echo, empty))
+        assertFalse(step.visibleIn(echo, echo, floor))
+        assertFalse(step.visibleIn(echo, "desktop draft", floor))
+        assertFalse(step.visibleIn("[Pasted text #14]", empty, floor))
+        assertFalse(step.visibleIn("[Pasted text #9]", empty, floor))
+        assertFalse(step.visibleIn("[Pasted text #15 +0 lines]", empty, floor))
+        assertFalse(step.visibleIn("$echo and a desktop draft", empty, floor))
+        assertFalse(step.visibleIn("[Pasted text #15] [Pasted text #16]", empty, floor))
+        for (body in listOf("x".repeat(800), "x".repeat(1500) + "\ny")) {
+            assertFalse(chatPasteSteps(emptyList(), body, "claude").single().visibleIn(echo, empty, floor))
+        }
+        assertTrue(chatPasteSteps(emptyList(), "x".repeat(801), "claude").single().visibleIn(echo, empty, floor))
+    }
+
+    @Test fun uncountedMarkerRequiresTheVerifiedImageAndPathPrefix() {
+        val files = listOf(UploadedChatFile("/tmp/photo.png", true), UploadedChatFile("/tmp/file.txt", false))
+        val steps = chatPasteSteps(files, "x".repeat(1500), "claude")
+        val before = "[Image #13] /tmp/file.txt"
+        val marker = "[Pasted text #15]"
+        assertEquals(3, steps.size)
+        val step = steps.last()
+        assertTrue(step.visibleIn(before + marker, before, 14.toBigInteger()))
+        assertFalse(step.visibleIn(before + marker, before, 15.toBigInteger()))
+        assertFalse(step.visibleIn("[Image #14] /tmp/file.txt$marker", before, 14.toBigInteger()))
+        assertFalse(step.visibleIn("[Image #13] $marker", before, 14.toBigInteger()))
+        assertFalse(step.visibleIn(before + marker, "$before unrelated", 14.toBigInteger()))
+    }
+
+    @Test fun sequenceSamplesLiveFloorBeforePastingAndNeverEntersForStaleMarker() = runBlocking {
+        val step = chatPasteSteps(emptyList(), "x".repeat(1500), "claude").single()
+        for (echo in listOf("[Pasted text #15]", "[Pasted text #14]")) {
+            val calls = mutableListOf<String>()
+            val outcome = runCatching {
+                sendChatSequence(listOf(step), read = { pasted -> if (pasted) echo else "" },
+                    onPaste = {}, paste = { calls += "paste" }, enter = { calls += "enter" },
+                    confirmationMs = 100, visibleMarkerFloor = { calls += "floor"; 14.toBigInteger() })
+            }
+            if (echo == "[Pasted text #15]") {
+                outcome.getOrThrow()
+                assertEquals(listOf("floor", "paste", "enter"), calls)
+            } else {
+                assertTrue(outcome.exceptionOrNull() is IOException)
+                assertEquals(listOf("floor", "paste"), calls)
+            }
+        }
+        var reads = 0
+        val changed = runCatching {
+            sendChatSequence(listOf(step), read = { if (reads++ == 0) "" else "desktop draft" },
+                onPaste = {}, paste = { fail("must not paste") }, enter = { fail("must not enter") },
+                visibleMarkerFloor = { error("must not sample after failed composer check") })
+        }
+        assertTrue(changed.exceptionOrNull() is IOException)
+    }
+
     @Test fun sequenceEntersOnceOnlyIfTheSameMarkerIsStillLive() = runBlocking {
         val valid = "[Pasted text #14 +39 lines]"
         for (last in listOf(valid, valid.replace("#14", "#15"), "$valid desktop draft")) {

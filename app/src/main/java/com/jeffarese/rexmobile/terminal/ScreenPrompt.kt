@@ -471,6 +471,16 @@ object ScreenReader {
         return line.getStyle(line.findColumnOfIndex(index).coerceIn(0, emulator.mColumns - 1))
     }
 
+    /** Highest numbered Claude paste or image placeholder anywhere in the current screen. */
+    internal fun claudeVisibleMarkerFloor(lines: List<String>): java.math.BigInteger {
+        // Ignore wrap/indent whitespace so a marker split across rows still counts against freshness.
+        val screen = lines.joinToString("") { row -> row.filterNot(Char::isWhitespace) }
+        return claudeNumberedMarker.findAll(screen).map { it.groupValues[1].toBigInteger() }.maxOrNull()
+            ?: java.math.BigInteger.ZERO
+    }
+
+    private val claudeNumberedMarker = Regex("""\[(?:Pastedtext#|Image#)([0-9]+)(?:\+[0-9]+lines)?]""")
+
     fun visibleLines(emulator: TerminalEmulator): List<String> {
         val screen = emulator.screen
         val lastColumn = emulator.mColumns - 1
