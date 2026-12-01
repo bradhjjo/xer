@@ -49,8 +49,9 @@ class ParserTest(unittest.TestCase):
             ]}),
             dict(type='user', toolUseResult={'stdout': 'hidden extra'}, message={'content': [
                 dict(type='tool_result', tool_use_id='read', content=[
-                    dict(type='text', text='   41\t   hello\n   42\t\n<system-reminder>hidden</system-reminder>'),
+                    dict(type='text', text='   41\t   hello\n   42\t\n\n\n<system-reminder>hidden</system-reminder>'),
                     dict(type='image', source={'data': 'hidden base64'}),
+                    dict(type='text', text='<claude-code-hook-result>hidden hook</claude-code-hook-result>'),
                 ]),
             ]}),
         ))
@@ -60,6 +61,40 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(end['tool']['outputDetail'], '   41\t   hello\n   42\t\n')
         self.assertIs(end['tool']['outputTruncated'], False)
         self.assertNotIn('hidden', repr(end))
+
+    def test_claude_read_keeps_literal_tags_and_json_in_summaries_and_details(self):
+        samples = (
+            '  41\tpattern = "<system-reminder>"\n  42\tstill here\n',
+            '  41\t<system-reminder>literal pair</system-reminder>\n  42\tstill here\n',
+            'initial text\n\n<claude-code-hook-result>literal hook</claude-code-hook-result>\nfinal text\n',
+            'Read contains <system-reminder/> and <user-prompt-submit-hook>unfinished\nNext line',
+            ' {\n\t"type": "file", "thinking": [ 1 ], "_meta": {"reasoning": true}\n}\n',
+            '   1\tfoo\n   2\t\n   3\t<system-reminder>literal at EOF</system-reminder>',
+        )
+        for text in samples:
+            with self.subTest(text=text):
+                _, end = Parser('claude').feed(lines(
+                    dict(type='assistant', message={'content': [
+                        dict(type='tool_use', id='read', name='Read', input={'file_path': 'source'}),
+                    ]}),
+                    dict(type='user', message={'content': [
+                        dict(type='tool_result', tool_use_id='read', content=text),
+                        dict(type='text', text='<system-reminder>separate injected text</system-reminder>'),
+                    ]}),
+                ))
+                self.assertEqual(end['tool']['outputDetail'], text)
+                self.assertEqual(end['tool']['output'], ' '.join(text.split()))
+
+    def test_claude_drops_complete_whole_trailing_envelopes_but_not_an_unclosed_one(self):
+        prefix = 'file contents\r\n'
+        result = prefix + ('\r\n\r\n<system-reminder>hidden</system-reminder>\r\n\r\n'
+                           '<user-prompt-submit-hook status="ok">hidden</user-prompt-submit-hook>')
+        for expected, text in ((prefix, result), (prefix + '\n\n<system-reminder>', prefix + '\n\n<system-reminder>')):
+            _, end = Parser('claude').feed(lines(
+                dict(type='assistant', message={'content': [dict(type='tool_use', id='call', name='Bash')]}),
+                dict(type='user', message={'content': [dict(type='tool_result', tool_use_id='call', content=text)]}),
+            ))
+            self.assertEqual(end['tool']['outputDetail'], expected)
 
     def test_detail_caps_utf8_at_codepoint_boundaries(self):
         prefix = 'x' * (LIMIT - 3)
@@ -263,19 +298,25 @@ class ParserTest(unittest.TestCase):
             return {'type': kind, 'payload': {'type': event, **payload}}
 
         image = dict(type='image', data='hidden bytes', mimeType='image/png')
+        thought = dict(type='thinking', thinking='hidden thoughts')
+        args = {'type': 'file', 'thinking': True, 'reasoning': '_meta', 'systemPrompt': 'a tool argument'}
+        literal = ' [ { "type": "image", "thinking": true, "_meta": {} } ]\n'
         rows = Parser('codex').feed(lines(
             codex('response_item', 'function_call', call_id='a', name='echo', arguments='hi\n\tthere'),
-            codex('response_item', 'function_call_output', call_id='a', output=json.dumps([image])),
+            codex('response_item', 'function_call_output', call_id='a', output=[image, thought]),
             codex('event_msg', 'item_completed', item={
                 'type': 'McpToolCall', 'id': 'b', 'tool': 'list', 'server': 'sample',
-                'arguments': {'systemPrompt': 'hidden prompt', 'path': '/'},
-                'result': {'content': [image, dict(type='text', text='x\n  y')]},
+                'arguments': args, 'result': {'content': [image, thought, dict(type='text', text='x\n  y')]},
             }),
+            codex('response_item', 'function_call', call_id='c', name='echo', arguments=literal),
+            codex('response_item', 'function_call_output', call_id='c', output=literal),
         ))
         self.assertEqual(rows[1]['tool']['inputDetail'], 'hi\n\tthere')
         self.assertNotIn('outputDetail', rows[1]['tool'])
         self.assertEqual(rows[2]['tool']['outputDetail'], 'x\n  y')
-        self.assertEqual(rows[2]['tool']['inputDetail'], '{"path":"/"}')
+        self.assertEqual(json.loads(rows[2]['tool']['inputDetail']), args)
+        self.assertEqual(rows[4]['tool']['inputDetail'], literal)
+        self.assertEqual(rows[4]['tool']['outputDetail'], literal)
         self.assertNotIn('hidden', repr(rows))
 
     def test_codex_late_tool_events_do_not_replace_a_message_with_the_same_id(self):
@@ -299,6 +340,22 @@ class ParserTest(unittest.TestCase):
                 ))
                 self.assertEqual(parser.feed(lines(end)), [])
                 self.assertEqual(parser.items["shared"]["text"], "Still visible")
+
+    def test_pi_removes_binary_content_not_literal_json_or_argument_keys(self):
+        args = {'type': 'document', 'thinking': 'topic', '_meta': {'reasoning': True}}
+        text = '  {"type": "document", "thinking": true}\n data:image/png;base64,AAEC/w==\n'
+        start, end = Parser('pi').feed(lines(
+            dict(type='message', id='a', message=dict(role='assistant', content=[
+                dict(type='toolCall', id='read', name='read', arguments=args),
+            ])),
+            dict(type='message', id='r', parentId='a', message=dict(role='toolResult', toolCallId='read', content=[
+                dict(type='image', data='binary bytes', mimeType='image/png'),
+                dict(type='text', text=text),
+            ])),
+        ))
+        self.assertEqual(json.loads(start['tool']['inputDetail']), args)
+        self.assertEqual(end['tool']['outputDetail'], text.replace('data:image/png;base64,AAEC/w==', '[attachment omitted]'))
+        self.assertNotIn('binary bytes', repr(end))
 
     def test_pi_tool_replacement_and_branch_reset(self):
         parser = Parser("pi")

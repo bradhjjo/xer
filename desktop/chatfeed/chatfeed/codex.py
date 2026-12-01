@@ -5,7 +5,7 @@ import re
 from .detail import detail, display_text
 
 
-TEXT_TYPES = {'Text', 'text', 'input_text', 'output_text'}
+TEXT_TYPES = {'Text', 'text', 'input_text', 'output_text', 'InputText', 'OutputText'}
 CALL_TYPES = {'custom_tool_call', 'function_call', 'local_shell_call'}
 OUTPUT_TYPES = {'custom_tool_call_output', 'function_call_output'}
 TYPED_TOOLS = {'CommandExecution', 'McpToolCall', 'DynamicToolCall'}
@@ -36,10 +36,21 @@ def short(value):
 
 def output_text(value):
     if isinstance(value, dict):
-        return fragments(value.get('content')) or value.get('message') or value
+        # MCP results carry protocol blocks in `content`. Do not fall back to
+        # serializing the envelope (including attachments and other metadata).
+        content = value.get('content')
+        if isinstance(content, list):
+            value = content
+        elif isinstance(content, str) and content:
+            return content
+        else:
+            return value.get('message') or value
     if isinstance(value, list):
-        # Tool blocks are distinct (message blocks, by contrast, are joined verbatim).
-        return '\n'.join(filter(None, (fragments([block]) for block in value))) or value
+        # Codex's structured output variant is an array of content blocks;
+        # strings (including strings that look like JSON arrays) are separate.
+        text = '\n'.join(block['text'] for block in value if isinstance(block, dict)
+                         and block.get('type') in TEXT_TYPES and isinstance(block.get('text'), str))
+        return text or None
     return value
 
 

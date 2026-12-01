@@ -26,9 +26,10 @@ def _wrappers(tags):
 
 _INJECTED_TEXT = _wrappers(_INJECTED_TAG)
 _USER_WRAPPER = _wrappers(f"{_COMMAND_TAG}|{_INJECTED_TAG}")
+_APPENDED_WRAPPER = re.compile(rf"\r?\n\r?\n(?=<(?:{_INJECTED_TAG})(?=[\s/>]))")
 
 
-def _whole_message_wrappers(text):
+def _whole_message_wrappers(text, pattern=_USER_WRAPPER):
     """Recognize a transcript envelope, not XML-like text embedded in a prompt."""
     wrappers = []
     pos = 0
@@ -36,7 +37,7 @@ def _whole_message_wrappers(text):
         if text[pos].isspace():
             pos += 1
             continue
-        match = _USER_WRAPPER.match(text, pos)
+        match = pattern.match(text, pos)
         if not match:
             return []
         wrappers.append(match)
@@ -54,6 +55,29 @@ def text_content(content):
             and isinstance(block.get("text"), str)
         )
     return ""
+
+
+def _without_appended_reminders(text):
+    # Claude appends its own wrapper after a blank line, outside the result.
+    # Do not scan inline or numbered Read lines, or accept an incomplete tag.
+    for separator in _APPENDED_WRAPPER.finditer(text):
+        if _whole_message_wrappers(text[separator.end():], _INJECTED_TEXT):
+            return text[:separator.start()]
+    return text
+
+
+def tool_result_text(content):
+    if isinstance(content, list):
+        blocks = [block['text'] for block in content if isinstance(block, dict)
+                  and block.get('type') == 'text' and isinstance(block.get('text'), str)]
+        # Separate trailing text blocks can carry Claude's injected context. Keep
+        # wrapper-looking strings when they occur inside the actual result text.
+        while len(blocks) > 1 and _whole_message_wrappers(blocks[-1], _INJECTED_TEXT):
+            blocks.pop()
+        if blocks:
+            blocks[-1] = _without_appended_reminders(blocks[-1])
+        return '\n'.join(blocks)
+    return _without_appended_reminders(content) if isinstance(content, str) else ''
 
 
 def summary(text, limit):
@@ -90,13 +114,14 @@ def tool_result(record, block):
         or (isinstance(decision, dict) and decision.get("decision") == "deny")
     )
     status = "denied" if denied else "error" if block.get("is_error") is True else "completed"
-    text = result if denied and isinstance(result, str) else text_content(block.get("content"))
-    if not text.strip():
+    text = _without_appended_reminders(result) if denied and isinstance(result, str) else tool_result_text(block.get("content"))
+    if not text:
         if isinstance(result, str):
-            text = result
+            text = _without_appended_reminders(result)
         elif isinstance(result, dict):
             text = "\n".join(
-                result[key] for key in ("stdout", "stderr") if isinstance(result.get(key), str)
+                _without_appended_reminders(result[key]) for key in ("stdout", "stderr")
+                if isinstance(result.get(key), str)
             )
     text = display_text(text) or ""
     return {"status": status, "output": summary(text, 200) or None, **detail("output", text)}

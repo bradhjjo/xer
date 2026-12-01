@@ -72,7 +72,10 @@ hooks, thinking content, or structured file/image attachments. `input` and `outp
 summaries (Claude: at most 160 and 200 characters respectively; Codex and Pi: 240 each).
 
 A tool may also have `inputDetail` and/or `outputDetail`: text from the same display sources as the
-summaries, with whitespace preserved. Each string is limited to **16 KiB (16,384 UTF-8 bytes)**
+summaries, with whitespace and literal text preserved (including JSON and tags inside tool text).
+Agent-provided non-text content blocks and Claude's separate/appended reminder envelopes are
+omitted; base64 data URIs in display text are replaced with a placeholder.
+Each string is limited to **16 KiB (16,384 UTF-8 bytes)**
 before JSON escaping and ends at a complete character. The corresponding optional boolean
 `inputTruncated` or `outputTruncated` is `true` if the string was clipped; no ellipsis is added to
 the detail itself. Older clients ignore these fields; newer clients use the short summaries when
