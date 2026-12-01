@@ -112,15 +112,12 @@ import com.jeffarese.rexmobile.model.HostConfig
 import com.jeffarese.rexmobile.terminal.ScreenInfo
 import com.jeffarese.rexmobile.terminal.ScreenReader
 import com.jeffarese.rexmobile.terminal.RemoteTerminal
-import com.jeffarese.rexmobile.terminal.RemoteKey
 import com.jeffarese.rexmobile.rex.StreamState
 import com.jeffarese.rexmobile.rex.TerminalUploadFile
 import com.jeffarese.rexmobile.model.HostConnection
 import com.jeffarese.rexmobile.model.ConnStatus
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeout
 import java.io.IOException
 import kotlin.math.PI
 import kotlin.math.cos
@@ -130,6 +127,7 @@ internal class PaneChatState {
     var shown by mutableStateOf(false)
     val scroll = LazyListState()
     var draft by mutableStateOf("")
+    val attachments = ChatAttachmentDraft()
     var error by mutableStateOf<String?>(null)
     var unsupportedFor by mutableStateOf<Pair<String?, String>?>(null)
     /** When Stop last sent Escape here, on [SystemClock.uptimeMillis]; 0 once the guard ends. */
@@ -143,6 +141,11 @@ private val paneChats = java.util.WeakHashMap<AppModel, MutableMap<Pair<String, 
 
 internal fun paneChat(model: AppModel, hostId: String, blockId: String): PaneChatState =
     paneChats.getOrPut(model) { mutableMapOf() }.getOrPut(hostId to blockId) { PaneChatState() }
+
+// Called on main before an IO scan, so a retained attachment in another pane is not an orphan.
+internal fun retainedChatCameraFiles(): Set<java.io.File> = paneChats.values.flatMap { panes ->
+    panes.values.flatMap { pane -> pane.attachments.files.mapNotNull { it.cameraFile } + listOfNotNull(pane.attachments.pendingCamera) }
+}.toSet()
 
 internal fun chatViewCommand(shown: Boolean, unavailable: String?, toggle: () -> Unit) = PaletteCommand(
     "chat-view", if (shown) "Terminal view" else "Chat view", unavailable.takeUnless { shown },
@@ -569,17 +572,16 @@ internal fun chatSendProblem(blocked: Boolean, screen: ScreenInfo, input: String
 @Composable
 internal fun ChatComposer(
     pane: PaneChatState,
-    onSend: (String) -> String?,
     enabled: Boolean,
     working: Boolean,
     stopEnabled: Boolean,
     onStop: () -> Unit,
-    attachmentInput: ChatPaneInput? = null,
+    input: ChatPaneInput? = null,
 ) {
     val context = LocalContext.current
     val attachments = rememberChatAttachmentDraft(pane)
     val scope = rememberCoroutineScope()
-    val liveInput by rememberUpdatedState(attachmentInput)
+    val liveInput by rememberUpdatedState(input)
     val liveEnabled by rememberUpdatedState(enabled)
     val editable = enabled && !attachments.uploading && !attachments.picking
     val compact = chatLandscape()
@@ -611,17 +613,14 @@ internal fun ChatComposer(
         }
     }
     val send: () -> Unit = {
-        if (editable && attachments.files.isNotEmpty() && attachmentInput != null) {
+        if (editable && input != null) {
             attachments.job = scope.launch {
-                attachments.send(pane, check = { attachmentInput.sendProblem() }) { files, text, beforePaste ->
-                    attachmentInput.sendAttachments(files.map { it.upload(context.contentResolver) }, text, beforePaste) {
-                        liveEnabled && liveInput?.samePane(attachmentInput) == true
+                attachments.send(pane, check = input::sendProblem) { files, text, onPaste ->
+                    input.send(files.map { it.upload(context.contentResolver) }, text, onPaste) {
+                        liveEnabled && liveInput?.samePane(input) == true
                     }
                 }
             }
-        } else if (editable && pane.draft.isNotBlank()) {
-            pane.error = onSend(pane.draft)
-            if (pane.error == null) pane.draft = ""
         }
     }
     Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(
@@ -646,7 +645,7 @@ internal fun ChatComposer(
             }
             BasicTextField(
                 value = pane.draft,
-                onValueChange = { pane.draft = it; pane.error = null },
+                onValueChange = { if (!attachments.uploading) { pane.draft = it; pane.error = null } },
                 enabled = enabled, readOnly = attachments.uploading, maxLines = if (compact) 1 else 5,
                 textStyle = ChatLook.body.copy(fontSize = fieldSize, lineHeight = fieldLine),
                 cursorBrush = SolidColor(ChatLook.text),
@@ -727,13 +726,8 @@ internal class ChatPaneInput(
     private val agent: String?,
     private val controls: TerminalControls,
 ) {
-    fun samePane(other: ChatPaneInput): Boolean = terminal === other.terminal && pane === other.pane && conn === other.conn
-
-    fun send(text: String): String? {
-        sendProblem()?.let { return it }
-        sendChecked(text)
-        return null
-    }
+    fun samePane(other: ChatPaneInput): Boolean = terminal === other.terminal && pane === other.pane &&
+        conn === other.conn && agent == other.agent && acceptsInput
 
     fun sendProblem(): String? = currentInput().problem
 
@@ -748,7 +742,7 @@ internal class ChatPaneInput(
         }
     }
 
-    private fun currentInput(allowPasted: Boolean = false): ReadInput {
+    private fun currentInput(allowPasted: Boolean = false, needsBracketedPaste: Boolean = false): ReadInput {
         val remote = terminal ?: return ReadInput(problem = "The pane isn’t ready.")
         val now = conn.state.value
         if (pane?.shown != true || !acceptsInput || paneSwitch.inputBlocked ||
@@ -758,53 +752,34 @@ internal class ChatPaneInput(
         val known = remote.screenInfo.value
         if (blocked || known.prompt != null || known.survey != null) return ReadInput(problem = chatSendProblem(blocked, known))
         val emulator = remote.session.emulator ?: return ReadInput(problem = "The pane isn’t ready.")
+        if (needsBracketedPaste && !emulator.isBracketedPasteMode) {
+            return ReadInput(problem = "The agent isn’t ready for a multiline paste.")
+        }
         val screen = ScreenReader.read(emulator)
         val text = when (paneAgent(remote.blockId)) {
             "codex" -> if (allowPasted) attachmentCodexInput(emulator) else ScreenReader.codexChatInput(emulator)
             "pi" -> attachmentPiInput(emulator)
             else -> screen.claudeInput
         }
-        // After EOF only a verified Rex paste may occupy the desktop composer.
         return ReadInput(text, chatSendProblem(false, screen, if (allowPasted) "" else text))
     }
 
-    suspend fun sendAttachments(
-        files: List<TerminalUploadFile>, text: String, beforePaste: () -> Unit, stillActive: () -> Boolean,
-    ) = coroutineScope {
+    suspend fun send(
+        files: List<TerminalUploadFile>, text: String, onPaste: (Boolean) -> Unit, stillActive: () -> Boolean,
+    ) {
         val remote = terminal ?: throw IOException("The pane isn’t ready.")
-        var committing = false
-        fun checked(): String? {
-            val latest = currentInput(allowPasted = committing)
+        val targetAgent = paneAgent(remote.blockId)
+        fun checked(allowPasted: Boolean, needsBracketedPaste: Boolean = false): String? {
+            if (!stillActive() || paneAgent(remote.blockId) != targetAgent) throw IOException("The pane isn’t ready.")
+            val latest = currentInput(allowPasted, needsBracketedPaste)
             latest.problem?.let { throw IOException(it) }
-            if (!stillActive()) throw IOException("The pane isn’t ready.")
             return latest.text
         }
-        checked()
-        val guard = launch {
-            while (true) {
-                delay(100)
-                checked()
-            }
-        }
-        try {
-            conn.uploadChatFiles(remote.sessionId, remote.blockId, files, check = { checked() }, beforePaste = {
-                committing = true
-                beforePaste()
-            })
-            withTimeout(7_000) {
-                while (!hasUploadPaste(checked(), remote.blockId, files, paneAgent(remote.blockId))) delay(50)
-                // Same main-thread turn as the fresh screen read, with no intervening suspension.
-                sendChecked(if (text.isBlank()) "" else " $text")
-            }
-        } finally {
-            guard.cancel()
-        }
-    }
-
-    private fun sendChecked(text: String) {
-        val remote = checkNotNull(terminal)
-        if (text.isNotEmpty()) remote.paste(text)
-        remote.sendKey(RemoteKey.ENTER)
+        checked(false)
+        val paths = if (files.isEmpty()) emptyList() else conn.uploadChatFiles(remote.sessionId, files)
+        val steps = chatPasteSteps(paths, text, targetAgent)
+        val needsBracketedPaste = steps.any { step -> step.text.any { it == '\n' || it == '\t' } }
+        remote.sendChat(steps, { checked(it, needsBracketedPaste) }, onPaste)
     }
 
     /** Whether Stop can send now: the pane can take an interrupt and no Escape is still settling. */

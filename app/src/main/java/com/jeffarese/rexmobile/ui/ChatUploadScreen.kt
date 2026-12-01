@@ -1,9 +1,11 @@
 package com.jeffarese.rexmobile.ui
 
-import com.jeffarese.rexmobile.rex.TerminalUploadFile
+import com.jeffarese.rexmobile.rex.UploadedChatFile
+import com.jeffarese.rexmobile.terminal.ChatPasteStep
 import com.jeffarese.rexmobile.terminal.ScreenReader
 import com.jeffarese.rexmobile.terminal.emulator.TerminalEmulator
 import com.jeffarese.rexmobile.terminal.emulator.TextStyle
+import java.io.IOException
 
 /** Codex continuation lines have the same two-cell inset as the first line's prompt. */
 internal fun attachmentCodexInput(emulator: TerminalEmulator): String? {
@@ -46,53 +48,51 @@ internal fun piEditorInput(lines: List<String>, columns: Int, hasCursor: (Int) -
     return lines.subList(top + 1, bottom).joinToString("\n").trim()
 }
 
-/**
- * Rex uses a separate ref directory for each file and pastes the paths in batch order. Compare
- * the entire composer, not just a nonempty input or a filename, since the desktop may have typed
- * something in the meantime. TUI wrapping changes whitespace, including at the path boundary.
+/** POSIX absolute paths, with the same backslash-space form as Rex's previous path paste.
+ * Filenames are already sanitized; refuse unsupported characters in the server's home path.
  */
-internal fun hasUploadPaste(input: String?, block: String, files: List<TerminalUploadFile>, agent: String): Boolean {
-    if (input == null || files.isEmpty()) return false
-    val compact = input.filterNot(Char::isWhitespace)
-    val id = block.removePrefix("block:")
-    // Some renderers fold large single-line bracketed pastes. Accept only a whole-editor marker
-    // for the expected agent and a length consistent with paths sharing a single Rex directory.
-    val count = when (agent) {
-        "pi" -> piPaste.matchEntire(input.trim())
-        "codex" -> codexPaste.matchEntire(compact)
-        else -> null
-    }?.groupValues?.get(1)?.toIntOrNull()
-    if (count != null) {
-        val suffixLength = files.sumOf { file -> 2 + id.length + file.id.toString().length + 1 + file.name.length + file.name.count { it == ' ' } }
-        return (0..1).any { trailingSpace ->
-            val rootsLength = count - suffixLength - (files.size - 1) - trailingSpace
-            rootsLength > 0 && rootsLength % files.size == 0 && rootsLength / files.size in 10..4096
+internal fun chatPasteSteps(files: List<UploadedChatFile>, draft: String, agent: String): List<ChatPasteStep> {
+    val (images, regular) = files.partition { agent == "claude" && it.image }
+    fun escaped(file: UploadedChatFile): String {
+        if (!file.path.matches(safePath)) throw IOException("The upload path can’t be pasted safely.")
+        return file.path.replace(" ", "\\ ")
+    }
+    val body = draft.replace("\r\n", "\n").replace('\r', '\n')
+    if (body.any { it.isISOControl() && it != '\n' && it != '\t' }) throw IOException("The draft contains unsupported control characters.")
+    val tail = (regular.map(::escaped) + listOf(body).filter(String::isNotBlank)).joinToString(" ")
+    return buildList {
+        // Claude only converts a standalone image path paste to an actual image. Keep them in
+        // the same queued send, ahead of the regular paths and draft, without submitting midway.
+        images.forEachIndexed { index, file ->
+            add(ChatPasteStep(escaped(file)) { matchesChatPaste(it, index + 1, "") })
+        }
+        if (tail.isNotEmpty()) {
+            val expected = tail.trim().replace(whitespace, " ")
+            add(ChatPasteStep(if (images.isEmpty()) tail else " $tail") { matchesChatPaste(it, images.size, expected) })
         }
     }
-    var prefix: String? = null
-    var offset = 0
-    for (file in files) {
-        // Claude Code can resolve an uploaded image inside the paste and display only a token.
-        val image = if (agent == "claude" && file.image) imageToken.matchAt(compact, offset) else null
-        if (image != null) {
-            offset += image.value.length
-            continue
-        }
-        val anchor = "/$id/${file.id}/"
-        val at = compact.indexOf(anchor, offset)
-        if (at < 0) return false
-        val root = compact.substring(offset, at)
-        if (prefix == null) {
-            if (!root.startsWith('/') || !root.contains("/uploads/") || root.any { it in "\"'`<>|;[]" }) return false
-            prefix = root
-        } else if (root != prefix) return false
-        val path = anchor + file.name.replace(" ", "\\")
-        if (!compact.startsWith(path, at)) return false
-        offset = at + path.length
-    }
-    return offset == compact.length
 }
 
-private val imageToken = Regex("""\[Image#[0-9]+]""")
-private val piPaste = Regex("""\[paste #\d+ (\d+) chars]""")
-private val codexPaste = Regex("""\[PastedContent(\d+)chars]""")
+/** Compare the whole composer, allowing soft wraps. Opaque paste placeholders fail closed. */
+private fun matchesChatPaste(input: String?, images: Int, text: String): Boolean {
+    if (input.isNullOrBlank()) return false
+    val rendered = input.lineSequence().map { it.trim().replace(spaces, " ") }.joinToString("\n").trim()
+    var offset = 0
+    repeat(images) {
+        val token = imageToken.matchAt(rendered, offset) ?: return false
+        offset += token.value.length
+        while (rendered.getOrNull(offset)?.isWhitespace() == true) offset++
+    }
+    for (ch in text) {
+        var wrapped = false
+        while (rendered.getOrNull(offset) == '\n') { offset++; wrapped = true }
+        if (wrapped && ch == ' ') continue
+        if (rendered.getOrNull(offset++) != ch) return false
+    }
+    return offset == rendered.length
+}
+
+private val safePath = Regex("/[\\p{L}\\p{N}/._ -]+")
+private val spaces = Regex("[ \\t\\u00a0]+")
+private val whitespace = Regex("[\\s\\u00a0]+")
+private val imageToken = Regex("""\[Image #[0-9]+]""")

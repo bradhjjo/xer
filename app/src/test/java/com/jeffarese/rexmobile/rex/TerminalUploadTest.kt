@@ -20,22 +20,29 @@ class TerminalUploadTest {
     private val ticket = "AAECAwQFBgcICQoLDA0ODw"
     private val host = "http://localhost:1234"
 
-    @Test fun uploadRequestHasBatchAndPerFileIdentity() {
+    @Test fun uploadRequestDescribesOneTarWithParentsAndPerSendPaths() {
         val batch = UUID.randomUUID()
-        val first = TerminalUploadFile("image.png", 86, { error("not opened") })
+        val first = TerminalUploadFile("image.png", 86, { error("not opened") }, image = true)
         val second = TerminalUploadFile("a file.txt", 0, { error("not opened") })
-        val request = terminalUploadRequest("session:a", "block:b", batch, 2, 1, second)
+        val archive = ChatUploadArchive(listOf(first, second), batch)
+        val request = archive.request("session:a", "block:fs")
         assertEquals("session:a", request.str("session_id"))
-        assertEquals("block:b", request.str("block_id"))
+        assertEquals("block:fs", request.str("block_id"))
         val args = request.getValue("args").jsonObject
-        assertEquals(batch.toString(), args.str("batch"))
-        assertEquals(2L, args.long("count"))
-        assertEquals(1L, args.long("index"))
-        assertEquals(0L, args.long("size"))
-        assertEquals("a file.txt", args.str("name"))
-        assertEquals("upload:${second.id}", args.str("ref"))
+        assertEquals("~/", args.str("path"))
+        assertEquals(1L, args.long("roots"))
+        assertEquals(5L, args.long("entries"))
+        assertEquals(86L, args.long("size"))
         assertTrue(args.str("ref")!!.matches(Regex("upload:[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}")))
-        assertNotEquals(first.id, second.id)
+        assertEquals(listOf(
+            UploadedChatFile("/home/test/.cache/xer-uploads/$batch/image.png", true),
+            UploadedChatFile("/home/test/.cache/xer-uploads/$batch/a_file.txt", false),
+        ), archive.uploaded("/home/test/"))
+    }
+
+    @Test fun sanitizesTraversalControlsSpacesAndCollisions() {
+        val names = uploadNames(listOf("../../demo file.txt", "C:\\tmp\\demo_file.txt", "DEMO_FILE.txt", "..", "\n;💥/a?&.png", "x".repeat(250) + ".jpg"))
+        assertEquals(listOf("demo_file.txt", "demo_file-2.txt", "DEMO_FILE-3.txt", "attachment", "a__.png", "x".repeat(54) + ".jpg"), names)
     }
 
     @Test fun streamsBoundedBinaryChunksThenExplicitEof() = runBlocking {
@@ -51,13 +58,13 @@ class TerminalUploadTest {
                 override fun close() { closed = true }
             }
         })
-        var committing = false
-        sendUploadBytes(socket, host, ticket, file, beforeEof = {
-            assertArrayEquals(original, socket.received.toByteArray())
-            assertFalse(socket.eof)
-            committing = true
-        })
-        assertTrue(committing)
+        val archive = ChatUploadArchive(listOf(file))
+        sendUploadBytes(socket, host, ticket, archive::write)
+        val tar = socket.received.toByteArray()
+        assertEquals(".cache/", tar.decodeToString(0, 7))
+        assertEquals("binary", tar.decodeToString(3 * 512, 3 * 512 + 6))
+        assertArrayEquals(original, tar.copyOfRange(4 * 512, 4 * 512 + original.size))
+        assertTrue(tar.takeLast(1024).all { it == 0.toByte() })
         assertTrue(socket.eof)
         assertTrue(closed)
         assertFalse(socket.canceled)
@@ -66,7 +73,7 @@ class TerminalUploadTest {
     @Test fun brokenConnectionAndChangedFileNeverCommit() = runBlocking {
         for (socket in listOf(UploadSocket(ticket, failAfterChunk = true), UploadSocket(ticket))) {
             val file = TerminalUploadFile("changed", 6, { ByteArrayInputStream(ByteArray(5)) })
-            val failure = runCatching { sendUploadBytes(socket, host, ticket, file, beforeEof = { error("committed") }) }
+            val failure = runCatching { sendUploadBytes(socket, host, ticket, ChatUploadArchive(listOf(file))::write) }
             assertTrue(failure.exceptionOrNull() is IOException)
             assertFalse(socket.eof)
             assertTrue(socket.canceled)
@@ -76,7 +83,14 @@ class TerminalUploadTest {
     @Test fun unexpectedServerCloseAfterEofIsAnError() = runBlocking {
         val socket = UploadSocket(ticket, completionCode = 4006)
         val file = TerminalUploadFile("empty", 0, { ByteArrayInputStream(ByteArray(0)) })
-        val failure = runCatching { sendUploadBytes(socket, host, ticket, file) }
+        val failure = runCatching { sendUploadBytes(socket, host, ticket, ChatUploadArchive(listOf(file))::write) }
+        assertTrue(failure.exceptionOrNull() is IOException)
+        assertTrue(socket.eof)
+    }
+
+    @Test fun normalCloseWithoutServerEofIsNotACommit() = runBlocking {
+        val socket = UploadSocket(ticket, serverEof = false)
+        val failure = runCatching { sendUploadBytes(socket, host, ticket) { send -> send(ByteArray(16), 16) } }
         assertTrue(failure.exceptionOrNull() is IOException)
         assertTrue(socket.eof)
     }
@@ -85,6 +99,7 @@ class TerminalUploadTest {
         val ticket: String,
         val failAfterChunk: Boolean = false,
         val completionCode: Int = 1000,
+        val serverEof: Boolean = true,
     ) : OkHttpClient() {
         val received = ByteArrayOutputStream()
         var eof = false
@@ -108,6 +123,7 @@ class TerminalUploadTest {
                         }
                         bytes.size == 0 -> {
                             eof = true
+                            if (serverEof) listener.onMessage(this, ByteString.EMPTY)
                             listener.onClosing(this, completionCode, "")
                         }
                         else -> {

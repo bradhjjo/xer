@@ -36,6 +36,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
@@ -253,7 +254,7 @@ class ChatViewTest {
                             Modifier.fillMaxSize().padding(top = chatHeaderHeight()), composerUnderlay = true)
                         ChatHeader("Permission safety", "Demo", {}, {}, null, {}, Modifier, null) {}
                     }
-                    ChatComposer(pane, onSend = { null }, enabled = true, working = false,
+                    ChatComposer(pane, enabled = true, working = false,
                         stopEnabled = false, onStop = {})
                 }
             }
@@ -276,7 +277,7 @@ class ChatViewTest {
         var working by mutableStateOf(false)
         val pane = PaneChatState()
         rule.setContent { RexTheme {
-            ChatComposer(pane, onSend = { null }, enabled = true, working = working,
+            ChatComposer(pane, enabled = true, working = working,
                 stopEnabled = true, onStop = {})
         } }
         val add = rule.onNodeWithContentDescription("Add attachments")
@@ -291,7 +292,7 @@ class ChatViewTest {
     fun attachmentMenuOpensWithoutChangingTheDraft() {
         val pane = PaneChatState().apply { draft = "Unsent message" }
         rule.setContent { RexTheme {
-            ChatComposer(pane, onSend = { null }, enabled = true, working = false,
+            ChatComposer(pane, enabled = true, working = false,
                 stopEnabled = false, onStop = {})
         } }
         val add = rule.onNodeWithContentDescription("Add attachments")
@@ -476,18 +477,27 @@ class ChatViewTest {
         jump.assertDoesNotExist()
     }
 
-    private fun recordInput(fixture: TerminalFixture): List<String> {
+    private fun recordInput(
+        fixture: TerminalFixture,
+        echo: (String) -> Unit = {},
+        enterReply: java.util.concurrent.CompletableFuture<kotlinx.serialization.json.JsonElement>? = null,
+    ): List<String> {
         val events = CopyOnWriteArrayList<String>()
         fixture.rex.handle = { method, payload ->
             if (method == "block.event") {
                 val event = payload.obj("event")
                 val details = event?.obj("payload")
                 when (event?.str("type")) {
-                    "paste" -> events.add("paste:${details?.str("text")}")
+                    "paste" -> details?.str("text")?.let { text ->
+                        events.add("paste:$text")
+                        echo(text)
+                    }
                     "key" -> events.add("${details?.str("action")}:${details?.str("key")}")
                 }
             }
-            fixture.rex.answer(method, payload)
+            if (enterReply != null && method == "block.event" &&
+                payload.obj("event")?.obj("payload")?.str("key") == RemoteKey.ENTER.key
+            ) enterReply else fixture.rex.answer(method, payload)
         }
         return events
     }
@@ -522,12 +532,16 @@ class ChatViewTest {
 
     @Test
     fun codexChatSendsOnlyFromAnEmptyDesktopComposer() = withTerminal(agent = "codex") { fixture ->
-        val events = recordInput(fixture)
-        fun showEditor(content: String, draft: String) {
+        fun drawEditor(content: String) {
             val frame = "\u001b[2J\u001b[H\u001b[1m›\u001b[0m $content\r\n\r\n  ? for shortcuts\u001b[1;3H\u001b[?25h"
             fixture.rex.datas.last().output(frame.toByteArray())
+        }
+        fun showEditor(content: String, draft: String) {
+            drawEditor(content)
             waitUntil { fixture.terminal.session.emulator?.let(ScreenReader::codexChatInput) == draft }
         }
+        val enterReply = java.util.concurrent.CompletableFuture<kotlinx.serialization.json.JsonElement>()
+        val events = recordInput(fixture, echo = ::drawEditor, enterReply = enterReply)
         showEditor("draft on desktop", "draft on desktop")
         rule.onNodeWithContentDescription("More").performClick()
         rule.onNodeWithText("Chat view").performClick()
@@ -539,15 +553,19 @@ class ChatViewTest {
 
         showEditor("\u001b[2mAsk Codex to do anything\u001b[0m", "")
         send.performClick()
-        waitUntil { events.size >= 3 }
-        val enter = RemoteKey.ENTER.key
-        assertEquals(listOf("paste:Explain your next step", "press:$enter", "release:$enter"), events.toList())
-        rule.onNodeWithText("Explain your next step").assertDoesNotExist()
+        waitUntil { events.size >= 2 }
+        assertEquals(listOf("paste:Explain your next step", "press:${RemoteKey.ENTER.key}"), events.toList())
+        rule.onNodeWithText("Explain your next step").assertIsDisplayed()
+        enterReply.complete(kotlinx.serialization.json.JsonObject(emptyMap()))
+        waitUntil { rule.onAllNodesWithText("Explain your next step").fetchSemanticsNodes().isEmpty() }
     }
 
     @Test
     fun approvalAndDesktopDraftBlockSendingUntilTheWorkingComposerIsSafe() = withTerminal { fixture ->
-        val events = recordInput(fixture)
+        fun drawEditor(draft: String) {
+            fixture.rex.datas.last().output("\u001b[2J\u001b[H✶ Musing… (3s · thinking with high effort)\r\n${"─".repeat(40)}\r\n❯ $draft\r\n${"─".repeat(40)}".toByteArray())
+        }
+        val events = recordInput(fixture, echo = ::drawEditor)
         rule.onNodeWithContentDescription("More").performClick()
         rule.onNodeWithText("Chat view").performClick()
         rule.onNode(hasSetTextAction()).performTextInput("Explain your next step")
@@ -559,7 +577,7 @@ class ChatViewTest {
         assertEquals(emptyList<String>(), events.toList())
 
         fun showEditor(draft: String) {
-            fixture.rex.datas.last().output("\u001b[2J\u001b[H✶ Musing… (3s · thinking with high effort)\r\n${"─".repeat(40)}\r\n❯ $draft\r\n${"─".repeat(40)}".toByteArray())
+            drawEditor(draft)
             waitUntil { fixture.terminal.screenInfo.value.let { it.prompt == null && it.interruptible && it.claudeInput == draft } }
         }
         showEditor("draft on desktop")
@@ -570,10 +588,9 @@ class ChatViewTest {
         showEditor("")
         assertEquals(emptyList<String>(), events.toList())
         send.performClick()
-        waitUntil { events.size >= 3 }
-        val enter = RemoteKey.ENTER.key
-        assertEquals(listOf("paste:Explain your next step", "press:$enter", "release:$enter"), events.toList())
-        rule.onNodeWithText("Explain your next step").assertDoesNotExist()
+        waitUntil { events.size >= 2 }
+        assertEquals(listOf("paste:Explain your next step", "press:${RemoteKey.ENTER.key}"), events.toList())
+        waitUntil { rule.onAllNodesWithText("Explain your next step").fetchSemanticsNodes().isEmpty() }
     }
 
     @Test
