@@ -53,6 +53,12 @@ agent records the timings. For Claude Code these come from `system/turn_duration
 assistant records' `thinkingDurationMs`. Both fields are optional: old clients ignore them, and new
 clients can use item timestamps for elapsed time when a feed omits it.
 
+Session notices are ordinary `role: "notice"` items with plain `text` and an optional `noticeKind`:
+`context_cleared`, `context_compacted`, or `turn_interrupted`. Older clients can display their text
+without knowing the kind. New clients accept notices without a kind and treat unknown kinds as
+plain notices. `/clear` still resets the generation if the log changes; a detected clear notice
+can lead the new generation's backlog. Compaction and interruption do not reset the generation.
+
 Only what the agent's own TUI shows as conversation is sent: no system prompts, injected context,
 hooks, thinking content or other metadata. Tool input/output summaries are at most 240 characters.
 Session logs record a message when it is complete, so `partial` is false in v1; xer shows that the

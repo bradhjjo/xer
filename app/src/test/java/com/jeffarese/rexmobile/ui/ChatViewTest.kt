@@ -169,6 +169,25 @@ class ChatViewTest {
     }
 
     @Test
+    fun sessionDividersSeparateGroupedToolsAndFailuresAreVisibleBeforeOpeningDetails() {
+        fun tool(id: String, name: String, status: String = "completed") =
+            ChatItem(id, role = "tool", tool = ChatTool(name, status = status))
+        val state = ChatFeedState(ChatFeedStatus.Live, agent = "claude", items = listOf(
+            ChatItem("clear", role = "notice", text = "Context cleared", noticeKind = "context_cleared"),
+            tool("c1", "Bash"), tool("c2", "PowerShell"), tool("r1", "Read"), tool("r2", "Read"),
+            ChatItem("compact", role = "notice", text = "Context compacted", noticeKind = "context_compacted"),
+            tool("e1", "Edit"), tool("e2", "Write", "error"),
+            ChatItem("stop", role = "notice", text = "[Request interrupted by user]"),
+        ))
+        rule.setContent { RexTheme { ChatView(state, LazyListState(), false, {}, null, Modifier.fillMaxSize()) } }
+        for (text in listOf("Context cleared", "Read 2 files, ran 2 commands", "Context compacted",
+            "Failed · Edited 2 files", "Turn interrupted")) {
+            rule.onNodeWithText(text).assertIsDisplayed()
+        }
+        rule.onNodeWithText("[Request interrupted by user]").assertDoesNotExist()
+    }
+
+    @Test
     fun claudeVerbFollowsTheScreenAndGivesWayToLoggedTiming() {
         val screen = mutableStateOf(ScreenInfo(claudeSpinnerVerb = "Scheming…"))
         val scroll = LazyListState()

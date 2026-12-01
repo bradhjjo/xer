@@ -358,6 +358,7 @@ private fun ChatEntry(item: ChatItem, turnEnd: Boolean, modifier: Modifier) {
             ChatMarkdown(item.text, Modifier.fillMaxWidth())
             if (turnEnd) ChatActions(item.text)
         }
+        "notice" -> ChatNotice(item, modifier)
         else -> Text(item.text, modifier, style = ChatLook.body.copy(color = ChatLook.muted))
     }
 }
@@ -430,32 +431,63 @@ private fun ChatToolRow(tools: List<ChatTool>, modifier: Modifier) {
 }
 
 /**
- * The row's text when it isn't one finished tool's name and subject: "Running" while any runs, else counts by
- * kind in the order they first ran. "Ran N commands" and "Read N files" are the Claude app's wording; the other
- * kinds follow their pattern.
+ * The row's text when it isn't one finished tool's name and subject. Grouped counts
+ * use a stable kind order, regardless of the order the calls were logged.
  */
 internal fun toolRowLabel(tools: List<ChatTool>): String? {
+    if (tools.isEmpty()) return null
     if (tools.any { it.status == "running" }) return "Running"
-    if (tools.size == 1) return null
-    val counts = LinkedHashMap<ToolKind, Int>()
-    for (tool in tools) counts.merge(toolKind(tool.name), 1, Int::plus)
-    return counts.entries.joinToString(", ") { (kind, n) -> kind.phrase(n) }.replaceFirstChar { it.uppercase() }
+    val failure = when {
+        tools.any { it.status == "error" } -> "failed"
+        tools.any { it.status == "denied" } -> "denied"
+        else -> null
+    }
+    val single = tools.singleOrNull()
+    if (single != null) return failure?.let {
+        buildString {
+            append(single.name)
+            append(" · ").append(it)
+            val subject = toolSubject(single)
+            if (subject.isNotEmpty()) append(": ").append(subject)
+        }
+    }
+    val counts = IntArray(ToolKind.entries.size)
+    for (tool in tools) counts[toolKind(tool.name).ordinal]++
+    return buildString {
+        if (failure != null) append(failure.replaceFirstChar { it.uppercaseChar() }).append(" · ")
+        var first = true
+        for (kind in ToolKind.entries) {
+            val count = counts[kind.ordinal]
+            if (count == 0) continue
+            val phrase = kind.phrase(count)
+            if (first) append(phrase.replaceFirstChar { it.uppercaseChar() })
+            else append(", ").append(phrase)
+            first = false
+        }
+    }
 }
 
-internal enum class ToolKind(private val one: String, private val many: String) {
-    COMMAND("ran 1 command", "ran %d commands"),
-    READ("read 1 file", "read %d files"),
-    EDIT("edited 1 file", "edited %d files"),
-    SEARCH("searched 1 pattern", "searched %d patterns"),
-    OTHER("used 1 tool", "used %d tools");
-    fun phrase(n: Int) = if (n == 1) one else many.format(n)
+internal enum class ToolKind(private val verb: String, private val noun: String, private val plural: String = noun + "s") {
+    READ("read", "file"),
+    SEARCH("searched", "pattern"),
+    EDIT("edited", "file"),
+    COMMAND("ran", "command"),
+    WEB_SEARCH("ran", "web search", "web searches"),
+    FETCH("fetched", "page"),
+    AGENT("ran", "agent"),
+    OTHER("used", "tool");
+
+    fun phrase(n: Int) = "$verb $n ${if (n == 1) noun else plural}"
 }
 
 internal fun toolKind(name: String): ToolKind = when (name.lowercase()) {
-    "bash", "shell", "exec_command", "local_shell", "bashoutput" -> ToolKind.COMMAND
+    "bash", "powershell", "shell", "exec_command", "local_shell", "bashoutput" -> ToolKind.COMMAND
     "read", "view", "notebookread" -> ToolKind.READ
     "edit", "multiedit", "write", "notebookedit", "apply_patch" -> ToolKind.EDIT
-    "grep", "glob", "find", "ls", "websearch" -> ToolKind.SEARCH
+    "grep", "glob", "find", "ls", "search" -> ToolKind.SEARCH
+    "websearch", "web_search" -> ToolKind.WEB_SEARCH
+    "webfetch", "web_fetch" -> ToolKind.FETCH
+    "agent", "task", "spawn_agent" -> ToolKind.AGENT
     else -> ToolKind.OTHER
 }
 
