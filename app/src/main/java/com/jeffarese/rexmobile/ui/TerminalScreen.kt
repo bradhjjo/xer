@@ -82,6 +82,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -99,6 +100,8 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
@@ -694,6 +697,7 @@ internal fun TerminalScreen(
                 title = win?.let { windowTitle(it, tabMeta) } ?: "Terminal",
                 session = sessionLabel?.takeIf { it.isNotBlank() } ?: sid,
                 program = programOf(tabMeta),
+                workingColor = workingTitleColor(meta.takeIf { live && active && !overviewShown }),
                 onBack = onBack,
                 onOverview = {
                     keyboard?.hide()
@@ -891,6 +895,7 @@ internal fun TerminalTopBar(
     backLabel: String = "Back",
     titleLabel: String = "Open tab overview",
     moreEnabled: Boolean = true,
+    workingColor: Color? = null,
     menu: @Composable () -> Unit = {},
 ) {
     Row(
@@ -908,6 +913,7 @@ internal fun TerminalTopBar(
         Row(
             Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(12.dp)).background(Rex.bg)
                 .clickable(role = Role.Button, onClickLabel = titleLabel, onClick = onOverview)
+                .semantics { if (workingColor != null) stateDescription = "Working" }
                 .padding(horizontal = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -916,7 +922,7 @@ internal fun TerminalTopBar(
             Column(Modifier.weight(1f)) {
                 TitleText(
                     title, color = Rex.text, fontWeight = FontWeight.SemiBold,
-                    fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, workingColor = workingColor,
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TitleText(

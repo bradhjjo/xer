@@ -771,7 +771,8 @@ private fun AgentCard(
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        TitleText(title, color = Rex.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        TitleText(title, color = Rex.text, fontSize = 16.sp, fontWeight = FontWeight.Medium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, workingColor = workingTitleColor(e.meta))
                         AnimatedContent(
                             taskLine, contentKey = { it != null }, transitionSpec = { Motion.crossFade() }, label = "agent task",
                         ) { line ->
@@ -818,7 +819,8 @@ internal fun boardState(e: BoardEntry, title: String, now: Long): String {
     val waitingFor = kindText(status)
         ?.takeIf { status?.kind in setOf("permission", "question", "auth") && it != agentDetail(e.meta, title) }
     val ago = spokenSince(status?.updatedAt, now)
-    return listOfNotNull("Needs you", waitingFor?.replaceFirstChar { it.lowercase() }, ago).joinToString(", ")
+    val working = tabState(e.meta.statuses.firstOrNull { it.state == "working" }, unseen = false)
+    return listOfNotNull("Needs you", waitingFor?.replaceFirstChar { it.lowercase() }, working, ago).joinToString(", ")
 }
 
 /**
@@ -1222,7 +1224,7 @@ private fun WindowGroup(
                 val isClosing = w.windowId in closing
                 Box {
                     WindowRow(
-                        w, metas, live = live, closing = isClosing,
+                        w, metas, live = live && active, closing = isClosing,
                         modifier = Modifier.testTag("window:${w.windowId}").combinedClickable(
                             enabled = active && !isClosing,
                             onClick = { onOpen(Target(conn.id, sessionId, w.windowId, null)) },
@@ -1337,13 +1339,14 @@ private fun WindowRow(w: WindowView, metas: Map<String, BlockMeta>, live: Boolea
     // A split tab can have work and a result in different panes. Don't claim work on an offline host.
     var unseen = false
     var work: ProgramStatus? = null
+    var workingPane: BlockMeta? = null
     var result: ProgramStatus? = null
     for (block in w.blocks) {
         val pane = metas[block.blockId] ?: continue
         unseen = unseen || pane.unseen
         for (s in pane.statuses) {
             when (s.state) {
-                "working" -> work = s
+                "working" -> { work = s; workingPane = pane }
                 "error" -> result = s
                 "done" -> if (result == null) result = s
             }
@@ -1380,7 +1383,7 @@ private fun WindowRow(w: WindowView, metas: Map<String, BlockMeta>, live: Boolea
             ) { name ->
                 TitleText(
                     name, color = if (meta?.exited == true) Rex.textDim else Rex.text, fontSize = 16.sp, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    overflow = TextOverflow.Ellipsis, workingColor = workingTitleColor(workingPane, working),
                 )
             }
             if (path != null) {
@@ -1392,7 +1395,6 @@ private fun WindowRow(w: WindowView, metas: Map<String, BlockMeta>, live: Boolea
         if (closing) {
             CircularProgressIndicator(Modifier.padding(end = 6.dp).size(14.dp), strokeWidth = 1.5.dp, color = Rex.textDim)
         } else {
-            if (working != null) WorkingDots(Modifier.padding(end = 6.dp))
             if (result != null) {
                 Box(Modifier.clearAndSetSemantics {}) { StatusBadge(result, false) }
             }
@@ -1468,7 +1470,7 @@ internal fun dotAlpha(dot: Int, lit: Int) = when ((lit - dot + 3) % 3) {
 }
 
 /** Whether the phone's animations are off: the animator duration scale at 0, as "Remove animations" sets it. */
-private fun animationsOff(context: Context) =
+internal fun animationsOff(context: Context) =
     android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
 
 @Composable

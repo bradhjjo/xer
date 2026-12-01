@@ -80,6 +80,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -261,10 +262,12 @@ internal fun TabOverview(
                                     val block = paneFor(sid, window)
                                     val target = Target(host.id, sid, window.windowId, block)
                                     val meta = state.blocks[block]
-                                    val working = window.terminalBlocks.any { state.blocks[it.blockId]?.status?.state == "working" }
+                                    val workingPane = if (online) window.terminalBlocks.firstNotNullOfOrNull { pane ->
+                                        state.blocks[pane.blockId]?.takeIf { it.statuses.any { s -> s.state == "working" } }
+                                    } else null
                                     val screen = block?.let { screens[ThumbnailKey(host.id, sid, it)] }
                                     OverviewCard(
-                                        windowTitle(window, meta), meta, working,
+                                        windowTitle(window, meta), meta, workingTitleColor(workingPane),
                                         screen.takeUnless { active && selecting }, cardGrid, active, interactive,
                                         onPreviewPositioned = { if (active) currentPreview = it },
                                         hidePreview = zoom?.selecting == true && exit?.target == target,
@@ -369,7 +372,7 @@ internal fun TabOverview(
 private fun OverviewCard(
     title: String,
     meta: BlockMeta?,
-    working: Boolean,
+    workingColor: Color?,
     screen: TabThumbnail?,
     grid: TerminalGrid,
     active: Boolean,
@@ -381,7 +384,10 @@ private fun OverviewCard(
     val shape = RoundedCornerShape(20.dp)
     var preview by remember { mutableStateOf<LayoutCoordinates?>(null) }
     Column(
-        Modifier.fillMaxWidth().clip(shape).semantics { selected = active }
+        Modifier.fillMaxWidth().clip(shape).semantics {
+            selected = active
+            if (workingColor != null) stateDescription = "Working"
+        }
             .clickable(enabled = enabled, role = Role.Button) {
                 onClick(preview?.takeIf { it.isAttached }?.boundsInWindow())
             },
@@ -406,8 +412,8 @@ private fun OverviewCard(
         ) {
             ProgramIcon(programOf(meta), 22.dp)
             TitleText(title, Modifier.weight(1f, fill = false), color = if (active) Rex.text else Rex.textDim,
-                fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (working) WorkingDots()
+                fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                workingColor = workingColor)
         }
     }
 }
