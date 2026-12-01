@@ -28,7 +28,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.jeffarese.rexmobile.chat.ChatTool
 import com.jeffarese.rexmobile.terminal.PromptOption
 import com.jeffarese.rexmobile.terminal.ScreenPrompt
 import com.jeffarese.rexmobile.terminal.ScreenReader
@@ -54,7 +53,6 @@ private val permissionQuestion = Regex(
     "do you want to (?:proceed|(?:run|create|edit|overwrite|write|fetch|allow|use|read) .+)\\?",
     RegexOption.IGNORE_CASE,
 )
-private val rememberPermission = Regex("yes,? and (?:don't ask again|do not ask again)(?: (?:for|in) .+)?")
 
 /** A Bash risk notice can separate the usual context block from its question. Reuse the
  * screen reader without that notice, but only trust the context of the exact live menu. */
@@ -66,9 +64,9 @@ internal fun approvalContext(prompt: ScreenPrompt, lines: List<String>): List<St
     return read.context.takeIf { read.copy(context = emptyList()) == prompt && it.firstOrNull() == "Bash command" }.orEmpty()
 }
 
-/** Only relabel an option when its meaning is explicit. In particular, a mode change or a
- * persistent project rule is not an 'always allow for this session' answer. */
-internal fun chatApproval(prompt: ScreenPrompt, runningTool: ChatTool?): ChatApproval? {
+/** Only relabel the unambiguous one-time approval and denial. Other choices keep the scope
+ * and order stated by the terminal. The feed can identify a tool, but not its complete input. */
+internal fun chatApproval(prompt: ScreenPrompt, runningToolName: String?): ChatApproval? {
     if (prompt.kind != ScreenPrompt.Kind.MENU || prompt.claudeQuestion || prompt.multiSelect) return null
     val question = prompt.question?.trim()?.replace(Regex("\\s+"), " ") ?: return null
     if (!permissionQuestion.matches(question)) return null
@@ -80,37 +78,30 @@ internal fun chatApproval(prompt: ScreenPrompt, runningTool: ChatTool?): ChatApp
     val deny = prompt.options.singleOrNull {
         it.meaning().removeSuffix(" (esc)") in setOf("no", "deny", "no, and tell claude what to do differently")
     } ?: return null
-    val always = prompt.options.singleOrNull {
-        val label = it.meaning()
-        rememberPermission.matches(label) || label in setOf("always allow for this session", "yes, and always allow for this session")
-    }
-
-    val tool = runningTool?.takeIf { it.status == "running" }
-    val header = prompt.context.firstOrNull()?.trim()?.lowercase()
+    if (prompt.context.any { '…' in it || "..." in it }) return null
+    val header = prompt.context.firstOrNull()?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
     val kind = when (header) {
         "bash command" -> ApprovalTool.BASH
         "edit file", "update file", "overwrite file" -> ApprovalTool.EDIT
         "create file", "write file" -> ApprovalTool.WRITE
         "web fetch", "webfetch", "fetch url" -> ApprovalTool.WEB
-        else -> when (tool?.name?.lowercase()) {
+        else -> when (runningToolName?.lowercase()) {
             "bash" -> ApprovalTool.BASH
             "edit", "multiedit", "notebookedit" -> ApprovalTool.EDIT
             "write" -> ApprovalTool.WRITE
             "webfetch" -> ApprovalTool.WEB
-            null -> if (header == null) return null else ApprovalTool.OTHER
             else -> ApprovalTool.OTHER
         }
     }
     val subject = when (kind) {
         ApprovalTool.EDIT, ApprovalTool.WRITE, ApprovalTool.WEB -> prompt.context.getOrNull(1)
-        else -> prompt.context.drop(1).joinToString("\n").takeIf { it.isNotBlank() && it != "…" }
-    }?.trim()?.takeIf { it.isNotEmpty() } ?: tool?.input?.takeIf { it.isNotBlank() } ?: return null
-    return ChatApproval(kind.title, kind.glyph, subject, buildList {
-        add(ChatApproval.Action("Allow once", once, primary = true))
-        if (always != null) add(ChatApproval.Action("Always allow for this session", always))
-        add(ChatApproval.Action("Deny", deny))
-        prompt.options.filterNot { it == once || it == always || it == deny }.forEach {
-            add(ChatApproval.Action(it.label, it))
+        else -> prompt.context.drop(1).joinToString("\n")
+    }?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    return ChatApproval(kind.title, kind.glyph, subject, prompt.options.map { option ->
+        when (option) {
+            once -> ChatApproval.Action("Allow once", option, primary = true)
+            deny -> ChatApproval.Action("Deny", option)
+            else -> ChatApproval.Action(option.label, option)
         }
     })
 }

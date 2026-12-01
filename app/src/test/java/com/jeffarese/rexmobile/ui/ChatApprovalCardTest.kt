@@ -9,7 +9,6 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import com.jeffarese.rexmobile.chat.ChatTool
 import com.jeffarese.rexmobile.terminal.PromptOption
 import com.jeffarese.rexmobile.terminal.QuestionTab
 import com.jeffarese.rexmobile.terminal.ScreenInfo
@@ -36,23 +35,30 @@ private fun permission(vararg labels: String, context: List<String> = listOf("Ba
 
 class ChatApprovalMappingTest {
     @Test
-    fun answersFollowMeaningRatherThanMenuOrderOrHighlight() {
-        val p = permission(AUTO, NO, "Yes", "Yes, and don’t ask again for npm commands")
+    fun oneTimeApprovalAndDenialFollowMeaningWithoutReordering() {
+        val p = permission(AUTO, NO, "Yes", ALWAYS)
         val a = chatApproval(p, null)!!
-        assertEquals(listOf(ONCE, ALWAYS, DENY, AUTO), a.actions.map { it.label })
-        assertEquals(listOf(3, 4, 2, 1).map { p.options[it - 1] }, a.actions.map { it.option })
-        assertEquals(listOf(true, false, false, false), a.actions.map { it.primary })
+        assertEquals(listOf(AUTO, DENY, ONCE, ALWAYS), a.actions.map { it.label })
+        assertEquals(p.options, a.actions.map { it.option })
+        assertEquals(listOf(false, false, true, false), a.actions.map { it.primary })
     }
 
     @Test
-    fun neverRelabelModeChangesProjectAccessOrAnAmbiguousRememberChoice() {
+    fun aSinglePersistentChoiceRetainsItsOwnLabelAndPosition() {
+        val persistent = "Yes, and don't ask again for npm commands in /tmp/project"
+        val p = permission("Yes", persistent, AUTO, "No")
+        val a = chatApproval(p, null)!!
+        assertEquals(listOf(ONCE, persistent, AUTO, DENY), a.actions.map { it.label })
+        assertEquals(p.options, a.actions.map { it.option })
+        assertEquals(false, a.actions[1].primary)
+    }
+
+    @Test
+    fun neverRelabelModeChangesOrProjectAccess() {
         val editMode = "Yes, and switch to accept edits for this session"
         val access = "Yes, and always allow access to /tmp from this project"
         val a = chatApproval(permission("Yes", editMode, access, AUTO, "No"), null)!!
-        assertEquals(listOf(ONCE, DENY, editMode, access, AUTO), a.actions.map { it.label })
-        val labels = listOf("Yes, and don't ask again for this command", "Yes, and don't ask again for this directory")
-        val b = chatApproval(permission("Yes", labels[0], labels[1], "No"), null)!!
-        assertEquals(listOf(ONCE, DENY) + labels, b.actions.map { it.label })
+        assertEquals(listOf(ONCE, editMode, access, AUTO, DENY), a.actions.map { it.label })
     }
 
     @Test
@@ -78,9 +84,20 @@ class ChatApprovalMappingTest {
             assertEquals(title, a.title)
             assertEquals("test.txt", a.subject)
         }
-        val a = chatApproval(p.copy(context = emptyList()), ChatTool("MCP", "search", status = "running"))!!
+        val a = chatApproval(p.copy(context = listOf("MCP tool", "search")), "MCP")!!
         assertEquals("Tool wants approval:", a.title)
         assertEquals("search", a.subject)
+    }
+
+    @Test
+    fun missingOrElidedScreenContextFallsBackEvenWithAKnownRunningTool() {
+        val contexts = listOf(
+            emptyList(), listOf("Bash command"), listOf("Bash command", " "),
+            listOf("Bash command", "npm test", "…"), listOf("Bash command", "npm test && …"),
+            listOf("Bash command", "npm test && ..."), listOf("Edit file", "/work/…/test.txt"),
+            listOf("Create file", "test.txt", "…"),
+        )
+        for (context in contexts) assertNull(context.toString(), chatApproval(permission("Yes", "No", context = context), "Bash"))
     }
 
     @Test
@@ -112,7 +129,7 @@ class ChatApprovalCardTest {
             RexTheme {
                 Box(Modifier.fillMaxSize()) {
                     BottomOverlay(info, live.value, null, { false }, {}, { _, o -> chosen += o },
-                        promptsOnly = true, chatApprovalsOnly = true, claudeApprovals = true,
+                        promptsOnly = true, chatApprovalsOnly = true, claudeApprovals = true, chatToolName = "Bash",
                         chatCanChoose = { immediatelyLive })
                 }
             }
@@ -160,6 +177,18 @@ class ChatApprovalCardTest {
         rule.waitForIdle()
         rule.mainClock.advanceTimeBy(650)
         deny.assertDoesNotExist()
+    }
+
+    @Test
+    fun missingOrElidedContextUsesPromptCard() {
+        info.value = ScreenInfo(prompt = p.copy(context = emptyList()))
+        show()
+        rule.onNodeWithText("Do you want to proceed?").assertIsDisplayed()
+        rule.onNodeWithText(ONCE).assertDoesNotExist()
+        info.value = ScreenInfo(prompt = p.copy(context = listOf("Bash command", "npm test", "…")))
+        rule.waitForIdle()
+        rule.onNodeWithText("Do you want to proceed?").assertIsDisplayed()
+        rule.onNodeWithText(ONCE).assertDoesNotExist()
     }
 
     @Test

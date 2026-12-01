@@ -113,7 +113,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.jeffarese.rexmobile.chat.ChatFeed
 import com.jeffarese.rexmobile.chat.ChatFeedStatus
-import com.jeffarese.rexmobile.chat.ChatTool
 import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.ConnStatus
 import com.jeffarese.rexmobile.model.HostConfig
@@ -652,7 +651,8 @@ internal fun TerminalScreen(
                                 modifier = Modifier.background(ChatLook.panel),
                                 promptsOnly = true, chatApprovalsOnly = true,
                                 claudeApprovals = isClaude || chat.agent == "claude",
-                                chatTool = chat.takeIf { it.status == ChatFeedStatus.Live }?.items?.lastOrNull { it.tool?.status == "running" }?.tool,
+                                chatToolName = chat.takeIf { it.status == ChatFeedStatus.Live }?.items
+                                    ?.lastOrNull { it.tool?.status == "running" }?.tool?.name,
                                 chatContext = { p ->
                                     if (p.context.isNotEmpty()) p.context else terminal?.session?.emulator?.let {
                                         approvalContext(p, ScreenReader.visibleLines(it))
@@ -1330,7 +1330,7 @@ internal fun BottomOverlay(
     approvalsInChatBottom: Boolean = false,
     chatApprovalsOnly: Boolean = false,
     claudeApprovals: Boolean = false,
-    chatTool: ChatTool? = null,
+    chatToolName: String? = null,
     chatContext: (ScreenPrompt) -> List<String> = { it.context },
     chatCanChoose: (ScreenPrompt) -> Boolean = { true },
 ) {
@@ -1340,7 +1340,7 @@ internal fun BottomOverlay(
     val prompt = current?.takeIf { live }
     val latestLive by rememberUpdatedState(live)
     val latestCanChoose by rememberUpdatedState(chatCanChoose)
-    val latestTool by rememberUpdatedState(chatTool)
+    val latestToolName by rememberUpdatedState(chatToolName)
     val latestContext by rememberUpdatedState(chatContext)
     val chatContextNow = if (claudeApprovals) current?.let(chatContext) else null
     val haptics = rememberViewHaptics()
@@ -1407,7 +1407,7 @@ internal fun BottomOverlay(
     // A new question opens the card again; the highlight or ticks changing within the same one don't.
     // However the question wrapped, or whether Rex filled in its top, as the keyboard shrinks the screen and back.
     val key = prompt?.let { p -> Triple(p.question?.filterNot { it.isWhitespace() }, p.options.map { it.label }, chatContextNow ?: p.context) }
-    val armKey = if (chatApprovalsOnly) key to chatTool else key
+    val armKey = if (chatApprovalsOnly) key to chatToolName else key
     // Cancel an in-progress tap when the approval is replaced, even if the same labels return later.
     val cardToken = remember(armKey) { Any() }.takeIf { chatApprovalsOnly }
     val latestCardToken by rememberUpdatedState(cardToken)
@@ -1453,10 +1453,10 @@ internal fun BottomOverlay(
                     // Only the card the screen still shows, once settled, and not after it was answered.
                     val context = chatContextNow ?: p.context
                     val displayPrompt = p.copy(context = context)
-                    val approval = if (claudeApprovals) chatApproval(displayPrompt, chatTool) else null
+                    val approval = if (claudeApprovals) chatApproval(displayPrompt, chatToolName) else null
                     fun live() = ready && answered == null && info.value.prompt == p &&
                         (!chatApprovalsOnly || latestLive && !collapsed && latestCardToken === cardToken && latestCanChoose(p) &&
-                            (!claudeApprovals || latestContext(p) == context && chatApproval(displayPrompt, latestTool) == approval))
+                            (!claudeApprovals || latestContext(p) == context && chatApproval(displayPrompt, latestToolName) == approval))
                     val choose: (PromptOption) -> Unit = choose@{ option ->
                         if (!live()) return@choose
                         haptics.confirm()
@@ -1490,12 +1490,9 @@ internal fun BottomOverlay(
                         approval != null -> ChatApprovalCard(
                             approval, onChoose = choose, modifier = Modifier.keepTapsOffTerminal(), enabled = ready && answered == null,
                         )
-                        else -> {
-                            val toolInput = chatTool?.input
-                            val display = if (context.isEmpty() && !toolInput.isNullOrBlank())
-                                p.copy(context = listOf(toolInput)) else displayPrompt
-                            PromptCard(display, onChoose = choose, onCollapse = { collapsed = true }, modifier = Modifier.keepTapsOffTerminal())
-                        }
+                        else -> PromptCard(
+                            displayPrompt, onChoose = choose, onCollapse = { collapsed = true }, modifier = Modifier.keepTapsOffTerminal(),
+                        )
                     }
                 }
             }
