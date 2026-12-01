@@ -1801,17 +1801,41 @@ internal class InputQueue(private val link: Link) {
     ) {
         var expected = prompt
         for ((index, step) in steps.withIndex()) {
-            if (index > 0) {
-                val current = read()?.prompt ?: return
-                if (!current.sameAnswerMenu(expected) || current.options.map { it.selected } != expected.options.map { it.selected }) return
-            }
             when (step) {
                 is AnswerStep.Key -> wire.key(step.key)
                 is AnswerStep.Text -> wire.write(step.text)
                 is AnswerStep.YesNo -> answer(wire, step.text, start, read)
             }
-            if (index < steps.lastIndex) expected = expected.afterStep(step) ?: return
+            if (index < steps.lastIndex) {
+                expected = expected.afterStep(step) ?: return
+                if (!awaitMenu(expected, step is AnswerStep.Text, read)) return
+            }
         }
+    }
+
+    /** An RPC reply can precede its redraw on the stream. Wait for that redraw, not for a new menu. */
+    private suspend fun awaitMenu(expected: ScreenPrompt, typing: Boolean, read: suspend () -> AnswerFrame?): Boolean {
+        val highlight = expected.options.map { it.selected }
+        val own = if (typing) expected.options.indexOfFirst { it.selected && it.role == PromptOption.Role.OWN } else -1
+        fun matches(frame: AnswerFrame): Boolean? {
+            val current = frame.prompt ?: return false
+            if (current.sameAnswerMenu(expected)) return true.takeIf { current.options.map { it.selected } == highlight }
+            // The input field may still show its old value or a partial echo. Only that
+            // label may change while typing, and Enter still requires the exact new value.
+            val sameWhileTyping = own >= 0 && current.options.getOrNull(own)?.role == PromptOption.Role.OWN &&
+                current.copy(options = current.options.mapIndexed { index, option ->
+                    if (index == own) option.copy(label = expected.options[own].label) else option
+                }).sameAnswerMenu(expected)
+            return false.takeUnless { sameWhileTyping }
+        }
+        return withTimeoutOrNull(MENU_REDRAW_MS) {
+            var result = read()?.let(::matches)
+            while (result == null) {
+                delay(MENU_POLL_MS)
+                result = read()?.let(::matches)
+            }
+            result
+        } == true
     }
 
     /** Predict only the menu changes that our own keys are supposed to make. */
@@ -1876,6 +1900,9 @@ internal class InputQueue(private val link: Link) {
     private suspend fun mode() = runCatching { link.canonical() }.getOrNull()
 
     companion object {
+        private const val MENU_REDRAW_MS = 1500L
+        private const val MENU_POLL_MS = 40L
+
         /** How long a program has to echo an answer, when the screen must tell whether it waits for Enter. */
         const val ECHO_WAIT_MS = 250L
 

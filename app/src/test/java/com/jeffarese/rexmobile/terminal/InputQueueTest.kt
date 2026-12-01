@@ -8,6 +8,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -173,10 +174,10 @@ class InputQueueTest {
     fun eachMenuStepRequiresTheSameMenuAndExpectedHighlight() = withQueue { queue, link ->
         val changed = menuAt(2).let { it.copy(prompt = it.prompt!!.copy(question = "Other menu")) }
         val scenarios = listOf(
-            listOf(menuAt(0), menuAt(1), changed) to keys("arrow_down", "arrow_down"),
+            listOf(menuAt(0), menuAt(1), changed, menuAt(2)) to keys("arrow_down", "arrow_down"),
             listOf(menuAt(0), menuAt(1), menuAt(0)) to keys("arrow_down", "arrow_down"),
-            listOf(menuAt(0), menuAt(1), InputQueue.AnswerFrame(null)) to keys("arrow_down", "arrow_down"),
-            listOf(menuAt(0), menuAt(1), null) to keys("arrow_down", "arrow_down"),
+            listOf(menuAt(0), menuAt(1), InputQueue.AnswerFrame(null), menuAt(2)) to keys("arrow_down", "arrow_down"),
+            listOf(menuAt(0), menuAt(1), null, menuAt(2)) to keys("arrow_down", "arrow_down", "enter"),
             listOf(menuAt(0), menuAt(0), menuAt(2)) to keys("arrow_down"),
             listOf(menuAt(0), menuAt(1), menuAt(2)) to keys("arrow_down", "arrow_down", "enter"),
         )
@@ -191,8 +192,29 @@ class InputQueueTest {
     }
 
     @Test
+    fun delayedRedrawAfterEachArrowStillLetsTheAnswerReachEnter() = withQueue { queue, link ->
+        var highlight = 0
+        val beforeRedraw = mutableListOf<Int>()
+        link.reject = { call ->
+            if (call == "key arrow_down release") launch {
+                delay(120)
+                highlight++
+            }
+            null
+        }
+        val delivery = queue.offerAnswer({
+            beforeRedraw += highlight
+            menuAt(highlight)
+        }) { menu -> menu.menuKeys(2)?.map { InputQueue.AnswerStep.Key(it) } }!!
+        assertTrue(withTimeout(3000L) { delivery.await() })
+        assertEquals(keys("arrow_down", "arrow_down", "enter"), link.log)
+        assertTrue(beforeRedraw.count { it == 0 } > 1)
+        assertTrue(beforeRedraw.count { it == 1 } > 1)
+    }
+
+    @Test
     fun ownAnswerChecksTheSameMenuWithItsExpectedTextBeforeEnter() = withQueue { queue, link ->
-        val screens = ArrayDeque(listOf(menuAt(1), menuAt(2), menuAt(2, "custom")))
+        val screens = ArrayDeque(listOf(menuAt(1), menuAt(2), menuAt(2), menuAt(2, "cus"), menuAt(2, "custom")))
         assertTrue(queue.offerAnswer({ screens.removeFirstOrNull() }) {
             listOf(InputQueue.AnswerStep.Key(RemoteKey.DOWN), InputQueue.AnswerStep.Text("custom"),
                 InputQueue.AnswerStep.Key(RemoteKey.ENTER))
