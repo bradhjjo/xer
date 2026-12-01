@@ -22,6 +22,22 @@ class ChatReducerTest {
         assertNull(latestTurnDone(listOf(user().copy(turn = "current"), answer.copy(turn = "previous"))))
     }
 
+    @Test fun `session notices stop the elapsed footer but legacy and unknown notices still decode`() {
+        fun notice(text: String, extra: String = "") = (ChatSseEvent("item",
+            """{"id":"n","role":"notice","text":"$text","seq":2$extra}""").decode() as ChatEvent.Item).item
+        val user = ChatItem("u", role = "user", durationMs = 5000, seq = 1)
+        val cleared = notice("Context cleared", ""","noticeKind":"context_cleared"""")
+        val interrupted = notice("[Request interrupted by user]")
+        val unknown = notice("New notice", ""","noticeKind":"future_kind"""")
+        assertNull(latestTurnDone(listOf(user, cleared)))
+        assertNull(latestTurnDone(listOf(user, interrupted)))
+        assertEquals("5s", latestTurnDone(listOf(user, unknown)))
+        assertEquals("2s", latestTurnDone(listOf(user, cleared, user.copy(id = "next", durationMs = 2000))))
+        val state = ChatTimeline().reduce(listOf(ChatEvent.Hello("claude", 1), ChatEvent.Item(user), ChatEvent.Item(cleared)))
+        assertEquals(listOf("u", "n"), state.state.items.map { it.id })
+        assertEquals("1:2", state.cursor)
+    }
+
     @Test fun `thinking time rounds to the nearest second and a zero part is omitted`() {
         fun user(thinking: Long) = ChatItem(
             "u", role = "user", ts = "2026-01-01T00:00:00Z", durationMs = 39000, thinkingDurationMs = thinking,

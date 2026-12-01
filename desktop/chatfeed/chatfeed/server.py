@@ -82,13 +82,32 @@ class Pane:
         self.anchor = b""
         self.parser = None
         self.history = []
+        self.carried_clear = False
 
     def start_generation(self):
         # An integer (xer keeps it as a Long) that a restarted service never repeats.
         self.generation = next_generation()
         self.history = []
+        self.carried_clear = False
+
+    def switch_session(self, session):
+        previous = self.session
+        carried = None
+        if previous and previous.agent == session.agent == "claude" and previous.session != session.session:
+            # /clear can be flushed to the old log just before Rex resolves the new one.
+            try:
+                self.read_log()
+            except OSError:
+                pass
+            last = self.history[-1] if self.history else None
+            if last and last.get("noticeKind") == "context_cleared" and last["id"] in self.parser.items:
+                carried = last
+        self.session = session
+        self.identity = None
+        return carried
 
     def refresh(self, now):
+        carried = None
         if now - self.checked >= RESOLVE_INTERVAL:
             self.checked = now
             try:
@@ -100,20 +119,19 @@ class Pane:
                 self.history.clear()
                 return
             if session != self.session:
-                self.session = session
-                self.identity = None
+                carried = self.switch_session(session)
             self.reason = None
         if self.session is None:
             return
 
         try:
-            self.read_log()
+            self.read_log(carried)
         except OSError:
             self.session = None
             self.reason = "Session log is unavailable"
             self.checked = float("-inf")
 
-    def read_log(self):
+    def read_log(self, carried=None):
         with self.session.path.open("rb") as source:
             info = os.fstat(source.fileno())
             if not stat.S_ISREG(info.st_mode):
@@ -129,6 +147,9 @@ class Pane:
                 self.anchor = b""
                 self.parser = Parser(self.session.agent)
                 self.start_generation()
+                if carried:
+                    self.history.append({**carried, "seq": 1})
+                    self.carried_clear = True
 
             source.seek(self.offset)
             remaining = info.st_size - self.offset
@@ -143,6 +164,10 @@ class Pane:
                 if self.parser.reset:
                     self.start_generation()
                 for row in updates:
+                    if self.carried_clear:
+                        self.carried_clear = False
+                        if row.get("noticeKind") == "context_cleared":
+                            continue
                     self.history.append({**row, "seq": len(self.history) + 1})
 
     def events(self, cursor, *, announced, previous_reason):

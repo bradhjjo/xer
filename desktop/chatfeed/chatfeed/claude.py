@@ -4,6 +4,20 @@ import json
 import re
 
 
+_CLEAR_COMMAND = re.compile(r"^\s*<command-name>\s*/clear\s*</command-name>")
+_COMMAND_WRAPPER = re.compile(r"</?(?:command-(?:name|message|args)|local-command-[\w-]+)\b")
+_INJECTED_TEXT = re.compile(
+    r"<(?P<tag>system-reminder|claude-code-hook[\w-]*|user-prompt-submit-hook[\w-]*)\b[^>]*>"
+    r".*?(?:</(?P=tag)\s*>|\Z)", re.DOTALL
+)
+_INTERRUPTIONS = {"[Request interrupted by user]", "[Request interrupted by user for tool use]"}
+_NOTICE_TEXT = {
+    "context_cleared": "Context cleared",
+    "context_compacted": "Context compacted",
+    "turn_interrupted": "Turn interrupted",
+}
+
+
 def text_content(content):
     if isinstance(content, str):
         return content
@@ -69,6 +83,7 @@ class Transcript:
         self.turn = None
         self.turn_user = None
         self.thinking = {}
+        self.last_notice = None
 
     def put(self, item):
         self.items[item["id"]] = item
@@ -89,8 +104,20 @@ class Transcript:
         self.turn = self.turn_user = None
         self.thinking.clear()
 
-    def consume(self, record, _offset):
-        if record.get("isSidechain") is True:
+    def notice(self, kind, record, offset):
+        # The same clear or interruption can be logged in two different record formats.
+        if kind == self.last_notice and kind != "context_compacted":
+            return
+        self.last_notice = kind
+        uuid = record.get("uuid")
+        item_id = uuid if isinstance(uuid, str) and uuid else f"claude-notice:{offset}"
+        item = self.item(item_id, record, "notice", _NOTICE_TEXT[kind])
+        item["noticeKind"] = kind
+        self.finish_turn()
+        yield item
+
+    def consume(self, record, offset):
+        if record.get("isSidechain") is True or record.get("isCompactSummary") is True:
             return
         kind = record.get("type")
         if kind == "system" and record.get("subtype") == "turn_duration":
@@ -100,19 +127,21 @@ class Transcript:
             if user and type(duration) is int and duration >= 0:
                 yield {**user, "durationMs": duration}
             return
-        if record.get("isMeta") is True or record.get("isCompactSummary") is True:
-            return
-
-        if kind == "system" and record.get("subtype") == "local_command":
-            command = record.get("commandRun")
-            if isinstance(command, dict) and command.get("command") == "clear":
-                self.finish_turn()
-                return
-            content = record.get("content")
-            if isinstance(content, str):
-                match = re.fullmatch(r"\s*<local-command-stdout>(.*?)</local-command-stdout>\s*", content, re.DOTALL)
-                if match and match[1].strip() and isinstance(record.get("uuid"), str):
-                    yield self.item(record["uuid"], record, "notice", match[1])
+        if kind == "system":
+            subtype = record.get("subtype")
+            if subtype == "compact_boundary":
+                yield from self.notice("context_compacted", record, offset)
+            elif subtype == "local_command":
+                command = record.get("commandRun")
+                if isinstance(command, dict) and command.get("command") in ("clear", "/clear"):
+                    yield from self.notice("context_cleared", record, offset)
+                elif record.get("isMeta") is not True:
+                    content = record.get("content")
+                    if isinstance(content, str):
+                        match = re.fullmatch(r"\s*<local-command-stdout>(.*?)</local-command-stdout>\s*", content, re.DOTALL)
+                        text = _INJECTED_TEXT.sub("", match[1]).strip() if match else ""
+                        if text and not _COMMAND_WRAPPER.search(text) and isinstance(record.get("uuid"), str):
+                            yield self.item(record["uuid"], record, "notice", text)
             return
 
         message = record.get("message")
@@ -123,7 +152,9 @@ class Transcript:
         record_id = record.get("uuid") or None
 
         if kind == "user":
-            yield from self.user(record, record_id, content, blocks)
+            yield from self.user(record, record_id, content, blocks, offset)
+            return
+        if record.get("isMeta") is True:
             return
 
         thinking = record.get("thinkingDurationMs")
@@ -154,27 +185,32 @@ class Transcript:
                     item_id = f"{record_id}:{index}" if index else record_id
                     yield self.item(item_id, record, role, text)
 
-    def user(self, record, record_id, content, blocks):
-        results = [block for block in blocks if isinstance(block, dict) and block.get("type") == "tool_result"]
-        for block in results:
+    def user(self, record, record_id, content, blocks, offset):
+        text = _INJECTED_TEXT.sub("", text_content(content))
+        if _CLEAR_COMMAND.match(text):
+            yield from self.notice("context_cleared", record, offset)
+            return
+        if text.strip() in _INTERRUPTIONS:
+            yield from self.notice("turn_interrupted", record, offset)
+            return
+        if record.get("isMeta") is True:
+            return
+
+        has_results = interrupted = False
+        for block in blocks:
+            if not isinstance(block, dict) or block.get("type") != "tool_result":
+                continue
+            has_results = True
+            interrupted |= text_content(block.get("content")).strip() in _INTERRUPTIONS
             tool_id = block.get("tool_use_id")
             item = self.items.get(tool_id) if isinstance(tool_id, str) else None
             if item and item["role"] == "tool":
                 yield {**item, "tool": {**item["tool"], **tool_result(record, block)}}
-        if results or not isinstance(record_id, str):
+        if interrupted:
+            yield from self.notice("turn_interrupted", record, offset)
+        if has_results or not isinstance(record_id, str) or not text.strip():
             return
-
-        text = text_content(content)
-        if not text.strip():
-            return
-        source = record.get("rowSource")
-        if source == "harness":
-            if text.strip() == "[Request interrupted by user]":
-                yield self.item(record_id, record, "notice", text)
-            return
-        if text.lstrip().startswith(("<command-name>", "<local-command-",
-                                    "<system-reminder>", "<claude-code-hook",
-                                    "<user-prompt-submit-hook>")):
+        if record.get("rowSource") == "harness" or _COMMAND_WRAPPER.search(text):
             return
 
         self.turn = next(
@@ -182,5 +218,6 @@ class Transcript:
             if isinstance(value, str) and value
         )
         self.turn_user = record_id
+        self.last_notice = None
         self.thinking.clear()
         yield self.item(record_id, record, "user", text)

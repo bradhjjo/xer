@@ -61,6 +61,53 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(final, {**next_user, "durationMs": 39000})
         self.assertEqual(list(parser.items), ["u", "u2"])
 
+    def test_claude_session_notices_without_synthetic_user_bubbles(self):
+        parser = Parser("claude")
+
+        def user(uuid, content, **fields):
+            return dict(type="user", uuid=uuid, message={"content": content}, **fields)
+
+        rows = parser.feed(lines(
+            user("clear", "<command-name>/clear</command-name><command-args></command-args>", isMeta=True),
+            dict(type="system", subtype="local_command", uuid="duplicate", commandRun={"command": "clear"}),
+            user("input", [
+                {"type": "text", "text": "<SYSTEM> is literal"},
+                {"type": "text", "text": "Keep this <system-reminder>hidden</system-reminder>please"},
+            ]),
+            user("stdout", "<local-command-stdout>private</local-command-stdout>"),
+            user("command", "<command-message>help</command-message><command-args />"),
+            user("hooks", '<claude-code-hook-result status="ok">private</claude-code-hook-result>'
+                          '<user-prompt-submit-hook>private</user-prompt-submit-hook>'),
+            user("wrapped", "<local-command-caveat>do not show</local-command-caveat>"),
+            dict(type="system", subtype="compact_boundary", uuid="compact", isMeta=True),
+            user("summary", "private compacted summary", isCompactSummary=True),
+            user("work", "Continue"),
+            dict(type="assistant", uuid="a", message={"content": [
+                {"type": "tool_use", "id": "call", "name": "Bash"},
+            ]}),
+            user("tool-stop", [{"type": "tool_result", "tool_use_id": "call", "is_error": True,
+                                "content": "[Request interrupted by user for tool use]"}]),
+            user("stop-again", "[Request interrupted by user]", rowSource="harness"),
+            dict(type="system", subtype="turn_duration", durationMs=500),
+            user("next", "Next"),
+            user("stop", "[Request interrupted by user]", rowSource="harness", isMeta=True),
+        ))
+        self.assertEqual([(row["id"], row["role"], row.get("noticeKind"), row["text"]) for row in rows], [
+            ("clear", "notice", "context_cleared", "Context cleared"),
+            ("input", "user", None, "<SYSTEM> is literal\nKeep this please"),
+            ("compact", "notice", "context_compacted", "Context compacted"),
+            ("work", "user", None, "Continue"),
+            ("call", "tool", None, ""),
+            ("call", "tool", None, ""),
+            ("tool-stop", "notice", "turn_interrupted", "Turn interrupted"),
+            ("next", "user", None, "Next"),
+            ("stop", "notice", "turn_interrupted", "Turn interrupted"),
+        ])
+        self.assertEqual(rows[5]["tool"]["status"], "error")
+        self.assertEqual(rows[6]["turn"], "work")
+        self.assertEqual(rows[8]["turn"], "next")
+        self.assertFalse(parser.reset)
+
     def test_codex_chunked_lines_and_tool_updates(self):
         parser = Parser("codex")
 
