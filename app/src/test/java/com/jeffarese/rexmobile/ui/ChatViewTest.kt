@@ -279,11 +279,11 @@ class ChatViewTest {
             ChatComposer(pane, onSend = { null }, enabled = true, working = working,
                 stopEnabled = true, onStop = {})
         } }
-        val paste = rule.onNodeWithContentDescription("Paste")
-        val idlePaste = paste.getUnclippedBoundsInRoot()
+        val add = rule.onNodeWithContentDescription("Add attachments")
+        val idleAdd = add.getUnclippedBoundsInRoot()
         val idleAction = rule.onNodeWithContentDescription("Send chat message").getUnclippedBoundsInRoot()
         rule.runOnIdle { working = true }
-        assertEquals(idlePaste, paste.getUnclippedBoundsInRoot())
+        assertEquals(idleAdd, add.getUnclippedBoundsInRoot())
         assertEquals(idleAction, rule.onNodeWithContentDescription("Stop").getUnclippedBoundsInRoot())
     }
 

@@ -17,8 +17,6 @@ import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
-import android.content.ClipboardManager
-import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
 import android.speech.RecognizerIntent
@@ -80,6 +78,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -115,10 +114,14 @@ import com.jeffarese.rexmobile.terminal.ScreenReader
 import com.jeffarese.rexmobile.terminal.RemoteTerminal
 import com.jeffarese.rexmobile.terminal.RemoteKey
 import com.jeffarese.rexmobile.rex.StreamState
+import com.jeffarese.rexmobile.rex.TerminalUploadFile
 import com.jeffarese.rexmobile.model.HostConnection
 import com.jeffarese.rexmobile.model.ConnStatus
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
+import java.io.IOException
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -571,8 +574,14 @@ internal fun ChatComposer(
     working: Boolean,
     stopEnabled: Boolean,
     onStop: () -> Unit,
+    attachmentInput: ChatPaneInput? = null,
 ) {
     val context = LocalContext.current
+    val attachments = rememberChatAttachmentDraft(pane)
+    val scope = rememberCoroutineScope()
+    val liveInput by rememberUpdatedState(attachmentInput)
+    val liveEnabled by rememberUpdatedState(enabled)
+    val editable = enabled && !attachments.uploading && !attachments.picking
     val compact = chatLandscape()
     val circleSize = if (compact) 30.dp else 36.dp
     val pillShape = RoundedCornerShape(28.dp)
@@ -597,12 +606,21 @@ internal fun ChatComposer(
     }
     val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val heard = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-        if (!heard.isNullOrBlank()) pane.draft = if (pane.draft.isBlank()) heard else pane.draft.trimEnd() + " " + heard
+        if (!heard.isNullOrBlank() && !attachments.uploading) {
+            pane.draft = if (pane.draft.isBlank()) heard else pane.draft.trimEnd() + " " + heard
+        }
     }
-    val send = {
-        val draft = pane.draft
-        if (enabled && draft.isNotBlank()) {
-            pane.error = onSend(draft)
+    val send: () -> Unit = {
+        if (editable && attachments.files.isNotEmpty() && attachmentInput != null) {
+            attachments.job = scope.launch {
+                attachments.send(pane, check = { attachmentInput.sendProblem() }) { files, text, beforePaste ->
+                    attachmentInput.sendAttachments(files.map { it.upload(context.contentResolver) }, text, beforePaste) {
+                        liveEnabled && liveInput?.samePane(attachmentInput) == true
+                    }
+                }
+            }
+        } else if (editable && pane.draft.isNotBlank()) {
+            pane.error = onSend(pane.draft)
             if (pane.error == null) pane.draft = ""
         }
     }
@@ -615,20 +633,21 @@ internal fun ChatComposer(
                 modifier = Modifier.padding(bottom = 6.dp).background(ChatLook.panel, RoundedCornerShape(8.dp))
                     .padding(horizontal = 8.dp, vertical = 4.dp))
         }
+        AttachmentChips(attachments, enabled)
         Row(
             Modifier.fillMaxWidth().heightIn(min = if (compact) 36.dp else 56.dp)
                 .clip(pillShape).background(ChatLook.composer.copy(alpha = 0.96f)).border(1.dp, ChatLook.composerEdge, pillShape)
                 .padding(horizontal = 10.dp, vertical = if (compact) 1.dp else 10.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
-            ComposerCircle(Icons.Outlined.Add, "Paste", ChatLook.composerButton, ChatLook.plusIcon, enabled, circleSize) {
-                val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
-                clip?.getItemAt(0)?.coerceToText(context)?.toString()?.let { pane.draft += it; pane.error = null }
+            AttachmentMenu(pane, attachments) { open ->
+                ComposerCircle(Icons.Outlined.Add, "Add attachments", ChatLook.composerButton, ChatLook.plusIcon,
+                    editable, circleSize, onClick = open)
             }
             BasicTextField(
                 value = pane.draft,
                 onValueChange = { pane.draft = it; pane.error = null },
-                enabled = enabled, maxLines = if (compact) 1 else 5,
+                enabled = enabled, readOnly = attachments.uploading, maxLines = if (compact) 1 else 5,
                 textStyle = ChatLook.body.copy(fontSize = fieldSize, lineHeight = fieldLine),
                 cursorBrush = SolidColor(ChatLook.text),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
@@ -646,18 +665,18 @@ internal fun ChatComposer(
                 Text(it, Modifier.weight(1f, fill = false).align(Alignment.CenterVertically).padding(end = 8.dp),
                     color = ChatLook.error, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            ComposerCircle(Icons.Outlined.Mic, "Talk", ChatLook.composerButton, ChatLook.micIcon, enabled, circleSize) {
+            ComposerCircle(Icons.Outlined.Mic, "Talk", ChatLook.composerButton, ChatLook.micIcon, editable, circleSize) {
                 runCatching {
                     voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                         .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
                 }.onFailure { pane.error = "No voice input on this phone." }
             }
             Box(Modifier.width(12.dp))
-            if (working && pane.draft.isBlank()) {
+            if (working && pane.draft.isBlank() && attachments.files.isEmpty()) {
                 ComposerCircle(OutlinedStop, "Stop", Color(0xff313131), Color(0xfff0efeb),
-                    enabled && stopEnabled, circleSize, dimWhenDisabled = true, onClick = onStop)
+                    editable && stopEnabled, circleSize, dimWhenDisabled = true, onClick = onStop)
             } else {
-                val canSend = enabled && pane.draft.isNotBlank()
+                val canSend = editable && (pane.draft.isNotBlank() || attachments.files.isNotEmpty())
                 ComposerCircle(Icons.Outlined.ArrowUpward, "Send chat message",
                     if (canSend) ChatLook.text else ChatLook.send, ChatLook.sendArrow, canSend, circleSize, onClick = send)
             }
@@ -708,8 +727,85 @@ internal class ChatPaneInput(
     private val agent: String?,
     private val controls: TerminalControls,
 ) {
-    fun send(text: String): String? =
-        sendChatToPane(text, terminal, conn, pane?.shown == true, acceptsInput, paneSwitch.inputBlocked, agent)
+    fun samePane(other: ChatPaneInput): Boolean = terminal === other.terminal && pane === other.pane && conn === other.conn
+
+    fun send(text: String): String? {
+        sendProblem()?.let { return it }
+        sendChecked(text)
+        return null
+    }
+
+    fun sendProblem(): String? = currentInput().problem
+
+    private data class ReadInput(val text: String? = null, val problem: String? = null)
+
+    private fun paneAgent(blockId: String): String {
+        val program = agent ?: conn.state.value.blocks[blockId]?.process?.substringAfterLast('/')
+        return when {
+            program == "pi" -> "pi"
+            program?.startsWith("codex") == true -> "codex"
+            else -> "claude"
+        }
+    }
+
+    private fun currentInput(allowPasted: Boolean = false): ReadInput {
+        val remote = terminal ?: return ReadInput(problem = "The pane isn’t ready.")
+        val now = conn.state.value
+        if (pane?.shown != true || !acceptsInput || paneSwitch.inputBlocked ||
+            now.status != ConnStatus.ONLINE || !remote.chatInputReady()
+        ) return ReadInput(problem = "The pane isn’t ready.")
+        val blocked = now.blocks[remote.blockId]?.status?.state == "blocked"
+        val known = remote.screenInfo.value
+        if (blocked || known.prompt != null || known.survey != null) return ReadInput(problem = chatSendProblem(blocked, known))
+        val emulator = remote.session.emulator ?: return ReadInput(problem = "The pane isn’t ready.")
+        val screen = ScreenReader.read(emulator)
+        val text = when (paneAgent(remote.blockId)) {
+            "codex" -> if (allowPasted) attachmentCodexInput(emulator) else ScreenReader.codexChatInput(emulator)
+            "pi" -> attachmentPiInput(emulator)
+            else -> screen.claudeInput
+        }
+        // After EOF only a verified Rex paste may occupy the desktop composer.
+        return ReadInput(text, chatSendProblem(false, screen, if (allowPasted) "" else text))
+    }
+
+    suspend fun sendAttachments(
+        files: List<TerminalUploadFile>, text: String, beforePaste: () -> Unit, stillActive: () -> Boolean,
+    ) = coroutineScope {
+        val remote = terminal ?: throw IOException("The pane isn’t ready.")
+        var committing = false
+        fun checked(): String? {
+            val latest = currentInput(allowPasted = committing)
+            latest.problem?.let { throw IOException(it) }
+            if (!stillActive()) throw IOException("The pane isn’t ready.")
+            return latest.text
+        }
+        checked()
+        val guard = launch {
+            while (true) {
+                delay(100)
+                checked()
+            }
+        }
+        try {
+            conn.uploadChatFiles(remote.sessionId, remote.blockId, files, check = { checked() }, beforePaste = {
+                committing = true
+                beforePaste()
+            })
+            withTimeout(7_000) {
+                while (!hasUploadPaste(checked(), remote.blockId, files, paneAgent(remote.blockId))) delay(50)
+                // Same main-thread turn as the fresh screen read, with no intervening suspension.
+                sendChecked(if (text.isBlank()) "" else " $text")
+            }
+        } finally {
+            guard.cancel()
+        }
+    }
+
+    private fun sendChecked(text: String) {
+        val remote = checkNotNull(terminal)
+        if (text.isNotEmpty()) remote.paste(text)
+        remote.sendKey(RemoteKey.ENTER)
+    }
 
     /** Whether Stop can send now: the pane can take an interrupt and no Escape is still settling. */
     fun stopEnabled(screen: ScreenInfo, working: Boolean): Boolean =
@@ -739,40 +835,6 @@ internal class ChatPaneInput(
             chat.stopSentAt = SystemClock.uptimeMillis()
         }
     }
-}
-
-/**
- * Types [text] into the pane and presses Enter, the way side chat does, or says why not: only while the
- * pane is live and its agent isn't waiting for an answer or holding a draft that Enter would send.
- */
-private fun sendChatToPane(
-    text: String,
-    terminal: RemoteTerminal?,
-    conn: HostConnection,
-    chatOpen: Boolean,
-    acceptsInput: Boolean,
-    inputBlocked: Boolean,
-    agent: String?,
-): String? {
-    val remote = terminal ?: return "The pane isn’t ready."
-    val now = conn.state.value
-    if (!chatOpen || !acceptsInput || inputBlocked ||
-        now.status != ConnStatus.ONLINE || !remote.chatInputReady()
-    ) return "The pane isn’t ready."
-    val blocked = now.blocks[remote.blockId]?.status?.state == "blocked"
-    val known = remote.screenInfo.value
-    if (blocked || known.prompt != null || known.survey != null) return chatSendProblem(blocked, known)
-    val emulator = remote.session.emulator ?: return "The pane isn’t ready."
-    // Read at the tap, not from the last published UI frame.
-    val screen = ScreenReader.read(emulator)
-    val input = when (agent) {
-        "codex" -> ScreenReader.codexChatInput(emulator)
-        else -> screen.claudeInput
-    }
-    chatSendProblem(false, screen, input)?.let { return it }
-    remote.paste(text)
-    remote.sendKey(RemoteKey.ENTER)
-    return null
 }
 
 private val OutlinedStop: ImageVector by lazy {

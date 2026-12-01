@@ -20,7 +20,9 @@ import com.jeffarese.rexmobile.rex.SessionSummary
 import com.jeffarese.rexmobile.rex.SessionView
 import com.jeffarese.rexmobile.rex.TERMINAL_CREATOR
 import com.jeffarese.rexmobile.rex.TERMINAL_SUBPROTOCOL
+import com.jeffarese.rexmobile.rex.TerminalUploadFile
 import com.jeffarese.rexmobile.rex.TicketResult
+import com.jeffarese.rexmobile.rex.uploadTerminalFiles
 import com.jeffarese.rexmobile.rex.TitleResult
 import com.jeffarese.rexmobile.rex.Welcome
 import com.jeffarese.rexmobile.rex.long
@@ -620,6 +622,10 @@ class HostConnection(
 
     suspend fun blockMethod(sid: String, bid: String, method: String, args: JsonObject? = null, timeoutMs: Long = 15_000) =
         call("$TERMINAL_CREATOR.$method", blockPayload(sid, bid, args), timeoutMs)
+
+    internal suspend fun uploadChatFiles(
+        sid: String, bid: String, files: List<TerminalUploadFile>, check: () -> Unit, beforePaste: () -> Unit,
+    ) = uploadTerminalFiles(client, ready().baseUrl, sid, bid, files, check, beforePaste)
 
     suspend fun dataTicket(sid: String, bid: String): String {
         val r = call("data.connect", buildJsonObject {
