@@ -214,6 +214,10 @@ class Transcript:
         is_meta = record.get("isMeta") is True
         synthetic = is_meta or record.get("rowSource") == "harness"
         has_results = interrupted = False
+        # Claude emits a separate harness notice on abort, including aborts during tools.
+        # A result can also carry the interrupted message ID; is_error alone is just a tool failure.
+        interrupted_id = record.get("interruptedMessageId")
+        marked_interrupt = isinstance(interrupted_id, str) and bool(interrupted_id)
         for block in blocks:
             if not isinstance(block, dict) or block.get("type") != "tool_result":
                 continue
@@ -221,7 +225,8 @@ class Transcript:
             if is_meta:
                 continue
             result = tool_result(record, block)
-            interrupted |= result["status"] != "completed" and text_content(block.get("content")).strip() in _INTERRUPTIONS
+            interrupted |= (marked_interrupt and result["status"] != "completed"
+                            and text_content(block.get("content")).strip() in _INTERRUPTIONS)
             tool_id = block.get("tool_use_id")
             item = self.items.get(tool_id) if isinstance(tool_id, str) else None
             if item and item["role"] == "tool":

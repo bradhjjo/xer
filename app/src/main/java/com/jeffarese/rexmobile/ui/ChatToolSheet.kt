@@ -79,11 +79,14 @@ private val sheetMono get() = ChatLook.code.copy(fontSize = 11.5.sp, lineHeight 
 internal fun ChatToolSheet(tools: List<ChatTool>, onDismiss: () -> Unit) {
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) { keyboard?.hide() }
-    var selected by rememberSaveable { mutableIntStateOf(if (tools.size == 1) 0 else -1) }
+    // The transcript keys each run by its first tool's ID. Pin the route at open time,
+    // but keep reading the live tool data from that row as more tools arrive.
+    val openedSingle = rememberSaveable { tools.size == 1 }
+    var selected by rememberSaveable { mutableIntStateOf(-1) }
     val detail = tools.getOrNull(selected)
-    when (tools.size) {
-        0 -> Unit
-        1 -> ToolDetailSheet(tools.single(), onDismiss)
+    when {
+        tools.isEmpty() -> Unit
+        openedSingle -> ToolDetailSheet(tools.first(), onDismiss)
         else -> {
             // Keep the group and its scroll position mounted. The detail dialog owns Android back
             // (including the system gesture); dismissing it reveals the group without reopening it.

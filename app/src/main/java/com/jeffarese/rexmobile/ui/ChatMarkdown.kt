@@ -49,18 +49,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -105,109 +100,6 @@ internal object ChatLook {
     val inlineCode get() = SpanStyle(fontFamily = RexFonts.monoFamily(), fontSize = 13.sp, color = chipText, fontFeatureSettings = NO_LIGATURES)
     /** JetBrains Mono joins => into one arrow; the Claude app shows the characters. */
     const val NO_LIGATURES = "liga 0, calt 0"
-}
-
-/** Annotation tag on inline code, so the chip behind it can be drawn from the text layout. */
-private const val CHIP = "chip"
-private const val CHIP_PAD = " "
-
-// Inline regex alternatives retry overlapping delimiter runs. Cap their work on streamed text.
-private const val MAX_INLINE_LENGTH = 2_048
-
-private val inlineToken = Regex(
-    """(?<escape>\\[!"#$%&'()*+,\-./:;<=>?@\[\]\\^_\x60{|}~])|""" +
-        """(?<ticks>\x60+)(?!\x60)(?<code>.*?)\k<ticks>(?!\x60)|""" +
-        """\[(?<label>[^\]\n]+)]\((?<target>(?:[^\s()]|\([^()\s]*\))++)(?:\s+"[^"]*")?\)|""" +
-        """<(?<angle>https?://[^<>\s]+)>|""" +
-        """(?<url>(?<![\w@./])(?:https?://|www\.)[^\s<>\x60]+)|""" +
-        """(?<both>\*{3}|(?<!\w)_{3})(?!\s)(?<bolditalic>.+?)(?<!\s)\k<both>|""" +
-        """(?<strong>\*{2}|(?<!\w)_{2})(?!\s)(?<bold>.+?)(?<!\s)\k<strong>(?!\*)|""" +
-        """(?<strike>~~?)(?![~\s])(?<deleted>.+?)(?<!\s)\k<strike>(?!~)|""" +
-        """(?<em>\*|(?<!\w)_)(?![\s*_])(?<italic>.+?)(?<!\s)\k<em>(?!\*)""",
-    RegexOption.IGNORE_CASE,
-)
-
-private fun trimBareUrl(url: String): String {
-    var end = url.length
-    var open = url.count { it == '(' }
-    var close = url.count { it == ')' }
-    while (end > 0) {
-        when (url[end - 1]) {
-            '.', ',', ':', ';', '!', '?', '*', '~', ']' -> end--
-            ')' -> {
-                if (close <= open) break
-                close--
-                end--
-            }
-            else -> break
-        }
-    }
-    return url.substring(0, end)
-}
-
-internal fun markdownInline(text: String): AnnotatedString = buildAnnotatedString { appendInline(text) }
-
-private fun AnnotatedString.Builder.appendInline(text: String, allowLinks: Boolean = true, depth: Int = 0) {
-    if (depth >= 16 || text.length > MAX_INLINE_LENGTH) {
-        append(text)
-        return
-    }
-    var start = 0
-    for (token in inlineToken.findAll(text)) {
-        append(text, start, token.range.first)
-        fun group(name: String) = token.groups[name]?.value
-        val code = group("code")
-        val label = group("label")
-        val angle = group("angle")
-        val bare = group("url")
-        when {
-            group("escape") != null -> append(token.value[1])
-            code != null -> {
-                val content = if (code.startsWith(' ') && code.endsWith(' ') && code.any { it != ' ' }) {
-                    code.drop(1).dropLast(1)
-                } else code
-                pushStringAnnotation(CHIP, "")
-                // The chip moves to the next line as a unit.
-                withStyle(ChatLook.inlineCode) { append(CHIP_PAD + content.replace(' ', '\u00a0') + CHIP_PAD) }
-                pop()
-            }
-            label != null -> appendLink(group("target").orEmpty(), allowLinks) {
-                appendInline(label, allowLinks = false, depth = depth + 1)
-            }
-            angle != null -> appendLink(angle, allowLinks) { append(angle) }
-            bare != null -> {
-                val destination = trimBareUrl(bare)
-                appendLink(destination, allowLinks) { append(destination) }
-                append(bare.drop(destination.length))
-            }
-            else -> {
-                val (content, style) = when {
-                    group("bolditalic") != null -> group("bolditalic") to SpanStyle(fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic)
-                    group("bold") != null -> group("bold") to SpanStyle(fontWeight = FontWeight.Bold)
-                    group("deleted") != null -> group("deleted") to SpanStyle(textDecoration = TextDecoration.LineThrough)
-                    else -> group("italic") to SpanStyle(fontStyle = FontStyle.Italic)
-                }
-                withStyle(style) { appendInline(content.orEmpty(), allowLinks, depth + 1) }
-            }
-        }
-        start = token.range.last + 1
-    }
-    append(text, start, text.length)
-}
-
-private fun AnnotatedString.Builder.appendLink(
-    destination: String,
-    allowLinks: Boolean,
-    content: AnnotatedString.Builder.() -> Unit,
-) {
-    val url = if (allowLinks) safeMarkdownUrl(destination) else null
-    if (url == null) {
-        content()
-    } else {
-        withLink(LinkAnnotation.Url(url, TextLinkStyles(
-            style = SpanStyle(color = ChatLook.chipText, textDecoration = TextDecoration.Underline),
-        )), content)
-    }
 }
 
 @Composable
@@ -275,12 +167,8 @@ private fun MarkdownBlocks(blocks: List<MarkdownBlock>, style: TextStyle) {
                 }.padding(start = 11.dp)) {
                     MarkdownBlocks(block.blocks, style.copy(color = ChatLook.muted))
                 }
-                is MarkdownBlock.Table -> {
-                    MarkdownTable(block, style)
-                    if (block.isTruncated) {
-                        Text("Table truncated", Modifier.padding(top = 4.dp), style = style.copy(color = ChatLook.muted))
-                    }
-                }
+                is MarkdownBlock.Table -> MarkdownTable(block, style)
+                is MarkdownBlock.RawTable -> ChatCodeBlock("Markdown table", block.text, raw = true)
                 MarkdownBlock.Rule -> HorizontalDivider(color = ChatLook.panelEdge)
             }
         }
@@ -381,10 +269,10 @@ private fun chipBoxes(layout: TextLayoutResult, start: Int, end: Int): List<Pair
 }
 
 @Composable
-internal fun ChatCodeBlock(language: String, text: String, modifier: Modifier = Modifier) {
+internal fun ChatCodeBlock(language: String, text: String, modifier: Modifier = Modifier, raw: Boolean = false) {
     val context = LocalContext.current
-    var wide by remember { mutableStateOf(false) }
-    val highlighted = remember(text, language) { highlightCode(text) }
+    var wide by remember(raw) { mutableStateOf(raw) }
+    val highlighted = remember(text, raw) { if (raw) AnnotatedString(text) else highlightCode(text) }
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(ChatLook.codeBody)) {
         Row(
             Modifier.fillMaxWidth().background(ChatLook.codeHeader).height(40.dp).padding(start = 16.dp, end = 13.5.dp),
@@ -435,14 +323,19 @@ private val keywords = setOf(
 private val builtins = setOf("require", "module", "exports", "console", "process", "print", "len", "range")
 
 private const val MAX_HIGHLIGHT_LINE_LENGTH = 2_048
+private const val MAX_HIGHLIGHT_BLOCK_LENGTH = 256 * 1024
 
 private val codeToken = Regex(
-    """(//[^\n]*|#[^\n]*|/\*[\s\S]*?\*/)|("(?:\\.|[^"\\\n])*+"|'(?:\\.|[^'\\\n])*+'|`(?:\\.|[^`\\])*+`)|""" +
+    """(//[^\n]*|#[^\n]*|/\*)|("(?:\\.|[^"\\\n])*+"|'(?:\\.|[^'\\\n])*+'|`(?:\\.|[^`\\])*+`)|""" +
         """\b(\d+(?:\.\d+)?)\b|([A-Za-z_$][\w$]*)""",
 )
 
 /** A small highlighter: comments, strings, numbers, keywords, calls, object keys and type-like names. */
 internal fun highlightCode(text: String): AnnotatedString = buildAnnotatedString {
+    if (text.length > MAX_HIGHLIGHT_BLOCK_LENGTH) {
+        append(text)
+        return@buildAnnotatedString
+    }
     // Preserve multiline tokens across ordinary lines; don't tokenize exceptionally long lines.
     var batchStart = 0
     var lineStart = 0
@@ -468,9 +361,16 @@ private fun AnnotatedString.Builder.appendHighlightedCode(text: String) {
     }
 
     var start = 0
-    for (match in codeToken.findAll(text)) {
-        append(text, start, match.range.first)
+    while (start < text.length) {
+        val match = codeToken.find(text, start) ?: break
+        val from = match.range.first
+        append(text, start, from)
         val (comment, string, number, word) = match.destructured
+        val end = if (comment == "/*") {
+            // Consume the rest of the batch if unfinished instead of retrying at nested openers.
+            val close = text.indexOf("*/", from + 2)
+            if (close < 0) text.length else close + 2
+        } else match.range.last + 1
         val color = when {
             comment.isNotEmpty() -> if (comment.startsWith("#") && match.range.first > 0 && text[match.range.first - 1] != '\n' &&
                 text.substring(text.lastIndexOf('\n', match.range.first - 1) + 1, match.range.first).isNotBlank()) null else commentColor
@@ -489,8 +389,8 @@ private fun AnnotatedString.Builder.appendHighlightedCode(text: String) {
                 }
             }
         }
-        if (color == null) append(match.value) else withStyle(SpanStyle(color = color)) { append(match.value) }
-        start = match.range.last + 1
+        if (color == null) append(text, from, end) else withStyle(SpanStyle(color = color)) { append(text, from, end) }
+        start = end
     }
     append(text, start, text.length)
 }
