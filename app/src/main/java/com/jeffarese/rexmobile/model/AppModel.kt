@@ -611,7 +611,7 @@ class AppModel(
 
     /** By its title and the end of its id: every block id starts alike. */
     private fun terminalName(t: RemoteTerminal): String {
-        val title = t.host.state.value.blocks[t.blockId]?.terminalTitle.orEmpty().take(40)
+        val title = t.host.state.value.blocks[t.blockId]?.title.orEmpty().take(40)
         return "block …" + t.blockId.takeLast(4) + if (title.isNotBlank()) " \"$title\"" else ""
     }
 

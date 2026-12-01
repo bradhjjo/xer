@@ -329,7 +329,7 @@ internal fun TabOverview(
                                     .padding(horizontal = 16.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(it.label.ifBlank { it.sessionId }, color = Rex.text, fontWeight = FontWeight.SemiBold,
+                                TitleText(it.label.ifBlank { it.sessionId }, color = Rex.text, fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(16.dp), tint = Rex.textDim)
                             }
@@ -337,7 +337,7 @@ internal fun TabOverview(
                                 sessions.forEachIndexed { index, item ->
                                     val selected = pager.currentPage == index
                                     DropdownMenuItem(
-                                        text = { Text(item.label.ifBlank { item.sessionId }) },
+                                        text = { TitleText(item.label.ifBlank { item.sessionId }) },
                                         trailingIcon = { if (selected) Icon(Icons.Outlined.Check, "Current page") },
                                         onClick = {
                                             sessionMenu = false
@@ -405,7 +405,7 @@ private fun OverviewCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ProgramIcon(programOf(meta), 22.dp)
-            Text(title, Modifier.weight(1f, fill = false), color = if (active) Rex.text else Rex.textDim,
+            TitleText(title, Modifier.weight(1f, fill = false), color = if (active) Rex.text else Rex.textDim,
                 fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (working) WorkingDots()
         }

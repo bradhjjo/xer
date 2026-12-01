@@ -746,7 +746,7 @@ internal fun TerminalScreen(
                         otherTabs.forEach { tab ->
                             val otherMeta = state.blocks[representativeBlock(tab, state.blocks)]
                             DropdownMenuItem(
-                                text = { Text(windowTitle(tab, otherMeta), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                text = { TitleText(windowTitle(tab, otherMeta), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 leadingIcon = { ProgramIcon(programOf(otherMeta), size = 20.dp) },
                                 onClick = {
                                     menu = false
@@ -914,12 +914,12 @@ internal fun TerminalTopBar(
         ) {
             ProgramIcon(program, size = 28.dp)
             Column(Modifier.weight(1f)) {
-                Text(
+                TitleText(
                     title, color = Rex.text, fontWeight = FontWeight.SemiBold,
                     fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
+                    TitleText(
                         session, color = Rex.textDim, fontSize = 12.sp, maxLines = 1,
                         overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
                     )

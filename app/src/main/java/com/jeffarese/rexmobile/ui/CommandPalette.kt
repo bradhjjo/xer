@@ -336,9 +336,9 @@ internal fun CommandPalette(
                                                     close(command.run)
                                                 }.padding(horizontal = 16.dp, vertical = 10.dp),
                                         ) {
-                                            Text(command.title, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            TitleText(command.title, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             command.subtitle?.let {
-                                                Text(it, color = Rex.textDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                TitleText(it, color = Rex.textDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
                                         }
                                     }

@@ -131,22 +131,20 @@ class HostConnectionTest {
     }
 
     @Test
-    fun alertTitlesDropSpinnersBeforeChoosingAFallback() {
-        rex.block("b1").title = "⠋ Shell job"
-        rex.block("b1").statuses = listOf(status("claude", "working", "⠙ Agent job"))
+    fun terminalAndAgentTitlesKeepBrailleFrames() {
+        rex.block("b1").title = "π ⠙ Shell job"
+        rex.block("b1").statuses = listOf(status("omp", "working", "π ⠸ Agent job"))
         host.connect()
-        waitFor("the title and status") { host.state.value.blocks["b1"]?.taskTitle == "Agent job" }
+        waitFor("the initial titles") {
+            host.state.value.blocks["b1"]?.let { it.title == "π ⠙ Shell job" && it.taskTitle == "π ⠸ Agent job" } == true
+        }
 
         val control = rex.controls.last()
-        control.blockEvent("b1", "bell", buildJsonObject {})
-        control.blockEvent("b1", "program_status_changed", buildJsonObject { put("record", status("claude", "done", "⠹")) })
-        control.blockEvent("b1", "title_changed", buildJsonObject { put("title", "⠸") })
-        control.blockEvent("b1", "bell", buildJsonObject {})
-        control.blockEvent("b1", "desktop_notification", buildJsonObject { put("title", "⠼ Notice"); put("body", "Body") })
-        control.blockEvent("b1", "desktop_notification", buildJsonObject { put("title", "⠴") })
-        waitFor("the alerts") { alerts.size == 5 }
-        assertEquals(listOf("Agent job", "Shell job", "Terminal", "Notice", "Notification"), alerts.map { it.title })
-        assertEquals("Body", alerts[3].body)
+        control.blockEvent("b1", "title_changed", buildJsonObject { put("title", "π ⢰ Shell job") })
+        control.blockEvent("b1", "program_status_changed", buildJsonObject { put("record", status("omp", "working", "π ⣠ Agent job")) })
+        waitFor("the next frames") {
+            host.state.value.blocks["b1"]?.let { it.title == "π ⢰ Shell job" && it.taskTitle == "π ⣠ Agent job" } == true
+        }
     }
 
     @Test

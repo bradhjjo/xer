@@ -80,7 +80,7 @@ private val DEFAULT_WINDOW_LABEL = Regex("^Window [0-9a-f]{6,}$")
 fun blockTitle(meta: BlockMeta?, fallback: String = "Terminal"): String {
     if (meta == null) return fallback
     meta.taskTitle?.let { return it }
-    val title = meta.terminalTitle
+    val title = meta.title.trim()
     val program = displayProgram(meta)
     if (title.isNotEmpty() && !title.equals(program, ignoreCase = true) && !looksLikePrompt(title)) return title
     return program.ifBlank { fallback }

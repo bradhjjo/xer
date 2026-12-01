@@ -205,7 +205,7 @@ internal fun AlertCard(
                 Text(what, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 hostLabel?.let { Text(" · $it", color = Rex.textFaint, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
-            Text(alert.title, color = Rex.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            TitleText(alert.title, color = Rex.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             alert.body?.takeIf { it.isNotBlank() }?.let {
                 Text(it, color = Rex.textDim, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }

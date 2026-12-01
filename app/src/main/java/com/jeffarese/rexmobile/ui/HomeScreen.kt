@@ -138,7 +138,6 @@ import com.jeffarese.rexmobile.model.INVALID_HOST_ADDRESS
 import com.jeffarese.rexmobile.model.Liveness
 import com.jeffarese.rexmobile.model.PanePrompt
 import com.jeffarese.rexmobile.model.PanePrompts
-import com.jeffarese.rexmobile.model.displayTitle
 import com.jeffarese.rexmobile.rex.ProgramStatus
 import com.jeffarese.rexmobile.rex.RexCallException
 import com.jeffarese.rexmobile.rex.SessionSummary
@@ -632,7 +631,7 @@ private fun matches(w: WindowView, metas: Map<String, BlockMeta>, q: String): Bo
     val needle = q.trim().lowercase()
     return (w.label?.lowercase()?.contains(needle) == true) || w.blocks.any { b ->
         val m = metas[b.blockId] ?: return@any false
-        listOfNotNull(m.terminalTitle, m.taskTitle, m.process, prettyPath(m.pwd), displayProgram(m)).any { it.lowercase().contains(needle) }
+        listOfNotNull(m.title, m.taskTitle, m.process, prettyPath(m.pwd), displayProgram(m)).any { it.lowercase().contains(needle) }
     }
 }
 
@@ -772,11 +771,11 @@ private fun AgentCard(
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(title, color = Rex.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        TitleText(title, color = Rex.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         AnimatedContent(
                             taskLine, contentKey = { it != null }, transitionSpec = { Motion.crossFade() }, label = "agent task",
                         ) { line ->
-                            if (line != null) Text(line, color = Rex.textDim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (line != null) TitleText(line, color = Rex.textDim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         AnimatedContent(
                             detail, contentKey = { it != null }, transitionSpec = { Motion.crossFade() }, label = "agent detail",
@@ -847,7 +846,7 @@ internal fun agentDetail(meta: BlockMeta, title: String): String? {
 internal fun subtasks(meta: BlockMeta, top: ProgramStatus?, title: String): List<ProgramStatus> =
     meta.statuses.filter { it !== top && it.id != null && it.state != "idle" && !isTitled(it, title) }
 
-private fun isTitled(s: ProgramStatus, title: String) = s.displayTitle?.trim().equals(title.trim(), ignoreCase = true)
+private fun isTitled(s: ProgramStatus, title: String) = s.title?.trim().equals(title.trim(), ignoreCase = true)
 
 /** A notification ("title · body") without a leading [title] the card already shows; null if that was all of it. */
 internal fun withoutTitle(text: String?, title: String): String? {
@@ -885,8 +884,8 @@ private fun Subtasks(meta: BlockMeta, top: ProgramStatus?, title: String) {
             Row(Modifier.padding(start = (depth * 12).dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(6.dp).clip(CircleShape).background(statusColor(s.state)))
                 Spacer(Modifier.width(8.dp))
-                Text(
-                    s.displayTitle ?: s.id.substringAfterLast('/'),
+                TitleText(
+                    s.title?.takeIf { it.isNotBlank() } ?: s.id.substringAfterLast('/'),
                     color = Rex.textDim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
                 )
                 val what = s.msg ?: kindText(s) ?: s.progress?.let { "$it%" }
@@ -1123,7 +1122,7 @@ private fun SessionHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AnimatedContent(label, Modifier.weight(1f), transitionSpec = { Motion.crossFade() }, label = "session title") { title ->
-            Text(title, color = Rex.textDim, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            TitleText(title, color = Rex.textDim, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         IconButton(onClick = onAdd, enabled = !adding) {
             if (adding) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 1.5.dp, color = Rex.textDim)
@@ -1376,9 +1375,10 @@ private fun WindowRow(w: WindowView, metas: Map<String, BlockMeta>, live: Boolea
         Spacer(Modifier.width(12.dp))
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             AnimatedContent(
-                title, Modifier.weight(1f, fill = false), transitionSpec = { Motion.crossFade() }, label = "tab title",
+                title, Modifier.weight(1f, fill = false), contentKey = ::titleAnimationKey,
+                transitionSpec = { Motion.crossFade() }, label = "tab title",
             ) { name ->
-                Text(
+                TitleText(
                     name, color = if (meta?.exited == true) Rex.textDim else Rex.text, fontSize = 16.sp, maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
