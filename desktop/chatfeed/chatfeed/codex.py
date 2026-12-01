@@ -1,10 +1,11 @@
 """Read a Codex CLI rollout, not exec --json or app-server notifications."""
 from datetime import datetime, timezone
-import json
 import re
 
+from .detail import detail, display_text
 
-TEXT_TYPES = {'Text', 'text', 'input_text', 'output_text'}
+
+TEXT_TYPES = {'Text', 'text', 'input_text', 'output_text', 'InputText', 'OutputText'}
 CALL_TYPES = {'custom_tool_call', 'function_call', 'local_shell_call'}
 OUTPUT_TYPES = {'custom_tool_call_output', 'function_call_output'}
 TYPED_TOOLS = {'CommandExecution', 'McpToolCall', 'DynamicToolCall'}
@@ -29,18 +30,27 @@ def fragments(value):
 def short(value):
     if value is None:
         return None
-    if not isinstance(value, str):
-        value = json.dumps(value, ensure_ascii=False, separators=(',', ':'))
     value = ' '.join(value.split())
     return value if len(value) <= 240 else value[:239] + '…'
 
 
 def output_text(value):
     if isinstance(value, dict):
-        return fragments(value.get('content')) or value.get('message') or value
+        # MCP results carry protocol blocks in `content`. Do not fall back to
+        # serializing the envelope (including attachments and other metadata).
+        content = value.get('content')
+        if isinstance(content, list):
+            value = content
+        elif isinstance(content, str) and content:
+            return content
+        else:
+            return value.get('message') or value
     if isinstance(value, list):
-        # Tool blocks are distinct (message blocks, by contrast, are joined verbatim).
-        return '\n'.join(filter(None, (fragments([block]) for block in value))) or value
+        # Codex's structured output variant is an array of content blocks;
+        # strings (including strings that look like JSON arrays) are separate.
+        text = '\n'.join(block['text'] for block in value if isinstance(block, dict)
+                         and block.get('type') in TEXT_TYPES and isinstance(block.get('text'), str))
+        return text or None
     return value
 
 
@@ -92,7 +102,9 @@ class Rollout:
             yield row
 
     def tool(self, item_id, turn, name, args, result, status, ts):
-        tool = dict(name=name, input=short(args) or '', output=short(result), status=status)
+        args, result = display_text(args, compact=True), display_text(result, compact=True)
+        tool = dict(name=name, input=short(args) or '', output=short(result), status=status,
+                    **detail('input', args), **detail('output', result))
         yield from self.store(item_id, turn, 'tool', '', ts, tool)
 
     def finish(self, item_id, result, status):
@@ -100,7 +112,9 @@ class Rollout:
         tool = row['tool'] if row else None
         if tool is None or tool['status'] != 'running':
             return
-        yield from self.tool(item_id, row['turn'], tool['name'], tool['input'], result, status, row['ts'])
+        result = display_text(result, compact=True)
+        finished = {**tool, 'output': short(result), 'status': status, **detail('output', result)}
+        yield from self.store(item_id, row['turn'], 'tool', '', row['ts'], finished)
 
     def typed_tool(self, item, turn, ts):
         kind, native_id = item['type'], item.get('id')

@@ -1,6 +1,8 @@
 """HTTP transport and shared per-pane SSE history."""
 
 import argparse
+from collections import deque
+from hashlib import sha256
 import ipaddress
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -13,6 +15,7 @@ from threading import Lock
 import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from .detail import utf8_prefix
 from .parsers import Parser
 from .resolver import Resolver, Unsupported, run_json
 
@@ -20,12 +23,46 @@ from .resolver import Resolver, Unsupported, run_json
 VERSION = "0.4.21"
 RESOLVE_INTERVAL = 2
 PING_INTERVAL = 15
+MAX_EVENT_BYTES = 256 * 1024
+# A replay can also include hello, reset and synced. Reserve room for all three.
+MAX_HISTORY_BYTES = 4 * 1024 * 1024 - 3 * MAX_EVENT_BYTES
+
+
+def short_metadata(text):
+    if not isinstance(text, str):
+        return text
+    prefix, clipped = utf8_prefix(text, 512)
+    return prefix + '…' + sha256(text.encode('utf-8', errors='backslashreplace')).hexdigest() if clipped else text
 
 
 def sse(event, data):
+    wire = encode_sse(event, data)
+    if len(wire) <= MAX_EVENT_BYTES:
+        return wire
+    # Control messages contain only scalar metadata. Items are fitted before
+    # entering the replay window, including when ASCII JSON escaping expands text.
+    return encode_sse(event, {key: short_metadata(value) for key, value in data.items()})
+
+
+def encode_sse(event, data):
     # ASCII escaping keeps every payload on one line, even with unusual log characters.
     payload = json.dumps(data, separators=(",", ":"))
     return f"event: {event}\ndata: {payload}\n\n".encode("utf-8")
+
+
+def fit_item(row):
+    # Shorten pathological IDs consistently, so replacements and turns still join.
+    row = {key: value if key in ('text', 'tool') else short_metadata(value)
+           for key, value in row.items()}
+    if row['tool'] is not None:
+        name = row['tool']['name']
+        row['tool'] = {**row['tool'], 'name': short_metadata(name) if isinstance(name, str) else 'tool'}
+    size = len(encode_sse('item', row))
+    if size > MAX_EVENT_BYTES:
+        prefix, clipped = utf8_prefix(row['text'], 8 * 1024)
+        row['text'] = prefix + ('…' if clipped else '')
+        size = len(encode_sse('item', row))
+    return row, size
 
 
 def parse_since(value):
@@ -81,14 +118,27 @@ class Pane:
         self.offset = 0
         self.anchor = b""
         self.parser = None
-        self.history = []
+        self.history = deque()
+        self.history_bytes = 0
+        self.seq = 0
         self.carried_clear = False
 
     def start_generation(self):
         # An integer (xer keeps it as a Long) that a restarted service never repeats.
         self.generation = next_generation()
-        self.history = []
+        self.history.clear()
+        self.history_bytes = 0
+        self.seq = 0
         self.carried_clear = False
+
+    def append(self, row):
+        self.seq += 1
+        row, size = fit_item({**row, 'seq': self.seq})
+        while self.history and self.history_bytes + size > MAX_HISTORY_BYTES:
+            _, expired_size = self.history.popleft()
+            self.history_bytes -= expired_size
+        self.history.append((row, size))
+        self.history_bytes += size
 
     def switch_session(self, session):
         previous = self.session
@@ -99,7 +149,7 @@ class Pane:
                 self.read_log()
             except OSError:
                 pass
-            last = self.history[-1] if self.history else None
+            last = self.history[-1][0] if self.history else None
             if last and last.get("noticeKind") == "context_cleared" and last["id"] in self.parser.items:
                 carried = last
         self.session = session
@@ -117,6 +167,7 @@ class Pane:
                 self.session = None
                 self.parser = None
                 self.history.clear()
+                self.history_bytes = 0
                 return
             if session != self.session:
                 carried = self.switch_session(session)
@@ -148,7 +199,7 @@ class Pane:
                 self.parser = Parser(self.session.agent)
                 self.start_generation()
                 if carried:
-                    self.history.append({**carried, "seq": 1})
+                    self.append(carried)
                     self.carried_clear = True
 
             source.seek(self.offset)
@@ -160,15 +211,15 @@ class Pane:
                 self.offset += len(data)
                 self.anchor = (self.anchor + data)[-64:]
                 remaining -= len(data)
-                updates = self.parser.feed(data)
-                if self.parser.reset:
-                    self.start_generation()
-                for row in updates:
+                for row in self.parser.iter_updates(data):
+                    if row is None:
+                        self.start_generation()
+                        continue
                     if self.carried_clear:
                         self.carried_clear = False
                         if row.get("noticeKind") == "context_cleared":
                             continue
-                    self.history.append({**row, "seq": len(self.history) + 1})
+                    self.append(row)
 
     def events(self, cursor, *, announced, previous_reason):
         """Return a consistent set of events and the next streaming cursor."""
@@ -179,16 +230,18 @@ class Pane:
                 return events, cursor, False, self.reason
 
             events = []
-            size = len(self.history)
+            size = self.seq
+            floor = self.history[0][0]['seq'] - 1 if self.history else size
             generation = self.generation
-            valid = cursor is not None and cursor[0] == generation and cursor[1] <= size
+            valid = cursor is not None and cursor[0] == generation and floor <= cursor[1] <= size
             if not announced or not valid:
                 events.append(("hello", {"pane": self.pane, "agent": self.session.agent,
                                          "session": self.session.session, "generation": generation}))
             if not valid:
                 events.append(("reset", {"generation": generation}))
-            start = cursor[1] if valid else 0
-            events.extend(("item", row) for row in self.history[start:])
+            start = cursor[1] if valid else floor
+            if start < size:
+                events.extend(("item", row) for row, _ in self.history if row['seq'] > start)
             if not announced or not valid:
                 events.append(("synced", {"generation": generation, "seq": size}))
             return events, (generation, size), True, None

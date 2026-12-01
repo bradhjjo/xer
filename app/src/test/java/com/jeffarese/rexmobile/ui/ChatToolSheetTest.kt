@@ -19,6 +19,11 @@ class ChatToolSheetTest {
             toolCodeRows("41\tx\n50\ty", numberedRead = true))
     }
 
+    @Test fun truncatedReadKeepsOriginalNumbersEvenIfTheLastGutterIsCutOff() {
+        assertEquals(listOf(ToolCodeRow(318, "\t indented"), ToolCodeRow(319, "partial")),
+            toolCodeRows("  318→\t indented\n  319→partial\n   32", numberedRead = true, truncated = true))
+    }
+
     @Test fun collapsedReadUsesValidatedJsonBoundaryNotNumbersInsideContent() {
         val json = """{"test":"echo payment tests: 2 failed"}"""
         assertEquals(listOf(ToolCodeRow(1, json), ToolCodeRow(2, "")),

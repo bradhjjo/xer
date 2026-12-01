@@ -44,7 +44,18 @@ data class ChatTool(
     val output: String? = null,
     /** running, completed, error or denied. */
     val status: String,
-)
+    /** Optional whitespace-preserving prefixes for the detail sheet, not the feed preview. */
+    val inputDetail: String? = null,
+    val outputDetail: String? = null,
+    val inputTruncated: Boolean = false,
+    val outputTruncated: Boolean = false,
+) {
+    internal val hasDetail get() = inputDetail != null || outputDetail != null
+
+    internal fun withoutDetail() = copy(
+        inputDetail = null, outputDetail = null, inputTruncated = false, outputTruncated = false,
+    )
+}
 
 sealed interface ChatFeedStatus {
     /** The host has no chat feed address in its settings. */

@@ -182,12 +182,17 @@ private fun ToolGroupRow(tool: ChatTool, onClick: () -> Unit) {
 @Composable
 private fun ToolDetailSheet(tool: ChatTool, onDismiss: () -> Unit) {
     val command = isCommandTool(tool.name)
-    val input = tool.input?.takeIf { it.isNotBlank() }
-    val commandLines = rememberToolLines(if (command) input else null)
-    val outputLines = rememberToolLines(tool.output,
-        numberedRead = tool.name.equals("Read", ignoreCase = true) && tool.status == "completed")
+    val input = tool.inputDetail ?: tool.input?.takeIf { it.isNotBlank() }
+    val inlineInput = !command && !tool.inputTruncated && (tool.inputDetail == null ||
+        (isPathTool(tool.name) && input != null && input.length <= 240 &&
+            input.none { it == '\r' || it == '\n' || it == '\t' }))
+    val inputLines = rememberToolLines(if (inlineInput) null else input)
+    val output = tool.outputDetail ?: tool.output
+    val outputLines = rememberToolLines(output,
+        numberedRead = tool.name.equals("Read", ignoreCase = true) && tool.status == "completed",
+        truncated = tool.outputTruncated)
     ToolSheetFrame(tool.name, toolStatusLabel(tool.status), toolStatusColor(tool.status), onDismiss) {
-        if (!command && input != null) {
+        if (inlineInput && input != null) {
             Box(Modifier.fillMaxWidth().height(32.dp).padding(horizontal = 12.dp),
                 contentAlignment = Alignment.CenterStart) {
                 if (isPathTool(tool.name)) ToolPath(input)
@@ -196,10 +201,14 @@ private fun ToolDetailSheet(tool: ChatTool, onDismiss: () -> Unit) {
             SheetDivider()
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-            if (command && input != null) {
-                item(key = "command-label") { ToolSectionLabel("Command") }
-                toolCode("command", commandLines)
-                if (outputLines.isNotEmpty()) item(key = "output-label") { ToolSectionLabel("Output") }
+            if (!inlineInput && input != null) {
+                item(key = "input-label") {
+                    ToolSectionLabel(if (command) "Command" else "Input", tool.inputTruncated)
+                }
+                toolCode("input", inputLines)
+            }
+            if (tool.outputTruncated || (!inlineInput && input != null && output != null)) {
+                item(key = "output-label") { ToolSectionLabel("Output", tool.outputTruncated) }
             }
             toolCode("output", outputLines)
         }
@@ -207,8 +216,8 @@ private fun ToolDetailSheet(tool: ChatTool, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun ToolSectionLabel(label: String) {
-    Text(label, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+private fun ToolSectionLabel(label: String, truncated: Boolean) {
+    Text(if (truncated) "$label truncated (16 KiB limit)" else label, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
         fontSize = 11.sp, color = sheetSubtle)
 }
 
@@ -266,13 +275,13 @@ private fun toolStatusColor(status: String) = when (status) {
 }
 
 @Composable
-private fun rememberToolLines(text: String?, numberedRead: Boolean = false): List<ToolCodeRow> {
+private fun rememberToolLines(text: String?, numberedRead: Boolean = false, truncated: Boolean = false): List<ToolCodeRow> {
     // Start immediately for the usual small preview. For larger results, index on a worker and
     // leave highlighting/layout to the lazy items, including for very long unbroken lines.
     if (text == null) return emptyList()
-    if (text.length <= 4096) return remember(text, numberedRead) { toolCodeRows(text, numberedRead) }
-    val rows by produceState(emptyList<ToolCodeRow>(), text, numberedRead) {
-        value = withContext(Dispatchers.Default) { toolCodeRows(text, numberedRead) }
+    if (text.length <= 4096) return remember(text, numberedRead, truncated) { toolCodeRows(text, numberedRead, truncated) }
+    val rows by produceState(emptyList<ToolCodeRow>(), text, numberedRead, truncated) {
+        value = withContext(Dispatchers.Default) { toolCodeRows(text, numberedRead, truncated) }
     }
     return rows
 }
@@ -300,14 +309,15 @@ private fun ToolCodeLine(row: ToolCodeRow, gutter: Dp) {
 
 internal data class ToolCodeRow(val lineNumber: Int, val text: String, val continuation: Boolean = false)
 
-private val numberedReadLine = Regex("""^ *([0-9]{1,9})\t(.*)$""")
+private val numberedReadLine = Regex("""^ *([0-9]{1,9})[\t→](.*)$""")
+private val partialReadGutter = Regex("""^ *[0-9]{0,9}$""")
 private val flattenedReadJson = Regex("""^([0-9]{1,9}) ([{\[].*[}\]])(?: ([0-9]{1,9}))?$""")
 private const val TOOL_ROW_LIMIT = 512
 
-internal fun toolCodeRows(text: String, numberedRead: Boolean = false): List<ToolCodeRow> {
+internal fun toolCodeRows(text: String, numberedRead: Boolean = false, truncated: Boolean = false): List<ToolCodeRow> {
     if (text.isEmpty()) return emptyList()
     val lines = text.lines()
-    val numbered = if (numberedRead) readToolRows(lines) else null
+    val numbered = if (numberedRead) readToolRows(lines, truncated) else null
     return buildList {
         for (index in 0 until (numbered?.size ?: lines.size)) {
             val number = numbered?.get(index)?.lineNumber ?: index + 1
@@ -323,7 +333,7 @@ internal fun toolCodeRows(text: String, numberedRead: Boolean = false): List<Too
     }
 }
 
-private fun readToolRows(lines: List<String>): List<ToolCodeRow>? {
+private fun readToolRows(lines: List<String>, truncated: Boolean): List<ToolCodeRow>? {
     // Claude Read can supply its own `lineNumber\tcontents` gutter. Keep its starting offset.
     val tabbed = buildList<ToolCodeRow> {
         for (line in lines) {
@@ -335,8 +345,9 @@ private fun readToolRows(lines: List<String>): List<ToolCodeRow>? {
     }
     if (tabbed.isNotEmpty()) {
         if (tabbed.size == lines.size) return tabbed
-        if (tabbed.size == lines.size - 1 && lines.last().isEmpty()) {
-            return tabbed + ToolCodeRow(tabbed.last().lineNumber + 1, "")
+        if (tabbed.size == lines.size - 1) {
+            if (truncated && partialReadGutter.matches(lines.last())) return tabbed
+            if (lines.last().isEmpty()) return tabbed + ToolCodeRow(tabbed.last().lineNumber + 1, "")
         }
     }
     // Older feeds collapse whitespace. Only unwrap when a complete single-line JSON value gives

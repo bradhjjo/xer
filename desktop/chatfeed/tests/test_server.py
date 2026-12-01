@@ -11,7 +11,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from chatfeed.resolver import SessionFile, Unsupported
-from chatfeed.server import Pane, Server, authorized, listen_address, node_login, parse_since, sse
+from chatfeed.server import MAX_EVENT_BYTES, MAX_HISTORY_BYTES, Pane, Server, authorized, listen_address, node_login, parse_since, sse
 
 
 class FixedResolver:
@@ -63,6 +63,31 @@ class PaneTest(unittest.TestCase):
         for cursor in [(-1, 1), (first[0], 99)]:
             self.assertEqual([name for name, _ in self.read(cursor)[0]],
                              ["hello", "reset", "item", "item", "item", "synced"])
+
+    def test_large_results_bound_wire_replay_and_handle_stale_cursors(self):
+        _, first, _, _ = self.read()
+        # NUL becomes six ASCII bytes in JSON for every input byte.
+        large = '\0' * (16 * 1024)
+        with self.path.open('a') as log:
+            for i in range(40):
+                log.write(json.dumps(dict(type='assistant', message={'content': [
+                    dict(type='tool_use', id=str(i), name='Bash', input={'command': large}),
+                ]})) + '\n')
+                log.write(line('result-' + str(i), [dict(type='tool_result', tool_use_id=str(i), content=large)]))
+            log.write(line('oversized', '🚀' * MAX_EVENT_BYTES))
+        replay, latest, _, _ = self.read(first, announced=True)
+        self.assertEqual(latest, (first[0], 82))
+        self.assertEqual([name for name, _ in replay[:2]], ['hello', 'reset'])
+        self.assertEqual(replay[-1][0], 'synced')
+        self.assertGreater(replay[2][1]['seq'], 2)
+        self.assertTrue(replay[-2][1]['text'].endswith('…'))
+        frames = [sse(name, row) for name, row in replay]
+        self.assertLessEqual(max(map(len, frames)), MAX_EVENT_BYTES)
+        self.assertLessEqual(sum(map(len, frames)), 4 * 1024 * 1024)
+        self.assertLessEqual(self.pane.history_bytes, MAX_HISTORY_BYTES)
+        self.assertEqual(self.pane.history_bytes, sum(map(len, frames[2:-1])))
+        tail, _, _, _ = self.read((latest[0], latest[1] - 1), announced=True)
+        self.assertEqual([(name, row['seq']) for name, row in tail], [('item', latest[1])])
 
     def test_session_change_and_unsupported_recovery(self):
         with patch("chatfeed.server.time.monotonic") as clock:

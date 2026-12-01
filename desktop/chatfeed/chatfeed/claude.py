@@ -1,7 +1,8 @@
 """Normalize a Claude Code 2.1.332 transcript into chat JSONL."""
 
-import json
 import re
+
+from .detail import detail, display_text
 
 
 _COMMAND_TAG = r"command-(?:name|message|args)|local-command-[\w-]+"
@@ -25,9 +26,10 @@ def _wrappers(tags):
 
 _INJECTED_TEXT = _wrappers(_INJECTED_TAG)
 _USER_WRAPPER = _wrappers(f"{_COMMAND_TAG}|{_INJECTED_TAG}")
+_APPENDED_WRAPPER = re.compile(rf"\r?\n\r?\n(?=<(?:{_INJECTED_TAG})(?=[\s/>]))")
 
 
-def _whole_message_wrappers(text):
+def _whole_message_wrappers(text, pattern=_USER_WRAPPER):
     """Recognize a transcript envelope, not XML-like text embedded in a prompt."""
     wrappers = []
     pos = 0
@@ -35,7 +37,7 @@ def _whole_message_wrappers(text):
         if text[pos].isspace():
             pos += 1
             continue
-        match = _USER_WRAPPER.match(text, pos)
+        match = pattern.match(text, pos)
         if not match:
             return []
         wrappers.append(match)
@@ -53,6 +55,29 @@ def text_content(content):
             and isinstance(block.get("text"), str)
         )
     return ""
+
+
+def _without_appended_reminders(text):
+    # Claude appends its own wrapper after a blank line, outside the result.
+    # Do not scan inline or numbered Read lines, or accept an incomplete tag.
+    for separator in _APPENDED_WRAPPER.finditer(text):
+        if _whole_message_wrappers(text[separator.end():], _INJECTED_TEXT):
+            return text[:separator.start()]
+    return text
+
+
+def tool_result_text(content):
+    if isinstance(content, list):
+        blocks = [block['text'] for block in content if isinstance(block, dict)
+                  and block.get('type') == 'text' and isinstance(block.get('text'), str)]
+        # Separate trailing text blocks can carry Claude's injected context. Keep
+        # wrapper-looking strings when they occur inside the actual result text.
+        while len(blocks) > 1 and _whole_message_wrappers(blocks[-1], _INJECTED_TEXT):
+            blocks.pop()
+        if blocks:
+            blocks[-1] = _without_appended_reminders(blocks[-1])
+        return '\n'.join(blocks)
+    return _without_appended_reminders(content) if isinstance(content, str) else ''
 
 
 def summary(text, limit):
@@ -75,10 +100,8 @@ def tool_input(name, value):
         else:
             preferred = None
         if isinstance(preferred, str) and preferred:
-            return summary(preferred, 160)
-    if value is None:
-        return ""
-    return summary(value if isinstance(value, str) else json.dumps(value, ensure_ascii=False), 160)
+            return display_text(preferred)
+    return display_text(value)
 
 
 def tool_result(record, block):
@@ -91,15 +114,17 @@ def tool_result(record, block):
         or (isinstance(decision, dict) and decision.get("decision") == "deny")
     )
     status = "denied" if denied else "error" if block.get("is_error") is True else "completed"
-    text = result if denied and isinstance(result, str) else text_content(block.get("content"))
-    if not text.strip():
+    text = _without_appended_reminders(result) if denied and isinstance(result, str) else tool_result_text(block.get("content"))
+    if not text:
         if isinstance(result, str):
-            text = result
+            text = _without_appended_reminders(result)
         elif isinstance(result, dict):
             text = "\n".join(
-                result[key] for key in ("stdout", "stderr") if isinstance(result.get(key), str)
+                _without_appended_reminders(result[key]) for key in ("stdout", "stderr")
+                if isinstance(result.get(key), str)
             )
-    return {"status": status, "output": summary(text, 200) or None}
+    text = display_text(text) or ""
+    return {"status": status, "output": summary(text, 200) or None, **detail("output", text)}
 
 
 class Transcript:
@@ -198,7 +223,10 @@ class Transcript:
                     continue
                 previous = self.items.get(tool_id)
                 tool = dict(previous["tool"]) if previous else {"output": None, "status": "running"}
-                tool.update(name=name, input=tool_input(name, block.get("input")))
+                text = tool_input(name, block.get("input")) or ""
+                tool.pop("inputDetail", None)
+                tool.pop("inputTruncated", None)
+                tool.update(name=name, input=summary(text, 160), **detail("input", text))
                 item = self.item(tool_id, record, "tool", tool=tool)
                 if previous:
                     item["turn"], item["ts"] = previous["turn"], previous["ts"]
@@ -230,7 +258,9 @@ class Transcript:
             tool_id = block.get("tool_use_id")
             item = self.items.get(tool_id) if isinstance(tool_id, str) else None
             if item and item["role"] == "tool":
-                yield {**item, "tool": {**item["tool"], **result}}
+                tool = {key: value for key, value in item["tool"].items()
+                        if key not in ("outputDetail", "outputTruncated")}
+                yield {**item, "tool": {**tool, **result}}
         if has_results:
             if interrupted:
                 yield from self.notice("turn_interrupted", record, offset)
