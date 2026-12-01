@@ -88,6 +88,31 @@ class PaneTest(unittest.TestCase):
             self.assertEqual(rows[2][1]["id"], "fresh")
             self.assertNotEqual(first[0], cursor[0])
 
+    def test_clear_logged_on_both_sides_of_a_session_change_replays_once(self):
+        with patch("chatfeed.server.time.monotonic") as clock:
+            clock.return_value = 0
+            _, first, _, _ = self.read()
+            with self.path.open("a") as output:
+                output.write(json.dumps(dict(type="system", subtype="local_command", uuid="clear-old",
+                                             commandRun={"command": "clear"})) + "\n")
+            new_log = self.path.with_name("new.jsonl")
+            new_log.touch()
+            self.resolver.session = SessionFile("claude", "s2", new_log)
+            clock.return_value = 2
+            rows, cursor, _, _ = self.read(first, announced=True)
+            self.assertNotEqual(first[0], cursor[0])
+            self.assertEqual([name for name, _ in rows], ["hello", "reset", "item", "synced"])
+            self.assertEqual((rows[2][1]["noticeKind"], rows[2][1]["seq"]), ("context_cleared", 1))
+            with new_log.open("a") as output:
+                output.write(line("clear-new", "<command-name>/clear</command-name>"))
+                output.write(line("fresh", "new session"))
+            updates, resumed, _, _ = self.read(cursor, announced=True)
+            self.assertEqual([(name, row["id"], row["seq"]) for name, row in updates], [("item", "fresh", 2)])
+            replay, _, _, _ = self.read()
+            self.assertEqual([row["text"] for name, row in replay if name == "item"],
+                             ["Context cleared", "new session"])
+            self.assertEqual(self.read(resumed, announced=True)[0], [])
+
     def test_rewrite_and_inode_replacement_rotate_generation(self):
         _, first, _, _ = self.read()
         self.path.write_text(line("v", "world"))

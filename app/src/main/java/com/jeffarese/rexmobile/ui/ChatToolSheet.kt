@@ -1,0 +1,351 @@
+package com.jeffarese.rexmobile.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.jeffarese.rexmobile.chat.ChatTool
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+
+private val sheetRule = Color(0xff282826)
+private val sheetHandle = Color(0xff393836)
+private val sheetCode = Color(0xff20201e)
+private val sheetSubtle = Color(0xffcbcabd)
+private val sheetMono get() = ChatLook.code.copy(fontSize = 11.5.sp, lineHeight = 16.5.sp, letterSpacing = 0.sp)
+
+@Composable
+internal fun ChatToolSheet(tools: List<ChatTool>, onDismiss: () -> Unit) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) { keyboard?.hide() }
+    var selected by rememberSaveable { mutableIntStateOf(if (tools.size == 1) 0 else -1) }
+    val detail = tools.getOrNull(selected)
+    when (tools.size) {
+        0 -> Unit
+        1 -> ToolDetailSheet(tools.single(), onDismiss)
+        else -> {
+            // Keep the group and its scroll position mounted. The detail dialog owns Android back
+            // (including the system gesture); dismissing it reveals the group without reopening it.
+            ToolSheetFrame("Tools", "${tools.size} tools", sheetSubtle, onDismiss,
+                scrim = if (detail == null) ToolSheetScrim else Color.Transparent) {
+                LazyColumn(Modifier.weight(1f)) {
+                    itemsIndexed(tools) { index, tool ->
+                        ToolGroupRow(tool) { selected = index }
+                    }
+                }
+            }
+            if (detail != null) ToolDetailSheet(detail) { selected = -1 }
+        }
+    }
+}
+
+private val ToolSheetScrim = Color.Black.copy(alpha = 0.32f)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ToolSheetFrame(
+    title: String,
+    subtitle: String,
+    subtitleColor: Color,
+    onDismiss: () -> Unit,
+    scrim: Color = ToolSheetScrim,
+    body: @Composable ColumnScope.() -> Unit,
+) {
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    // Match the reference's roughly 345dp of sheet on a phone, without crowding shorter windows.
+    val height = (LocalConfiguration.current.screenHeightDp * 0.444f).dp.coerceIn(168.dp, 420.dp)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = state,
+        shape = RoundedCornerShape(topStart = 44.dp, topEnd = 44.dp),
+        containerColor = ChatLook.panel,
+        contentColor = ChatLook.text,
+        scrimColor = scrim,
+        contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
+        dragHandle = {
+            Box(Modifier.fillMaxWidth().height(16.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(36.dp, 5.dp).background(sheetHandle, RoundedCornerShape(50)))
+            }
+        },
+    ) {
+        Column(Modifier.fillMaxWidth().height(height - 16.dp)) {
+            Box(Modifier.fillMaxWidth().height(48.dp)) {
+                IconButton(onClick = onDismiss, Modifier.align(Alignment.CenterStart).padding(start = 14.dp)
+                    .semantics { contentDescription = "Close tool sheet" }) {
+                    Canvas(Modifier.size(15.dp)) {
+                        drawLine(ChatLook.text, Offset.Zero, Offset(size.width, size.height), 1.5.dp.toPx(), StrokeCap.Round)
+                        drawLine(ChatLook.text, Offset(0f, size.height), Offset(size.width, 0f), 1.5.dp.toPx(), StrokeCap.Round)
+                    }
+                }
+                Column(Modifier.align(Alignment.Center).padding(start = 62.dp, end = 62.dp, bottom = 3.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(title, style = TextStyle(fontSize = 17.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(subtitle, style = TextStyle(fontSize = 13.5.sp, lineHeight = 19.sp), color = subtitleColor,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            SheetDivider()
+            body()
+        }
+        Spacer(Modifier.fillMaxWidth().background(ChatLook.outside).windowInsetsBottomHeight(WindowInsets.navigationBars))
+    }
+}
+
+@Composable
+private fun SheetDivider() = HorizontalDivider(thickness = Dp.Hairline, color = sheetRule)
+
+@Composable
+private fun ToolGroupRow(tool: ChatTool, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick)
+            .heightIn(min = 60.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(tool.name, style = ChatLook.body, fontWeight = FontWeight.Medium)
+            tool.input?.takeIf { it.isNotBlank() }?.let {
+                if (isPathTool(tool.name)) ToolPath(it)
+                else Text(it, style = sheetMono, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Text(toolStatusLabel(tool.status), fontSize = 12.sp, color = toolStatusColor(tool.status))
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(20.dp), tint = sheetSubtle)
+    }
+    SheetDivider()
+}
+
+@Composable
+private fun ToolDetailSheet(tool: ChatTool, onDismiss: () -> Unit) {
+    val command = isCommandTool(tool.name)
+    val input = tool.input?.takeIf { it.isNotBlank() }
+    val commandLines = rememberToolLines(if (command) input else null)
+    val outputLines = rememberToolLines(tool.output,
+        numberedRead = tool.name.equals("Read", ignoreCase = true) && tool.status == "completed")
+    ToolSheetFrame(tool.name, toolStatusLabel(tool.status), toolStatusColor(tool.status), onDismiss) {
+        if (!command && input != null) {
+            Box(Modifier.fillMaxWidth().height(32.dp).padding(horizontal = 12.dp),
+                contentAlignment = Alignment.CenterStart) {
+                if (isPathTool(tool.name)) ToolPath(input)
+                else Text(input, style = sheetMono, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            SheetDivider()
+        }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+            if (command && input != null) {
+                item(key = "command-label") { ToolSectionLabel("Command") }
+                toolCode("command", commandLines)
+                if (outputLines.isNotEmpty()) item(key = "output-label") { ToolSectionLabel("Output") }
+            }
+            toolCode("output", outputLines)
+        }
+    }
+}
+
+@Composable
+private fun ToolSectionLabel(label: String) {
+    Text(label, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+        fontSize = 11.sp, color = sheetSubtle)
+}
+
+@Composable
+private fun ToolPath(path: String) {
+    BoxWithConstraints {
+        val available = with(LocalDensity.current) { maxWidth.roundToPx() }
+        val style = sheetMono
+        val measurer = rememberTextMeasurer(cacheSize = 0)
+        val display = remember(path, available, style, measurer) {
+            val start = toolPathSuffix(path) { candidate ->
+                measurer.measure(candidate, style, softWrap = false, maxLines = 1).size.width <= available
+            }
+            val startOfName = maxOf(start, toolFileNameStart(path))
+            buildAnnotatedString {
+                withStyle(SpanStyle(color = sheetSubtle)) {
+                    if (start != 0) append('…')
+                    append(path, start, startOfName)
+                }
+                withStyle(SpanStyle(color = ChatLook.text)) { append(path, startOfName, path.length) }
+            }
+        }
+        Text(display, style = style, maxLines = 1, softWrap = false)
+    }
+}
+
+/** Compose 1.7 only supports end ellipsis; measure the longest suffix that fits instead. */
+internal fun toolPathSuffix(path: String, fits: (String) -> Boolean): Int {
+    if (fits(path)) return 0
+    var start = 1
+    var end = path.length
+    while (start < end) {
+        val middle = start + (end - start) / 2
+        if (fits("…" + path.substring(middle))) end = middle else start = middle + 1
+    }
+    return if (start < path.length && path[start].isLowSurrogate()) start + 1 else start
+}
+
+internal fun toolFileNameStart(path: String) = maxOf(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1
+
+internal fun isCommandTool(name: String) = toolKind(name) == ToolKind.COMMAND ||
+    name.equals("PowerShell", ignoreCase = true)
+
+private fun isPathTool(name: String) = when (name.lowercase()) {
+    "read", "view", "notebookread", "edit", "multiedit", "write", "notebookedit" -> true
+    else -> false
+}
+
+internal fun toolStatusLabel(status: String) = status.replaceFirstChar { it.uppercase() }
+
+private fun toolStatusColor(status: String) = when (status) {
+    "running" -> ChatLook.working
+    "denied", "error", "failed" -> ChatLook.error
+    else -> sheetSubtle
+}
+
+@Composable
+private fun rememberToolLines(text: String?, numberedRead: Boolean = false): List<ToolCodeRow> {
+    // Start immediately for the usual small preview. For larger results, index on a worker and
+    // leave highlighting/layout to the lazy items, including for very long unbroken lines.
+    if (text == null) return emptyList()
+    if (text.length <= 4096) return remember(text, numberedRead) { toolCodeRows(text, numberedRead) }
+    val rows by produceState(emptyList<ToolCodeRow>(), text, numberedRead) {
+        value = withContext(Dispatchers.Default) { toolCodeRows(text, numberedRead) }
+    }
+    return rows
+}
+
+private fun LazyListScope.toolCode(section: String, rows: List<ToolCodeRow>) {
+    val digits = rows.lastOrNull()?.lineNumber?.toString()?.length ?: 1
+    val gutter = (32 + 7 * (digits - 1)).dp
+    itemsIndexed(rows, key = { index, _ -> "$section-$index" }, contentType = { _, _ -> "code" }) { _, row ->
+        ToolCodeLine(row, gutter)
+    }
+}
+
+@Composable
+private fun ToolCodeLine(row: ToolCodeRow, gutter: Dp) {
+    val highlighted = remember(row.text) { highlightCode(row.text) }
+    Row(Modifier.fillMaxWidth().heightIn(min = 16.5.dp).background(sheetCode).drawBehind {
+        val x = gutter.toPx()
+        drawLine(sheetRule, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
+    }) {
+        Text(if (row.continuation) "" else row.lineNumber.toString(),
+            Modifier.width(gutter), style = sheetMono, color = sheetSubtle, textAlign = TextAlign.Center)
+        Text(highlighted, Modifier.weight(1f).padding(start = 10.dp, end = 8.dp), style = sheetMono)
+    }
+}
+
+internal data class ToolCodeRow(val lineNumber: Int, val text: String, val continuation: Boolean = false)
+
+private val numberedReadLine = Regex("""^ *([0-9]{1,9})\t(.*)$""")
+private val flattenedReadJson = Regex("""^([0-9]{1,9}) ([{\[].*[}\]])(?: ([0-9]{1,9}))?$""")
+private const val TOOL_ROW_LIMIT = 512
+
+internal fun toolCodeRows(text: String, numberedRead: Boolean = false): List<ToolCodeRow> {
+    if (text.isEmpty()) return emptyList()
+    val lines = text.lines()
+    val numbered = if (numberedRead) readToolRows(lines) else null
+    return buildList {
+        for (index in 0 until (numbered?.size ?: lines.size)) {
+            val number = numbered?.get(index)?.lineNumber ?: index + 1
+            val line = numbered?.get(index)?.text ?: lines[index]
+            var from = 0
+            do {
+                var end = minOf(from + TOOL_ROW_LIMIT, line.length)
+                if (end < line.length && line[end - 1].isHighSurrogate() && line[end].isLowSurrogate()) end--
+                add(ToolCodeRow(number, line.substring(from, end), continuation = from != 0))
+                from = end
+            } while (from < line.length)
+        }
+    }
+}
+
+private fun readToolRows(lines: List<String>): List<ToolCodeRow>? {
+    // Claude Read can supply its own `lineNumber\tcontents` gutter. Keep its starting offset.
+    val tabbed = buildList<ToolCodeRow> {
+        for (line in lines) {
+            val match = numberedReadLine.matchEntire(line) ?: break
+            val number = match.groupValues[1].toInt()
+            if (isNotEmpty() && number != last().lineNumber + 1) break
+            add(ToolCodeRow(number, match.groupValues[2]))
+        }
+    }
+    if (tabbed.isNotEmpty()) {
+        if (tabbed.size == lines.size) return tabbed
+        if (tabbed.size == lines.size - 1 && lines.last().isEmpty()) {
+            return tabbed + ToolCodeRow(tabbed.last().lineNumber + 1, "")
+        }
+    }
+    // Older feeds collapse whitespace. Only unwrap when a complete single-line JSON value gives
+    // us an unambiguous boundary; don't guess splits in arbitrary file contents or command output.
+    val single = lines.singleOrNull() ?: return null
+    if (single.length > 4096) return null
+    val match = flattenedReadJson.matchEntire(single) ?: return null
+    val (first, payload, trailing) = match.destructured
+    val number = first.toInt()
+    if (trailing.isNotEmpty() && trailing.toInt() != number + 1) return null
+    val json = runCatching { Json.parseToJsonElement(payload) }.getOrNull()
+    if (json !is JsonObject && json !is JsonArray) return null
+    val row = ToolCodeRow(number, payload)
+    return if (trailing.isEmpty()) listOf(row) else listOf(row, ToolCodeRow(number + 1, ""))
+}

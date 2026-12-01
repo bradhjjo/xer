@@ -26,7 +26,16 @@ data class ChatItem(
     /** Timing for the turn opened by this user item, when supplied by the agent log. */
     val durationMs: Long? = null,
     val thinkingDurationMs: Long? = null,
+    /** Optional session divider kind. Unknown kinds still display as plain notices. */
+    val noticeKind: String? = null,
 )
+
+internal val ChatItem.isSessionNotice: Boolean
+    get() = role == "notice" && when (noticeKind) {
+        "context_cleared", "context_compacted", "turn_interrupted" -> true
+        null -> text.trim() == "[Request interrupted by user]"
+        else -> false
+    }
 
 @Serializable
 data class ChatTool(

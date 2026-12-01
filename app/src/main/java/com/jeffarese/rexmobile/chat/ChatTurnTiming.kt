@@ -5,8 +5,8 @@ import java.time.Instant
 import java.time.format.DateTimeParseException
 
 internal fun latestTurnDone(items: List<ChatItem>): String? {
-    val start = items.indexOfLast { it.role == "user" }
-    if (start < 0) return null
+    val start = items.indexOfLast { it.role == "user" || it.isSessionNotice }
+    if (start < 0 || items[start].role != "user") return null
     val user = items[start]
     val elapsed = user.durationMs?.takeIf { it >= 0 } ?: elapsedFromItems(items, start) ?: return null
     val thinking = user.thinkingDurationMs?.takeIf { it >= 0 }?.let { (it + 500) / 1000 }

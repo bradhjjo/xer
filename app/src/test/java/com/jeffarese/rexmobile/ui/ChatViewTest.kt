@@ -11,7 +11,10 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -156,16 +159,70 @@ class ChatViewTest {
         rule.onNodeWithText("and a link", substring = true).assertIsDisplayed()
         val runningRow = rule.onNode(hasText("Running") and hasClickAction())
         runningRow.performClick()
-        rule.onNodeWithText("Tool activity").assertIsDisplayed()
-        listOf("Search", "Completed", "Error", "Denied", "file.txt", "File contents").forEach {
+        rule.onNodeWithText("4 tools").assertIsDisplayed()
+        listOf("Search", "Completed", "Error", "Denied", "file.txt").forEach {
             rule.onNodeWithText(it).assertIsDisplayed()
         }
-        rule.onNodeWithContentDescription("Close tool activity").performClick()
+        rule.onNodeWithText("File contents").assertDoesNotExist()
+        rule.onNode(hasText("file.txt") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        rule.onNodeWithText("File contents").assertIsDisplayed()
+        val detail = hasAnyAncestor(hasAnyDescendant(hasText("File contents")))
+        rule.onNode(hasContentDescription("Close tool sheet") and detail).performSemanticsAction(SemanticsActions.OnClick)
+        rule.onNodeWithText("File contents").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Close tool sheet").performSemanticsAction(SemanticsActions.OnClick)
+        rule.onNodeWithText("4 tools").assertDoesNotExist()
         rule.runOnIdle { state = state.copy(status = ChatFeedStatus.Offline("retrying")) }
         rule.onNodeWithText("Chat offline · retrying").assertIsDisplayed()
         rule.onNodeWithText("Agent notice").assertIsDisplayed()
         runningRow.performSemanticsAction(SemanticsActions.OnClick)
-        rule.onNodeWithText("File contents").assertIsDisplayed()
+        rule.onNodeWithText("4 tools").assertIsDisplayed()
+    }
+
+    @Test
+    fun readSheetRendersThePathAndNumberedOutputAndCanBeClosed() {
+        var open by mutableStateOf(true)
+        val path = "/nested/project/folder/file.json"
+        val contents = """{"test":"echo hi"}"""
+        rule.setContent { RexTheme {
+            if (open) ChatToolSheet(listOf(ChatTool("Read", path, "1 $contents 2", "completed"))) { open = false }
+        } }
+        listOf("Read", "Completed", path, "1", contents, "2").forEach { rule.onNodeWithText(it).assertIsDisplayed() }
+        rule.onNodeWithContentDescription("Close tool sheet").performSemanticsAction(SemanticsActions.OnClick)
+        rule.onNodeWithText(contents).assertDoesNotExist()
+    }
+
+    @Test
+    fun commandSheetUpdatesFromRunningToFailedAndKeepsTheOutput() {
+        var tool by mutableStateOf(ChatTool("Bash", input = "echo one\necho two", status = "running"))
+        rule.setContent { RexTheme { ChatToolSheet(listOf(tool)) {} } }
+        rule.onNodeWithText("Running").assertIsDisplayed()
+        rule.onNodeWithText("echo one").assertIsDisplayed()
+        rule.onNodeWithText("echo two").assertIsDisplayed()
+        rule.runOnIdle { tool = tool.copy(status = "error", output = "first line\nsecond line") }
+        rule.onNodeWithText("Running").assertDoesNotExist()
+        rule.onNodeWithText("Error").assertIsDisplayed()
+        rule.onNodeWithText("echo two").assertIsDisplayed()
+        rule.onNodeWithText("first line").assertIsDisplayed()
+        rule.onNodeWithText("second line").assertIsDisplayed()
+    }
+
+    @Test
+    fun sessionDividersSeparateGroupedToolsAndFailuresAreVisibleBeforeOpeningDetails() {
+        fun tool(id: String, name: String, status: String = "completed") =
+            ChatItem(id, role = "tool", tool = ChatTool(name, status = status))
+        val state = ChatFeedState(ChatFeedStatus.Live, agent = "claude", items = listOf(
+            ChatItem("clear", role = "notice", text = "Context cleared", noticeKind = "context_cleared"),
+            tool("c1", "Bash"), tool("c2", "PowerShell"), tool("r1", "Read"), tool("r2", "Read"),
+            ChatItem("compact", role = "notice", text = "Context compacted", noticeKind = "context_compacted"),
+            tool("e1", "Edit"), tool("e2", "Write", "error"),
+            ChatItem("stop", role = "notice", text = "[Request interrupted by user]"),
+        ))
+        rule.setContent { RexTheme { ChatView(state, LazyListState(), false, {}, null, Modifier.fillMaxSize()) } }
+        for (text in listOf("Context cleared", "Read 2 files, ran 2 commands", "Context compacted",
+            "Failed · Edited 2 files", "Turn interrupted")) {
+            rule.onNodeWithText(text).assertIsDisplayed()
+        }
+        rule.onNodeWithText("[Request interrupted by user]").assertDoesNotExist()
     }
 
     @Test
@@ -424,11 +481,11 @@ class ChatViewTest {
         )
         assertEquals(
             listOf(MarkdownBlock.Paragraph("Opening")) +
-                (1..6).map { MarkdownBlock.Heading("Level $it") } +
+                (1..6).map { MarkdownBlock.Heading("Level $it", it) } +
                 listOf(
                     MarkdownBlock.Paragraph("#tag ####### Literal `## Inline` is literal"),
                     MarkdownBlock.Code("sh", "## Fenced"),
-                    MarkdownBlock.Heading("Keep #inside and `#code`"),
+                    MarkdownBlock.Heading("Keep #inside and `#code`", 3),
                 ),
             blocks,
         )

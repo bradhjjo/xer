@@ -61,6 +61,104 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(final, {**next_user, "durationMs": 39000})
         self.assertEqual(list(parser.items), ["u", "u2"])
 
+    def test_claude_session_notices_without_synthetic_user_bubbles(self):
+        parser = Parser("claude")
+
+        def user(uuid, content, **fields):
+            return dict(type="user", uuid=uuid, message={"content": content}, **fields)
+
+        rows = parser.feed(lines(
+            user("clear", "<command-name>/clear</command-name><command-args></command-args>", isMeta=True),
+            dict(type="system", subtype="local_command", uuid="duplicate", commandRun={"command": "clear"}),
+            user("input", [
+                {"type": "text", "text": "<SYSTEM> is literal"},
+                {"type": "text", "text": "Keep this <system-reminder>hidden</system-reminder>please"},
+            ]),
+            user("stdout", "<local-command-stdout>private</local-command-stdout>"),
+            user("command", "<command-message>help</command-message><command-args />"),
+            user("hooks", '<claude-code-hook-result status="ok">private</claude-code-hook-result>'
+                          '<user-prompt-submit-hook>private</user-prompt-submit-hook>'),
+            user("wrapped", "<local-command-caveat>do not show</local-command-caveat>"),
+            dict(type="system", subtype="compact_boundary", uuid="compact", isMeta=True),
+            user("summary", "private compacted summary", isCompactSummary=True),
+            user("work", "Continue"),
+            dict(type="assistant", uuid="a", message={"content": [
+                {"type": "tool_use", "id": "call", "name": "Bash"},
+            ]}),
+            user("tool-stop", [{"type": "tool_result", "tool_use_id": "call", "is_error": True,
+                                "content": "[Request interrupted by user for tool use]"}]),
+            user("stop-again", "[Request interrupted by user]", rowSource="harness"),
+            dict(type="system", subtype="turn_duration", durationMs=500),
+            user("next", "Next"),
+            user("stop", "[Request interrupted by user]", rowSource="harness", isMeta=True),
+        ))
+        self.assertEqual([(row["id"], row["role"], row.get("noticeKind"), row["text"]) for row in rows], [
+            ("clear", "notice", "context_cleared", "Context cleared"),
+            ("input", "user", None, "<SYSTEM> is literal\nKeep this <system-reminder>hidden</system-reminder>please"),
+            ("compact", "notice", "context_compacted", "Context compacted"),
+            ("work", "user", None, "Continue"),
+            ("call", "tool", None, ""),
+            ("call", "tool", None, ""),
+            ("tool-stop", "notice", "turn_interrupted", "Turn interrupted"),
+            ("next", "user", None, "Next"),
+            ("stop", "notice", "turn_interrupted", "Turn interrupted"),
+        ])
+        self.assertEqual(rows[5]["tool"]["status"], "error")
+        self.assertEqual(rows[6]["turn"], "work")
+        self.assertEqual(rows[8]["turn"], "next")
+        self.assertFalse(parser.reset)
+
+    def test_claude_keeps_literal_tags_and_interruption_markers_in_user_prompts(self):
+        prompts = (
+            "Explain what <system-reminder> means and when to use it.",
+            "<system-reminder>",
+            "Explain what <command-name> means.",
+            "<command-name>/clear</command-name> is an example, not an instruction.",
+            "<claude-code-hook-result> has no closing tag here. Keep this text.",
+            "Explain <user-prompt-submit-hook>this</user-prompt-submit-hook>.",
+            "[Request interrupted by user]",
+            "[Request interrupted by user for tool use]",
+        )
+        for text in prompts:
+            with self.subTest(text=text):
+                parser = Parser("claude")
+                row, = parser.feed(lines(dict(type="user", uuid="u", message={"content": text})))
+                self.assertEqual((row["role"], row["text"], row["turn"]), ("user", text, "u"))
+
+    def test_claude_local_command_stdout_preserves_text_after_unclosed_tag(self):
+        parser = Parser("claude")
+        row, = parser.feed(lines(dict(
+            type="system", subtype="local_command", uuid="result",
+            content="<local-command-stdout><system-reminder>private</system-reminder>"
+                    "Output <system-reminder> keep this</local-command-stdout>",
+        )))
+        self.assertEqual((row["role"], row["text"]), ("notice", "Output <system-reminder> keep this"))
+
+    def test_claude_successful_tool_stdout_does_not_interrupt_turn(self):
+        for marker, mixed_content in (
+            ("[Request interrupted by user]", False),
+            ("[Request interrupted by user for tool use]", True),
+        ):
+            with self.subTest(marker=marker, mixed_content=mixed_content):
+                parser = Parser("claude")
+                blocks = [{"type": "tool_result", "tool_use_id": "call", "is_error": False, "content": marker}]
+                if mixed_content:
+                    blocks.insert(0, {"type": "text", "text": marker})
+                rows = parser.feed(lines(
+                    dict(type="user", uuid="u", message={"content": "Continue"}),
+                    dict(type="assistant", uuid="a", message={"content": [
+                        {"type": "tool_use", "id": "call", "name": "Bash"},
+                    ]}),
+                    dict(type="user", uuid="result", message={"content": blocks}),
+                    dict(type="assistant", uuid="reply", message={"content": [{"type": "text", "text": "Done"}]}),
+                    dict(type="system", subtype="turn_duration", durationMs=500),
+                ))
+                self.assertEqual([row["id"] for row in rows], ["u", "call", "call", "reply", "u"])
+                self.assertEqual(rows[2]["tool"]["status"], "completed")
+                self.assertEqual(rows[2]["tool"]["output"], marker)
+                self.assertEqual(rows[3]["turn"], "u")
+                self.assertEqual(rows[4]["durationMs"], 500)
+
     def test_codex_chunked_lines_and_tool_updates(self):
         parser = Parser("codex")
 
