@@ -8,22 +8,25 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import com.jeffarese.rexmobile.terminal.RemoteTerminal
 import com.jeffarese.rexmobile.terminal.ScreenInfo
 import com.jeffarese.rexmobile.terminal.ScreenPrompt
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.delay
 
 /** Both overlays use the same pending answer, keyed by the raw screen menu, not its display text. */
 internal class PromptAnswers {
-    class Pending(val prompt: ScreenPrompt)
+    class Pending(val prompt: ScreenPrompt, val delivery: Deferred<Boolean>)
     var pending by mutableStateOf<Pending?>(null)
         private set
 
-    fun blocks(prompt: ScreenPrompt): Boolean = pending?.prompt?.sameAs(prompt) == true
+    fun blocks(prompt: ScreenPrompt): Boolean = pending?.prompt?.sameAnswerMenu(prompt) == true
 
-    fun mark(prompt: ScreenPrompt) { pending = Pending(prompt) }
+    fun mark(prompt: ScreenPrompt, delivery: Deferred<Boolean>) { pending = Pending(prompt, delivery) }
 
     fun observe(prompt: ScreenPrompt?) {
-        if (prompt == null || !blocks(prompt)) pending = null
+        // A reconnect clears the cache, but doesn't prove the previous menu left.
+        if (prompt != null && !blocks(prompt)) pending = null
     }
 
     fun expire(answer: Pending) {
@@ -32,26 +35,30 @@ internal class PromptAnswers {
 }
 
 @Composable
-internal fun rememberPromptAnswers(info: State<ScreenInfo>, pane: Any? = null): PromptAnswers {
-    val answers = remember(info, pane) { PromptAnswers() }
+internal fun rememberPromptAnswers(info: State<ScreenInfo>, terminal: RemoteTerminal? = null): PromptAnswers {
+    val answers = remember(info, terminal) { PromptAnswers() }
     LaunchedEffect(info, answers) {
         snapshotFlow { info.value.prompt }.collect(answers::observe)
     }
     val pending = answers.pending
     LaunchedEffect(pending) {
-        if (pending != null) {
-            delay(1500L) // The existing Terminal retry window for an answer lost in transit.
+        if (pending != null && pending.delivery.await()) {
+            delay(1500L) // Start the existing retry delay only once delivery has finished.
+            if (terminal != null) {
+                // Don't re-arm from the debounced cache or in the middle of a redraw.
+                var live = terminal.refreshPromptInfo()
+                while (live == null) {
+                    delay(120L)
+                    live = terminal.refreshPromptInfo()
+                }
+                if (live.prompt?.sameAnswerMenu(pending.prompt) != true) {
+                    // refreshPromptInfo has already removed/replaced the old card.
+                    answers.expire(pending)
+                    return@LaunchedEffect
+                }
+            }
             answers.expire(pending)
         }
     }
     return answers
 }
-
-/** Moving the highlight (and changing its preview) doesn't make this a different menu. */
-private fun ScreenPrompt.sameAs(other: ScreenPrompt): Boolean =
-    this == other || unhighlighted() == other.unhighlighted()
-
-private fun ScreenPrompt.unhighlighted() = copy(
-    options = options.map { it.copy(selected = false) }, preview = preview?.let { emptyList() },
-    contextHasTopRule = true,
-)

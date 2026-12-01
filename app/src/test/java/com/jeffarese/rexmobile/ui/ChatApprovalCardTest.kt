@@ -27,6 +27,8 @@ import com.jeffarese.rexmobile.terminal.QuestionTab
 import com.jeffarese.rexmobile.terminal.ScreenInfo
 import com.jeffarese.rexmobile.terminal.ScreenPrompt
 import com.jeffarese.rexmobile.terminal.ScreenReader
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -136,8 +138,8 @@ class ChatApprovalMappingTest {
             " This command requires approval", "", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " Esc to cancel")
         val raw = ScreenReader.read(lines, -1).prompt!!
         assertEquals(emptyList<String>(), raw.context)
-        assertEquals(listOf("Bash command", "npm test"), approvalContext(raw, lines))
-        assertEquals(emptyList<String>(), approvalContext(raw.copy(options = raw.options.reversed()), lines))
+        assertEquals(listOf("Bash command", "npm test"), ScreenReader.approvalContext(raw, lines))
+        assertEquals(emptyList<String>(), ScreenReader.approvalContext(raw.copy(options = raw.options.reversed()), lines))
     }
 }
 
@@ -164,7 +166,10 @@ class ChatApprovalCardTest {
                     ChatCardLayout(Modifier.fillMaxSize(), transcript = { Box(Modifier.fillMaxSize()) }, card = {
                         BottomOverlay(info, live.value, null, { false }, {}, { prompt, o ->
                             attempts++
-                            accept && prompt.menuKeys(prompt.options.indexOf(o)) != null && chosen.add(o)
+                            if (accept && prompt.menuKeys(prompt.options.indexOf(o)) != null) {
+                                chosen.add(o)
+                                CompletableDeferred(true)
+                            } else null
                         }, promptsOnly = true, chatApprovalsOnly = true, claudeApprovals = true, chatToolName = "Bash",
                             chatCanChoose = { immediatelyLive }, onReviewInTerminal = { reviews++ })
                     })
@@ -198,11 +203,12 @@ class ChatApprovalCardTest {
     }
 
     @Test
-    fun theTwoOverlaysHoldTheSameAnswerInBothDirections() {
+    fun bothOverlaysBlockTheSameAnswerUntilDeliveryThenTheFullRetryDelay() {
         val chat = mutableStateOf(true)
+        val delivery = CompletableDeferred<Boolean>()
         rule.setContent { RexTheme {
             val shared = rememberPromptAnswers(info)
-            val choose: (ScreenPrompt, PromptOption) -> Boolean = { _, option -> chosen.add(option) }
+            val choose: (ScreenPrompt, PromptOption) -> Deferred<Boolean> = { _, option -> chosen.add(option); delivery }
             if (chat.value) {
                 BottomOverlay(info, true, null, { false }, {}, choose, claudeApprovals = true,
                     answers = shared, onReviewInTerminal = {})
@@ -215,8 +221,14 @@ class ChatApprovalCardTest {
         rule.mainClock.advanceTimeBy(600)
         deny.performClick()
         rule.runOnIdle { chat.value = false }
+        rule.mainClock.advanceTimeBy(3200)
         no.assertDoesNotExist()
-        rule.mainClock.advanceTimeBy(1600)
+        rule.runOnIdle { chat.value = true }
+        deny.assertIsNotEnabled()
+        rule.runOnIdle { delivery.complete(true); chat.value = false }
+        rule.mainClock.advanceTimeBy(1300)
+        no.assertDoesNotExist()
+        rule.mainClock.advanceTimeBy(650)
         no.assertIsDisplayed().performClick()
         rule.runOnIdle { chat.value = true }
         deny.assertIsNotEnabled()

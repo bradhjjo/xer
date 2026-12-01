@@ -36,7 +36,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jeffarese.rexmobile.terminal.PromptOption
 import com.jeffarese.rexmobile.terminal.ScreenPrompt
-import com.jeffarese.rexmobile.terminal.ScreenReader
 
 internal data class ChatApproval(
     val title: String,
@@ -61,18 +60,6 @@ private val permissionQuestion = Regex(
     "do you want to (?:proceed|(?:run|create|edit|overwrite|write|fetch|allow|use|read) .+)\\?",
     RegexOption.IGNORE_CASE,
 )
-
-/** A Bash risk notice can separate the usual context block from its question. Reuse the
- * screen reader without that notice, but only trust the context of the exact live menu. */
-internal fun approvalContext(prompt: ScreenPrompt, lines: List<String>): List<String> {
-    if (prompt.context.isNotEmpty()) return prompt.context
-    val notice = lines.indexOfLast { it.trim() == "This command requires approval" }
-    if (notice < 1 || lines[notice - 1].trim().let { it.length < 3 || it.any { c -> c != '╌' } }) return emptyList()
-    val read = ScreenReader.read(lines.filterIndexed { i, _ -> i != notice }, cursorRow = -1).prompt ?: return emptyList()
-    return read.context.takeIf {
-        read.contextHasTopRule && read.copy(context = emptyList()) == prompt && it.firstOrNull() == "Bash command"
-    }.orEmpty()
-}
 
 /** Only relabel the unambiguous one-time approval and denial. Other choices keep the scope
  * and order stated by the terminal. The feed can identify a tool, but not its complete input. */

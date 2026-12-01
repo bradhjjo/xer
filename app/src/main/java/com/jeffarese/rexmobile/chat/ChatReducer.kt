@@ -8,6 +8,7 @@ internal sealed interface ChatEvent {
     @Serializable data class Hello(val agent: String, val generation: Long) : ChatEvent
     @Serializable data class Reset(val generation: Long) : ChatEvent
     data class Item(val item: ChatItem) : ChatEvent
+    data object OversizedItem : ChatEvent
     @Serializable data class Synced(val generation: Long, val seq: Long) : ChatEvent
     @Serializable data class Unsupported(val reason: String) : ChatEvent
 }
@@ -18,7 +19,7 @@ internal fun ChatSseEvent.decode(): ChatEvent? = try {
     when (name) {
         "hello" -> chatJson.decodeFromString<ChatEvent.Hello>(data)
         "reset" -> chatJson.decodeFromString<ChatEvent.Reset>(data)
-        "item" -> ChatEvent.Item(chatJson.decodeFromString<ChatItem>(data))
+        "item" -> if (oversized) ChatEvent.OversizedItem else ChatEvent.Item(chatJson.decodeFromString<ChatItem>(data))
         "synced" -> chatJson.decodeFromString<ChatEvent.Synced>(data)
         "unsupported" -> chatJson.decodeFromString<ChatEvent.Unsupported>(data)
         else -> null
@@ -33,8 +34,9 @@ internal class ChatTimeline private constructor(
     private val seq: Long?,
     private val index: Map<String, Int>,
     private val detailPositions: Set<Int>,
+    private val oversizedSinceCursor: Int,
 ) {
-    constructor() : this(ChatFeedState(), null, emptyMap(), emptySet())
+    constructor() : this(ChatFeedState(), null, emptyMap(), emptySet(), 0)
 
     val cursor: String? get() = seq?.let { "${state.generation}:$it" }
 
@@ -47,6 +49,7 @@ internal class ChatTimeline private constructor(
         var agent = state.agent
         var generation = state.generation
         var seq = this.seq
+        var oversized = oversizedSinceCursor
         var items = state.items
         var index = this.index
         var editedItems: MutableList<ChatItem>? = null
@@ -57,6 +60,7 @@ internal class ChatTimeline private constructor(
         fun reset(newGeneration: Long) {
             generation = newGeneration
             seq = 0
+            oversized = 0
             items = emptyList()
             index = emptyMap()
             editedItems = null
@@ -68,6 +72,7 @@ internal class ChatTimeline private constructor(
         for (event in events) when (event) {
             is ChatEvent.Hello -> {
                 if (seq == null || generation != event.generation) reset(event.generation)
+                oversized = 0
                 agent = event.agent
                 status = ChatFeedStatus.Connecting
             }
@@ -100,8 +105,21 @@ internal class ChatTimeline private constructor(
                     }
                 }
                 seq = item.seq
+                oversized = 0
+            }
+            ChatEvent.OversizedItem -> if (seq != null) {
+                // No usable item ID or seq. Anchor the placeholder to the last known
+                // cursor to avoid adding it again when reconnecting from that cursor.
+                val id = "\u0000oversized:$seq:${++oversized}"
+                if (id !in (editedIndex ?: index)) {
+                    val list = editedItems ?: items.toMutableList().also { editedItems = it }
+                    val positions = editedIndex ?: index.toMutableMap().also { editedIndex = it }
+                    positions[id] = list.size
+                    list.add(ChatItem(id, role = "notice", text = "A message was too large to show"))
+                }
             }
             is ChatEvent.Synced -> if (seq != null && generation == event.generation) {
+                if (event.seq > seq) oversized = 0
                 seq = maxOf(seq, event.seq)
                 status = ChatFeedStatus.Live
             }
@@ -111,6 +129,6 @@ internal class ChatTimeline private constructor(
             }
         }
         return ChatTimeline(ChatFeedState(status, agent, generation, editedItems ?: items), seq,
-            editedIndex ?: index, editedDetails ?: details)
+            editedIndex ?: index, editedDetails ?: details, oversized)
     }
 }

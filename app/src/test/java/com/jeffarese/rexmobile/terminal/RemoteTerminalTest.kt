@@ -18,6 +18,8 @@ import kotlinx.serialization.json.put
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -285,6 +287,76 @@ class RemoteTerminalTest {
 
         t.view = shown.terminalView
         waitFor("the read once shown") { t.screenInfo.value.fullscreen }
+    }
+
+    @Test
+    fun chooseRejectsAnUnpublishedCommandChangeWithOrWithoutARiskNotice() {
+        val t = start()
+        waitFor("live terminal") { t.streamState.value == StreamState.LIVE && !t.syncing.value }
+        for (riskNotice in listOf(false, true)) {
+            fun draw(command: String) {
+                val dashed = "╌".repeat(58)
+                drawBeforeDebounce(t, listOf("─".repeat(58), " Bash command", " Run tests", dashed, " $command", dashed) +
+                    (if (riskNotice) listOf(" This command requires approval", "") else emptyList()) +
+                    listOf(" Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " Esc to cancel"))
+            }
+            draw("printf old")
+            val card = t.refreshPromptInfo()!!.prompt!!
+            assertTrue("old command parsed: $card", "printf old" in card.context.ifEmpty { card.recoveredContext })
+            draw("printf new")
+            assertEquals(card, t.screenInfo.value.prompt)
+            assertNull(t.choose(card, card.options.last()))
+            val refreshed = t.screenInfo.value.prompt!!
+            assertEquals(card.options, refreshed.options)
+            assertTrue("new command parsed: $refreshed", "printf new" in refreshed.context.ifEmpty { refreshed.recoveredContext })
+        }
+        assertEquals(0, rex.count("block.event"))
+    }
+
+    @Test
+    fun ownAnswerRejectsAnUnpublishedQuestionChange() {
+        val t = start()
+        waitFor("live terminal") { t.streamState.value == StreamState.LIVE && !t.syncing.value }
+        fun draw(question: String) = drawBeforeDebounce(t, listOf(question, " ❯ 1. A", "   2. Type something.",
+            "   3. Chat about this", "", " Esc to cancel"))
+        draw("Which color?")
+        val card = t.refreshPromptInfo()!!.prompt!!
+        assertTrue(card.claudeQuestion)
+        assertTrue(card.options.any { it.role == PromptOption.Role.OWN })
+        draw("Which shape?")
+        assertEquals(card, t.screenInfo.value.prompt)
+        assertNull(t.answerOwn(card, "Other"))
+        assertEquals("Which shape?", t.screenInfo.value.prompt!!.question)
+        assertEquals(0, rex.count("block.event"))
+        assertEquals(0, rex.count("$TERMINAL_CREATOR.write"))
+    }
+
+    @Test
+    fun queuedAnswerRechecksTheMenuAfterAnEarlierPasteFinishes() {
+        val t = start()
+        waitFor("live terminal") { t.streamState.value == StreamState.LIVE && !t.syncing.value }
+        val held = CompletableFuture<JsonElement>()
+        val original = rex.handle
+        rex.handle = { method, payload -> if (method == "block.event") held else original(method, payload) }
+        drawBeforeDebounce(t, listOf(" Delete A?", " ❯ 1. Yes", "   2. No", " Esc to cancel"))
+        val card = t.refreshPromptInfo()!!.prompt!!
+        t.paste("earlier")
+        val delivery = t.choose(card, card.options.last())
+        assertNotNull(delivery)
+        waitFor("earlier paste") { rex.count("block.event") == 1 }
+        assertFalse(delivery!!.isCompleted)
+        assertNull(t.choose(card, card.options.last()))
+        drawBeforeDebounce(t, listOf(" Delete B?", " ❯ 1. Yes", "   2. No", " Esc to cancel"))
+        held.complete(JsonObject(emptyMap()))
+        waitFor("answer skipped") { delivery.isCompleted }
+        assertEquals("Delete B?", t.screenInfo.value.prompt!!.question)
+        assertEquals(1, rex.count("block.event"))
+    }
+
+    // Feed on the main thread, like RemoteTerminal, but leave the published card untouched.
+    private fun drawBeforeDebounce(t: RemoteTerminal, lines: List<String>) {
+        val bytes = ("\u001b[2J\u001b[H" + lines.joinToString("\r\n")).toByteArray()
+        t.session.feed(bytes, bytes.size)
     }
 
     private fun screen(): String = terminal!!.session.emulator?.let { ScreenReader.visibleLines(it) }.orEmpty().joinToString("\n")

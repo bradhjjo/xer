@@ -153,7 +153,17 @@ data class ScreenPrompt(
     val preview: List<String>? = null,
     /** False when the permission context's opening border wasn't visible on screen. */
     val contextHasTopRule: Boolean = true,
+    /** Context separated from the menu by a Bash approval notice. */
+    internal val recoveredContext: List<String> = emptyList(),
 ) {
+    /** Highlights and their previews can change without changing what the card answers. */
+    internal fun sameAnswerMenu(other: ScreenPrompt): Boolean =
+        this == other || withoutHighlight() == other.withoutHighlight()
+
+    private fun withoutHighlight() = copy(
+        options = options.map { it.copy(selected = false) }, preview = preview?.let { emptyList() },
+    )
+
     /** True when picking an option ticks or unticks it, as in a multi-select question, rather than answering. */
     val multiSelect: Boolean get() = options.any { it.checked != null }
 
@@ -341,9 +351,23 @@ object ScreenReader {
     /** Reads the emulator's visible screen. Call it on the thread that feeds the emulator. */
     fun read(emulator: TerminalEmulator): ScreenInfo {
         val lines = visibleLines(emulator)
-        val info = read(lines, emulator.cursorRow, cursorLine(emulator), emulator.mColumns) { row, index -> styleAt(emulator, row, index) }
+        val read = read(lines, emulator.cursorRow, cursorLine(emulator), emulator.mColumns) { row, index -> styleAt(emulator, row, index) }
             .copy(fullscreen = emulator.isAlternateBufferActive && emulator.isMouseTrackingActive)
+        val prompt = read.prompt
+        val recovered = prompt?.takeIf { it.context.isEmpty() }?.let { approvalContext(it, lines) }.orEmpty()
+        val info = if (prompt != null && recovered.isNotEmpty()) read.copy(prompt = prompt.copy(recoveredContext = recovered)) else read
         return if (info.fyi == null && info.claudeInput != null) info.copy(fyi = fyiAbove(emulator, lines)) else info
+    }
+
+    /** A Bash risk notice can separate the usual context block from its question. */
+    internal fun approvalContext(prompt: ScreenPrompt, lines: List<String>): List<String> {
+        if (prompt.context.isNotEmpty()) return prompt.context
+        val notice = lines.indexOfLast { it.trim() == "This command requires approval" }
+        if (notice < 1 || lines[notice - 1].trim().let { it.length < 3 || it.any { c -> c != '╌' } }) return emptyList()
+        val read = read(lines.filterIndexed { i, _ -> i != notice }, cursorRow = -1).prompt ?: return emptyList()
+        return read.context.takeIf {
+            read.contextHasTopRule && read.copy(context = emptyList()) == prompt && it.firstOrNull() == "Bash command"
+        }.orEmpty()
     }
 
     /**

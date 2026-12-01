@@ -57,7 +57,7 @@ class FyiOverlayTest {
                 Box(if (height == null) Modifier.fillMaxSize() else Modifier.fillMaxWidth().height(height)) {
                     Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { underTaps++ } })
                     BottomOverlay(
-                        info = info, live = true, blocked = null, scrolledBack = { false }, onJump = {}, onChoose = { _, _ -> false },
+                        info = info, live = true, blocked = null, scrolledBack = { false }, onJump = {}, onChoose = { _, _ -> null },
                         modifier = Modifier.align(Alignment.BottomCenter),
                         onFyi = { _, a -> pressed += a.label },
                         onReadFyi = { reads++ },

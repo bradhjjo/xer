@@ -35,6 +35,7 @@ import com.jeffarese.rexmobile.terminal.QuestionTab
 import com.jeffarese.rexmobile.terminal.ReviewedAnswer
 import com.jeffarese.rexmobile.terminal.ScreenInfo
 import com.jeffarese.rexmobile.terminal.ScreenPrompt
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -111,10 +112,10 @@ class PromptOverlayTest {
                     Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { underTaps++ } })
                     BottomOverlay(
                         info = info, live = live(), blocked = blocked, scrolledBack = { false }, onJump = {},
-                        onChoose = { _, o -> chosen.add(o.label) },
+                        onChoose = { _, o -> chosen.add(o.label); CompletableDeferred(true) },
                         onHighlight = { _, o -> chosen += "see ${o.label}" },
                         onTab = { _, i -> chosen += "tab $i" },
-                        onOwn = { _, text -> chosen.add("own $text") },
+                        onOwn = { _, text -> chosen.add("own $text"); CompletableDeferred(true) },
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
                 }
