@@ -52,6 +52,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -204,6 +205,42 @@ class ChatViewTest {
         rule.onNodeWithText("echo two").assertIsDisplayed()
         rule.onNodeWithText("first line").assertIsDisplayed()
         rule.onNodeWithText("second line").assertIsDisplayed()
+    }
+
+    @Test
+    fun oversizedTableShowsTheWholeRawSourceInScrollableCode() {
+        val rows = (1..40).map { row -> (1..13).joinToString("|") { col -> "R${row}C$col" } }
+        val text = (listOf(rows.first(), List(13) { "---" }.joinToString("|")) + rows).joinToString("\n")
+        rule.setContent { RexTheme { ChatMarkdown(text) } }
+        rule.onNodeWithContentDescription("Wrap lines").assertIsDisplayed()
+        rule.onNodeWithText(text).assertIsDisplayed()
+    }
+
+    @Test
+    fun singleRunningSheetStaysOnTheSameToolAsTheRowGrowsAndBackClosesIt() {
+        val first = ChatItem("a", role = "tool", tool = ChatTool("Bash", "echo first", status = "running"))
+        val second = ChatItem("b", role = "tool", tool = ChatTool("Read", "second.txt", status = "completed"))
+        var state by mutableStateOf(ChatFeedState(ChatFeedStatus.Live, items = listOf(first)))
+        val scroll = LazyListState()
+        rule.setContent { RexTheme { ChatView(state, scroll, true, {}, null, Modifier.fillMaxSize()) } }
+        rule.onNode(hasText("Running") and hasClickAction()).performClick()
+        rule.onNodeWithText("echo first").assertIsDisplayed()
+        val dialog = checkNotNull(ShadowDialog.getLatestDialog())
+        rule.runOnIdle {
+            val completed = first.copy(tool = first.tool!!.copy(status = "completed", output = "first result"))
+            state = state.copy(items = listOf(completed, second))
+        }
+        rule.onNodeWithText("first result").assertIsDisplayed()
+        rule.onNodeWithText("2 tools").assertDoesNotExist()
+        rule.runOnIdle {
+            assertSame(dialog, ShadowDialog.getLatestDialog())
+            @Suppress("DEPRECATION")
+            dialog.onBackPressed()
+        }
+        rule.onNodeWithText("first result").assertDoesNotExist()
+        rule.onNodeWithText("2 tools").assertDoesNotExist()
+        rule.onNodeWithText("Read 1 file, ran 1 command").performClick()
+        rule.onNodeWithText("2 tools").assertIsDisplayed()
     }
 
     @Test

@@ -11,8 +11,8 @@ internal sealed interface MarkdownBlock {
     data class Table(
         val rows: List<List<String>>,
         val alignments: List<ColumnAlignment>,
-        val isTruncated: Boolean = false,
     ) : MarkdownBlock
+    data class RawTable(val text: String) : MarkdownBlock
     data object Rule : MarkdownBlock
 }
 
@@ -90,28 +90,34 @@ private fun parseBlocks(lines: List<String>, depth: Int = 0): List<MarkdownBlock
                 add(MarkdownBlock.Quote(parseBlocks(quoted, depth + 1)))
             }
             header.size == delimiter.size && delimiter.isNotEmpty() && delimiter.all(tableDelimiter::matches) -> {
+                val start = index - 1
                 index++
-                val columns = minOf(header.size, MAX_TABLE_COLUMNS)
+                val columns = header.size
                 val rowLimit = minOf(MAX_TABLE_ROWS, MAX_TABLE_CELLS / columns)
-                var truncated = columns < header.size
-                val rows = mutableListOf(header.take(columns))
+                var raw = columns > MAX_TABLE_COLUMNS
+                val rows = mutableListOf(header)
                 while (index < lines.size && '|' in lines[index] && !startsBlock(lines[index])) {
                     val bodyLine = lines[index++]
-                    if (rows.size == rowLimit) {
-                        truncated = true
+                    if (raw || rows.size >= rowLimit) {
+                        raw = true
                         continue
                     }
-                    val cells = tableCells(bodyLine, columns)
-                    rows += List(columns) { cells.getOrElse(it) { "" } }
+                    val cells = tableCells(bodyLine, columns + 1)
+                    if (cells.size > columns) raw = true
+                    else rows += List(columns) { cells.getOrElse(it) { "" } }
                 }
-                val alignments = delimiter.take(columns).map {
-                    when {
-                        it.startsWith(':') && it.endsWith(':') -> ColumnAlignment.Center
-                        it.endsWith(':') -> ColumnAlignment.Right
-                        else -> ColumnAlignment.Left
+                if (raw) {
+                    add(MarkdownBlock.RawTable(lines.subList(start, index).joinToString("\n")))
+                } else {
+                    val alignments = delimiter.map {
+                        when {
+                            it.startsWith(':') && it.endsWith(':') -> ColumnAlignment.Center
+                            it.endsWith(':') -> ColumnAlignment.Right
+                            else -> ColumnAlignment.Left
+                        }
                     }
+                    add(MarkdownBlock.Table(rows, alignments))
                 }
-                add(MarkdownBlock.Table(rows, alignments, truncated))
             }
             setext != null && paragraph.isNotEmpty() -> {
                 add(MarkdownBlock.Heading(paragraph.toString(), if (setext.groupValues[1][0] == '=') 1 else 2))
