@@ -78,8 +78,10 @@ data class BlockMeta(
     val status: ProgramStatus?
         get() = statuses.maxByOrNull { statusRank(it.state) }?.takeIf { statusRank(it.state) > 0 }
 
+    internal val terminalTitle: String get() = title.withoutTitleSpinner().trim()
+
     /** The task title an agent reported, if any. */
-    val taskTitle: String? get() = statuses.firstNotNullOfOrNull { it.title?.takeIf(String::isNotBlank) }
+    val taskTitle: String? get() = statuses.firstNotNullOfOrNull { it.displayTitle }
 
     val app: String? get() = statuses.firstNotNullOfOrNull { it.effectiveApp ?: it.app }
 }
@@ -446,10 +448,10 @@ class HostConnection(
             "bell" -> {
                 patch(sid, bid) { it.copy(unseen = true) }
                 val meta = _state.value.blocks[bid]
-                onAlert(Alert(id, sid, bid, Alert.Kind.BELL, alertTitle(meta?.taskTitle, meta?.title), null))
+                onAlert(Alert(id, sid, bid, Alert.Kind.BELL, alertTitle(meta?.taskTitle, meta?.terminalTitle), null))
             }
             "desktop_notification" -> {
-                val title = data.str("title").orEmpty()
+                val title = data.str("title").orEmpty().withoutTitleSpinner()
                 val body = data.str("body")
                 patch(sid, bid) { it.copy(unseen = true, notification = listOfNotNull(title.ifBlank { null }, body).joinToString(" · ")) }
                 onAlert(Alert(id, sid, bid, Alert.Kind.NOTIFICATION, title.ifBlank { "Notification" }, body))
@@ -472,10 +474,10 @@ class HostConnection(
         val meta = _state.value.blocks[bid]
         if (!isAgentRecord(rec, meta?.statuses.orEmpty())) return
         patch(sid, bid) { it.copy(unseen = true) }
-        onAlert(Alert(id, sid, bid, kind, alertTitle(rec.title, meta?.taskTitle, meta?.title), rec.msg))
+        onAlert(Alert(id, sid, bid, kind, alertTitle(rec.displayTitle, meta?.taskTitle, meta?.terminalTitle), rec.msg))
     }
 
-    /** The first of [titles] that says something, as a program can set an empty one. */
+    /** The first nonblank display title; a spinner-only title is already empty. */
     private fun alertTitle(vararg titles: String?) = titles.firstOrNull { !it.isNullOrBlank() } ?: "Terminal"
 
     private fun patch(sid: String, bid: String, fn: (BlockMeta) -> BlockMeta) {

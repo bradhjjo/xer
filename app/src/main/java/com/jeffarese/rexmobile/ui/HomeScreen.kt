@@ -138,6 +138,7 @@ import com.jeffarese.rexmobile.model.INVALID_HOST_ADDRESS
 import com.jeffarese.rexmobile.model.Liveness
 import com.jeffarese.rexmobile.model.PanePrompt
 import com.jeffarese.rexmobile.model.PanePrompts
+import com.jeffarese.rexmobile.model.displayTitle
 import com.jeffarese.rexmobile.rex.ProgramStatus
 import com.jeffarese.rexmobile.rex.RexCallException
 import com.jeffarese.rexmobile.rex.SessionSummary
@@ -631,7 +632,7 @@ private fun matches(w: WindowView, metas: Map<String, BlockMeta>, q: String): Bo
     val needle = q.trim().lowercase()
     return (w.label?.lowercase()?.contains(needle) == true) || w.blocks.any { b ->
         val m = metas[b.blockId] ?: return@any false
-        listOfNotNull(m.title, m.taskTitle, m.process, prettyPath(m.pwd), displayProgram(m)).any { it.lowercase().contains(needle) }
+        listOfNotNull(m.terminalTitle, m.taskTitle, m.process, prettyPath(m.pwd), displayProgram(m)).any { it.lowercase().contains(needle) }
     }
 }
 
@@ -846,7 +847,7 @@ internal fun agentDetail(meta: BlockMeta, title: String): String? {
 internal fun subtasks(meta: BlockMeta, top: ProgramStatus?, title: String): List<ProgramStatus> =
     meta.statuses.filter { it !== top && it.id != null && it.state != "idle" && !isTitled(it, title) }
 
-private fun isTitled(s: ProgramStatus, title: String) = s.title?.trim().equals(title.trim(), ignoreCase = true)
+private fun isTitled(s: ProgramStatus, title: String) = s.displayTitle?.trim().equals(title.trim(), ignoreCase = true)
 
 /** A notification ("title · body") without a leading [title] the card already shows; null if that was all of it. */
 internal fun withoutTitle(text: String?, title: String): String? {
@@ -885,7 +886,7 @@ private fun Subtasks(meta: BlockMeta, top: ProgramStatus?, title: String) {
                 Box(Modifier.size(6.dp).clip(CircleShape).background(statusColor(s.state)))
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    s.title?.takeIf { it.isNotBlank() } ?: s.id.substringAfterLast('/'),
+                    s.displayTitle ?: s.id.substringAfterLast('/'),
                     color = Rex.textDim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
                 )
                 val what = s.msg ?: kindText(s) ?: s.progress?.let { "$it%" }
