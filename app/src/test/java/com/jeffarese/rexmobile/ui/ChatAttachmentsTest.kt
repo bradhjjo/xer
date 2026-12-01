@@ -1,14 +1,17 @@
 package com.jeffarese.rexmobile.ui
 
 import android.net.Uri
+import android.os.Looper
 import com.jeffarese.rexmobile.rex.TerminalUploadFile
 import com.jeffarese.rexmobile.terminal.ScreenInfo
 import com.jeffarese.rexmobile.terminal.ScreenPrompt
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
 import java.io.IOException
@@ -16,6 +19,14 @@ import java.io.IOException
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class ChatAttachmentsTest {
+    @After
+    fun drainSnapshotNotifications() {
+        // A preceding Compose test can leave the sandbox's global snapshot manager running.
+        // Deliver the notifications from these draft writes before Robolectric clears the queue;
+        // otherwise the manager still thinks a notification is scheduled in the next test.
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
     private fun file(size: Long = 12, camera: File? = null) =
         ChatAttachment(Uri.parse("content://documents/example"), "sample.png", size, true, camera)
 

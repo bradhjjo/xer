@@ -288,6 +288,20 @@ class ChatViewTest {
     }
 
     @Test
+    fun attachmentMenuOpensWithoutChangingTheDraft() {
+        val pane = PaneChatState().apply { draft = "Unsent message" }
+        rule.setContent { RexTheme {
+            ChatComposer(pane, onSend = { null }, enabled = true, working = false,
+                stopEnabled = false, onStop = {})
+        } }
+        val add = rule.onNodeWithContentDescription("Add attachments")
+        rule.onNodeWithText("Photos").assertDoesNotExist()
+        add.performClick()
+        listOf("Photos", "Camera", "Files").forEach { rule.onNodeWithText(it).assertIsDisplayed() }
+        rule.runOnIdle { assertEquals("Unsent message", pane.draft) }
+    }
+
+    @Test
     fun rendersEveryRoleAndToolStatusAndKeepsTheTranscriptOffline() {
         var state by mutableStateOf(ChatFeedState(ChatFeedStatus.Live, agent = "claude", items = listOf(
             ChatItem("user", role = "user", text = "A **bold** question"),
