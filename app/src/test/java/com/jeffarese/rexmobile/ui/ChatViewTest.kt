@@ -424,11 +424,11 @@ class ChatViewTest {
         )
         assertEquals(
             listOf(MarkdownBlock.Paragraph("Opening")) +
-                (1..6).map { MarkdownBlock.Heading("Level $it") } +
+                (1..6).map { MarkdownBlock.Heading("Level $it", it) } +
                 listOf(
                     MarkdownBlock.Paragraph("#tag ####### Literal `## Inline` is literal"),
                     MarkdownBlock.Code("sh", "## Fenced"),
-                    MarkdownBlock.Heading("Keep #inside and `#code`"),
+                    MarkdownBlock.Heading("Keep #inside and `#code`", 3),
                 ),
             blocks,
         )
