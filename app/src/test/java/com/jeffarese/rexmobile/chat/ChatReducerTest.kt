@@ -8,6 +8,30 @@ import org.junit.Test
 class ChatReducerTest {
     private fun item(id: String, seq: Long, text: String = id) = ChatEvent.Item(ChatItem(id = id, role = "tool", text = text, seq = seq))
 
+    @Test fun `new timing fields override timestamps but old feed items still give elapsed time`() {
+        fun user(extra: String = "") = (ChatSseEvent("item",
+            """{"id":"u","role":"user","ts":"2026-01-01T00:00:00Z"$extra}""").decode() as ChatEvent.Item).item
+        val answer = ChatItem("a", role = "assistant", ts = "2026-01-01T00:00:39Z")
+        assertEquals("39s", latestTurnDone(listOf(user(), answer)))
+        assertEquals("1m 12s · thought for 6s",
+            latestTurnDone(listOf(user(""","durationMs":72500,"thinkingDurationMs":6000"""), answer)))
+        assertEquals("39s · thought for 6s",
+            latestTurnDone(listOf(user(""","thinkingDurationMs":6000"""), answer)))
+        assertNull(latestTurnDone(listOf(user(), answer.copy(ts = "invalid"))))
+        assertNull(latestTurnDone(listOf(user(), answer, user().copy(id = "next"))))
+        assertNull(latestTurnDone(listOf(user().copy(turn = "current"), answer.copy(turn = "previous"))))
+    }
+
+    @Test fun `thinking time rounds to the nearest second and a zero part is omitted`() {
+        fun user(thinking: Long) = ChatItem(
+            "u", role = "user", ts = "2026-01-01T00:00:00Z", durationMs = 39000, thinkingDurationMs = thinking,
+        )
+        val answer = ChatItem("a", role = "assistant", ts = "2026-01-01T00:00:39Z")
+        assertEquals("39s", latestTurnDone(listOf(user(426), answer)))
+        assertEquals("39s · thought for 1s", latestTurnDone(listOf(user(1499), answer)))
+        assertEquals("39s · thought for 6s", latestTurnDone(listOf(user(6000), answer)))
+    }
+
     @Test fun `replacements keep position without changing earlier snapshots`() {
         val original = ChatTimeline().reduce(listOf(ChatEvent.Hello("pi", 4), item("a", 1), item("b", 2)))
         val updated = original.reduce(listOf(item("a", 3, "updated"), item("c", 4), item("c", 5, "finished")))

@@ -46,8 +46,15 @@ for every `item` event in a generation, including re-sent (replaced) items.
                  "status": "running|completed|error|denied"},
  "ts": "ISO-8601 or null", "partial": false, "seq": 12}
 ```
+
+User items may also carry `durationMs` (elapsed turn time) and `thinkingDurationMs` (total reported
+thinking time), non-negative integers in milliseconds. The item is replaced by the same `id` as the
+agent records the timings. For Claude Code these come from `system/turn_duration.durationMs` and
+assistant records' `thinkingDurationMs`. Both fields are optional: old clients ignore them, and new
+clients can use item timestamps for elapsed time when a feed omits it.
+
 Only what the agent's own TUI shows as conversation is sent: no system prompts, injected context,
-hooks, thinking or metadata. Tool input/output summaries are at most 240 characters.
+hooks, thinking content or other metadata. Tool input/output summaries are at most 240 characters.
 Session logs record a message when it is complete, so `partial` is false in v1; xer shows that the
 agent is still answering from Rex's program status, not from the feed.
 

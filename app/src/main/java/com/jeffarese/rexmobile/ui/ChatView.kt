@@ -1,5 +1,12 @@
 package com.jeffarese.rexmobile.ui
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material3.ripple
@@ -61,6 +68,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,9 +78,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -81,6 +95,7 @@ import com.jeffarese.rexmobile.chat.ChatFeedState
 import com.jeffarese.rexmobile.chat.ChatFeedStatus
 import com.jeffarese.rexmobile.chat.ChatItem
 import com.jeffarese.rexmobile.chat.ChatTool
+import com.jeffarese.rexmobile.chat.latestTurnDone
 import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.HostConfig
 import com.jeffarese.rexmobile.terminal.ScreenInfo
@@ -91,6 +106,9 @@ import com.jeffarese.rexmobile.rex.StreamState
 import com.jeffarese.rexmobile.model.HostConnection
 import com.jeffarese.rexmobile.model.ConnStatus
 import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 internal class PaneChatState {
     var shown by mutableStateOf(false)
@@ -140,6 +158,8 @@ internal fun ChatView(
     onHostSettings: (() -> Unit)?,
     modifier: Modifier = Modifier,
     composer: (@Composable () -> Unit)? = null,
+    screen: State<ScreenInfo>? = null,
+    awaitingApproval: Boolean = false,
 ) {
     // The Claude app's session screen: a rounded panel over a darker ground, the composer floating over the
     // bottom of the conversation.
@@ -159,11 +179,13 @@ internal fun ChatView(
                     status.reason.ifBlank { "No supported agent in this pane." }, "Terminal view", onTerminal,
                 )
                 else -> {
+                    val verb = if (working && state.agent == "claude") screen?.value?.claudeSpinnerVerb else null
                     when {
-                        state.items.isNotEmpty() -> ChatTranscript(state, scroll, working, Modifier.fillMaxSize())
+                        state.items.isNotEmpty() ->
+                            ChatTranscript(state, scroll, working, verb, awaitingApproval, Modifier.fillMaxSize())
                         status == ChatFeedStatus.Connecting -> ChatExplanation("Connecting to chat…")
                         working -> Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.TopStart) {
-                            ChatWorking()
+                            ChatWorking(verb)
                         }
                     }
                     if (status is ChatFeedStatus.Offline) Text(
@@ -186,20 +208,70 @@ private fun ChatExplanation(message: String, action: String = "", onAction: (() 
     }
 }
 
-/** Claude Code's working line in the Claude app: orange dots and the verb, here a fixed one. */
 @Composable
-private fun ChatWorking(modifier: Modifier = Modifier) {
+private fun ChatWorking(verb: String?, modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "Chat spinner")
+    val orbit = transition.animateFloat(
+        0f, 1f, infiniteRepeatable(tween(760, easing = LinearEasing), RepeatMode.Restart), label = "Dots",
+    )
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Text("··", style = ChatLook.body.copy(color = ChatLook.working, fontWeight = FontWeight.Bold))
-        Text("Working…", Modifier.padding(start = 12.dp), style = ChatLook.body.copy(color = ChatLook.working, fontSize = 17.sp))
+        Canvas(Modifier.size(width = 28.dp, height = 22.dp)) {
+            val angle = orbit.value * (2 * PI)
+            val center = Offset(10.3.dp.toPx(), size.height / 2 - 0.7.dp.toPx())
+            val offset = Offset(cos(angle).toFloat() * 4.dp.toPx(), sin(angle).toFloat() * 1.6.dp.toPx())
+            drawCircle(ChatLook.working, radius = 1.2.dp.toPx(), center = center - offset)
+            drawCircle(ChatLook.working, radius = 2.1.dp.toPx(), center = center + offset)
+        }
+        ShimmerLabel(verb ?: "Working…", ChatLook.workingLine, ChatLook.working, ChatLook.workingShimmer)
     }
+}
+
+@Composable
+private fun ChatDone(label: String, modifier: Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Canvas(Modifier.size(width = 28.dp, height = 22.dp)) {
+            drawCircle(ChatLook.working, 1.2.dp.toPx(), Offset(10.3.dp.toPx(), size.height / 2 - 0.7.dp.toPx()))
+        }
+        Text(label, style = ChatLook.turnDoneLine)
+    }
+}
+
+@Composable
+private fun ShimmerLabel(text: String, style: TextStyle, base: Color, highlight: Color, modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "Chat shimmer")
+    val progress = transition.animateFloat(
+        -0.35f, 1.65f, infiniteRepeatable(tween(1600, easing = LinearEasing), RepeatMode.Restart), label = "Sweep",
+    )
+    // The text is laid out once in its base colour; the animated sweep only paints over it.
+    Text(
+        text,
+        modifier
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                val phase = progress.value
+                drawRect(
+                    brush = Brush.linearGradient(
+                        listOf(base, highlight, base),
+                        start = Offset((phase - 0.3f) * size.width, 0f),
+                        end = Offset((phase + 0.3f) * size.width, 0f),
+                    ),
+                    blendMode = BlendMode.SrcAtop,
+                )
+            },
+        style = style.copy(color = base),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 /** Room under the conversation for the floating composer, so the last message can scroll clear of it. */
 private val COMPOSER_CLEARANCE = 16.dp
 
 @Composable
-private fun ChatTranscript(state: ChatFeedState, scroll: LazyListState, working: Boolean, modifier: Modifier) {
+private fun ChatTranscript(
+    state: ChatFeedState, scroll: LazyListState, working: Boolean, verb: String?, awaitingApproval: Boolean, modifier: Modifier,
+) {
     val scope = rememberCoroutineScope()
     val atLatest by remember(scroll) { derivedStateOf { !scroll.canScrollBackward } }
     // Reverse layout anchors a growing last message; stable keys anchor the reader when history moves.
@@ -209,6 +281,8 @@ private fun ChatTranscript(state: ChatFeedState, scroll: LazyListState, working:
         onDispose { }
     }
     val items = state.items
+    val done = remember(items) { latestTurnDone(items) }
+    val footerDone = if (working || awaitingApproval) null else done
     val rows = remember(items) {
         buildList<MutableList<ChatItem>> {
             for (item in items) {
@@ -234,8 +308,9 @@ private fun ChatTranscript(state: ChatFeedState, scroll: LazyListState, working:
             modifier = Modifier.fillMaxSize().testTag("chat-transcript"),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 20.dp, bottom = COMPOSER_CLEARANCE),
         ) {
-            if (working) item(key = 0) {
-                ChatWorking(Modifier.padding(top = 16.dp).animateItem(Motion.fade(), Motion.size(), Motion.fade()))
+            if (working || footerDone != null) item(key = 0) {
+                val footer = Modifier.padding(top = 16.dp).animateItem(Motion.fade(), Motion.size(), Motion.fade())
+                if (working) ChatWorking(verb, footer) else if (footerDone != null) ChatDone(footerDone, footer)
             }
             items(rows.size, key = { rows[rows.lastIndex - it].first().id }) { index ->
                 val position = rows.lastIndex - index
@@ -324,17 +399,21 @@ private fun ChatToolRow(tools: List<ChatTool>, modifier: Modifier) {
         modifier.clickable(role = Role.Button, onClickLabel = "Show tool activity") { open = true }.padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            buildAnnotatedString {
-                withStyle(SpanStyle(color = ChatLook.muted)) { append(label ?: single!!.name) }
-                if (label == null && subject.isNotEmpty()) {
-                    append(" ")
-                    withStyle(SpanStyle(fontFamily = RexFonts.monoFamily(), fontSize = 13.5.sp, color = ChatLook.text,
-                        fontFeatureSettings = ChatLook.NO_LIGATURES)) { append(subject) }
-                }
-            },
-            Modifier.weight(1f, fill = false), style = ChatLook.body, maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
+        if (label == "Running") {
+            ShimmerLabel(label, ChatLook.body, ChatLook.muted, ChatLook.text, Modifier.weight(1f, fill = false))
+        } else {
+            Text(
+                buildAnnotatedString {
+                    withStyle(SpanStyle(color = ChatLook.muted)) { append(label ?: single!!.name) }
+                    if (label == null && subject.isNotEmpty()) {
+                        append(" ")
+                        withStyle(SpanStyle(fontFamily = RexFonts.monoFamily(), fontSize = 13.5.sp, color = ChatLook.text,
+                            fontFeatureSettings = ChatLook.NO_LIGATURES)) { append(subject) }
+                    }
+                },
+                Modifier.weight(1f, fill = false), style = ChatLook.body, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = ChatLook.muted,
             modifier = Modifier.padding(start = 6.dp).size(22.dp))
     }

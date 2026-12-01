@@ -7,14 +7,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.jeffarese.rexmobile.FakeRex
@@ -31,6 +35,7 @@ import com.jeffarese.rexmobile.rex.obj
 import com.jeffarese.rexmobile.rex.str
 import com.jeffarese.rexmobile.terminal.RemoteKey
 import com.jeffarese.rexmobile.terminal.RemoteTerminal
+import com.jeffarese.rexmobile.terminal.ScreenInfo
 import com.jeffarese.rexmobile.terminal.ScreenReader
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -143,21 +148,53 @@ class ChatViewTest {
         )))
         val scroll = LazyListState()
         rule.setContent { RexTheme { ChatView(state, scroll, true, {}, null, Modifier.fillMaxSize()) } }
-        listOf("A bold question", "Bullet", "First", "echo hi", "Agent notice", "Answering…").forEach {
+        listOf("A bold question", "Bullet", "First", "echo hi", "Agent notice", "Working…").forEach {
             rule.onNodeWithText(it).assertIsDisplayed()
         }
-        listOf("4 tool calls", "Running", "and a link").forEach { rule.onNodeWithText(it, substring = true).assertIsDisplayed() }
-        rule.onNodeWithText("4 tool calls").performClick()
+        rule.onNodeWithText("and a link", substring = true).assertIsDisplayed()
+        val runningRow = rule.onNode(hasText("Running") and hasClickAction())
+        runningRow.performClick()
         rule.onNodeWithText("Tool activity").assertIsDisplayed()
-        listOf("Completed", "Error", "Denied", "file.txt", "File contents").forEach {
+        listOf("Search", "Completed", "Error", "Denied", "file.txt", "File contents").forEach {
             rule.onNodeWithText(it).assertIsDisplayed()
         }
         rule.onNodeWithContentDescription("Close tool activity").performClick()
         rule.runOnIdle { state = state.copy(status = ChatFeedStatus.Offline("retrying")) }
         rule.onNodeWithText("Chat offline · retrying").assertIsDisplayed()
         rule.onNodeWithText("Agent notice").assertIsDisplayed()
-        rule.onNodeWithText("4 tool calls").performClick()
+        runningRow.performSemanticsAction(SemanticsActions.OnClick)
         rule.onNodeWithText("File contents").assertIsDisplayed()
+    }
+
+    @Test
+    fun claudeVerbFollowsTheScreenAndGivesWayToLoggedTiming() {
+        val screen = mutableStateOf(ScreenInfo(claudeSpinnerVerb = "Scheming…"))
+        val scroll = LazyListState()
+        var agent by mutableStateOf("claude")
+        var working by mutableStateOf(true)
+        var awaitingApproval by mutableStateOf(false)
+        val items = listOf(ChatItem("u", role = "user", text = "Hello", durationMs = 39000, thinkingDurationMs = 6000))
+        rule.setContent { RexTheme {
+            ChatView(ChatFeedState(ChatFeedStatus.Live, agent = agent, items = items), scroll, working,
+                {}, null, Modifier.fillMaxSize(), screen = screen, awaitingApproval = awaitingApproval)
+        } }
+        rule.onNodeWithText("Scheming…").assertIsDisplayed()
+        rule.onNodeWithText("39s · thought for 6s").assertDoesNotExist()
+        rule.runOnIdle { screen.value = ScreenInfo(claudeSpinnerVerb = "Lollygagging…") }
+        rule.onNodeWithText("Lollygagging…").assertIsDisplayed()
+        rule.runOnIdle { screen.value = ScreenInfo() }
+        rule.onNodeWithText("Working…").assertIsDisplayed()
+        rule.runOnIdle { screen.value = ScreenInfo(claudeSpinnerVerb = "Lollygagging…") }
+        rule.runOnIdle { agent = "codex" }
+        rule.onNodeWithText("Working…").assertIsDisplayed()
+        rule.runOnIdle {
+            working = false
+            awaitingApproval = true
+        }
+        rule.onNodeWithText("Working…").assertDoesNotExist()
+        rule.onNodeWithText("39s · thought for 6s").assertDoesNotExist()
+        rule.runOnIdle { awaitingApproval = false }
+        rule.onNodeWithText("39s · thought for 6s").assertIsDisplayed()
     }
 
     @Test

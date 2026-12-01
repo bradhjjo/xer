@@ -25,6 +25,8 @@ data class ScreenInfo(
     val fyi: FyiNote? = null,
     /** The survey Claude Code shows over its input box and any note, such as "How is Claude doing this session?", if one shows. */
     val survey: ClaudeSurvey? = null,
+    /** The verb, including ellipsis, in Claude Code's visible spinner. */
+    val claudeSpinnerVerb: String? = null,
 )
 
 /**
@@ -393,6 +395,7 @@ object ScreenReader {
         val box = inputBox(rows, end)
         // Claude Code keeps its spinner, effort and footer just above or below its input box.
         val bottom = rows.subList(maxOf(0, end - 11), end + 1).map { it.text }
+        val spinner = bottom.asReversed().firstNotNullOfOrNull { SPINNER.matchEntire(it) }?.groupValues?.get(1)
         val footer = rows.subList(0, end + 1).filter { !it.blank }.takeLast(3).map { it.text }.asReversed()
         val yesNoLine = cursorLine?.replace('\u00a0', ' ') ?: rows.getOrNull(cursorRow)?.text
         val fyi = box?.let { fyiOf(lines, rows, it.first, columns, style = style) }
@@ -400,10 +403,11 @@ object ScreenReader {
             prompt = readPreviewQuestion(lines, rows, style) ?: readMenu(rows, style) ?: yesNoLine?.let(::readYesNo),
             claudeMode = footer.firstNotNullOfOrNull(::modeOf),
             claudeEffort = effortOf(rows.map { it.text }, bottom, footer),
-            interruptible = bottom.any { it.contains("esc to interrupt", ignoreCase = true) || SPINNER.matches(it) },
+            interruptible = spinner != null || bottom.any { it.contains("esc to interrupt", ignoreCase = true) },
             claudeInput = box?.let { inputOf(rows, it, style) },
             fyi = fyi,
             survey = box?.let { surveyOf(rows, fyi?.screenRow ?: it.first, style) },
+            claudeSpinnerVerb = spinner,
         )
     }
 
@@ -938,7 +942,7 @@ object ScreenReader {
      * "✽ Lollygagging…". A tool's row cut short at phone width, as "✔  Synchronizing…  24s", has
      * two spaces after a different glyph, and stays when the turn is over.
      */
-    private val SPINNER = Regex("""^\s*[·✢✳✶✻✽*] \p{L}[\p{L}'’-]*…(?:\s.*)?$""")
+    private val SPINNER = Regex("""^\s*[·✢✳✶✻✽*] (\p{L}[\p{L}'’-]*…)(?:\s.*)?$""")
 
     private fun modeOf(line: String): String? =
         (MODE.find(line) ?: MODE_HINT.find(line))?.groupValues?.get(1)

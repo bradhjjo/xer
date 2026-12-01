@@ -38,6 +38,29 @@ class ParserTest(unittest.TestCase):
         self.assertEqual((final["id"], final["tool"]["status"]), ("call", "denied"))
         self.assertEqual(parser.feed(lines(denied)), [])
 
+    def test_claude_turn_timings_update_the_original_user_and_do_not_leak(self):
+        parser = Parser("claude")
+        user = dict(type="user", uuid="u", turnPromptId="prompt", message={"content": "Hello"})
+        thought = dict(type="assistant", uuid="t", thinkingDurationMs=4000,
+                       message={"content": [{"type": "thinking", "thinking": "private"}]})
+        duration = dict(type="system", subtype="turn_duration", durationMs=72500)
+        initial, = parser.feed(lines(user))
+        self.assertNotIn("durationMs", initial)
+        update, = parser.feed(lines(thought))
+        self.assertEqual(update, {**initial, "thinkingDurationMs": 4000})
+        self.assertEqual(parser.feed(lines(thought, {**thought, "isSidechain": True},
+                                          {**thought, "uuid": "bad", "thinkingDurationMs": True})), [])
+        update, = parser.feed(lines({**thought, "uuid": "t2", "thinkingDurationMs": 2000}))
+        self.assertEqual(update, {**initial, "thinkingDurationMs": 6000})
+        final, = parser.feed(lines(duration))
+        self.assertEqual(final, {**update, "durationMs": 72500})
+        self.assertEqual(parser.feed(lines(duration)), [])
+
+        next_user, = parser.feed(lines({**user, "uuid": "u2"}))
+        final, = parser.feed(lines({**duration, "durationMs": 39000}))
+        self.assertEqual(final, {**next_user, "durationMs": 39000})
+        self.assertEqual(list(parser.items), ["u", "u2"])
+
     def test_codex_chunked_lines_and_tool_updates(self):
         parser = Parser("codex")
 

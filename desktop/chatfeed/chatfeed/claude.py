@@ -67,6 +67,8 @@ class Transcript:
     def __init__(self):
         self.items = {}
         self.turn = None
+        self.turn_user = None
+        self.thinking = {}
 
     def put(self, item):
         self.items[item["id"]] = item
@@ -83,12 +85,20 @@ class Transcript:
             "partial": False,
         }
 
+    def finish_turn(self):
+        self.turn = self.turn_user = None
+        self.thinking.clear()
+
     def consume(self, record, _offset):
         if record.get("isSidechain") is True:
             return
         kind = record.get("type")
         if kind == "system" and record.get("subtype") == "turn_duration":
-            self.turn = None
+            user = self.items.get(self.turn_user)
+            duration = record.get("durationMs")
+            self.finish_turn()
+            if user and type(duration) is int and duration >= 0:
+                yield {**user, "durationMs": duration}
             return
         if record.get("isMeta") is True or record.get("isCompactSummary") is True:
             return
@@ -96,7 +106,7 @@ class Transcript:
         if kind == "system" and record.get("subtype") == "local_command":
             command = record.get("commandRun")
             if isinstance(command, dict) and command.get("command") == "clear":
-                self.turn = None
+                self.finish_turn()
                 return
             content = record.get("content")
             if isinstance(content, str):
@@ -115,6 +125,12 @@ class Transcript:
         if kind == "user":
             yield from self.user(record, record_id, content, blocks)
             return
+
+        thinking = record.get("thinkingDurationMs")
+        user = self.items.get(self.turn_user)
+        if user and isinstance(record_id, str) and type(thinking) is int and thinking >= 0:
+            self.thinking[record_id] = thinking
+            yield {**user, "thinkingDurationMs": sum(self.thinking.values())}
 
         for index, block in enumerate(blocks):
             if not isinstance(block, dict):
@@ -165,4 +181,6 @@ class Transcript:
             value for value in (record.get("turnPromptId"), record.get("promptId"), record_id)
             if isinstance(value, str) and value
         )
+        self.turn_user = record_id
+        self.thinking.clear()
         yield self.item(record_id, record, "user", text)

@@ -560,13 +560,18 @@ class ScreenReaderTest {
     fun interruptibleWhileTheSpinnerShows() {
         assertTrue(fixture("claude-working").interruptible) // "· Combobulating… (1s · thinking with medium effort)"
         assertTrue(fixture("claude-working-3").interruptible) // "✽ Lollygagging… (1s · ↓ 4 tokens)"
+        assertEquals("Combobulating…", fixture("claude-working").claudeSpinnerVerb)
+        assertEquals("Lollygagging…", fixture("claude-working-3").claudeSpinnerVerb)
         assertFalse(fixture("claude-idle-manual").interruptible) // "✻ Churned for 2s · done 1:32 AM"
         assertFalse(fixture("claude-after-esc").interruptible)
         // Claude Code hides the spinner while a reply streams in, so this screen can't tell.
         assertFalse(fixture("claude-streaming").interruptible)
+        assertNull(fixture("claude-streaming").claudeSpinnerVerb)
+        assertNull(fixture("claude-idle-manual").claudeSpinnerVerb)
 
         val wrapped = listOf("✢ Actioning… (running Stop hook · 2s ·", "↓ 91 tokens)", "────", "❯", "────", "  ⏸ manual mode on")
         assertTrue(read(wrapped, 3).interruptible)
+        assertEquals("Actioning…", read(wrapped, 3).claudeSpinnerVerb)
         assertTrue(read(listOf("✳ Transmuting…", "", "> "), 2).interruptible)
         assertTrue(read(listOf("* Thinking… (12s · ↑ 1.2k tokens · esc to interrupt)", "> "), 1).interruptible)
         assertFalse(read(listOf("⏺ Volcanoes… are openings", "> "), 1).interruptible)

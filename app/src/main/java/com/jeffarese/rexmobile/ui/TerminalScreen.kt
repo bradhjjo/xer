@@ -634,6 +634,8 @@ internal fun TerminalScreen(
                         chat, chatPane.scroll, working = status?.state == "working" && live,
                         onTerminal = { if (chatPane.shown) switchChat() }, onHostSettings = onHosts,
                         modifier = Modifier.fillMaxSize(),
+                        screen = info,
+                        awaitingApproval = live && status?.state == "blocked",
                     )
                 }
             }

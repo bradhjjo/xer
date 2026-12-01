@@ -23,6 +23,9 @@ data class ChatItem(
     val partial: Boolean = false,
     /** The feed's order within one [ChatFeedState.generation]; used to resume after a drop. */
     val seq: Long = 0,
+    /** Timing for the turn opened by this user item, when supplied by the agent log. */
+    val durationMs: Long? = null,
+    val thinkingDurationMs: Long? = null,
 )
 
 @Serializable

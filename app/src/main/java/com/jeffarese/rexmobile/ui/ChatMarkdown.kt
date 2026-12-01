@@ -77,9 +77,14 @@ internal object ChatLook {
     val send = Color(0xff777777)
     val sendArrow = Color(0xff21211f)
     val error = Color(0xffffa9a9)
-    val working = Color(0xffd97757)
+    val working = Color(0xffda7757)
+    val turnDone = Color(0xff98958e)
+    val workingShimmer = Color(0xffffb597)
 
     val body = TextStyle(fontSize = 14.5.sp, lineHeight = 21.6.sp, color = text)
+    /** The Claude app draws its working verb and turn-done line a little larger than the transcript. */
+    val workingLine = TextStyle(fontSize = 16.25.sp, lineHeight = 24.2.sp, color = working)
+    val turnDoneLine = TextStyle(fontSize = 15.6.sp, lineHeight = 23.2.sp, color = turnDone)
     val code get() = TextStyle(fontFamily = RexFonts.monoFamily(), fontSize = 11.5.sp, lineHeight = 15.8.sp, color = codeText, fontFeatureSettings = NO_LIGATURES)
     val inlineCode get() = SpanStyle(fontFamily = RexFonts.monoFamily(), fontSize = 13.sp, color = chipText, fontFeatureSettings = NO_LIGATURES)
     /** JetBrains Mono joins => into one arrow; the Claude app shows the characters. */
