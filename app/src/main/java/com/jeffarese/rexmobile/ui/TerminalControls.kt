@@ -24,8 +24,8 @@ interface TerminalSink {
     /** Text the way the program expects pastes. */
     fun paste(text: String)
 
-    /** Answer the prompt on screen. */
-    fun choose(prompt: ScreenPrompt, option: PromptOption)
+    /** Queue an answer to the prompt on screen. False if nothing was queued. */
+    fun choose(prompt: ScreenPrompt, option: PromptOption): Boolean
 
     /** Move the highlight of the menu on screen to [option], as in one of Claude's questions with previews, to show its preview. */
     fun highlight(prompt: ScreenPrompt, option: PromptOption) {}
@@ -33,8 +33,8 @@ interface TerminalSink {
     /** Go to another of the tabs over one of Claude's questions. */
     fun goToTab(prompt: ScreenPrompt, index: Int) {}
 
-    /** Answer one of Claude's questions in the user's own words. */
-    fun answerOwn(prompt: ScreenPrompt, text: String) {}
+    /** Queue an answer to one of Claude's questions in the user's own words. */
+    fun answerOwn(prompt: ScreenPrompt, text: String): Boolean = false
 }
 
 /**
@@ -57,7 +57,13 @@ class StickyModifiers {
 
 /** Everything the screen's buttons send, with the sticky modifiers applied to keys and typed characters. */
 @Stable
-class TerminalControls(private val sink: TerminalSink, val modifiers: StickyModifiers) {
+class TerminalControls internal constructor(
+    private val sink: TerminalSink,
+    val modifiers: StickyModifiers,
+    internal val promptAnswers: PromptAnswers,
+) {
+    constructor(sink: TerminalSink, modifiers: StickyModifiers) : this(sink, modifiers, PromptAnswers())
+
     fun key(code: Int, shift: Boolean = false) {
         sink.key(code, ctrl = modifiers.ctrl, alt = modifiers.alt, shift = shift || modifiers.shift)
         modifiers.clear()

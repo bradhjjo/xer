@@ -6,14 +6,19 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -37,6 +42,7 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.jeffarese.rexmobile.FakeRex
@@ -226,6 +232,43 @@ class ChatViewTest {
         } finally {
             Settings.Global.putString(resolver, key, original)
         }
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w832dp-h384dp-land-xxhdpi")
+    fun landscapeAtDoubleFontSizeFitsBothHeaderLabelsAndLeavesAnImeSizedTranscript() {
+        val pixelDensity = rule.density.density
+        val pane = PaneChatState().apply {
+            draft = "Several\nlines\nof draft"
+            error = "The message wasn't sent."
+        }
+        rule.setContent { RexTheme {
+            CompositionLocalProvider(LocalDensity provides Density(pixelDensity, 2f)) {
+                // The visible app height between the landscape status bar and IME on a phone.
+                Column(Modifier.fillMaxWidth().height(108.dp)) {
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        ChatView(ChatFeedState(ChatFeedStatus.Live, items = listOf(
+                            ChatItem("reply", role = "assistant", text = "Transcript message"),
+                        )), LazyListState(), false, {}, null,
+                            Modifier.fillMaxSize().padding(top = chatHeaderHeight()), composerUnderlay = true)
+                        ChatHeader("Permission safety", "Demo", {}, {}, null, {}, Modifier, null) {}
+                    }
+                    ChatComposer(pane, onSend = { null }, enabled = true, working = false,
+                        stopEnabled = false, onStop = {})
+                }
+            }
+        } }
+        val transcript = rule.onNodeWithTag("chat-transcript").getUnclippedBoundsInRoot()
+        assertTrue("visible transcript: $transcript", transcript.bottom - transcript.top >= 28.dp)
+        for (text in listOf("Permission safety", "Demo")) {
+            val title = rule.onNodeWithText(text, useUnmergedTree = true).assertIsDisplayed()
+            assertTrue(title.getUnclippedBoundsInRoot().bottom <= transcript.top)
+            val layouts = mutableListOf<TextLayoutResult>()
+            title.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertTrue(!layouts.single().didOverflowHeight)
+        }
+        rule.onNodeWithContentDescription("Send chat message").assertIsDisplayed()
+        rule.onNodeWithText("The message wasn't sent.").assertIsDisplayed()
     }
 
     @Test
@@ -433,6 +476,34 @@ class ChatViewTest {
             fixture.rex.answer(method, payload)
         }
         return events
+    }
+
+    @Test
+    fun theSameMenuSharesOnePendingAnswerAcrossChatAndTerminal() = withTerminal { fixture ->
+        val events = recordInput(fixture)
+        fixture.rex.datas.last().output(("\u001b[2J\u001b[H" + listOf(
+            "─".repeat(42), " Bash command", "╌".repeat(42), " npm test", "╌".repeat(42), "",
+            " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " Esc to cancel",
+        ).joinToString("\r\n")).toByteArray())
+        waitUntil { fixture.terminal.screenInfo.value.prompt != null }
+        fun switchTo(view: String) {
+            rule.onNodeWithContentDescription("More").performClick()
+            rule.onNodeWithText(view).performClick()
+        }
+        switchTo("Chat view")
+        rule.mainClock.advanceTimeBy(550)
+        rule.onNodeWithText("Deny").assertIsEnabled().performClick()
+        val digit = RemoteKey.digit(2).key
+        waitUntil { events.size >= 2 }
+        assertEquals(listOf("press:$digit", "release:$digit"), events.toList())
+
+        // The fake server deliberately leaves the menu on screen. The other overlay must not re-arm it.
+        switchTo("Terminal view")
+        rule.onNodeWithText("No").assertDoesNotExist()
+        switchTo("Chat view")
+        rule.onNodeWithText("Deny").assertIsNotEnabled()
+        assertEquals(2, events.size)
+
     }
 
     @Test

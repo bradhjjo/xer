@@ -20,7 +20,6 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.content.res.Configuration
 import android.os.SystemClock
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
@@ -44,7 +43,6 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
@@ -176,7 +174,7 @@ internal fun ChatCardLayout(
     transcript: @Composable (cardBelow: Boolean) -> Unit,
     card: @Composable () -> Unit,
 ) {
-    SubcomposeLayout(modifier) { constraints ->
+    SubcomposeLayout(modifier.keepTapsOffTerminal()) { constraints ->
         val lower = subcompose("card") { Box { card() } }.single()
             .measure(constraints.copy(minHeight = 0))
         val transcriptHeight = constraints.maxHeight - lower.height
@@ -205,7 +203,8 @@ internal fun ChatView(
     // The screen owns the composer slot. Extend only the transcript's paint/layout into it so scrollback
     // can be seen through the bottom fade without changing the slot or the terminal's input layout.
     val hasComposerSlot = state.status != ChatFeedStatus.NotConfigured && state.status !is ChatFeedStatus.Unsupported
-    val underlay = if (composerUnderlay && composer == null && hasComposerSlot) 112.dp else 0.dp
+    val compact = chatLandscape()
+    val underlay = if (composerUnderlay && composer == null && hasComposerSlot && !compact) 112.dp else 0.dp
     Box(modifier.background(ChatLook.outside).keepTapsOffTerminal()) {
         val panelShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
         Box(
@@ -239,7 +238,7 @@ internal fun ChatView(
                     if (status is ChatFeedStatus.Offline) Text(
                         status.message.takeIf { it.isNotBlank() }?.let { "Chat offline · $it" } ?: "Chat offline",
                         color = ChatLook.error, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp, start = 20.dp, end = 20.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = if (compact) 2.dp else 8.dp, start = 20.dp, end = 20.dp),
                     )
                 }
             }
@@ -253,7 +252,8 @@ internal fun ChatView(
 
 @Composable
 private fun ChatExplanation(message: String, action: String = "", onAction: (() -> Unit)? = null) {
-    Column(Modifier.fillMaxSize().padding(20.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = if (chatLandscape()) 2.dp else 20.dp),
+        Arrangement.Center, Alignment.CenterHorizontally) {
         Text(message, style = ChatLook.body.copy(color = ChatLook.muted))
         if (onAction != null) TextButton(onClick = onAction) { Text(action, color = ChatLook.chipText, fontSize = 16.sp) }
     }
@@ -324,6 +324,8 @@ private fun ChatTranscript(
     state: ChatFeedState, scroll: LazyListState, working: Boolean, verb: String?, awaitingApproval: Boolean,
     underlay: Dp, modifier: Modifier,
 ) {
+    val compact = chatLandscape()
+    val cramped = compact && WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val scope = rememberCoroutineScope()
     val atLatest by remember(scroll) { derivedStateOf { !scroll.canScrollBackward } }
     // Reverse layout anchors a growing last message; stable keys anchor the reader when history moves.
@@ -363,9 +365,10 @@ private fun ChatTranscript(
                 val list = measurable.measure(constraints.copy(minHeight = extended, maxHeight = extended))
                 layout(list.width, viewport) { list.placeRelative(0, 0) }
             }.testTag("chat-transcript"),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 20.dp, bottom = COMPOSER_CLEARANCE + underlay),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = if (compact) 4.dp else 20.dp,
+                bottom = if (compact) 4.dp else COMPOSER_CLEARANCE + underlay),
         ) {
-            if (working || footerDone != null) item(key = 0) {
+            if (!cramped && (working || footerDone != null)) item(key = 0) {
                 val footer = Modifier.padding(top = 16.dp).animateItem(Motion.fade(), Motion.size(), Motion.fade())
                 if (working) ChatWorking(verb, footer) else if (footerDone != null) ChatDone(footerDone, footer)
             }
@@ -376,11 +379,13 @@ private fun ChatTranscript(
                 val modifier = Modifier.padding(top = if (previous == null) 0.dp else entryGap(previous, row.first()))
                     .animateItem(Motion.fade(), Motion.size(), Motion.fade())
                 if (row.first().role == "tool" && row.first().tool != null) ChatToolRow(row.mapNotNull { it.tool }, modifier)
-                else ChatEntry(row.first(), row.first().id in turnEnds, modifier)
+                else ChatEntry(row.first(), !cramped && row.first().id in turnEnds, modifier)
             }
         }
         if (!atLatest) Box(
-            Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp).size(40.dp)
+            Modifier.align(if (cramped) Alignment.BottomEnd else Alignment.BottomCenter)
+                .padding(end = if (cramped) 16.dp else 0.dp, bottom = if (cramped) 2.dp else 12.dp)
+                .size(if (cramped) 30.dp else 40.dp)
                 .background(ChatLook.composer, CircleShape).border(1.dp, ChatLook.chipEdge, CircleShape)
                 .roundClickable("Jump to latest") { scope.launch { scroll.scrollToItem(0) } },
             contentAlignment = Alignment.Center,
@@ -568,10 +573,16 @@ internal fun ChatComposer(
     onStop: () -> Unit,
 ) {
     val context = LocalContext.current
-    val circleSize = 36.dp
+    val compact = chatLandscape()
+    val circleSize = if (compact) 30.dp else 36.dp
     val pillShape = RoundedCornerShape(28.dp)
-    val bottomInset = if (LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE ||
-        WindowInsets.ime.getBottom(LocalDensity.current) > 0) 12.dp else 40.dp
+    val bottomInset = when {
+        compact -> 2.dp
+        WindowInsets.ime.getBottom(LocalDensity.current) > 0 -> 12.dp
+        else -> 40.dp
+    }
+    val fieldSize = if (compact) 14.sp else 17.sp
+    val fieldLine = if (compact) 17.sp else 22.sp
     // One Escape per Stop tap: the button stays dimmed until the interrupted turn ends or the guard
     // lapses, so a second tap can't pull Claude Code's queued message back into the terminal.
     LaunchedEffect(pane.stopSentAt, working) {
@@ -598,15 +609,16 @@ internal fun ChatComposer(
     Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(
         0f to ChatLook.panel.copy(alpha = 0.12f), 0.8f to ChatLook.panel,
     )).imePadding().navigationBarsPadding()
-        .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = bottomInset)) {
-        pane.error?.let {
+        .padding(start = 16.dp, end = 16.dp, top = if (compact) 0.dp else 4.dp, bottom = bottomInset)) {
+        if (!compact) pane.error?.let {
             Text(it, color = ChatLook.error, fontSize = 13.sp,
-                modifier = Modifier.padding(bottom = 6.dp).background(ChatLook.panel, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 4.dp))
+                modifier = Modifier.padding(bottom = 6.dp).background(ChatLook.panel, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 8.dp, vertical = 4.dp))
         }
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp)
+            Modifier.fillMaxWidth().heightIn(min = if (compact) 36.dp else 56.dp)
                 .clip(pillShape).background(ChatLook.composer.copy(alpha = 0.96f)).border(1.dp, ChatLook.composerEdge, pillShape)
-                .padding(10.dp),
+                .padding(horizontal = 10.dp, vertical = if (compact) 1.dp else 10.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
             ComposerCircle(Icons.Outlined.Add, "Paste", ChatLook.composerButton, ChatLook.plusIcon, enabled, circleSize) {
@@ -616,20 +628,24 @@ internal fun ChatComposer(
             BasicTextField(
                 value = pane.draft,
                 onValueChange = { pane.draft = it; pane.error = null },
-                enabled = enabled, maxLines = 5,
-                textStyle = ChatLook.body.copy(fontSize = 17.sp, lineHeight = 22.sp),
+                enabled = enabled, maxLines = if (compact) 1 else 5,
+                textStyle = ChatLook.body.copy(fontSize = fieldSize, lineHeight = fieldLine),
                 cursorBrush = SolidColor(ChatLook.text),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
                 modifier = Modifier.weight(1f).align(Alignment.CenterVertically).padding(horizontal = 12.dp),
                 decorationBox = { field ->
                     Box {
                         if (pane.draft.isEmpty()) Text(if (working) "Queue a message" else "Reply or hold to talk",
-                            style = ChatLook.body.copy(fontSize = 17.sp,
-                            lineHeight = 22.sp, color = ChatLook.composerHint), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            style = ChatLook.body.copy(fontSize = fieldSize,
+                            lineHeight = fieldLine, color = ChatLook.composerHint), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         field()
                     }
                 },
             )
+            if (compact) pane.error?.let {
+                Text(it, Modifier.weight(1f, fill = false).align(Alignment.CenterVertically).padding(end = 8.dp),
+                    color = ChatLook.error, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             ComposerCircle(Icons.Outlined.Mic, "Talk", ChatLook.composerButton, ChatLook.micIcon, enabled, circleSize) {
                 runCatching {
                     voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)

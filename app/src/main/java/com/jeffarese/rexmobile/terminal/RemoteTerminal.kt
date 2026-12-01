@@ -1021,9 +1021,7 @@ class RemoteTerminal(
         }
     })
 
-    init {
-        scope.launch(Dispatchers.Default) { input.run() }
-    }
+    private val inputPump = scope.launch(Dispatchers.Default) { input.run() }
 
     private fun eventPayload(type: String, payload: JsonObject) = buildJsonObject {
         put("session_id", sessionId)
@@ -1158,17 +1156,22 @@ class RemoteTerminal(
      * Does nothing unless [prompt] is still the one on screen, as read from a live stream: a card
      * drawn from an older screen could otherwise answer a different question. Main thread.
      */
-    fun choose(prompt: ScreenPrompt, option: PromptOption) {
+    fun choose(prompt: ScreenPrompt, option: PromptOption): Boolean {
         val current = _screenInfo.value.prompt
-        if (!streamLive || phase != Phase.LIVE || current == null || !current.sameQuestion(prompt)) return
+        if (!streamLive || phase != Phase.LIVE || !inputPump.isActive || current == null || !current.sameQuestion(prompt)) return false
         val to = prompt.options.indexOf(option)
-        val chosen = current.options.getOrNull(to) ?: return
-        when (current.kind) {
+        val chosen = current.options.getOrNull(to) ?: return false
+        // Report queue acceptance, not delivery. The UI can retry if the live menu doesn't go away.
+        return when (current.kind) {
             ScreenPrompt.Kind.YES_NO -> {
                 stopWheel()
                 input.offer(InputQueue.Item.Answer(chosen.answer ?: chosen.label.take(1).lowercase()))
             }
-            ScreenPrompt.Kind.MENU -> current.menuKeys(to)?.forEach(::sendKey)
+            ScreenPrompt.Kind.MENU -> {
+                val keys = current.menuKeys(to) ?: return false
+                stopWheel()
+                keys.all { input.offer(InputQueue.Item.Key(it)) }
+            }
         }
     }
 
@@ -1200,24 +1203,25 @@ class RemoteTerminal(
      * it, and ticks it in a multi-select question. A single choice is then sent with Enter; a
      * multi-select one waits for Submit, like the other ticks.
      */
-    fun answerOwn(prompt: ScreenPrompt, text: String) {
+    fun answerOwn(prompt: ScreenPrompt, text: String): Boolean {
         val current = _screenInfo.value.prompt
-        if (!streamLive || phase != Phase.LIVE || current == null || !current.sameQuestion(prompt)) return
+        if (!streamLive || phase != Phase.LIVE || !inputPump.isActive || current == null || !current.sameQuestion(prompt)) return false
         val own = current.options.indexOfFirst { it.role == PromptOption.Role.OWN }
         val from = current.options.indexOfFirst { it.selected }
         val line = text.replace(Regex("""\s*\n\s*"""), " ").trim()
-        if (own < 0 || line.isEmpty()) return
+        if (own < 0 || line.isEmpty()) return false
         val option = current.options[own]
         when {
             from >= 0 -> repeat(abs(own - from)) { sendKey(if (own > from) RemoteKey.DOWN else RemoteKey.UP) }
             // With the highlight off the top of the screen, a single choice's empty option is reached by its
             // number, which only highlights it: one with text in it would be answered with that.
             !current.multiSelect && !option.hidden && option.typed == null && option.number in 1..9 -> sendKey(RemoteKey.digit(option.number!!))
-            else -> return
+            else -> return false
         }
         current.options[own].typed?.let { old -> typeBytes(ByteArray(old.codePointCount(0, old.length)) { 0x7f }) }
         typeText(line)
         if (!current.multiSelect) sendKey(RemoteKey.ENTER)
+        return true
     }
 
     /** The same question with the same options, whichever is highlighted or ticked now. */
@@ -1614,9 +1618,7 @@ internal class InputQueue(private val link: Link) {
     /** The last event sent; once it is answered, so are the ones before it. */
     private var lastEvent: Job? = null
 
-    fun offer(item: Item) {
-        items.trySend(item)
-    }
+    fun offer(item: Item): Boolean = items.trySend(item).isSuccess
 
     /** Sends the items as they come, until cancelled. */
     suspend fun run() {

@@ -151,6 +151,8 @@ data class ScreenPrompt(
      * them, the highlighted option's, line by line as its box shows it; null for any other menu.
      */
     val preview: List<String>? = null,
+    /** False when the permission context's opening border wasn't visible on screen. */
+    val contextHasTopRule: Boolean = true,
 ) {
     /** True when picking an option ticks or unticks it, as in a multi-select question, rather than answering. */
     val multiSelect: Boolean get() = options.any { it.checked != null }
@@ -567,13 +569,16 @@ object ScreenReader {
         // its review, which is a menu of its own without "Chat about this".
         val question = if (asks && review.isEmpty()) wholeQuestion(rows, above.filter { tabsRow == null || it.first > tabsRow }, width)
         else questionIn(rows, above.take(4), width)
+        val context = above.firstOrNull()?.takeUnless { asks || tabs.isNotEmpty() }
+            ?.let { contextAbove(rows, it.first, width) }
         return ScreenPrompt(
             ScreenPrompt.Kind.MENU,
             question,
             if (tabs.isEmpty() && !asks) options else withRoles(options),
-            if (asks || tabs.isNotEmpty()) emptyList() else above.firstOrNull()?.let { contextAbove(rows, it.first, width) }.orEmpty(),
+            context?.first.orEmpty(),
             tabs,
             review,
+            contextHasTopRule = context?.second ?: true,
         )
     }
 
@@ -855,14 +860,14 @@ object ScreenReader {
      * [MAX_CONTEXT] lines in all. The tip and Claude's description of a command are left out. Empty
      * for a dialog without dashed rules above its question, such as AskUserQuestion's.
      */
-    private fun contextAbove(rows: List<Row>, question: Int, width: Int): List<String> {
+    private fun contextAbove(rows: List<Row>, question: Int, width: Int): Pair<List<String>, Boolean>? {
         var i = question - 1
         while (i >= 0 && rows[i].blank) i--
-        if (i < 0 || !rows[i].dashed) return emptyList()
+        if (i < 0 || !rows[i].dashed) return null
         val bodyEnd = i - 1
         i--
         while (i >= 0 && !rows[i].rule && bodyEnd - i < 40) i--
-        if (i < 0 || !rows[i].dashed) return emptyList()
+        if (i < 0 || !rows[i].dashed) return null
         val bodyRows = rows.subList(i + 1, bodyEnd + 1).dropWhile { it.blank }.dropLastWhile { it.blank }
         val indent = bodyRows.filter { !it.blank }.minOfOrNull { it.indent } ?: 0
         val body = bodyRows.map { it.text.drop(indent) }
@@ -871,7 +876,8 @@ object ScreenReader {
         while (i >= 0 && !rows[i].rule && headEnd - i < 12) i--
         val head = logicalLines(rows, i + 1..headEnd, width).filterNot { it.startsWith("Tip:") }
         val lines = head.take(1) + head.drop(1).filter(::looksLikePath) + body
-        return if (lines.size > MAX_CONTEXT) lines.take(MAX_CONTEXT - 1) + "…" else lines
+        val shown = if (lines.size > MAX_CONTEXT) lines.take(MAX_CONTEXT - 1) + "…" else lines
+        return shown to (i >= 0 && rows[i].rule && !rows[i].dashed)
     }
 
     private const val MAX_CONTEXT = 6
