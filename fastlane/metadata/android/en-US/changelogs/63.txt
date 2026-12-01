@@ -1,0 +1,1 @@
+Chat view is closer to the Claude Code screen, with a new layout and a title that shimmers while the agent works. Read Markdown tables, quotes, lists and links, and see session notices in the conversation. Review tool approvals in Chat or switch to Terminal when the full prompt can’t be read. Update the desktop chat feed on your host to see fuller tool inputs and outputs.
