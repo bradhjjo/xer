@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.input.TextFieldValue
+import com.jeffarese.rexmobile.terminal.AnswerDelivery
 import com.jeffarese.rexmobile.terminal.PromptOption
 import com.jeffarese.rexmobile.terminal.ScreenPrompt
 import kotlinx.coroutines.Deferred
@@ -26,7 +27,7 @@ interface TerminalSink {
     fun paste(text: String)
 
     /** Queue an answer to the prompt on screen. Null if nothing was queued. */
-    fun choose(prompt: ScreenPrompt, option: PromptOption): Deferred<Boolean>? = null
+    fun choose(prompt: ScreenPrompt, option: PromptOption): Deferred<AnswerDelivery>? = null
 
     /** Move the highlight of the menu on screen to [option], as in one of Claude's questions with previews, to show its preview. */
     fun highlight(prompt: ScreenPrompt, option: PromptOption) {}
@@ -35,7 +36,7 @@ interface TerminalSink {
     fun goToTab(prompt: ScreenPrompt, index: Int) {}
 
     /** Queue an answer to one of Claude's questions in the user's own words. */
-    fun answerOwn(prompt: ScreenPrompt, text: String): Deferred<Boolean>? = null
+    fun answerOwn(prompt: ScreenPrompt, text: String): Deferred<AnswerDelivery>? = null
 }
 
 /**

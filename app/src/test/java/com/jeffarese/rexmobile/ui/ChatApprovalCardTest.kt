@@ -22,6 +22,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
+import com.jeffarese.rexmobile.terminal.AnswerDelivery
 import com.jeffarese.rexmobile.terminal.PromptOption
 import com.jeffarese.rexmobile.terminal.QuestionTab
 import com.jeffarese.rexmobile.terminal.ScreenInfo
@@ -168,7 +169,7 @@ class ChatApprovalCardTest {
                             attempts++
                             if (accept && prompt.menuKeys(prompt.options.indexOf(o)) != null) {
                                 chosen.add(o)
-                                CompletableDeferred(true)
+                                CompletableDeferred(AnswerDelivery.SENT)
                             } else null
                         }, promptsOnly = true, chatApprovalsOnly = true, claudeApprovals = true, chatToolName = "Bash",
                             chatCanChoose = { immediatelyLive }, onReviewInTerminal = { reviews++ })
@@ -205,10 +206,10 @@ class ChatApprovalCardTest {
     @Test
     fun bothOverlaysBlockTheSameAnswerUntilDeliveryThenTheFullRetryDelay() {
         val chat = mutableStateOf(true)
-        val delivery = CompletableDeferred<Boolean>()
+        val delivery = CompletableDeferred<AnswerDelivery>()
         rule.setContent { RexTheme {
             val shared = rememberPromptAnswers(info)
-            val choose: (ScreenPrompt, PromptOption) -> Deferred<Boolean> = { _, option -> chosen.add(option); delivery }
+            val choose: (ScreenPrompt, PromptOption) -> Deferred<AnswerDelivery> = { _, option -> chosen.add(option); delivery }
             if (chat.value) {
                 BottomOverlay(info, true, null, { false }, {}, choose, claudeApprovals = true,
                     answers = shared, onReviewInTerminal = {})
@@ -225,7 +226,7 @@ class ChatApprovalCardTest {
         no.assertDoesNotExist()
         rule.runOnIdle { chat.value = true }
         deny.assertIsNotEnabled()
-        rule.runOnIdle { delivery.complete(true); chat.value = false }
+        rule.runOnIdle { delivery.complete(AnswerDelivery.SENT); chat.value = false }
         rule.mainClock.advanceTimeBy(1300)
         no.assertDoesNotExist()
         rule.mainClock.advanceTimeBy(650)
@@ -274,6 +275,20 @@ class ChatApprovalCardTest {
         rule.runOnIdle { info.value = ScreenInfo(prompt = p.copy(context = emptyList(), options = p.options.dropLast(1))) }
         review.assertIsDisplayed()
         rule.onNodeWithText(DENY).assertDoesNotExist()
+    }
+
+    @Test
+    fun reviewOnlyRejectsAnApprovalEvenIfItIsAccidentallyIncludedInTheFallback() {
+        val fallback = unreadableChatApproval(p)
+        rule.setContent { RexTheme {
+            ChatApprovalCard(null, fallback.copy(actions = fallback.actions + ChatApproval.Action(ONCE, p.options.first())),
+                onChoose = { chosen.add(it) }, onReviewInTerminal = { reviews++ }, onCollapse = {})
+        } }
+        rule.onNodeWithText(ONCE).assertDoesNotExist()
+        rule.onNodeWithText("Review in Terminal").performClick()
+        rule.onNodeWithText(DENY).performClick()
+        assertEquals(1, reviews)
+        assertEquals(listOf(p.options.last()), chosen)
     }
 
     @Test

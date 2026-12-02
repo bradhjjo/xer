@@ -108,12 +108,12 @@ internal fun chatApproval(prompt: ScreenPrompt, runningToolName: String?): ChatA
 private fun String.isElided() = '…' in this || "..." in this
 private fun PromptOption.meaning() = label.trim().replace('’', '\'').replace(Regex("\\s+"), " ").lowercase()
 
+private fun PromptOption.isDenial() = !hidden && role == PromptOption.Role.ANSWER &&
+    meaning().removeSuffix(" (esc)") in setOf("no", "deny", "no, and tell claude what to do differently")
+
 private fun ScreenPrompt.denial(): PromptOption? {
     if (multiSelect) return null
-    val no = options.singleOrNull {
-        !it.hidden && it.role == PromptOption.Role.ANSWER &&
-            it.meaning().removeSuffix(" (esc)") in setOf("no", "deny", "no, and tell claude what to do differently")
-    } ?: return null
+    val no = options.singleOrNull(PromptOption::isDenial) ?: return null
     if (kind == ScreenPrompt.Kind.YES_NO) return no.takeIf { it.answer in setOf("n", "no", null) && it.meaning() == "no" }
     return no.takeUnless { it.number in 1..9 && options.count { o -> o.number == it.number } > 1 }
 }
@@ -184,11 +184,14 @@ internal fun ChatApprovalCard(
                 }
             }
             for ((label, option, primary) in card.actions) {
+                if (reviewOnly && !option.isDenial()) continue
                 Box(
                     Modifier.fillMaxWidth().heightIn(min = 38.dp).clip(RoundedCornerShape(18.dp))
                         .then(if (primary) Modifier.background(Color.White) else Modifier.border(1.dp, Color(0xff414141), RoundedCornerShape(18.dp)))
                         .clickable(enabled = enabled, role = Role.Button) {
-                            if (reviewOnly || !overflow.value) onChoose(option)
+                            if (reviewOnly) {
+                                if (option.isDenial() && fallback.actions.any { it.option == option }) onChoose(option)
+                            } else if (!overflow.value) onChoose(option)
                         }.padding(horizontal = 12.dp, vertical = 8.dp),
                     contentAlignment = Alignment.Center,
                 ) {

@@ -26,6 +26,7 @@ class InputQueueTest {
         val unanswered = mutableListOf<CompletableJob>()
         var holdEvents = false
         var reject: ((String) -> Exception?)? = null
+        var linkFailure: Exception? = null
         /** What input_mode answers, in turn: canonical or not, or null for a server that can't tell. */
         val modes = ArrayDeque<Boolean?>()
         val cursor = ArrayDeque<CursorLine?>()
@@ -39,9 +40,12 @@ class InputQueueTest {
             return Job().also { if (holdEvents) unanswered += it else it.complete() }
         }
 
-        override suspend fun answerLink() = object : InputQueue.AnswerLink {
-            override suspend fun event(type: String, payload: JsonObject) { this@FakeLink.event(type, payload).join() }
-            override suspend fun write(text: String) = this@FakeLink.write(text)
+        override suspend fun answerLink(): InputQueue.AnswerLink {
+            linkFailure?.let { throw it }
+            return object : InputQueue.AnswerLink {
+                override suspend fun event(type: String, payload: JsonObject) { this@FakeLink.event(type, payload).join() }
+                override suspend fun write(text: String) = this@FakeLink.write(text)
+            }
         }
 
         override suspend fun write(text: String) {
@@ -140,7 +144,7 @@ class InputQueueTest {
         assertFalse(delivery.isCompleted)
         assertEquals(listOf("paste earlier") + keys("enter"), link.log)
         link.answerAll()
-        assertTrue(delivery.await())
+        assertEquals(AnswerDelivery.SENT, delivery.await())
     }
 
     @Test
@@ -154,7 +158,7 @@ class InputQueueTest {
                     InputQueue.AnswerStep.Key(RemoteKey.ENTER))
             }!!
             queue.offer(InputQueue.Item.Key(RemoteKey.ESCAPE))
-            assertTrue(delivery.await()) // Definitively finished, even on rejection.
+            assertEquals(if (failure.startsWith("key")) AnswerDelivery.NOT_SENT else AnswerDelivery.SENT, delivery.await())
             settle()
             assertEquals((if (failure.startsWith("key")) emptyList() else keys("arrow_down")) + failure + keys("escape"), link.log)
         }
@@ -166,8 +170,33 @@ class InputQueueTest {
         val delivery = queue.offerAnswer({ menuAt(0) }) {
             listOf(InputQueue.AnswerStep.Key(RemoteKey.DOWN), InputQueue.AnswerStep.Key(RemoteKey.ENTER))
         }!!
-        assertFalse(delivery.await())
+        assertEquals(AnswerDelivery.UNKNOWN, delivery.await())
         assertEquals(keys("arrow_down"), link.log)
+    }
+
+    @Test
+    fun noInputIsSentIfConnectionTheFrameOrThePlanIsUnavailable() = withQueue { queue, link ->
+        val deny = listOf(InputQueue.AnswerStep.Key(RemoteKey.ESCAPE))
+        link.linkFailure = ConnectionClosedException("not connected")
+        assertEquals(AnswerDelivery.NOT_SENT, queue.offerAnswer({ menuAt(0) }) { deny }!!.await())
+        link.linkFailure = null
+        assertEquals(AnswerDelivery.NOT_SENT, queue.offerAnswer({ null }) { deny }!!.await())
+        assertEquals(AnswerDelivery.NOT_SENT, queue.offerAnswer({ menuAt(0) }) { null }!!.await())
+        assertEquals(AnswerDelivery.NOT_SENT, queue.offerAnswer({ menuAt(0) }) { emptyList() }!!.await())
+        val frames = ArrayDeque(listOf(menuAt(0), menuAt(1)))
+        assertEquals(AnswerDelivery.NOT_SENT, queue.offerAnswer({ frames.removeFirst() }) {
+            listOf(InputQueue.AnswerStep.YesNo("n"))
+        }!!.await())
+        assertEquals(listOf("input_mode"), link.log)
+    }
+
+    @Test
+    fun aTimedOutInputRpcHasUnknownDelivery() = withQueue { queue, link ->
+        val timedOut = runCatching { withTimeout(1) { delay(1000) } }.exceptionOrNull()!!
+        link.reject = { timedOut as Exception }
+        val delivery = queue.offerAnswer({ menuAt(0) }) { listOf(InputQueue.AnswerStep.Key(RemoteKey.ENTER)) }!!
+        assertEquals(AnswerDelivery.UNKNOWN, delivery.await())
+        assertEquals(listOf("key enter press"), link.log)
     }
 
     @Test
@@ -184,7 +213,7 @@ class InputQueueTest {
         for ((frames, expected) in scenarios) {
             link.log.clear()
             val screens = ArrayDeque(frames)
-            assertTrue(queue.offerAnswer({ screens.removeFirstOrNull() }) { menu ->
+            assertEquals(AnswerDelivery.SENT, queue.offerAnswer({ screens.removeFirstOrNull() }) { menu ->
                 menu.menuKeys(2)?.map { InputQueue.AnswerStep.Key(it) }
             }!!.await())
             assertEquals(expected, link.log)
@@ -206,7 +235,7 @@ class InputQueueTest {
             beforeRedraw += highlight
             menuAt(highlight)
         }) { menu -> menu.menuKeys(2)?.map { InputQueue.AnswerStep.Key(it) } }!!
-        assertTrue(withTimeout(3000L) { delivery.await() })
+        assertEquals(AnswerDelivery.SENT, withTimeout(3000L) { delivery.await() })
         assertEquals(keys("arrow_down", "arrow_down", "enter"), link.log)
         assertTrue(beforeRedraw.count { it == 0 } > 1)
         assertTrue(beforeRedraw.count { it == 1 } > 1)
@@ -215,7 +244,7 @@ class InputQueueTest {
     @Test
     fun ownAnswerChecksTheSameMenuWithItsExpectedTextBeforeEnter() = withQueue { queue, link ->
         val screens = ArrayDeque(listOf(menuAt(1), menuAt(2), menuAt(2), menuAt(2, "cus"), menuAt(2, "custom")))
-        assertTrue(queue.offerAnswer({ screens.removeFirstOrNull() }) {
+        assertEquals(AnswerDelivery.SENT, queue.offerAnswer({ screens.removeFirstOrNull() }) {
             listOf(InputQueue.AnswerStep.Key(RemoteKey.DOWN), InputQueue.AnswerStep.Text("custom"),
                 InputQueue.AnswerStep.Key(RemoteKey.ENTER))
         }!!.await())
@@ -314,7 +343,7 @@ class InputQueueTest {
         link.modes += listOf(true, true)
         link.cursor += CursorLine(5, 16, "Continue? [y/N]")
         link.cursor += CursorLine(5, 16, "Continue? [Y/n]")
-        assertTrue(queue.offerYesNo(link, "n").await())
+        assertEquals(AnswerDelivery.SENT, queue.offerYesNo(link, "n").await())
         assertEquals(listOf("input_mode", "write n", "input_mode"), link.log)
     }
 
@@ -326,7 +355,7 @@ class InputQueueTest {
             link.modes += listOf(true, null)
             link.cursor += before
             link.cursor += after
-            assertTrue(queue.offerYesNo(link, "n").await())
+            assertEquals(AnswerDelivery.SENT, queue.offerYesNo(link, "n").await())
             val enter = if (after?.column == 17) keys("enter") else emptyList()
             assertEquals(listOf("input_mode", "write n", "input_mode") + enter, link.log)
         }

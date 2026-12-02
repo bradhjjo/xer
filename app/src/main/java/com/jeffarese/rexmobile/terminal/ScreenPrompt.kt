@@ -161,11 +161,12 @@ data class ScreenPrompt(
     internal val recoveredContext: List<String> = emptyList(),
 ) {
     /** Highlights and their previews can change without changing what the card answers. */
-    internal fun sameAnswerMenu(other: ScreenPrompt): Boolean =
-        this == other || withoutHighlight() == other.withoutHighlight()
+    internal fun sameAnswerMenu(other: ScreenPrompt, ignoreChecks: Boolean = false): Boolean =
+        this == other || withoutHighlight(ignoreChecks) == other.withoutHighlight(ignoreChecks)
 
-    private fun withoutHighlight() = copy(
-        options = options.map { it.copy(selected = false) }, preview = preview?.let { emptyList() },
+    private fun withoutHighlight(ignoreChecks: Boolean) = copy(
+        options = options.map { it.copy(selected = false, checked = it.checked?.let { checked -> !ignoreChecks && checked }) },
+        preview = preview?.let { emptyList() },
     )
 
     /** True when picking an option ticks or unticks it, as in a multi-select question, rather than answering. */
@@ -389,7 +390,7 @@ object ScreenReader {
             lines.subList(cursor + 2, last + 1).any { it.isNotBlank() && !codexFooter.matches(it.trim()) }
         ) return null
         val first = (cursor downTo if (allowMultiline) maxOf(0, cursor - 40) else cursor)
-            .firstOrNull { lines[it].startsWith("› ") } ?: return null
+            .firstOrNull { lines[it] == "›" || lines[it].startsWith("› ") } ?: return null
         if (dimAt(emulator, first, 0)) return null
         val line = lines[first]
         val text = line.drop(2)

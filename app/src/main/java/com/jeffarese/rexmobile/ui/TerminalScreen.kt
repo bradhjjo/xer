@@ -120,6 +120,7 @@ import com.jeffarese.rexmobile.model.HostConnection
 import com.jeffarese.rexmobile.model.KeepScreenOn
 import com.jeffarese.rexmobile.rex.StreamState
 import com.jeffarese.rexmobile.rex.WindowView
+import com.jeffarese.rexmobile.terminal.AnswerDelivery
 import com.jeffarese.rexmobile.terminal.ClaudeSurvey
 import com.jeffarese.rexmobile.terminal.FyiAction
 import com.jeffarese.rexmobile.terminal.FyiNote
@@ -1342,11 +1343,11 @@ internal fun BottomOverlay(
     blocked: String?,
     scrolledBack: () -> Boolean,
     onJump: () -> Unit,
-    onChoose: (ScreenPrompt, PromptOption) -> Deferred<Boolean>?,
+    onChoose: (ScreenPrompt, PromptOption) -> Deferred<AnswerDelivery>?,
     modifier: Modifier = Modifier,
     onHighlight: (ScreenPrompt, PromptOption) -> Unit = { _, _ -> },
     onTab: (ScreenPrompt, Int) -> Unit = { _, _ -> },
-    onOwn: (ScreenPrompt, String) -> Deferred<Boolean>? = { _, _ -> null },
+    onOwn: (ScreenPrompt, String) -> Deferred<AnswerDelivery>? = { _, _ -> null },
     onFyi: (FyiNote, FyiAction) -> Unit = { _, _ -> },
     onReadFyi: () -> Unit = {},
     onSurvey: (ClaudeSurvey, SurveyAnswer) -> Unit = { _, _ -> },
@@ -1477,10 +1478,10 @@ internal fun BottomOverlay(
                         (!inChat || !collapsed && latestCardToken === cardToken &&
                             (!claudeApprovals || latestContext(p) == context && chatApproval(displayPrompt, latestToolName) == approval))
                     val choose: (PromptOption) -> Unit = choose@{ option ->
-                        if (!live()) return@choose
+                        if (!live() || answers.blocksToggle(p, option)) return@choose
                         val delivery = onChoose(p, option) ?: return@choose
                         haptics.confirm()
-                        if (!(p.multiSelect && option.checked != null)) answers.mark(p, delivery)
+                        answers.markChoice(p, option, delivery)
                     }
                     when {
                         p.claudeQuestion -> QuestionCard(

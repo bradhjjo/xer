@@ -1218,7 +1218,7 @@ class RemoteTerminal(
      * Does nothing unless [prompt] is still the one on screen, as read from a live stream: a card
      * drawn from an older screen could otherwise answer a different question. Main thread.
      */
-    internal fun choose(prompt: ScreenPrompt, option: PromptOption): Deferred<Boolean>? = submitAnswer(prompt) { current ->
+    internal fun choose(prompt: ScreenPrompt, option: PromptOption): Deferred<AnswerDelivery>? = submitAnswer(prompt) { current ->
         val to = prompt.options.indexOf(option)
         val chosen = current.options.getOrNull(to) ?: return@submitAnswer null
         when (current.kind) {
@@ -1227,11 +1227,11 @@ class RemoteTerminal(
         }
     }
 
-    private var answerInFlight: Deferred<Boolean>? = null // main thread only
+    private var answerInFlight: Deferred<AnswerDelivery>? = null // main thread only
 
     private fun submitAnswer(
         prompt: ScreenPrompt, plan: (ScreenPrompt) -> List<InputQueue.AnswerStep>?,
-    ): Deferred<Boolean>? {
+    ): Deferred<AnswerDelivery>? {
         fun prepare(current: ScreenPrompt) = current.takeIf { it.sameAnswerMenu(prompt) }?.let(plan)
         // Check at the tap, and again when the queue and connection are ready. The highlight
         // can move while queued, so build the key sequence from that second live read.
@@ -1281,7 +1281,7 @@ class RemoteTerminal(
      * it, and ticks it in a multi-select question. A single choice is then sent with Enter; a
      * multi-select one waits for Submit, like the other ticks.
      */
-    internal fun answerOwn(prompt: ScreenPrompt, text: String): Deferred<Boolean>? = submitAnswer(prompt) { current ->
+    internal fun answerOwn(prompt: ScreenPrompt, text: String): Deferred<AnswerDelivery>? = submitAnswer(prompt) { current ->
         val own = current.options.indexOfFirst { it.role == PromptOption.Role.OWN }
         val line = text.replace(Regex("""\s*\n\s*"""), " ").trim()
         if (own < 0 || line.isEmpty()) return@submitAnswer null
@@ -1650,6 +1650,9 @@ class RemoteTerminal(
 /** The cursor's row and column, and the text of its row. */
 internal data class CursorLine(val row: Int, val column: Int, val text: String)
 
+/** SENT includes partial answers whose input was acknowledged. UNKNOWN means an input reply was lost. */
+enum class AnswerDelivery { SENT, NOT_SENT, UNKNOWN }
+
 /**
  * A block's input, sent one item at a time in the order it was given.
  *
@@ -1707,12 +1710,12 @@ internal class InputQueue(private val link: Link) {
         class Answer(
             val read: suspend () -> AnswerFrame?,
             val prepare: (ScreenPrompt) -> List<AnswerStep>?,
-            val settled: CompletableDeferred<Boolean>,
+            val settled: CompletableDeferred<AnswerDelivery>,
         ) : Item
     }
 
     private val items = Channel<Item>(Channel.UNLIMITED, onUndeliveredElement = {
-        if (it is Item.Answer) it.settled.cancel()
+        if (it is Item.Answer) it.settled.complete(AnswerDelivery.NOT_SENT)
         if (it is Item.Chat) it.settled.completeExceptionally(java.io.IOException("The pane isn’t ready."))
     })
     /** The last event sent; once it is answered, so are the ones before it. */
@@ -1720,9 +1723,9 @@ internal class InputQueue(private val link: Link) {
 
     fun offer(item: Item): Boolean = items.trySend(item).isSuccess
 
-    /** True once sent or definitely failed; false when the connection lost the outcome. */
-    fun offerAnswer(read: suspend () -> AnswerFrame?, prepare: (ScreenPrompt) -> List<AnswerStep>?): Deferred<Boolean>? {
-        val settled = CompletableDeferred<Boolean>()
+    /** Null when the input queue no longer accepts work. */
+    fun offerAnswer(read: suspend () -> AnswerFrame?, prepare: (ScreenPrompt) -> List<AnswerStep>?): Deferred<AnswerDelivery>? {
+        val settled = CompletableDeferred<AnswerDelivery>()
         return settled.takeIf { offer(Item.Answer(read, prepare, it)) }
     }
 
@@ -1759,7 +1762,12 @@ internal class InputQueue(private val link: Link) {
                         item.settled.completeExceptionally(java.io.IOException("Lost the pane before confirming the send."))
                     }
                     is Item.Answer -> try {
-                        sendText(leftover)
+                        try {
+                            sendText(leftover)
+                        } catch (e: Exception) {
+                            item.settled.complete(AnswerDelivery.NOT_SENT)
+                            throw e
+                        }
                         sendAnswer(item)
                     } finally {
                         // If the pump was cancelled mid-answer, never start its retry timer.
@@ -1830,40 +1838,49 @@ internal class InputQueue(private val link: Link) {
     }
 
     private suspend fun sendAnswer(item: Item.Answer) {
-        awaitEvents()
-        val wire = try {
-            link.answerLink()
-        } catch (_: Exception) {
-            currentCoroutineContext().ensureActive()
-            item.settled.complete(true) // No answer RPC was started.
-            return
-        }
+        var attempt: AnswerAttempt? = null
         try {
+            awaitEvents()
+            val answerLink = link.answerLink()
             val start = item.read()
             val prompt = start?.prompt
-            val steps = prompt?.let(item.prepare).orEmpty()
-            if (start != null && prompt != null) sendSteps(wire, start, prompt, steps, item.read)
-            item.settled.complete(true)
-        } catch (e: Exception) {
-            currentCoroutineContext().ensureActive()
-            // A lost reply is not proof of non-delivery. Do not re-arm the same card.
-            item.settled.complete(e !is TimeoutCancellationException && e !is ConnectionClosedException)
+            val steps = prompt?.let(item.prepare)
+            if (start != null && prompt != null && !steps.isNullOrEmpty()) {
+                val wire = AnswerAttempt(answerLink)
+                attempt = wire
+                var expected: ScreenPrompt = prompt
+                for ((index, step) in steps.withIndex()) {
+                    when (step) {
+                        is AnswerStep.Key -> wire.key(step.key)
+                        is AnswerStep.Text -> wire.write(step.text)
+                        is AnswerStep.YesNo -> answer(wire, step.text, start, item.read)
+                    }
+                    if (index < steps.lastIndex) {
+                        expected = expected.afterStep(step) ?: break
+                        if (!awaitMenu(expected, step is AnswerStep.Text, item.read)) break
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            if (attempt != null) currentCoroutineContext().ensureActive()
         }
+        item.settled.complete(attempt?.delivery ?: AnswerDelivery.NOT_SENT)
     }
 
-    private suspend fun sendSteps(
-        wire: AnswerLink, start: AnswerFrame, prompt: ScreenPrompt, steps: List<AnswerStep>, read: suspend () -> AnswerFrame?,
-    ) {
-        var expected = prompt
-        for ((index, step) in steps.withIndex()) {
-            when (step) {
-                is AnswerStep.Key -> wire.key(step.key)
-                is AnswerStep.Text -> wire.write(step.text)
-                is AnswerStep.YesNo -> answer(wire, step.text, start, read)
-            }
-            if (index < steps.lastIndex) {
-                expected = expected.afterStep(step) ?: return
-                if (!awaitMenu(expected, step is AnswerStep.Text, read)) return
+    private class AnswerAttempt(private val wire: AnswerLink) : AnswerLink {
+        var delivery = AnswerDelivery.NOT_SENT
+            private set
+
+        override suspend fun event(type: String, payload: JsonObject) = track { wire.event(type, payload) }
+        override suspend fun write(text: String) = track { wire.write(text) }
+
+        private inline fun track(send: () -> Unit) {
+            try {
+                send()
+                delivery = AnswerDelivery.SENT
+            } catch (e: Exception) {
+                if (e is TimeoutCancellationException || e is ConnectionClosedException) delivery = AnswerDelivery.UNKNOWN
+                throw e
             }
         }
     }
