@@ -66,13 +66,4 @@ class ClaudeBackgroundTest {
         assertEquals("Running", toolRowLabel(listOf(tool.copy(description = null))))
         assertEquals("Ran 2 commands", toolRowLabel(List(2) { tool.copy(status = "completed") }))
     }
-
-    @Test fun glyphMatchesTheApprovalKindOnlyForHomogeneousRows() {
-        val bash = ChatTool("Bash", status = "completed")
-        assertEquals(ApprovalTool.BASH.glyph, toolRowGlyph(listOf(bash)))
-        assertEquals(ApprovalTool.BASH.glyph, toolRowGlyph(listOf(bash, bash.copy(name = "shell"))))
-        assertNull(toolRowGlyph(listOf(bash, bash.copy(name = "Read"))))
-        assertNull(toolRowGlyph(listOf(bash.copy(name = "Edit"), bash.copy(name = "Write"))))
-        assertNull(toolRowGlyph(listOf(bash.copy(name = "mcp__one"), bash.copy(name = "mcp__two"))))
-    }
 }

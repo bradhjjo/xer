@@ -659,12 +659,10 @@ private fun ChatToolRow(tools: List<ChatTool>, modifier: Modifier) {
     val single = tools.singleOrNull()
     val subject = remember(single) { single?.let(::toolSubject).orEmpty() }
     val label = remember(tools) { toolRowLabel(tools) }
-    val glyph = remember(tools) { toolRowGlyph(tools) }
     Row(
         modifier.clickable(role = Role.Button, onClickLabel = "Show tool activity") { open = true }.padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (glyph != null) ChatToolGlyph(glyph)
         if (label == "Running") {
             ShimmerLabel(label, ChatLook.toolLine, ChatLook.muted, ChatLook.text, Modifier.weight(1f, fill = false))
         } else {
@@ -684,26 +682,6 @@ private fun ChatToolRow(tools: List<ChatTool>, modifier: Modifier) {
             modifier = Modifier.padding(start = 6.dp).size(22.dp))
     }
     if (open) ChatToolSheet(tools) { open = false }
-}
-
-@Composable
-private fun ChatToolGlyph(glyph: String) {
-    if (glyph != ApprovalTool.BASH.glyph) {
-        Text(glyph, Modifier.padding(end = 10.dp), color = ChatLook.muted, fontFamily = Rex.mono, fontSize = 16.sp)
-        return
-    }
-    // Draw the same >_ as the approval card, with an open chevron at transcript size.
-    Canvas(Modifier.padding(end = 10.dp).size(18.dp)) {
-        val ink = Path().apply {
-            moveTo(3.dp.toPx(), 3.dp.toPx())
-            lineTo(8.5.dp.toPx(), 9.dp.toPx())
-            lineTo(3.dp.toPx(), 15.dp.toPx())
-            moveTo(11.dp.toPx(), 15.dp.toPx())
-            lineTo(17.dp.toPx(), 15.dp.toPx())
-        }
-        drawPath(ink, ChatLook.muted, style = Stroke(1.4.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round,
-            join = androidx.compose.ui.graphics.StrokeJoin.Round))
-    }
 }
 
 /**
@@ -743,23 +721,6 @@ internal fun toolRowLabel(tools: List<ChatTool>): String? {
             else append(", ").append(phrase)
             first = false
         }
-    }
-}
-
-internal fun toolRowGlyph(tools: List<ChatTool>): String? {
-    val first = tools.firstOrNull()?.name ?: return null
-    val kind = toolKind(first)
-    // Unclassified tools may be unrelated; only group exact names in that case.
-    if (tools.any { toolKind(it.name) != kind || kind == ToolKind.OTHER && !it.name.equals(first, ignoreCase = true) }) return null
-    return when (kind) {
-        ToolKind.COMMAND -> ApprovalTool.BASH.glyph
-        ToolKind.EDIT -> {
-            val write = first.equals("Write", ignoreCase = true)
-            if (tools.any { it.name.equals("Write", ignoreCase = true) != write }) null
-            else if (write) ApprovalTool.WRITE.glyph else ApprovalTool.EDIT.glyph
-        }
-        ToolKind.FETCH -> ApprovalTool.WEB.glyph
-        else -> ApprovalTool.OTHER.glyph
     }
 }
 
