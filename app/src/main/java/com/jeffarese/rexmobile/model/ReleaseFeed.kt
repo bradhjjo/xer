@@ -75,7 +75,9 @@ class ReleaseFeed(private val repo: String, private val http: OkHttpClient) {
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28")
             .build()
-        return http.newCall(request).execute().use { r ->
+        // The whole call, connecting included: the client's read timeout alone lets a stalled check hang on.
+        val call = http.newCall(request).apply { timeout().timeout(20, java.util.concurrent.TimeUnit.SECONDS) }
+        return call.execute().use { r ->
             when {
                 r.code == 404 -> null
                 !r.isSuccessful -> throw IOException(describe(r))

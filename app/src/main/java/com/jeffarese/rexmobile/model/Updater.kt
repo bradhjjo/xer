@@ -19,12 +19,15 @@ import com.jeffarese.rexmobile.UpdateJob
 import com.jeffarese.rexmobile.UpdateReceiver
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -80,6 +83,8 @@ class Updater(
     private val untilAway: () -> Long? = { null },
     /** Come back in so many milliseconds to install the update by itself, even if the app is closed by then. */
     private val installLater: (Long) -> Unit = { UpdateJob.scheduleInstall(context, it) },
+    /** How long a check waits for GitHub before giving up, so a lookup that never answers can't leave it checking. */
+    private val checkTimeoutMs: Long = CHECK_TIMEOUT_MS,
 ) {
     private val prefs = prefs(context)
 
@@ -155,7 +160,15 @@ class Updater(
         _state.value = UpdateState.Checking
         scope.launch {
             val result = try {
-                Result.success(withContext(Dispatchers.IO) { feed.latest() })
+                // A blocked DNS lookup ignores OkHttp's timeouts and cancellation, so stop waiting for it here
+                // instead: the blocked thread finishes on its own and its answer is dropped.
+                val lookup = scope.async(Dispatchers.IO) { feed.latest() }
+                try {
+                    Result.success(withTimeout(checkTimeoutMs) { lookup.await() })
+                } catch (e: TimeoutCancellationException) {
+                    lookup.cancel()
+                    Result.failure(java.io.IOException("GitHub didn't answer in ${checkTimeoutMs / 1000} seconds"))
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -378,6 +391,8 @@ class Updater(
         /** How long between the checks made while the app is open, and by [UpdateJob] while it is closed. */
         const val CHECK_EVERY_MS = 4 * 60 * 60 * 1000L
         const val SNOOZE_MS = 24 * 60 * 60 * 1000L
+        /** The longest a check waits for GitHub's answer. */
+        const val CHECK_TIMEOUT_MS = 20_000L
         /** The least time the user is away before an update installs by itself, however briefly the app keeps their place. */
         const val AWAY_BEFORE_INSTALL_MS = 60 * 1000L
         /** How long [UpdateJob] waits for an update, inside the ten minutes Android gives a job. */

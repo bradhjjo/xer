@@ -1,0 +1,1 @@
+The working spinner's verb is smaller, and an update check that gets no answer stops after 20 seconds.

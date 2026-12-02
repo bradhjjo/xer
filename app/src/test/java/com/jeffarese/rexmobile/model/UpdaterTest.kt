@@ -45,6 +45,8 @@ class UpdaterTest {
     @Volatile private var online = true
     @Volatile private var metered = false
     @Volatile private var problem: String? = null
+    /** GitHub never answers, as when the phone's DNS lookup hangs, until this is cleared. */
+    @Volatile private var hang = false
     private var now = 1_000_000_000L
 
     private val apk = ByteArray(50_000) { it.toByte() }
@@ -52,6 +54,7 @@ class UpdaterTest {
     private val github = Interceptor { chain ->
         val request = chain.request()
         if (!online) throw java.io.IOException("No connection")
+        while (hang) try { Thread.sleep(20) } catch (_: InterruptedException) {}
         val body = when {
             request.url.encodedPath.endsWith("/releases/latest") -> latest?.let { v ->
                 """{"tag_name":"v$v","body":"- New in $v","assets":[{"name":"rex-mobile-$v.apk","url":"https://api.github.com/a/$v","size":${apk.size}}]}"""
@@ -71,11 +74,11 @@ class UpdaterTest {
     @Volatile private var profile: () -> ByteArray? = { null }
     private val profilesMade = AtomicInteger()
 
-    private fun updater(current: String = "0.3.1") = Updater(
+    private fun updater(current: String = "0.3.1", checkTimeoutMs: Long = Updater.CHECK_TIMEOUT_MS) = Updater(
         context, scope, ReleaseFeed("o/r", OkHttpClient.Builder().addInterceptor(github).build()),
         currentVersion = current, dir = dir, verify = { problem }, metered = { metered }, clock = { now },
         makeProfile = { profilesMade.incrementAndGet(); profile() },
-        untilAway = { untilAway }, installLater = { comeBackIn += it },
+        untilAway = { untilAway }, installLater = { comeBackIn += it }, checkTimeoutMs = checkTimeoutMs,
     )
 
     private val sessions get() = context.packageManager.packageInstaller.mySessions
@@ -191,6 +194,18 @@ class UpdaterTest {
 
         u.check()
         assertEquals("No connection", u.await { it as? UpdateState.Failed }.message)
+    }
+
+    @Test
+    fun aCheckGitHubNeverAnswersEndsAndCanBeTriedAgain() {
+        hang = true
+        val u = updater(checkTimeoutMs = 300)
+        u.check()
+        assertEquals(UpdateState.Checking, u.state.value)
+        assertEquals("GitHub didn't answer in 0 seconds", u.await { it as? UpdateState.Failed }.message)
+        hang = false
+        u.check()
+        u.await { it as? UpdateState.Ready }
     }
 
     @Test

@@ -98,9 +98,9 @@ internal object ChatLook {
     val body = TextStyle(fontSize = 14.5.sp, lineHeight = 21.6.sp, color = text)
     /** The Claude app draws its working verb and turn-done line a little larger than the transcript. */
     val workingLine = TextStyle(fontSize = 15.4.sp, lineHeight = 23.sp, color = working)
-    /** The working verb ("Vibing…") in Instrument Serif Italic, sized up for its small x-height; same line height. */
+    /** The working verb ("Vibing…") in Instrument Serif Italic; same line height. */
     val workingVerb = TextStyle(fontFamily = FontFamily(Font(com.jeffarese.rexmobile.R.font.instrument_serif_italic, FontWeight.Normal, FontStyle.Italic)),
-        fontStyle = FontStyle.Italic, fontSize = 18.5.sp, lineHeight = 23.sp, color = working)
+        fontStyle = FontStyle.Italic, fontSize = 12.95.sp, lineHeight = 23.sp, color = working)
     /** Tool rows ("Ran 2 commands ›") are set about a tenth smaller than the transcript, as in the Claude app. */
     val toolLine = TextStyle(fontSize = 13.sp, lineHeight = 19.4.sp, color = text)
     val turnDoneLine = TextStyle(fontSize = 15.6.sp, lineHeight = 23.2.sp, color = turnDone)
