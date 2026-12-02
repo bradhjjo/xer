@@ -496,12 +496,12 @@ class ChatViewTest {
         val state = ChatFeedState(ChatFeedStatus.Live, agent = "claude", items = listOf(
             ChatItem("clear", role = "notice", text = "Context cleared", noticeKind = "context_cleared"),
             tool("c1", "Bash"), tool("c2", "PowerShell"), tool("r1", "Read"), tool("r2", "Read"),
-            ChatItem("compact", role = "notice", text = "Context compacted", noticeKind = "context_compacted"),
+            ChatItem("compact", role = "notice", text = "Compacted conversation · saved 319.8k tokens", noticeKind = "context_compacted"),
             tool("e1", "Edit"), tool("e2", "Write", "error"),
             ChatItem("stop", role = "notice", text = "[Request interrupted by user]"),
         ))
         rule.setContent { RexTheme { ChatView(state, LazyListState(), false, {}, null, Modifier.fillMaxSize()) } }
-        for (text in listOf("Context cleared", "Read 2 files, ran 2 commands", "Context compacted",
+        for (text in listOf("Context cleared", "Read 2 files, ran 2 commands", "Compacted conversation · saved 319.8k tokens",
             "Failed · Edited 2 files", "Turn interrupted")) {
             rule.onNodeWithText(text).assertIsDisplayed()
         }

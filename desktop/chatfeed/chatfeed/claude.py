@@ -13,9 +13,34 @@ _INJECTED_TAG = r"system-reminder|claude-code-hook[\w-]*|user-prompt-submit-hook
 _INTERRUPTIONS = {"[Request interrupted by user]", "[Request interrupted by user for tool use]"}
 _NOTICE_TEXT = {
     "context_cleared": "Context cleared",
-    "context_compacted": "Context compacted",
+    "context_compacted": "Compacted conversation",
     "turn_interrupted": "Turn interrupted",
 }
+
+
+def _token_count(n):
+    """319760 -> "319.8k", as the Claude app writes token counts."""
+    if n >= 999_950:
+        return f"{n / 1_000_000:.1f}M"
+    if n >= 1000:
+        return f"{n / 1000:.1f}k"
+    return str(n)
+
+
+def _compacted_text(record):
+    """The Claude app's divider: "Compacted conversation · saved 319.8k tokens" when the log has the counts."""
+    meta = record.get("compactMetadata")
+    text = _NOTICE_TEXT["context_compacted"]
+    if not isinstance(meta, dict):
+        return text
+    before, after = meta.get("preTokens"), meta.get("postTokens")
+    if type(before) is int and type(after) is int:
+        saved = before - after
+    else:
+        saved = meta.get("cumulativeDroppedTokens")
+    if type(saved) is not int or saved <= 0:
+        return text
+    return f"{text} · saved {_token_count(saved)} tokens"
 
 
 def _wrappers(tags):
@@ -187,14 +212,14 @@ class Transcript:
                 self.queued.clear()
                 self.dequeued = None
 
-    def notice(self, kind, record, offset):
+    def notice(self, kind, record, offset, text=None):
         # The same clear or interruption can be logged in two different record formats.
         if kind == self.last_notice and kind != "context_compacted":
             return
         self.last_notice = kind
         uuid = record.get("uuid")
         item_id = uuid if isinstance(uuid, str) and uuid else f"claude-notice:{offset}"
-        item = self.item(item_id, record, "notice", _NOTICE_TEXT[kind])
+        item = self.item(item_id, record, "notice", text or _NOTICE_TEXT[kind])
         item["noticeKind"] = kind
         self.finish_turn()
         yield item
@@ -216,7 +241,7 @@ class Transcript:
         if kind == "system":
             subtype = record.get("subtype")
             if subtype == "compact_boundary":
-                yield from self.notice("context_compacted", record, offset)
+                yield from self.notice("context_compacted", record, offset, _compacted_text(record))
             elif subtype == "local_command":
                 command = record.get("commandRun")
                 if isinstance(command, dict) and command.get("command") in ("clear", "/clear"):

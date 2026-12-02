@@ -207,7 +207,7 @@ class ParserTest(unittest.TestCase):
         self.assertEqual([(row["id"], row["role"], row.get("noticeKind"), row["text"]) for row in rows], [
             ("clear", "notice", "context_cleared", "Context cleared"),
             ("input", "user", None, "<SYSTEM> is literal\nKeep this <system-reminder>hidden</system-reminder>please"),
-            ("compact", "notice", "context_compacted", "Context compacted"),
+            ("compact", "notice", "context_compacted", "Compacted conversation"),
             ("work", "user", None, "Continue"),
             ("call", "tool", None, ""),
             ("call", "tool", None, ""),
@@ -219,6 +219,23 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(rows[6]["turn"], "work")
         self.assertEqual(rows[8]["turn"], "next")
         self.assertFalse(parser.reset)
+
+    def test_claude_compaction_divider_says_how_many_tokens_it_saved(self):
+        def boundary(uuid, **meta):
+            return dict(type="system", subtype="compact_boundary", uuid=uuid, compactMetadata=meta)
+
+        rows = Parser("claude").feed(lines(
+            boundary("big", preTokens=365499, postTokens=45739, cumulativeDroppedTokens=319760),
+            boundary("old", cumulativeDroppedTokens=1_240_000),
+            boundary("small", preTokens=900, postTokens=88),
+            boundary("none", trigger="manual"),
+        ))
+        self.assertEqual([row["text"] for row in rows], [
+            "Compacted conversation · saved 319.8k tokens",
+            "Compacted conversation · saved 1.2M tokens",
+            "Compacted conversation · saved 812 tokens",
+            "Compacted conversation",
+        ])
 
     def test_claude_keeps_literal_tags_and_interruption_markers_in_user_prompts(self):
         prompts = (
