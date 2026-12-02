@@ -22,7 +22,7 @@ from .resolver import Resolver, Unsupported, run_json
 from .usage import UsageCache, usage
 
 
-VERSION = "0.4.26"
+VERSION = "0.4.27"
 RESOLVE_INTERVAL = 2
 PING_INTERVAL = 15
 MAX_EVENT_BYTES = 256 * 1024

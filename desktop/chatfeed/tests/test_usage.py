@@ -112,6 +112,37 @@ class UsageTest(unittest.TestCase):
         self.assertEqual(agy["accounts"], [])
         self.assertNotIn("fixture-", json.dumps(data))
 
+    def test_codex_agent_follows_orcas_account_home_not_the_system_default(self):
+        self.credentials()   # ~/.codex/auth.json holds the system default, "shared"
+        env = patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("CODEX_HOME", None)
+
+        def run(command, *, timeout):
+            return {"result": {"codex": {"activeAccountId": "managed-edu", "accounts": [
+                {"id": "managed-shared", "providerAccountId": "shared", "email": "shared@example.com"},
+                {"id": "managed-edu", "providerAccountId": "edu", "email": "edu@example.com"},
+                {"id": "managed-omp", "providerAccountId": "omp", "email": "omp@example.com"},
+            ]}, "rateLimits": {}}}
+
+        def agents(data):
+            codex = data["providers"][1]
+            keys = {item["key"]: item for item in codex["accounts"]}
+            return {a["program"]: keys[a["accountKey"]]["label"] if a["accountKey"] in keys else None
+                    for a in data["agents"] if a["program"] in ("codex", "omp")}, codex
+
+        # No credential in the account home yet: the active account's provider ID.
+        bound, _ = agents(usage(home=self.home, orca="/fake/orca", runner=run, now=1000))
+        self.assertEqual(bound, {"codex": "edu@example.com", "omp": "omp@example.com"})
+
+        # The account home's credential wins.
+        self.write(".config/orca/codex-accounts/managed-edu/home/auth.json",
+                   {"tokens": {"account_id": "omp", "access_token": "fixture-access"}})
+        bound, codex = agents(usage(home=self.home, orca="/fake/orca", runner=run, now=1000))
+        self.assertEqual(bound, {"codex": "omp@example.com", "omp": "omp@example.com"})
+        self.assertFalse(next(i for i in codex["accounts"] if i["label"] == "shared@example.com")["active"])
+
     def test_files_after_orca_timeout(self):
         db_path = self.credentials("custom-codex")
         self.write("custom-codex/sessions/old.jsonl", {"timestamp": "2026-01-01T00:00:00Z",

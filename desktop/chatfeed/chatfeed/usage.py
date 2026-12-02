@@ -341,9 +341,36 @@ def agy_profile(path, profile, now):
                    seen=seen, out_until=out_until, known=bool(email)), failed
 
 
+def orca_codex_runtime(result, home):
+    """The OpenAI account Codex runs as when Orca starts it.
+
+    Orca launches Codex panes with a per-account home (codex-accounts/<active id>/home), so
+    ~/.codex/auth.json only holds the system default and says nothing about the running agent.
+    Read that home's credential ID, or failing that the active account's providerAccountId.
+    """
+    codex = result.get("codex")
+    if not isinstance(codex, dict):
+        return None
+    active = codex.get("activeAccountId")
+    if not isinstance(active, str) or not re.fullmatch(r"[A-Za-z0-9-]+", active):
+        return None
+    try:
+        runtime = display(read_id(home / ".config/orca/codex-accounts" / active / "home/auth.json",
+                                  "tokens", "account_id"))
+        if runtime:
+            return runtime
+    except SOURCE_ERRORS:
+        pass
+    for item in codex.get("accounts") or []:
+        if isinstance(item, dict) and item.get("id") == active:
+            return display(item.get("providerAccountId"))
+    return None
+
+
 def usage(*, home=None, codex_home=None, orca=None, runner=run_orca, now=None):
     """Build the protocol response using only display fields and credential IDs."""
     home = Path.home() if home is None else Path(home)
+    codex_home_set = bool(codex_home or os.environ.get("CODEX_HOME"))
     codex_home = Path(codex_home or os.environ.get("CODEX_HOME") or home / ".codex")
     claude, codex, agy = providers = [provider(*entry) for entry in PROVIDERS]
     errors = {entry["id"]: [] for entry in providers}
@@ -369,6 +396,9 @@ def usage(*, home=None, codex_home=None, orca=None, runner=run_orca, now=None):
             raise ValueError("Invalid Orca response")
     except ORCA_ERRORS:
         result = None
+
+    if result is not None and not codex_home_set:
+        codex_id = orca_codex_runtime(result, home) or codex_id
 
     bindings = {}
     for entry, parse in ((claude, orca_claude), (codex, orca_codex)):
