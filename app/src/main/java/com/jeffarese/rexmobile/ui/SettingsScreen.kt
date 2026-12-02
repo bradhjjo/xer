@@ -71,7 +71,9 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Remove
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -109,7 +111,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jeffarese.rexmobile.tts.InstallPhase
+import com.jeffarese.rexmobile.tts.MODEL_LICENSE_ASSET
+import com.jeffarese.rexmobile.tts.MODEL_REVISION
+import com.jeffarese.rexmobile.tts.modelBytes
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.jeffarese.rexmobile.BuildConfig
 import com.jeffarese.rexmobile.CrashLog
 import com.jeffarese.rexmobile.model.Alert
@@ -510,6 +518,9 @@ private fun SettingsPage(
                     }
                 }
             }
+
+            item { SectionTitle("Read aloud") }
+            item { ReadAloudSettings(model) }
 
             item { SectionTitle("About") }
             item {
@@ -971,6 +982,99 @@ private fun ThemeRow(name: String, detail: String?, bg: Color, accent: Color, do
     }
 }
 
+@Composable
+private fun ReadAloudSettings(model: AppModel) {
+    val context = LocalContext.current
+    val store = model.supertonic
+    val settings = model.settings
+    val state by store.state.collectOnMain()
+    val revision by settings.acceptedSupertonicLicense.flow.collectOnMain()
+    val preferred by settings.preferSupertonic.flow.collectOnMain()
+    val accepted = revision == MODEL_REVISION
+    var showLicense by rememberSaveable { mutableStateOf(false) }
+    var showDelete by rememberSaveable { mutableStateOf(false) }
+    var downloadAfterAccept by rememberSaveable { mutableStateOf(false) }
+    var license by remember { mutableStateOf<String?>(null) }
+    var licenseError by remember { mutableStateOf(false) }
+    LaunchedEffect(showLicense) {
+        if (showLicense && license == null) {
+            licenseError = false
+            license = withContext(Dispatchers.IO) {
+                runCatching { context.assets.open(MODEL_LICENSE_ASSET).bufferedReader().use { it.readText() } }.getOrNull()
+            }
+            licenseError = license == null
+        }
+    }
+    Card {
+        SettingRow("Supertonic 3 · synthetic voice", "Optional M1 voice from Hugging Face · 399 MB. Works offline after download. xer uses a local system voice when Supertonic is unavailable.")
+        Divider()
+        SettingRow("Model license · OpenRAIL-M", if (accepted) "Accepted for this revision" else "Review and accept before use", onClick = {
+            downloadAfterAccept = false
+            showLicense = true
+        }) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Rex.textDim) }
+        Divider()
+        when (state.phase) {
+            InstallPhase.CHECKING -> SettingRow("Checking model", null)
+            InstallPhase.DELETING -> SettingRow("Deleting model", null)
+            InstallPhase.MISSING, InstallPhase.PAUSED -> {
+                val paused = state.phase == InstallPhase.PAUSED
+                SettingRow(if (paused) "Resume download" else "Download · 399 MB",
+                    if (paused) "${state.bytes / 1_000_000} MB saved · unmetered network only" else "Validated unmetered network only", onClick = {
+                        if (accepted) store.download() else { downloadAfterAccept = true; showLicense = true }
+                    }) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Rex.textDim) }
+                if (paused) {
+                    Divider()
+                    SettingRow("Delete partial download", null, onClick = { showDelete = true })
+                }
+            }
+            InstallPhase.DOWNLOADING, InstallPhase.VERIFYING -> {
+                val progress = (state.bytes.toFloat() / modelBytes).coerceIn(0f, 1f)
+                SettingRow(if (state.phase == InstallPhase.VERIFYING) "Verifying model" else "Downloading model",
+                    "${state.bytes / 1_000_000} / 399 MB · ${(progress * 100).toInt()}%")
+                LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+                SettingRow("Pause download", null, onClick = store::pause)
+            }
+            InstallPhase.READY -> {
+                if (accepted) {
+                    ChoiceRow("Engine", preferred, listOf(true, false), label = { if (it) "Supertonic" else "System voice" }) {
+                        settings.preferSupertonic.value = it
+                        model.readAloud.stop()
+                    }
+                    Divider()
+                }
+                SettingRow("Delete model", "Free model storage and return to the system voice", onClick = { showDelete = true })
+            }
+        }
+        state.error?.let { SettingRow(it, null) }
+    }
+    if (showLicense) AlertDialog(
+        onDismissRequest = { showLicense = false },
+        title = { Text("Supertonic 3 model license") },
+        text = {
+            Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+                Text("By accepting, you agree to the model license and its use restrictions (Attachment A).", fontWeight = FontWeight.Medium)
+                Spacer(Modifier.height(12.dp))
+                Text(license ?: if (licenseError) "Could not open the license" else "Loading license…")
+            }
+        },
+        confirmButton = {
+            if (!accepted) TextButton(enabled = license != null, onClick = {
+                settings.acceptedSupertonicLicense.value = MODEL_REVISION
+                showLicense = false
+                if (downloadAfterAccept) store.download()
+            }) { Text(if (downloadAfterAccept) "Accept & download" else "Accept license") }
+        },
+        dismissButton = { TextButton(onClick = { showLicense = false }) { Text(if (accepted) "Close" else "Cancel") } },
+    )
+    if (showDelete) AlertDialog(
+        onDismissRequest = { showDelete = false },
+        title = { Text("Delete Supertonic 3?") },
+        text = { Text("xer will remove the downloaded files. Read aloud will use a local system voice.") },
+        confirmButton = { TextButton(onClick = { showDelete = false; store.delete { model.readAloud.stop() } }) { Text("Delete") } },
+        dismissButton = { TextButton(onClick = { showDelete = false }) { Text("Cancel") } },
+    )
+}
+
 /** What the app is built from, with each one's license. */
 private val NOTICES = listOf(
     "D2Coding" to "Copyright 2015 NAVER Corporation. SIL Open Font License 1.1, below.",
@@ -980,6 +1084,8 @@ private val NOTICES = listOf(
     "libghostty-vt, from Ghostty" to "MIT License, below, with what is built into it.",
     "Termux terminal-emulator and terminal-view" to "Apache License 2.0. Its view, gestures, soft keyboard input and text selection, changed to draw a Rex server's terminal through libghostty-vt.",
     "OkHttp" to "Apache License 2.0.",
+    "Supertonic reference code" to "Copyright Supertone Inc. MIT License, below. Model terms are separate, under Read aloud.",
+    "ONNX Runtime" to "Copyright Microsoft Corporation. MIT License and third-party notices, below.",
     "Kotlin, kotlinx.coroutines and kotlinx.serialization" to "Apache License 2.0.",
     "AndroidX, Jetpack Compose and Material icons" to "Apache License 2.0.",
     "Program logos in tabs" to "Simple Icons and Iconify's logos (CC0), Lobe Icons (MIT), Lucide (ISC), and some projects' own logos under their licenses, below. Each logo belongs to its owner.",
@@ -995,6 +1101,16 @@ private fun LicensesPage(onBack: () -> Unit) {
             "licenses/D2CODING-OFL.txt", "licenses/JETENDARD-OFL.txt",
         ).mapNotNull { name ->
             runCatching { context.assets.open(name).bufferedReader().use { it.readText() } }.getOrNull()?.let(::reflow)
+        }
+    }
+    var speechNotices by remember { mutableStateOf(emptyList<String>()) }
+    LaunchedEffect(context) {
+        speechNotices = withContext(Dispatchers.IO) {
+            listOf("SUPERTONIC-MIT.txt", "ONNXRUNTIME-MIT.txt", "ONNXRUNTIME-THIRD-PARTY.txt").flatMap { name ->
+                val raw = runCatching { context.assets.open("licenses/$name").bufferedReader().use { it.readText() } }.getOrNull().orEmpty()
+                if (name.endsWith("THIRD-PARTY.txt")) raw.lineSequence().chunked(80).map { it.joinToString("\n") }.toList()
+                else listOfNotNull(raw.takeIf { it.isNotEmpty() }?.let(::reflow))
+            }
         }
     }
     SubPage("Open-source licenses", onBack) {
@@ -1013,7 +1129,7 @@ private fun LicensesPage(onBack: () -> Unit) {
                     color = Rex.textFaint, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 4.dp),
                 )
             }
-            items(texts) { text ->
+            items(texts + speechNotices) { text ->
                 Text(
                     text, color = Rex.textDim, fontSize = 13.sp, lineHeight = 18.sp,
                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Rex.surface).padding(12.dp),

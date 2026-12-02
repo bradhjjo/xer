@@ -25,6 +25,13 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import com.jeffarese.rexmobile.tts.AndroidSpeechFocus
+import com.jeffarese.rexmobile.tts.InstallPhase
+import com.jeffarese.rexmobile.tts.MODEL_REVISION
+import com.jeffarese.rexmobile.tts.ReadAloudController
+import com.jeffarese.rexmobile.tts.SupertonicSpeech
+import com.jeffarese.rexmobile.tts.SupertonicStore
+import com.jeffarese.rexmobile.tts.SystemSpeech
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -92,6 +99,14 @@ class AppModel(
 
     /** What the user can change in Settings. */
     val settings = Settings(context, prefs)
+    private val speechScope = CoroutineScope(scope.coroutineContext + Dispatchers.Main.immediate)
+    internal val supertonic = SupertonicStore(context.applicationContext, speechScope) {
+        settings.acceptedSupertonicLicense.value == MODEL_REVISION
+    }
+    internal val readAloud = ReadAloudController(speechScope, AndroidSpeechFocus(context.applicationContext),
+        SystemSpeech(context.applicationContext), SupertonicSpeech(context.applicationContext, supertonic),
+        preferSynthetic = { settings.preferSupertonic.value && settings.acceptedSupertonicLicense.value == MODEL_REVISION &&
+            supertonic.state.value.phase == InstallPhase.READY })
 
     private val _connections = MutableStateFlow<List<HostConnection>>(emptyList())
     val connections: StateFlow<List<HostConnection>> = _connections
@@ -360,6 +375,8 @@ class AppModel(
     @Suppress("DEPRECATION") // The levels still come, though Android 14 stopped sending some to apps.
     fun onTrimMemory(level: Int) {
         if (level < ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) return
+        readAloud.stop()
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) supertonic.pause()
         terminals.values.forEach { it.trimMemory() }
         if (level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) return
         val visible = visibleBlockId
@@ -545,6 +562,8 @@ class AppModel(
 
     /** Main thread, from the process lifecycle. */
     fun onBackground() {
+        readAloud.stop()
+        supertonic.pause()
         foreground = false
         leftAt = SystemClock.elapsedRealtime()
         updater.onAway()

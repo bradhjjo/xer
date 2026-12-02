@@ -39,8 +39,8 @@ android {
         applicationId = "io.github.bradhjjo.xer"
         minSdk = 26
         targetSdk = 36
-        versionCode = 70
-        versionName = "0.4.27.3"
+        versionCode = 71
+        versionName = "0.4.28"
         buildConfigField("String", "DEFAULT_HOSTS", "\"${defaultHosts.replace("\"", "")}\"")
         // Only release builds update themselves: others are signed with another key, so couldn't.
         buildConfigField("String", "UPDATE_REPO", "\"\"")
@@ -173,6 +173,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-process:2.8.7")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.24.3")
     // Scans a pairing code without the camera permission: Play services draws the scanner.
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")

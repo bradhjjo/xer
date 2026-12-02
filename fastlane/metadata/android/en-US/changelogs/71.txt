@@ -1,0 +1,1 @@
+Read aloud can use Supertonic 3, an on-device voice: download it once in Settings, then answers are read offline.

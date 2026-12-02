@@ -42,6 +42,9 @@ class Setting<T>(initial: T, private val save: (T) -> Unit) {
 class Settings(context: Context, private val prefs: SharedPreferences) {
     private val metrics = context.resources.displayMetrics
 
+    internal val preferSupertonic = bool("read_aloud_supertonic", true)
+    internal val acceptedSupertonicLicense = string("read_aloud_license_revision", "")
+
     /** Phone-mode text size in pixels. Pinching a terminal changes it too. */
     val textSizePx = Setting(prefs.getInt(TEXT_SIZE, defaultTextPx).coerceIn(minTextPx, maxTextPx)) {
         prefs.edit().putInt(TEXT_SIZE, it).apply()

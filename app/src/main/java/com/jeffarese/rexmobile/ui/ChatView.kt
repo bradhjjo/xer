@@ -20,7 +20,6 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import android.content.Intent
 import android.os.SystemClock
 import android.speech.RecognizerIntent
-import android.speech.tts.TextToSpeech
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.border
@@ -39,6 +38,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -110,6 +110,9 @@ import com.jeffarese.rexmobile.chat.ChatItem
 import com.jeffarese.rexmobile.chat.ChatTool
 import com.jeffarese.rexmobile.chat.latestTurnDone
 import com.jeffarese.rexmobile.model.AppModel
+import com.jeffarese.rexmobile.tts.ReadAloudController
+import com.jeffarese.rexmobile.tts.SpeechAnswer
+import com.jeffarese.rexmobile.tts.SpeechState
 import com.jeffarese.rexmobile.model.HostConfig
 import com.jeffarese.rexmobile.terminal.ScreenInfo
 import com.jeffarese.rexmobile.terminal.ScreenReader
@@ -206,7 +209,13 @@ internal fun ChatView(
     composerUnderlay: Boolean = false,
     backgroundTask: String? = null,
     images: ChatImageSource? = null,
+    readAloud: ReadAloudController? = null,
+    speechOwner: Any? = null,
 ) {
+    val speech = readAloud?.state?.collectOnMain()?.value?.takeIf { it.answer.owner == speechOwner }
+    val speak: ((ChatItem) -> Unit)? = if (readAloud != null && speechOwner != null) {
+        { item -> readAloud.toggle(SpeechAnswer(speechOwner, item.id), item.text) }
+    } else null
     // The screen owns the composer slot. Extend only the transcript's paint/layout into it so scrollback
     // can be seen through the bottom fade without changing the slot or the terminal's input layout.
     val hasComposerSlot = state.status != ChatFeedStatus.NotConfigured && state.status !is ChatFeedStatus.Unsupported
@@ -237,7 +246,7 @@ internal fun ChatView(
                     when {
                         state.items.isNotEmpty() ->
                             ChatTranscript(state, scroll, working, verb, awaitingApproval, underlay,
-                                backgroundTask, onTerminal, Modifier.fillMaxSize(), images)
+                                backgroundTask, onTerminal, Modifier.fillMaxSize(), images, speech, speak)
                         status == ChatFeedStatus.Connecting -> ChatExplanation("Connecting to chat…")
                         working -> Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.TopStart) {
                             ChatWorking(verb, backgroundTask = backgroundTask, onTerminal = onTerminal)
@@ -254,6 +263,13 @@ internal fun ChatView(
             // Shade content as it scrolls behind the lip without covering it with a touch target.
             Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(10.dp)
                 .background(Brush.verticalGradient(listOf(ChatLook.panel, ChatLook.panel.copy(alpha = 0f)))))
+            if (speech?.active == true) {
+                TextButton(onClick = { readAloud.stop(speechOwner) },
+                    modifier = Modifier.align(Alignment.TopEnd).background(ChatLook.panel, RoundedCornerShape(16.dp))) {
+                    Icon(Icons.Outlined.Stop, "Stop read aloud", modifier = Modifier.size(18.dp))
+                    Text(speech.label, modifier = Modifier.padding(start = 6.dp), fontSize = 12.sp)
+                }
+            }
             if (composer != null) Box(Modifier.align(Alignment.BottomCenter)) { composer() }
         }
     }
@@ -505,7 +521,7 @@ private val COMPOSER_CLEARANCE = 11.dp
 private fun ChatTranscript(
     state: ChatFeedState, scroll: LazyListState, working: Boolean, verb: String?, awaitingApproval: Boolean,
     underlay: Dp, backgroundTask: String?, onTerminal: () -> Unit, modifier: Modifier,
-    images: ChatImageSource?,
+    images: ChatImageSource?, speech: SpeechState?, speak: ((ChatItem) -> Unit)?,
 ) {
     val compact = chatLandscape()
     val cramped = compact && WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -561,7 +577,8 @@ private fun ChatTranscript(
                 val modifier = Modifier.padding(top = if (previous == null) 0.dp else entryGap(previous, row.first()))
                     .animateItem(Motion.fade(), Motion.size(), Motion.fade())
                 if (row.first().role == "tool" && row.first().tool != null) ChatToolRow(row.mapNotNull { it.tool }, modifier)
-                else ChatEntry(row.first(), !cramped && row.first().id in turnEnds, modifier, images) { openImage = it }
+                else ChatEntry(row.first(), !cramped && row.first().id in turnEnds, modifier, images,
+                    speech?.takeIf { it.answer.id == row.first().id }, speak) { openImage = it }
             }
         }
         if (!atLatest) Box(
@@ -601,7 +618,8 @@ private fun entryGap(previous: ChatItem, item: ChatItem) = when {
 
 @Composable
 private fun ChatEntry(
-    item: ChatItem, turnEnd: Boolean, modifier: Modifier, images: ChatImageSource?, onImage: (ChatImage) -> Unit,
+    item: ChatItem, turnEnd: Boolean, modifier: Modifier, images: ChatImageSource?,
+    speech: SpeechState?, speak: ((ChatItem) -> Unit)?, onImage: (ChatImage) -> Unit,
 ) {
     when (item.role) {
         // A bubble from 86dp in to the right edge, whatever its length.
@@ -616,7 +634,7 @@ private fun ChatEntry(
         }
         "assistant" -> Column(modifier.fillMaxWidth()) {
             ChatMarkdown(item.text, Modifier.fillMaxWidth())
-            if (turnEnd) ChatActions(item.text)
+            if (turnEnd) ChatActions(item.text, speech, speak?.let { { it(item) } })
         }
         "notice" -> ChatNotice(item, modifier)
         else -> Text(item.text, modifier, style = ChatLook.body.copy(color = ChatLook.muted))
@@ -624,12 +642,15 @@ private fun ChatEntry(
 }
 
 @Composable
-private fun ChatActions(text: String) {
+private fun ChatActions(text: String, speech: SpeechState?, speak: (() -> Unit)?) {
     val context = LocalContext.current
-    val speech = rememberSpeech()
-    Row(Modifier.padding(top = 1.dp).offset(x = (-7.2).dp)) {
+    Row(Modifier.padding(top = 1.dp).offset(x = (-7.2).dp), verticalAlignment = Alignment.CenterVertically) {
         ChatAction(Icons.Outlined.ContentCopy, "Copy") { copyText(context, text) }
-        ChatAction(OutlinedPlay, "Read aloud") { speech(text) }
+        if (speak != null) {
+            if (speech?.active == true) ChatAction(Icons.Outlined.Stop, "Stop read aloud", speak)
+            else ChatAction(OutlinedPlay, "Read aloud", speak)
+        }
+        if (speech?.active == false) Text(speech.label, color = ChatLook.error, fontSize = 12.sp)
     }
 }
 
@@ -637,21 +658,6 @@ private fun ChatActions(text: String) {
 private fun ChatAction(icon: ImageVector, label: String, onClick: () -> Unit) {
     Box(Modifier.size(32.dp).roundClickable(label, onClick = onClick), contentAlignment = Alignment.Center) {
         Icon(icon, label, tint = ChatLook.icon, modifier = Modifier.size(16.dp))
-    }
-}
-
-/** Reads text aloud with the system's speech engine, started on first use and shut down with the screen. */
-@Composable
-private fun rememberSpeech(): (String) -> Unit {
-    val context = LocalContext.current
-    val holder = remember { arrayOfNulls<TextToSpeech>(1) }
-    DisposableEffect(Unit) { onDispose { holder[0]?.shutdown() } }
-    return { text ->
-        val plain = text.replace(Regex("""[`*_#>]"""), "")
-        holder[0]?.speak(plain, TextToSpeech.QUEUE_FLUSH, null, "chat")
-            ?: run { holder[0] = TextToSpeech(context.applicationContext) { ok ->
-                if (ok == TextToSpeech.SUCCESS) holder[0]?.speak(plain, TextToSpeech.QUEUE_FLUSH, null, "chat")
-            } }
     }
 }
 

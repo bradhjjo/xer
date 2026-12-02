@@ -15,3 +15,5 @@
 # registrar the manifest names with its no-argument constructor. Without this, R8 drops the constructor,
 # ML Kit starts with no components, and GmsBarcodeScanning.getClient fails with a NullPointerException.
 -keep class * implements com.google.firebase.components.ComponentRegistrar { <init>(); }
+# ONNX Runtime resolves Java classes and members by name from native code.
+-keep class ai.onnxruntime.** { *; }

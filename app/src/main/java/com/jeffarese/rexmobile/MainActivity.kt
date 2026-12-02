@@ -112,6 +112,11 @@ class MainActivity : ComponentActivity() {
         intent.paneRequest()?.let { paneRequest = it }
     }
 
+    override fun onStop() {
+        (application as RexMobileApp).model.readAloud.stop()
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         // Back from allowing xer to install apps, or from Android's confirmation: the update goes on from there.

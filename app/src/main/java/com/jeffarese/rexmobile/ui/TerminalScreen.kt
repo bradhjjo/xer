@@ -245,6 +245,12 @@ internal fun TerminalScreen(
     val chatPane = blockId?.let { remember(model, conn.id, it) { paneChat(model, conn.id, it) } }
     val chatShown = chatPane?.shown == true
     val chat = blockId?.let { observeChatFeed(conn.config, it, openChatFeed ?: model.chatFeeds::open, active && chatShown) }
+    val speechOwner = remember(conn.id, sid, win?.windowId, blockId, chat?.generation) { Any() }
+    val speechEnabled = active && chatShown && chat != null &&
+        chat.status != ChatFeedStatus.NotConfigured && chat.status !is ChatFeedStatus.Unsupported
+    DisposableEffect(model, speechOwner, speechEnabled) {
+        onDispose { if (speechEnabled) model.readAloud.stop(speechOwner) }
+    }
     val phoneMode by settings.phoneMode.flow.collectOnMain()
     var directTyping by rememberSaveable { mutableStateOf(false) }
     var paletteShown by remember { mutableStateOf(false) }
@@ -646,6 +652,7 @@ internal fun TerminalScreen(
                             awaitingApproval = live && status?.state == "blocked",
                             composerUnderlay = !cardBelow,
                             images = model.chatFeeds.imagesFor(conn.config, blockId),
+                            readAloud = model.readAloud.takeIf { speechEnabled }, speechOwner = speechOwner,
                         )
                     }, card = {
                         if (chat.status != ChatFeedStatus.NotConfigured && chat.status !is ChatFeedStatus.Unsupported) {
