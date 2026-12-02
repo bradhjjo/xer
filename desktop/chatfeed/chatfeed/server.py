@@ -19,9 +19,10 @@ from .detail import utf8_prefix
 from .images import open_log, read_image
 from .parsers import Parser
 from .resolver import Resolver, Unsupported, run_json
+from .usage import UsageCache, usage
 
 
-VERSION = "0.4.21"
+VERSION = "0.4.26"
 RESOLVE_INTERVAL = 2
 PING_INTERVAL = 15
 MAX_EVENT_BYTES = 256 * 1024
@@ -279,7 +280,7 @@ class Pane:
 
 
 class Server(ThreadingHTTPServer):
-    def __init__(self, address, resolver, allowed, insecure=False):
+    def __init__(self, address, resolver, allowed, insecure=False, *, orca=None):
         ip = ipaddress.ip_address(address[0])
         if not ip.is_loopback:
             raise ValueError("Chat feed must listen on a loopback address")
@@ -292,6 +293,7 @@ class Server(ThreadingHTTPServer):
         self.panes = {}
         self.lock = Lock()
         self.image_slots = BoundedSemaphore(4)
+        self.usage_cache = UsageCache(lambda: usage(orca=orca))
 
     def pane(self, pane):
         with self.lock:
@@ -311,10 +313,17 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             self.send_error(400)
             return
-        if url.path == "/v1/health":
-            body = json.dumps({"ok": True, "version": VERSION, "protocol": 1}).encode()
+        if url.path in ("/v1/health", "/v1/usage"):
+            is_usage = url.path == "/v1/usage"
+            if is_usage:
+                data = self.server.usage_cache.get(refresh=parse_qs(url.query).get("refresh") == ["1"])
+            else:
+                data = {"ok": True, "version": VERSION, "protocol": 1}
+            body = json.dumps(data).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
+            if is_usage:
+                self.send_header("Cache-Control", "private, no-store")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -407,10 +416,11 @@ def main():
     cli.add_argument("--allow-login", action="append", help="allow this Tailscale login (repeatable)")
     cli.add_argument("--insecure-no-auth", action="store_true", help="skip login checks for local tests")
     cli.add_argument("--rex", default="rex", help="path to Rex (default: rex on PATH)")
+    cli.add_argument("--orca", help="path to Orca (default: installed orca-ide or orca on PATH)")
     args = cli.parse_args()
     try:
         allowed = args.allow_login or ([] if args.insecure_no_auth else [node_login()])
-        with Server(args.listen, Resolver(args.rex), allowed, args.insecure_no_auth) as server:
+        with Server(args.listen, Resolver(args.rex), allowed, args.insecure_no_auth, orca=args.orca) as server:
             server.serve_forever()
     except KeyboardInterrupt:
         return

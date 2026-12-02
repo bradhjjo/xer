@@ -20,6 +20,40 @@ the agent: xer sends messages the way it sends any input, through Rex into the p
 ### `GET /v1/health`
 `200 {"ok": true, "version": "<service version>", "protocol": 1}`
 
+### `GET /v1/usage?refresh=1`
+
+Uses the same authentication as health. Returns HTTP 200 with
+`Content-Type: application/json` and `Cache-Control: private, no-store`, including
+when a source fails. The server caches the response for 60 seconds. With
+`refresh=1`, the cache lifetime for that request is 10 seconds.
+
+The response object has `protocol` (1), `generatedAt`, `providers`, and `agents`.
+All timestamps are epoch milliseconds. The providers are always listed as
+`claude` (Claude Code), `codex` (Codex), and `antigravity` (Antigravity (agy)),
+in that order. Each has `id`, `title`, `source` (`orca`, `files`, `logs`, or
+`none`), `updatedAt` (newest observation or null), `error` (short text or
+null), and `accounts`.
+
+| Account field | Value |
+| --- | --- |
+| `key` | First 16 lowercase hex characters of SHA-256 of `<provider>:<stable id>` |
+| `label` | Account email or `System default` when unknown |
+| `plan` | Short plan name or null |
+| `active` | Whether a local agent uses this account |
+| `profile` | `main`, `sub1`, `sub2`, or `sub3` for agy, null for other providers |
+| `seenAt` | Snapshot time or null |
+| `status` | `ok`, `out`, `error`, or `unknown` |
+| `error` | Short text or null |
+| `windows` | Array of objects with `id` (`5h` or `7d`), integer `usedPercent` (0–100), and `resetsAt` (timestamp or null). Empty when unknown or for agy. |
+| `outUntil` | Future agy quota reset time or null |
+
+An account is `out` when a window reaches 100% or an agy quota reset is in
+the future. Every agent entry has `program`, `name`, and `accountKey`. The
+entries are `claude` (Claude Code), `codex` (Codex), `pi` (Pi), `omp` (OMP),
+and `antigravity` (agy), in that order. An unresolved binding has a null
+`accountKey`. Any other key refers to an account in this response. The app
+hides the Usage entry if the host has no chat feed address or returns 404.
+
 ### `GET /v1/panes/{blockId}/chat?since=<generation>:<seq>`
 `{blockId}` is the Rex block id, such as `block:01a2…` (URL-encoded). `since` is optional.
 Response: `text/event-stream` (Server-Sent Events, UTF-8). Each event has an `event:` name and one

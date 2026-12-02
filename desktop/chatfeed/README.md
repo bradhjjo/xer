@@ -59,3 +59,23 @@ Sessions running on another host need the feed on that host. Pi tree changes are
 the session log contains a new entry on the selected branch.
 
 See [PROTOCOL.md](PROTOCOL.md) for the HTTP contract.
+
+## Subscription usage
+
+`GET /v1/usage` reads Claude Code and Codex account limits from
+`orca-ide account list --json`. The sidecar looks for
+`/opt/stably-orca/resources/bin/orca-ide` and then `orca` on PATH. Use
+`--orca PATH` to override the command.
+
+If Orca is unavailable, the sidecar reads Claude's account email from
+`~/.claude.json`, Codex limits from `$CODEX_HOME/sessions/**/*.jsonl`
+(default `~/.codex/sessions`), and OMP limits from `usage_history` in
+`~/.omp/agent/agent.db`. The OMP database is opened read-only.
+
+Agent bindings use the account identifiers in `~/.claude.json`,
+`$CODEX_HOME/auth.json`, `~/.pi/agent/auth.json`, and OMP's
+`auth_credentials` table. Antigravity always uses the tails of `cli.log`
+and `log/*.log` in `~/.gemini/antigravity-cli` and the corresponding
+directories under `~/.agy-profiles/sub1` through `sub3`. Its agent is bound
+to the main profile. The response and in-memory cache contain usage and
+account display fields, with credential tokens excluded.

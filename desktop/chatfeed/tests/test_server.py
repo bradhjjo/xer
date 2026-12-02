@@ -427,6 +427,32 @@ class HttpTest(unittest.TestCase):
                     server.shutdown()
                     worker.join()
 
+    def test_usage_http_auth_and_cache(self):
+        with patch("chatfeed.server.usage", return_value={"protocol": 1}) as collect, \
+                Server(("127.0.0.1", 0), FixedResolver(), {"owner"}, orca="/fake/orca") as server:
+            worker = Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                for path, headers, status in [
+                    ("/v1/usage", {}, 403),
+                    ("/v1/usage", {"Tailscale-User-Login": "owner"}, 200),
+                    ("/v1/usage?refresh=1", {"Tailscale-User-Login": "owner"}, 200),
+                ]:
+                    with closing(http.client.HTTPConnection(*server.server_address, timeout=3)) as conn:
+                        conn.request("GET", path, headers=headers)
+                        with conn.getresponse() as response:
+                            self.assertEqual(response.status, status)
+                            if status == 200:
+                                self.assertEqual(response.headers["Content-Type"], "application/json")
+                                self.assertEqual(response.headers["Cache-Control"], "private, no-store")
+                                self.assertEqual(json.load(response), {"protocol": 1})
+                    if status == 403:
+                        collect.assert_not_called()
+                collect.assert_called_once_with(orca="/fake/orca")
+            finally:
+                server.shutdown()
+                worker.join()
+
     def test_health_stream_auth_and_ping(self):
         resolver = FixedResolver()
         with Server(("127.0.0.1", 0), resolver, {"owner"}) as server:
