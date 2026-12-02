@@ -10,7 +10,10 @@ import json
 import os
 import stat
 
-from PIL import Image, ImageOps
+try:
+    from PIL import Image, ImageOps
+except ImportError:
+    Image = ImageOps = None
 
 
 MAX_IMAGES = 4
@@ -21,7 +24,68 @@ MAX_PIXELS = 16 * 1024 * 1024
 THUMB_EDGE = 512
 MAX_THUMB_BYTES = 2 * 1024 * 1024
 FORMATS = {"image/png": "PNG", "image/jpeg": "JPEG", "image/webp": "WEBP", "image/gif": "GIF"}
-DECODE_ERRORS = (OSError, ValueError, SyntaxError, OverflowError, Image.DecompressionBombError)
+DECODE_ERRORS = (OSError, ValueError, SyntaxError, OverflowError)
+if Image is not None:
+    DECODE_ERRORS += (Image.DecompressionBombError,)
+
+
+def image_mime(data):
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+        return "image/webp"
+
+
+def jpeg_size(data):
+    offset = 2  # Skip SOI; dimensions are in the first Start of Frame segment.
+    while offset < len(data) and data[offset] == 0xff:
+        offset += 1
+        while offset < len(data) and data[offset] == 0xff:
+            offset += 1
+        if offset + 3 > len(data):
+            return ()
+        marker = data[offset]
+        if marker in (0, 0xd8, 0xd9, 0xda):
+            return ()
+        length = int.from_bytes(data[offset + 1:offset + 3], "big")
+        if 0xc0 <= marker <= 0xcf and marker not in (0xc4, 0xc8, 0xcc):
+            if length >= 8 and offset + 8 <= len(data):
+                return (int.from_bytes(data[offset + 6:offset + 8], "big"),
+                        int.from_bytes(data[offset + 4:offset + 6], "big"))
+            return ()
+        if length < 2:
+            return ()
+        offset += 1 + length
+    return ()
+
+
+def image_size(data, mime):
+    if mime == "image/png" and len(data) >= 24 and data[8:16] == b"\x00\x00\x00\rIHDR":
+        return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+    if mime == "image/gif" and len(data) >= 10:
+        return int.from_bytes(data[6:8], "little"), int.from_bytes(data[8:10], "little")
+    if mime == "image/jpeg":
+        return jpeg_size(data)
+    if mime == "image/webp":
+        chunk = data[12:16]
+        if chunk == b"VP8X" and len(data) >= 30:
+            return (1 + int.from_bytes(data[24:27], "little"),
+                    1 + int.from_bytes(data[27:30], "little"))
+        if chunk == b"VP8L" and len(data) >= 25 and data[20] == 0x2f:
+            bits = int.from_bytes(data[21:25], "little")
+            return (bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1
+        if chunk == b"VP8 " and len(data) >= 30 and data[23:26] == b"\x9d\x01\x2a":
+            return (int.from_bytes(data[26:28], "little") & 0x3fff,
+                    int.from_bytes(data[28:30], "little") & 0x3fff)
+    return ()
+
+
+def safe_size(size):
+    return size and min(size) > 0 and size[0] * size[1] <= MAX_PIXELS
 
 
 def blocks(value):
@@ -79,17 +143,12 @@ def image_refs(agent, record, offset):
             prefix = b64decode(data[:16 * 1024], validate=True)
         except Base64Error:
             continue
-        try:
-            # Inspect only the header during tailing; payload validation happens on GET.
-            with Image.open(BytesIO(prefix), formats=[FORMATS[mime]]) as image:
-                if image.width * image.height > MAX_PIXELS:
-                    continue
-                size = image.size
-        except Image.DecompressionBombError:
+        if image_mime(prefix) != mime:
             continue
-        except DECODE_ERRORS:
-            # WebP and files with large metadata may need more than the prefix.
-            size = ()
+        # A JPEG can have large metadata before its frame header. GET checks the full header.
+        size = image_size(prefix, mime)
+        if size and not safe_size(size):
+            continue
         refs.append(ImageRef(offset, index, sha256(data.encode("ascii")).digest(), mime, size))
     return tuple(refs)
 
@@ -124,12 +183,17 @@ def read_image(path, identity, agent, ref, original):
         del encoded
         if len(data) > MAX_IMAGE_BYTES:
             return None
-        with Image.open(BytesIO(data), formats=[FORMATS[ref.mime]]) as image:
-            if image.width * image.height > MAX_PIXELS:
+        mime = image_mime(data)
+        if mime != ref.mime or not safe_size(image_size(data, mime)):
+            return None
+        if Image is None:
+            return mime, data
+        with Image.open(BytesIO(data), formats=[FORMATS[mime]]) as image:
+            if not safe_size(image.size):
                 return None
             image.load()
             if original:
-                return ref.mime, data
+                return mime, data
             # Resample palette images in color and keep transparency. Never pass source metadata through.
             mode = "RGBA" if "A" in image.getbands() or "transparency" in image.info else "RGB"
             ImageOps.exif_transpose(image, in_place=True)

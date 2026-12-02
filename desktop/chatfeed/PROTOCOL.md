@@ -50,9 +50,10 @@ frames from older feeds without buffering the rest of the frame.
 ### `GET /v1/panes/{blockId}/chat/images/{imageId}?original=1`
 
 Uses the same authorization and URL-encoded Rex block id as the stream. `{imageId}` is an
-opaque identifier from that pane's item frames, not a file path. By default returns a PNG
-thumbnail (at most **512 × 512** pixels and **2 MiB**); `original=1` returns the unmodified
-image with its validated `Content-Type`. Originals are limited to **8 MiB** and **16 Mi pixels**.
+opaque identifier from that pane's item frames, not a file path. With Pillow, the default
+response is a PNG thumbnail (at most **512 × 512** pixels and **2 MiB**). Without Pillow, or
+when `original=1`, the response is the unmodified image, limited to **8 MiB** and **16 Mi pixels**.
+Its `Content-Type` is checked against the image signature, not just the log's MIME type.
 The thumbnail and viewer show the first frame of animated images. Responses are private and
 not cacheable by HTTP caches. `404` means the image is invalid, unavailable or out of scope;
 IDs expire when the generation changes or the pane's 4,096 most recent image references fill.

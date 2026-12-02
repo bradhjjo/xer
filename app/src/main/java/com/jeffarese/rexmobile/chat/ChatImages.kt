@@ -37,16 +37,20 @@ internal class ChatImages(http: OkHttpClient) {
 
     suspend fun load(url: HttpUrl, mimeType: String, original: Boolean): Bitmap? = coroutineScope {
         if (!original) thumbnails.get(url)?.let { return@coroutineScope it }
-        val type = if (original) mimeType else "image/png"
-        val cap = (if (original) 8L else 2L) * 1024 * 1024
+        // A feed without Pillow returns the original even for a thumbnail request.
+        val acceptedTypes = if (original || mimeType == "image/png") mimeType else "image/png, $mimeType"
+        val cap = 8L * 1024 * 1024
         val edge = if (original) 2048 else 512
-        val call = http.newCall(Request.Builder().url(url).header("Accept", type).build())
+        val call = http.newCall(Request.Builder().url(url).header("Accept", acceptedTypes).build())
         val read = async(io) {
             try {
                 call.execute().use { response ->
                     val body = response.body ?: return@use null
                     val media = body.contentType() ?: return@use null
-                    if (!response.isSuccessful || "${media.type}/${media.subtype}" != type || body.contentLength() > cap) {
+                    val type = "${media.type}/${media.subtype}"
+                    if (!response.isSuccessful || (type != mimeType && (original || type != "image/png")) ||
+                        body.contentLength() > cap
+                    ) {
                         return@use null
                     }
                     val source = body.source()

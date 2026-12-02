@@ -1,16 +1,17 @@
-from base64 import b64encode
+from base64 import b64decode, b64encode
 from contextlib import closing
 import http.client
-from io import BytesIO
+from importlib.util import find_spec
 import json
 from pathlib import Path
+from struct import pack, unpack_from
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
 from unittest.mock import patch
-
-from PIL import Image
+from zlib import compress, crc32
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -29,10 +30,22 @@ class FixedResolver:
         return self.session
 
 
-def picture(format, size, color):
-    with BytesIO() as output:
-        Image.new("RGB", size, color).save(output, format)
-        return output.getvalue()
+def png_data(width, height):
+    def chunk(kind, data):
+        return pack(">I", len(data)) + kind + data + pack(">I", crc32(kind + data))
+
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", compress((b"\0" + b"\xff\x80\0" * width) * height)) + chunk(b"IEND", b""))
+
+
+# Real 9×8 images; fixtures don't need a third-party encoder at test time.
+JPEG = b64decode(
+    "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkK"
+    "DA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/wAALCAAIAAkBAREA/8QAFQABAQAAAAAAAAAAAAAA"
+    "AAAAAAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oACAEBAAA/ALqP/9k="
+)
+GIF = b64decode("R0lGODlhCQAIAPAAAAD//wAAACH5BAAAAAAALAAAAAAJAAgAAAIHhI+py+2vCgA7")
+WEBP = b64decode("UklGRjwAAABXRUJQVlA4IDAAAADQAQCdASoJAAgAAgA0JaACdLoB+AADsAD+8EXf/xu3GG/Bd/8jj+Rx/I4/+QyAAAA=")
 
 
 def claude_image(data, media_type="image/png"):
@@ -107,7 +120,7 @@ class PaneTest(unittest.TestCase):
                              ["hello", "reset", "item", "item", "item", "synced"])
 
     def test_claude_replacements_keep_images_after_skipping_an_oversize_record(self):
-        data = picture("PNG", (8, 6), "magenta")
+        data = png_data(8, 6)
         with patch("chatfeed.parsers.MAX_LOG_LINE_BYTES", 512):
             self.path.write_bytes(b"x" * (300 * 1024) + b"\n" + line("u", [claude_image(data)]).encode())
             items, cursor, _, _ = self.read()
@@ -122,7 +135,7 @@ class PaneTest(unittest.TestCase):
         self.assertEqual(self.pane.image(item["images"][0]["id"], True), ("image/png", data))
 
     def test_codex_only_reads_logged_inline_user_images(self):
-        png = picture("PNG", (9, 8), "green")
+        png = png_data(9, 8)
         uri = "data:image/png;base64," + b64encode(png).decode()
         self.path.write_bytes(b"".join(jsonl({"type": "event_msg", "payload": payload}) for payload in [
             {"type": "user_message", "message": "legacy", "images": ["/tmp/file", "https://other.test", uri],
@@ -137,7 +150,7 @@ class PaneTest(unittest.TestCase):
             self.assertEqual(self.pane.image(row["images"][0]["id"], True), ("image/png", png))
 
     def test_pi_branch_replay_reissues_images_and_expires_old_ids(self):
-        data = picture("PNG", (9, 8), "cyan")
+        data = png_data(9, 8)
         block = dict(type="image", mimeType="image/png", data=b64encode(data).decode())
 
         def entry(ident, parent, content):
@@ -158,19 +171,40 @@ class PaneTest(unittest.TestCase):
         self.assertEqual(self.pane.image(new, True), ("image/png", data))
 
     def test_image_caps_and_invalid_content(self):
-        png = picture("PNG", (20, 20), "purple")
+        png = png_data(20, 20)
         invalid = claude_image(b"<html>not an image</html>")
         mismatched = claude_image(png, "image/jpeg")
-        self.path.write_text(line("u", [invalid, mismatched] + [claude_image(png)] * 4))
+        self.path.write_text(line("u", [invalid, mismatched]
+                                  + [claude_image(png_data(width, 20)) for width in (20, 21, 22, 23)]))
         row = self.read()[0][2][1]
-        self.assertEqual(row["imageCount"], 4)
-        bad, wrong_mime, valid, _ = [image["id"] for image in row["images"]]
-        self.assertIsNone(self.pane.image(bad, False))
-        self.assertIsNone(self.pane.image(wrong_mime, True))
-        with patch("chatfeed.images.MAX_PIXELS", 399):
-            self.assertIsNone(self.pane.image(valid, False))
-        with patch("chatfeed.images.MAX_IMAGE_BYTES", len(png) - 1):
-            self.assertIsNone(self.pane.image(valid, True))
+        self.assertEqual(row["imageCount"], 2)
+        self.assertEqual([image["width"] for image in row["images"]], [20, 21])
+        valid = row["images"][0]["id"]
+        for original in (False, True):
+            with patch("chatfeed.images.MAX_PIXELS", 399):
+                self.assertIsNone(self.pane.image(valid, original))
+            with patch("chatfeed.images.MAX_IMAGE_BYTES", len(png) - 1):
+                self.assertIsNone(self.pane.image(valid, original))
+
+    def test_dimensions_and_originals_for_supported_formats(self):
+        pictures = {"image/jpeg": JPEG, "image/gif": GIF, "image/webp": WEBP, "image/png": png_data(9, 8)}
+        self.path.write_text(line("u", [claude_image(data, mime) for mime, data in pictures.items()]))
+        images = self.read()[0][2][1]["images"]
+        self.assertEqual([(image["mediaType"], image["width"], image["height"]) for image in images],
+                         [(mime, 9, 8) for mime in pictures])
+        for image, (mime, data) in zip(images, pictures.items()):
+            self.assertEqual(self.pane.image(image["id"], True), (mime, data))
+
+    def test_jpeg_dimensions_after_large_metadata_are_checked_on_get(self):
+        metadata = bytes(16 * 1024)
+        jpeg = JPEG[:2] + b"\xff\xef" + pack(">H", len(metadata) + 2) + metadata + JPEG[2:]
+        self.path.write_text(line("u", [claude_image(jpeg, "image/jpeg")]))
+        image = self.read()[0][2][1]["images"][0]
+        self.assertNotIn("width", image)
+        self.assertNotIn("height", image)
+        self.assertEqual(self.pane.image(image["id"], True), ("image/jpeg", jpeg))
+        with patch("chatfeed.images.MAX_PIXELS", 71):
+            self.assertIsNone(self.pane.image(image["id"], False))
 
     def test_large_results_bound_wire_replay_and_handle_stale_cursors(self):
         _, first, _, _ = self.read()
@@ -296,13 +330,53 @@ class AuthTest(unittest.TestCase):
 
 
 class HttpTest(unittest.TestCase):
+    def test_server_imports_without_pillow(self):
+        result = subprocess.run(
+            [sys.executable, "-c", "import sys; sys.modules['PIL'] = None; import chatfeed.server"],
+            cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, timeout=5,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_thumbnail_requests_serve_originals_when_pillow_is_unavailable(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "test.jsonl"
+            png = png_data(600, 400)
+            path.write_text(line("user", [claude_image(JPEG, "image/jpeg"), claude_image(png)]))
+            resolver = FixedResolver()
+            resolver.session = SessionFile("claude", "same-log", path)
+            with Server(("127.0.0.1", 0), resolver, {"owner"}) as server, \
+                    patch("chatfeed.images.Image", None), patch("chatfeed.images.ImageOps", None):
+                worker = Thread(target=server.serve_forever, daemon=True)
+                worker.start()
+                try:
+                    chat = "/v1/panes/block%3Aone/chat"
+                    with closing(http.client.HTTPConnection(*server.server_address, timeout=3)) as conn:
+                        conn.request("GET", chat, headers={"Tailscale-User-Login": "owner"})
+                        with conn.getresponse() as response:
+                            for name in iter(response.readline, b""):
+                                if name == b"event: item\n":
+                                    images = json.loads(response.readline()[6:])["images"]
+                                    break
+                    for image, (mime, data) in zip(images, (("image/jpeg", JPEG), ("image/png", png))):
+                        with closing(http.client.HTTPConnection(*server.server_address, timeout=3)) as conn:
+                            conn.request("GET", chat + "/images/" + image["id"],
+                                         headers={"Tailscale-User-Login": "owner"})
+                            with conn.getresponse() as response:
+                                self.assertEqual(
+                                    (response.status, response.headers["Content-Type"], response.read()),
+                                    (200, mime, data),
+                                )
+                finally:
+                    server.shutdown()
+                    worker.join()
+
     def test_images_are_pane_scoped_and_use_stream_auth(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "test.jsonl"
-            jpeg = picture("JPEG", (1024, 768), "orange")
+            png = png_data(1024, 768)
             path.write_text(line("user", [dict(type="text", text="See this"),
-                                         claude_image(jpeg, "image/jpeg"),
-                                         claude_image(picture("PNG", (20, 10), "blue"))]))
+                                         claude_image(JPEG, "image/jpeg"),
+                                         claude_image(png)]))
             resolver = FixedResolver()
             resolver.session = SessionFile("claude", "same-log", path)
             with Server(("127.0.0.1", 0), resolver, {"owner"}) as server:
@@ -324,11 +398,11 @@ class HttpTest(unittest.TestCase):
                     chat = "/v1/panes/block%3Aone/chat"
                     other = "/v1/panes/block%3Atwo/chat"
                     frame = request(chat, stream=True)
-                    self.assertNotIn(b64encode(jpeg), frame)
+                    self.assertNotIn(b64encode(JPEG), frame)
                     row = json.loads(frame)
                     self.assertEqual((row["text"], row["imageCount"]), ("See this", 2))
                     first, second = row["images"]
-                    self.assertEqual((first["mediaType"], first["width"], first["height"]), ("image/jpeg", 1024, 768))
+                    self.assertEqual((first["mediaType"], first["width"], first["height"]), ("image/jpeg", 9, 8))
                     self.assertNotEqual(first["id"], second["id"])
                     image = "/images/" + first["id"]
                     self.assertEqual(request(chat + image, login=None)[0], 403)
@@ -336,11 +410,17 @@ class HttpTest(unittest.TestCase):
                     self.assertEqual(request(chat + "/images/%2e%2e%2Ftest.jsonl")[0], 404)
                     request(other, stream=True)  # Even two panes tailing the same log have distinct IDs.
                     self.assertEqual(request(other + image)[0], 404)
-                    self.assertEqual(request(chat + image + "?original=1"), (200, "image/jpeg", jpeg))
-                    status, media_type, body = request(chat + image)
-                    self.assertEqual((status, media_type), (200, "image/png"))
-                    with Image.open(BytesIO(body)) as thumb:
-                        self.assertEqual(thumb.size, (512, 384))
+                    self.assertEqual(request(chat + image + "?original=1"), (200, "image/jpeg", JPEG))
+                    png_url = chat + "/images/" + second["id"]
+                    if find_spec("PIL") is None:
+                        self.assertEqual(request(chat + image), (200, "image/jpeg", JPEG))
+                        self.assertEqual(request(png_url), (200, "image/png", png))
+                    else:
+                        self.assertEqual(request(chat + image)[:2], (200, "image/png"))
+                        status, media_type, body = request(png_url)
+                        self.assertEqual((status, media_type), (200, "image/png"))
+                        self.assertEqual(body[:8], b"\x89PNG\r\n\x1a\n")
+                        self.assertEqual(unpack_from(">II", body, 16), (512, 384))
                     path.write_text(line("replacement", "no image"))
                     self.assertEqual(request(chat + image)[0], 404)
                 finally:
