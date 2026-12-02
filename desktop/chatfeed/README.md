@@ -1,8 +1,11 @@
 # xer chat feed
 
 Run the feed on the Linux desktop that runs Rex and the agents. It needs Python 3.9+, access to
-the agents' files and `/proc` entries, and a Rex CLI that supports `block call … process`.
-Run it as the same desktop user as Rex and the agents.
+the agents' files and `/proc` entries, and a Rex CLI that supports `block call … process`. Run
+it as the same desktop user as Rex and the agents.
+
+Pillow 10.1+ is optional (`python-pillow` or `python3-pil` on some distros). With Pillow, the
+feed generates smaller thumbnails. Without it, the app downloads and downsamples the original.
 
 ## Install
 

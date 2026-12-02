@@ -645,6 +645,7 @@ internal fun TerminalScreen(
                             screen = info,
                             awaitingApproval = live && status?.state == "blocked",
                             composerUnderlay = !cardBelow,
+                            images = model.chatFeeds.imagesFor(conn.config, blockId),
                         )
                     }, card = {
                         if (chat.status != ChatFeedStatus.NotConfigured && chat.status !is ChatFeedStatus.Unsupported) {

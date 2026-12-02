@@ -47,6 +47,18 @@ The total replay is at most **4 MiB** on the wire (3.25 MiB of `item` frames, wi
 with an ellipsis; exceptionally long metadata is shortened as well. xer skips out-of-limit
 frames from older feeds without buffering the rest of the frame.
 
+### `GET /v1/panes/{blockId}/chat/images/{imageId}?original=1`
+
+Uses the same authorization and URL-encoded Rex block id as the stream. `{imageId}` is an
+opaque identifier from that pane's item frames, not a file path. With Pillow, the default
+response is a PNG thumbnail (at most **512 × 512** pixels and **2 MiB**). Without Pillow, or
+when `original=1`, the response is the unmodified image, limited to **8 MiB** and **16 Mi pixels**.
+Its `Content-Type` is checked against the image signature, not just the log's MIME type.
+The thumbnail and viewer show the first frame of animated images. Responses are private and
+not cacheable by HTTP caches. `404` means the image is invalid, unavailable or out of scope;
+IDs expire when the generation changes or the pane's 4,096 most recent image references fill.
+`503` means all four image request slots are busy.
+
 ### Chat item
 ```json
 {"id": "…", "turn": "… or null", "role": "user|assistant|tool|notice", "text": "markdown or plain",
@@ -54,6 +66,14 @@ frames from older feeds without buffering the rest of the frame.
                  "status": "running|completed|error|denied"},
  "ts": "ISO-8601 or null", "partial": false, "seq": 12}
 ```
+
+User items can carry `imageCount` and `images`, an ordered list of up to four descriptors:
+`{"id":"<opaque>","mediaType":"image/png","width":1200,"height":800}`. Pixel dimensions
+describe the original and are omitted if unavailable. The feed only exposes inline JPEG,
+PNG, WebP and GIF bytes embedded in supported user-message records (Claude Code, Codex and Pi).
+It never opens paths or follows URLs in a log. It skips incomplete records and records above
+**48 MiB**. The SSE frame never contains attachment bytes. Image-only items have empty `text`;
+older clients ignore the new fields, and newer clients show text only when the fields are absent.
 
 User items may also carry `durationMs` (elapsed turn time) and `thinkingDurationMs` (total reported
 thinking time), non-negative integers in milliseconds. The item is replaced by the same `id` as the
@@ -68,7 +88,7 @@ plain notices. `/clear` still resets the generation if the log changes; a detect
 can lead the new generation's backlog. Compaction and interruption do not reset the generation.
 
 Only what the agent's own TUI shows as conversation is sent: no system prompts, injected context,
-hooks, thinking content, or structured file/image attachments. `input` and `output` are the legacy
+hooks, thinking content, or structured file attachments. `input` and `output` are the legacy
 summaries (Claude: at most 160 and 200 characters respectively; Codex and Pi: 240 each).
 Claude tools can carry an optional `description` from the call's input (one line, at most 160
 characters) for use as a row label. The `input` and `inputDetail` still describe the command itself.

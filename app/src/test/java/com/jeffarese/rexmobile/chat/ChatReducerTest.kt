@@ -14,6 +14,18 @@ class ChatReducerTest {
     @Serializable
     private data class LegacyTool(val name: String, val input: String, val output: String, val status: String)
 
+    @Serializable
+    private data class LegacyItem(val id: String, val role: String, val text: String, val seq: Long)
+
+    @Test fun `old app ignores new image metadata while new app reads it`() {
+        val frame = """{"id":"u","role":"user","text":"Two views","seq":1,"imageCount":2,"images":[
+            {"id":"one","mediaType":"image/png","width":800,"height":600},
+            {"id":"two","mediaType":"image/webp"}]}"""
+        assertEquals(LegacyItem("u", "user", "Two views", 1), Json { ignoreUnknownKeys = true }.decodeFromString<LegacyItem>(frame))
+        val item = (ChatSseEvent("item", frame).decode() as ChatEvent.Item).item
+        assertEquals(listOf(ChatImage("one", "image/png", 800, 600), ChatImage("two", "image/webp")), item.images)
+    }
+
     @Test fun `tool detail is optional and backward compatible`() {
         val legacy = """{"name":"Read","input":"file","output":"42 x","status":"completed"}"""
         val modern = legacy.dropLast(1) + ""","outputDetail":"   42\t x\n","outputTruncated":true}"""

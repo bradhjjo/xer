@@ -40,6 +40,12 @@ class ChatFeeds internal constructor(
     }
 
     private val entries = mutableMapOf<Key, Entry>()
+    private val images by lazy { ChatImages(http) }
+
+    internal fun imagesFor(host: HostConfig, blockId: String?): ChatImageSource? {
+        val pane = paneEndpoint(host.chatFeedUrl, blockId) ?: return null
+        return ChatImageSource(pane, images)
+    }
 
     fun open(host: HostConfig, blockId: String): ChatFeed = synchronized(entries) {
         val key = Key(host.id, blockId)
@@ -80,14 +86,12 @@ class ChatFeeds internal constructor(
     }
 
     private suspend fun stream(entry: Entry, address: String, blockId: String) {
-        val base = address.trimEnd('/').toHttpUrlOrNull()
-        if (base == null) {
+        val pane = paneEndpoint(address, blockId)
+        if (pane == null) {
             entry.state.value = ChatFeedState(status = ChatFeedStatus.Offline("Invalid chat feed address"))
             return
         }
-        val encodedId = URLEncoder.encode(blockId, "UTF-8").replace("+", "%20")
-        val endpoint = base.newBuilder().addPathSegments("v1/panes").addEncodedPathSegment(encodedId)
-            .addPathSegment("chat").build()
+        val endpoint = pane.newBuilder().addPathSegment("chat").build()
         var timeline = ChatTimeline()
         var backoff = 1_000L
         while (true) {
@@ -142,4 +146,11 @@ class ChatFeeds internal constructor(
             call.cancel()
         }
     }
+}
+
+private fun paneEndpoint(address: String?, blockId: String?): HttpUrl? {
+    if (blockId == null) return null
+    val base = address?.trim()?.trimEnd('/')?.toHttpUrlOrNull() ?: return null
+    val encodedId = URLEncoder.encode(blockId, "UTF-8").replace("+", "%20")
+    return base.newBuilder().addPathSegments("v1/panes").addEncodedPathSegment(encodedId).build()
 }
