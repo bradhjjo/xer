@@ -21,7 +21,8 @@ internal fun ChatBottom(
     Box(if (awaitingApproval) Modifier.background(ChatLook.panel) else Modifier) {
         Box(if (awaitingApproval) Modifier.alpha(0f).clearAndSetSemantics { } else Modifier) {
             ChatComposer(pane, enabled && !awaitingApproval, working,
-                input.stopEnabled(screen, working), input::stop, input)
+                input.stopEnabled(screen, working), input::stop, input,
+                suggestion = screen.claudeSuggestion.takeIf { !working })
         }
     }
 }

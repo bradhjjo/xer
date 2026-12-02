@@ -330,6 +330,18 @@ class ChatViewTest {
     }
 
     @Test
+    fun theSuggestedPromptShowsGreyAndItsArrowTypesItIn() {
+        val pane = PaneChatState()
+        rule.setContent { RexTheme {
+            ChatComposer(pane, enabled = true, working = false, stopEnabled = false, onStop = {}, suggestion = "Commit the fix")
+        } }
+        rule.onNodeWithText("Commit the fix", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithContentDescription("Use suggestion: Commit the fix").performClick()
+        rule.runOnIdle { assertEquals("Commit the fix", pane.draft) }
+        rule.onNodeWithContentDescription("Use suggestion: Commit the fix").assertDoesNotExist()
+    }
+
+    @Test
     fun workingAndIdleComposersKeepTheSamePosition() {
         var working by mutableStateOf(false)
         val pane = PaneChatState()

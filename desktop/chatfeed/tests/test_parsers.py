@@ -24,6 +24,27 @@ class ParserTest(unittest.TestCase):
         ))
         self.assertEqual([(row["id"], row.get("before")) for row in rows], [("a", None), ("u", None)])
 
+    def test_a_message_sent_mid_turn_shows_between_the_tools_in_the_same_turn(self):
+        def tool(ident):
+            return {"type": "tool_use", "id": ident, "name": "Bash", "input": {"command": "true"}}
+        rows = Parser("claude").feed(lines(
+            dict(type="user", uuid="u", promptId="p", message={"content": "Release"}),
+            dict(type="assistant", uuid="a1", message={"content": [tool("t1")]}),
+            dict(type="queue-operation", operation="enqueue", content="Also bigger"),
+            dict(type="queue-operation", operation="remove", content="Also bigger"),
+            dict(type="attachment", uuid="m", attachment={
+                "type": "queued_command", "prompt": "Also bigger", "commandMode": "prompt",
+                "origin": {"kind": "human"}}),
+            dict(type="attachment", uuid="n", attachment={
+                "type": "queued_command", "prompt": "from a hook", "commandMode": "prompt",
+                "origin": {"kind": "task-notification"}}),
+            dict(type="attachment", uuid="o", attachment={"type": "todo_reminder", "content": []}),
+            dict(type="assistant", uuid="a2", message={"content": [tool("t2")]}),
+        ))
+        self.assertEqual([(row["id"], row["role"], row["turn"]) for row in rows],
+                         [("u", "user", "p"), ("t1", "tool", "p"), ("m", "user", "p"), ("t2", "tool", "p")])
+        self.assertEqual(rows[2]["text"], "Also bigger")
+
     def test_claude_tool_and_user_filters(self):
         parser = Parser("claude")
 

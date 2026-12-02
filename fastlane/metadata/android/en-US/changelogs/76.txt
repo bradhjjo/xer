@@ -1,0 +1,1 @@
+Chat suggests Claude's next prompt in the empty composer (tap › to use it), shows messages sent mid-turn where they arrived, and names a finished command by its description.

@@ -202,6 +202,19 @@ class FyiReaderTest {
     }
 
     @Test
+    fun theDimmedNextPromptIsASuggestionButAUsageHintIsNot() {
+        val hint = "Try\u001b[1C\"edit\u001b[1C<filepath>\u001b[1Cto...\""
+        assertNull(vt("claude-fyi-explained").claudeSuggestion)
+        val suggested = vt("claude-fyi-explained") { it.replace(hint, "Commit\u001b[1Cthe\u001b[1Cfix") }
+        assertEquals("Commit the fix", suggested.claudeSuggestion)
+        assertEquals("", suggested.claudeInput)
+        // Typed text hides the suggestion.
+        val typed = vt("claude-fyi-explained") { it.replace("\u001b[2m$hint", "hello \u001b[2mCommit") }
+        assertEquals("hello", typed.claudeInput)
+        assertNull(typed.claudeSuggestion)
+    }
+
+    @Test
     fun aPanelTallerThanTheScreenStartsInTheHistory() {
         // The classic renderer at 24 rows: the panel's first rows scrolled up off the screen.
         val n = vt("claude-fyi-explained-short", rows = 24).fyi!!

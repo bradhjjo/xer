@@ -5,8 +5,11 @@ import java.time.Instant
 import java.time.format.DateTimeParseException
 
 internal fun latestTurnDone(items: List<ChatItem>): String? {
-    val start = items.indexOfLast { it.role == "user" || it.isSessionNotice }
+    var start = items.indexOfLast { it.role == "user" || it.isSessionNotice }
     if (start < 0 || items[start].role != "user") return null
+    // A message sent mid-turn shares the turn of the prompt that opened it, which holds the turn's timing.
+    val turn = items[start].turn
+    if (turn != null) start = items.indexOfFirst { it.role == "user" && it.turn == turn }
     val user = items[start]
     val elapsed = user.durationMs?.takeIf { it >= 0 } ?: elapsedFromItems(items, start) ?: return null
     val thinking = user.thinkingDurationMs?.takeIf { it >= 0 }?.let { (it + 500) / 1000 }

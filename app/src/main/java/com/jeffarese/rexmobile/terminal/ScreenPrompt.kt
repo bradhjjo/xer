@@ -16,6 +16,8 @@ data class ScreenInfo(
     val interruptible: Boolean = false,
     /** What is typed in Claude Code's input box, less the dimmed suggestion it shows in an empty one; null if no box shows. */
     val claudeInput: String? = null,
+    /** The next prompt Claude Code suggests, dimmed in its empty input box; null if none, or if something is typed. */
+    val claudeSuggestion: String? = null,
     /**
      * True while the program draws on the alternate screen and takes the mouse, as Claude Code's
      * fullscreen mode does: the terminal keeps no history of it, so scrolling goes to the program.
@@ -456,6 +458,7 @@ object ScreenReader {
             claudeEffort = effortOf(rows.map { it.text }, bottom, footer),
             interruptible = spinner != null || bottom.any { it.contains("esc to interrupt", ignoreCase = true) },
             claudeInput = box?.let { inputOf(rows, it, style) },
+            claudeSuggestion = box?.let { suggestionOf(rows, it, style) },
             fyi = fyi,
             survey = box?.let { surveyOf(rows, fyi?.screenRow ?: it.first, style) },
             claudeSpinnerVerb = spinner,
@@ -1096,6 +1099,29 @@ object ScreenReader {
                 .trim()
         }.trim()
     }
+
+    /**
+     * The dimmed text in Claude Code's input box when nothing is typed: its suggested next prompt. Not its
+     * usage hints, such as `Try "edit <filepath> to..."`, which aren't something to send.
+     */
+    private fun suggestionOf(rows: List<Row>, box: IntRange, style: ((row: Int, index: Int) -> Long)?): String? {
+        if (style == null) return null
+        val first = box.first + 1
+        val prompt = rows[first].text.indexOf('❯')
+        if (prompt < 0 || inputOf(rows, box, style).isNotEmpty()) return null
+        // Claude Code wraps a long suggestion at word breaks: the rows join with a space.
+        val text = (first until box.last).joinToString(" ") { r ->
+            val row = rows[r].text
+            val from = if (r == first) prompt + 1 else 0
+            // From the first dimmed cell to the last: the gaps between its words may be skipped cells, unstyled.
+            val dim = (from until row.length).filter { i -> TextStyle.decodeEffect(style(r, i)) and TextStyle.CHARACTER_ATTRIBUTE_DIM != 0 }
+            if (dim.isEmpty()) "" else row.substring(dim.first(), dim.last() + 1).replace('\u00a0', ' ').trim()
+        }.trim()
+        return text.takeIf { it.isNotEmpty() && !USAGE_HINT.matches(it) }
+    }
+
+    /** Claude Code's placeholder in an empty box when it has no suggestion. */
+    private val USAGE_HINT = Regex("""^Try ".*"$""")
 
     // ---- Claude Code's "You should know" notes ----
 

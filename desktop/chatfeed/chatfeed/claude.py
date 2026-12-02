@@ -255,6 +255,10 @@ class Transcript:
                             yield self.item(record["uuid"], record, "notice", text)
             return
 
+        if kind == "attachment":
+            yield from self.mid_turn_prompt(record)
+            return
+
         message = record.get("message")
         if kind not in ("user", "assistant") or not isinstance(message, dict):
             return
@@ -304,6 +308,25 @@ class Transcript:
                     role = "notice" if record.get("isApiErrorMessage") is True else "assistant"
                     item_id = f"{record_id}:{index}" if index else record_id
                     yield self.item(item_id, record, role, text)
+
+    def mid_turn_prompt(self, record):
+        # A message the user sent while Claude was working is handed to it mid-turn and logged as a
+        # queued_command attachment, not a user record. Show it where it arrived, inside the same turn,
+        # so the turn's timing stays with the prompt that opened it.
+        attachment = record.get("attachment")
+        record_id = record.get("uuid")
+        if not isinstance(attachment, dict) or attachment.get("type") != "queued_command":
+            return
+        if attachment.get("commandMode", "prompt") != "prompt" or not isinstance(record_id, str):
+            return
+        origin = attachment.get("origin")
+        if isinstance(origin, dict) and origin.get("kind") not in (None, "human"):
+            return
+        text = attachment.get("prompt")
+        text = text_content(text) if not isinstance(text, str) else text
+        if not text.strip() or _whole_message_wrappers(text) or record_id in self.items:
+            return
+        yield self.item(record_id, record, "user", text)
 
     def user(self, record, record_id, content, blocks, offset):
         is_meta = record.get("isMeta") is True

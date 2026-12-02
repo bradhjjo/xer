@@ -66,6 +66,8 @@ class ChatReducerTest {
         assertNull(latestTurnDone(listOf(user(), answer.copy(ts = "invalid"))))
         assertNull(latestTurnDone(listOf(user(), answer, user().copy(id = "next"))))
         assertNull(latestTurnDone(listOf(user().copy(turn = "current"), answer.copy(turn = "previous"))))
+        val midTurn = ChatItem("m", turn = "t", role = "user", ts = "2026-01-01T00:00:30Z")
+        assertEquals("39s", latestTurnDone(listOf(user().copy(turn = "t"), midTurn, answer.copy(turn = "t"))))
     }
 
     @Test fun `session notices stop the elapsed footer but legacy and unknown notices still decode`() {

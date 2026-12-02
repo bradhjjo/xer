@@ -662,7 +662,8 @@ private fun ChatAction(icon: ImageVector, label: String, onClick: () -> Unit) {
 }
 
 /**
- * One line for a run of tools, as the Claude app shows them: "Read package.json ›" for one, a summary such as
+ * One line for a run of tools, as the Claude app shows them: "Read package.json ›" or "Ran Build the app ›" (a
+ * finished command with its description) for one, a summary such as
  * "Read 2 files, ran 2 commands ›" for several, and "Running ›" while one runs. Tapping it shows the details.
  */
 @Composable
@@ -719,7 +720,7 @@ internal fun toolRowLabel(tools: List<ChatTool>): String? {
                 if (subject.isNotEmpty()) append(": ").append(subject)
             }
         }
-    } ?: description
+    } ?: description?.let { if (toolKind(single.name) == ToolKind.COMMAND) "Ran $it" else it }
     val counts = IntArray(ToolKind.entries.size)
     for (tool in tools) counts[toolKind(tool.name).ordinal]++
     return buildString {
@@ -785,6 +786,8 @@ internal fun ChatComposer(
     stopEnabled: Boolean,
     onStop: () -> Unit,
     input: ChatPaneInput? = null,
+    /** Claude Code's suggested next prompt, shown grey in the empty field with a › that types it in. */
+    suggestion: String? = null,
 ) {
     val context = LocalContext.current
     val attachments = rememberChatAttachmentDraft(pane)
@@ -851,6 +854,16 @@ internal fun ChatComposer(
                 ComposerCircle(Icons.Outlined.Add, "Add attachments", ChatLook.composerButton, ChatLook.plusIcon,
                     editable, circleSize, onClick = open)
             }
+            val suggested = suggestion?.takeIf { pane.draft.isEmpty() && attachments.files.isEmpty() }
+            if (suggested != null) {
+                Box(Modifier.padding(start = 8.dp).align(Alignment.CenterVertically).size(if (compact) 24.dp else 28.dp)
+                    .background(ChatLook.working.copy(alpha = 0.16f), CircleShape)
+                    .roundClickable("Use suggestion: $suggested", editable) { pane.draft = suggested; pane.error = null },
+                    contentAlignment = Alignment.Center) {
+                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "Use suggestion: $suggested", tint = ChatLook.working,
+                        modifier = Modifier.size(if (compact) 18.dp else 20.dp))
+                }
+            }
             BasicTextField(
                 value = pane.draft,
                 onValueChange = { if (!attachments.uploading) { pane.draft = it; pane.error = null } },
@@ -861,7 +874,7 @@ internal fun ChatComposer(
                 modifier = Modifier.weight(1f).align(Alignment.CenterVertically).padding(horizontal = 12.dp),
                 decorationBox = { field ->
                     Box {
-                        if (pane.draft.isEmpty()) Text(if (working) "Queue a message" else "Reply or hold to talk",
+                        if (pane.draft.isEmpty()) Text(suggested ?: if (working) "Queue a message" else "Reply or hold to talk",
                             style = ChatLook.body.copy(fontSize = fieldSize,
                             lineHeight = fieldLine, color = ChatLook.composerHint), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         field()
