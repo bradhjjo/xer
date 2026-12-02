@@ -85,11 +85,21 @@ internal class ChatTimeline private constructor(
                 if (seq == null || item.seq <= seq) continue
                 val list = editedItems ?: items.toMutableList().also { editedItems = it }
                 val prior = (editedIndex ?: index)[item.id]
-                val position = prior ?: list.size
+                val position = prior ?: item.before?.let { (editedIndex ?: index)[it] } ?: list.size
                 if (prior == null) {
                     val positions = editedIndex ?: index.toMutableMap().also { editedIndex = it }
-                    positions[item.id] = list.size
-                    list.add(item)
+                    if (position == list.size) {
+                        list.add(item)
+                        positions[item.id] = position
+                    } else {
+                        list.add(position, item)
+                        for (i in position until list.size) positions[list[i].id] = i
+                        // Detail eviction still follows recency, not presentation order.
+                        val recent = editedDetails ?: details
+                        if (recent.isNotEmpty()) {
+                            editedDetails = recent.mapTo(linkedSetOf()) { if (it >= position) it + 1 else it }
+                        }
+                    }
                 } else list[position] = item
                 if (item.tool?.hasDetail == true || position in (editedDetails ?: details)) {
                     val recent = editedDetails ?: details.toMutableSet().also { editedDetails = it }

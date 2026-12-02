@@ -6,6 +6,7 @@ import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -40,7 +41,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -62,7 +62,7 @@ import androidx.compose.ui.unit.sp
 
 /*
  * The chat draws an agent's Markdown the way the Claude app draws a Claude Code session, measured from
- * its screenshots at the same size: 16sp text on 21.6dp lines, inline code as an outlined chip, fenced
+ * its screenshots at the same size: wrapped body text, inline code on a subtle chip, and fenced
  * code under a header with the language, highlighted and wrapped rather than scrolled sideways.
  */
 internal object ChatLook {
@@ -97,7 +97,7 @@ internal object ChatLook {
     val workingLine = TextStyle(fontSize = 16.25.sp, lineHeight = 24.2.sp, color = working)
     val turnDoneLine = TextStyle(fontSize = 15.6.sp, lineHeight = 23.2.sp, color = turnDone)
     val code get() = TextStyle(fontFamily = RexFonts.monoFamily(), fontSize = 11.5.sp, lineHeight = 15.8.sp, color = codeText, fontFeatureSettings = NO_LIGATURES)
-    val inlineCode get() = SpanStyle(fontFamily = RexFonts.monoFamily(), fontSize = 13.sp, color = chipText, fontFeatureSettings = NO_LIGATURES)
+    val inlineCode get() = SpanStyle(fontFamily = RexFonts.monoFamily(), fontSize = 13.sp, color = Color(0xff80a6d4), fontFeatureSettings = NO_LIGATURES)
     /** JetBrains Mono joins => into one arrow; the Claude app shows the characters. */
     const val NO_LIGATURES = "liga 0, calt 0"
 }
@@ -177,32 +177,35 @@ private fun MarkdownBlocks(blocks: List<MarkdownBlock>, style: TextStyle) {
 
 @Composable
 private fun MarkdownTable(table: MarkdownBlock.Table, style: TextStyle) {
-    val headerStyle = style.copy(fontWeight = FontWeight.Bold)
+    val headerStyle = style.copy(fontWeight = FontWeight.SemiBold)
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val cells = remember(table) { table.rows.map { row -> row.map(::markdownInline) } }
+    val columnCount = table.alignments.size
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val maxColumnWidth = (maxWidth * 0.65f).coerceIn(80.dp, 240.dp)
-        val widths = remember(cells, measurer, density, maxColumnWidth, style) {
-            table.alignments.indices.map { column ->
+        val preferredWidths = remember(cells, measurer, density, style) {
+            List(columnCount) { column ->
                 val widest = cells.indices.maxOf { row ->
                     measurer.measure(cells[row][column], if (row == 0) headerStyle else style, softWrap = false).size.width
                 }
-                (with(density) { widest.toDp() } + 22.dp).coerceIn(64.dp, maxColumnWidth)
+                (with(density) { widest.toDp() } + 20.dp).coerceAtLeast(48.dp)
             }
         }
-        val tableWidth = widths.fold(0.dp) { sum, width -> sum + width }
-        val shape = RoundedCornerShape(6.dp)
-        Row(Modifier.horizontalScroll(rememberScrollState()).clip(shape).border(1.dp, ChatLook.panelEdge, shape)) {
-            Column {
+        val widths = preferredWidths.map { it.coerceAtMost(maxWidth * 0.65f) }
+        val gridWidth = widths.fold(0.dp) { sum, width -> sum + width }
+        if (columnCount >= 3 && gridWidth > maxWidth) {
+            RowLabelTable(cells, style, headerStyle)
+        } else {
+            val shape = RoundedCornerShape(6.dp)
+            Column(Modifier.width(gridWidth.coerceAtMost(maxWidth)).clip(shape).border(1.dp, ChatLook.panelEdge, shape)) {
                 cells.forEachIndexed { rowIndex, row ->
-                    if (rowIndex > 0) HorizontalDivider(Modifier.width(tableWidth), color = ChatLook.panelEdge)
-                    Row(Modifier.background(if (rowIndex == 0) ChatLook.chip else Color.Transparent).drawBehind {
-                        val stroke = 1.dp.toPx()
-                        var x = 0f
+                    if (rowIndex > 0) HorizontalDivider(color = ChatLook.panelEdge)
+                    Row(Modifier.fillMaxWidth().background(if (rowIndex == 0) ChatLook.chip else Color.Transparent).drawBehind {
+                        var x = 0.dp
                         for (column in 0 until widths.lastIndex) {
-                            x += widths[column].roundToPx()
-                            drawLine(ChatLook.panelEdge, Offset(x, 0f), Offset(x, size.height), stroke)
+                            x += widths[column]
+                            val edge = size.width * (x / gridWidth)
+                            drawLine(ChatLook.panelEdge, Offset(edge, 0f), Offset(edge, size.height), 0.5.dp.toPx())
                         }
                     }) {
                         row.forEachIndexed { column, cell ->
@@ -211,11 +214,32 @@ private fun MarkdownTable(table: MarkdownBlock.Table, style: TextStyle) {
                                 ColumnAlignment.Center -> TextAlign.Center
                                 ColumnAlignment.Right -> TextAlign.End
                             }
-                            Box(Modifier.width(widths[column]).padding(horizontal = 10.dp, vertical = 5.dp)) {
-                                MarkdownLine(cell, (if (rowIndex == 0) headerStyle else style).copy(textAlign = alignment),
-                                    Modifier.fillMaxWidth())
-                            }
+                            MarkdownLine(
+                                cell, (if (rowIndex == 0) headerStyle else style).copy(textAlign = alignment),
+                                Modifier.weight(widths[column].value.coerceAtLeast(1f)).padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RowLabelTable(cells: List<List<AnnotatedString>>, style: TextStyle, headerStyle: TextStyle) {
+    val labelStyle = style.copy(fontSize = style.fontSize * 0.85f, lineHeight = style.lineHeight * 0.8f, color = ChatLook.icon)
+    val rowLabelStyle = labelStyle.copy(fontWeight = FontWeight.SemiBold)
+    val cellStyle = style.copy(lineHeight = style.lineHeight * 0.94f)
+    Column(Modifier.fillMaxWidth()) {
+        cells.forEachIndexed { index, row ->
+            if (index > 0) HorizontalDivider(thickness = 0.5.dp, color = ChatLook.panelEdge)
+            Column(Modifier.padding(top = if (index == 0) 0.dp else 8.dp, bottom = if (index == 0) 11.dp else 8.dp)) {
+                MarkdownLine(row.first(), if (index == 0) labelStyle else rowLabelStyle)
+                if (index == 0) HorizontalDivider(Modifier.padding(top = 6.dp, bottom = 10.dp), thickness = 0.5.dp, color = ChatLook.panelEdge)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    for (column in 1 until row.size) {
+                        MarkdownLine(row[column], if (index == 0) headerStyle else cellStyle, Modifier.weight(1f))
                     }
                 }
             }
@@ -231,40 +255,43 @@ private fun MarkdownLine(text: String, style: TextStyle) {
 
 @Composable
 private fun MarkdownLine(annotated: AnnotatedString, style: TextStyle, modifier: Modifier = Modifier) {
+    val chips = remember(annotated) { annotated.getStringAnnotations(CHIP, 0, annotated.length) }
+    if (chips.isEmpty()) {
+        Text(annotated, modifier = modifier, style = style)
+        return
+    }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
-    val density = LocalDensity.current
     Text(
         annotated, style = style, onTextLayout = { layout = it },
         modifier = modifier.drawBehind {
             val result = layout ?: return@drawBehind
-            val radius = CornerRadius(with(density) { 6.dp.toPx() })
-            val stroke = with(density) { 1.dp.toPx() }
-            for (chip in annotated.getStringAnnotations(CHIP, 0, annotated.length)) {
-                chipBoxes(result, chip.start, chip.end).forEach { (topLeft, size) ->
-                    drawRoundRect(ChatLook.chip, topLeft, size, radius)
-                    drawRoundRect(ChatLook.chipEdge, topLeft + Offset(stroke / 2, stroke / 2),
-                        Size(size.width - stroke, size.height - stroke), radius, style = Stroke(stroke))
-                }
+            val radius = CornerRadius(4.dp.toPx())
+            val chipHeight = 17.dp.toPx()
+            for (chip in chips) {
+                drawChip(result, chip.start, chip.end, chipHeight, radius)
             }
         },
     )
 }
 
-/** One box per line the chip's text runs across, the height of the line's glyphs plus a little. */
-private fun chipBoxes(layout: TextLayoutResult, start: Int, end: Int): List<Pair<Offset, Size>> {
-    if (start >= end) return emptyList()
-    val first = layout.getLineForOffset(start)
-    val last = layout.getLineForOffset(end - 1)
-    return (first..last).mapNotNull { line ->
+/** Paint each wrapped fragment behind its glyphs without adding to the line height. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawChip(
+    layout: TextLayoutResult, start: Int, end: Int, height: Float, radius: CornerRadius,
+) {
+    if (start >= end) return
+    for (line in layout.getLineForOffset(start)..layout.getLineForOffset(end - 1)) {
         val from = maxOf(start, layout.getLineStart(line))
         val to = minOf(end, layout.getLineEnd(line, visibleEnd = true))
-        if (from >= to) return@mapNotNull null
-        val left = layout.getHorizontalPosition(from, usePrimaryDirection = true)
-        val right = if (to == end) layout.getHorizontalPosition(to, usePrimaryDirection = true) else layout.getLineRight(line)
+        if (from >= to) continue
+        // Bounding the fragment by its first and last glyph also works at a soft wrap.
+        val first = layout.getBoundingBox(from)
+        val last = layout.getBoundingBox(to - 1)
+        val left = minOf(first.left, last.left)
+        val right = maxOf(first.right, last.right)
         val top = layout.getLineTop(line)
         val bottom = layout.getLineBottom(line)
-        val inset = (bottom - top) * 0.06f
-        Offset(left, top + inset) to Size(right - left, bottom - top - 2 * inset)
+        val chipHeight = height.coerceAtMost(bottom - top)
+        drawRoundRect(ChatLook.chip, Offset(left, (top + bottom - chipHeight) / 2), Size(right - left, chipHeight), radius)
     }
 }
 

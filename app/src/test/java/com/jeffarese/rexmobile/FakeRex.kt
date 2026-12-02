@@ -205,6 +205,13 @@ class FakeRex(vararg blockIds: String = arrayOf("b1")) : OkHttpClient() {
             }
         }
 
+        /** Wait for callbacks already posted to this socket, not for the app's main looper. */
+        fun awaitDelivered() {
+            val barrier = CompletableFuture<Unit>()
+            post { barrier.complete(Unit) }
+            barrier.get(10, java.util.concurrent.TimeUnit.SECONDS)
+        }
+
         private fun end(block: () -> Unit) {
             synchronized(this) {
                 if (ended) return
@@ -332,6 +339,11 @@ class FakeRex(vararg blockIds: String = arrayOf("b1")) : OkHttpClient() {
 
     inner class Data(request: Request, listener: WebSocketListener) : Socket(request, listener) {
         private val nonce = 0x1234L
+        private val snapshotDelivered = CompletableFuture<Unit>()
+
+        fun awaitSnapshot() {
+            snapshotDelivered.get(10, java.util.concurrent.TimeUnit.SECONDS)
+        }
         /** Whether this connection resumed a stream rather than starting one. */
         @Volatile var resumed = false
             private set
@@ -341,7 +353,10 @@ class FakeRex(vararg blockIds: String = arrayOf("b1")) : OkHttpClient() {
                 0x01 -> {
                     welcome()
                     // The snapshot, then the first message, which ends it.
-                    output(snapshot)
+                    post {
+                        listener.onMessage(this, snapshot.toByteString())
+                        snapshotDelivered.complete(Unit)
+                    }
                     if (!slowSnapshots) {
                         endSnapshot()
                         afterSnapshot?.invoke(this)

@@ -14,6 +14,16 @@ def lines(*records):
 
 
 class ParserTest(unittest.TestCase):
+    def test_cancelled_queue_entry_does_not_move_a_later_identical_prompt(self):
+        rows = Parser("claude").feed(lines(
+            dict(type="queue-operation", operation="enqueue", content="Repeat"),
+            dict(type="assistant", uuid="a", message={"content": [{"type": "text", "text": "Earlier answer"}]}),
+            dict(type="queue-operation", operation="remove", content="Repeat"),
+            dict(type="queue-operation", operation="dequeue"),
+            dict(type="user", uuid="u", message={"content": "Repeat"}),
+        ))
+        self.assertEqual([(row["id"], row.get("before")) for row in rows], [("a", None), ("u", None)])
+
     def test_claude_tool_and_user_filters(self):
         parser = Parser("claude")
 

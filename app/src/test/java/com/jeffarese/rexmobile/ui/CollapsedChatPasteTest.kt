@@ -101,28 +101,31 @@ class CollapsedChatPasteTest {
         assertFalse(codex.visibleIn("$path[Pasted Content 3000 chars]", path))
     }
 
-    @Test fun claudeCapturedUncountedMarkerMustExceedEveryVisibleNumber() {
+    @Test fun claudeUncountedMarkerIgnoresTranscriptAndFooterButRequiresLiveComposer() {
         val rule = "─".repeat(58)
         val before = listOf(
-            "  [Pasted text #11]", "  [Pasted text #13 +39", "  lines]", "  [Image #14]",
-            rule, "❯\u00a0", rule, "  ⏸ manual mode on",
+            "  [Pasted text #999999]", "  [Image #999998]",
+            rule, "❯\u00a0", rule, "  [Image #999997]",
         )
         val after = before.toMutableList().apply {
-            this[5] = "❯\u00a0[Pasted text #15]"
-            this[7] = "  paste again to expand"
+            this[3] = "❯\u00a0[Pasted text #15]"
         }
-        val floor = ScreenReader.claudeVisibleMarkerFloor(before)
-        assertEquals(14.toBigInteger(), floor)
-        assertEquals(0.toBigInteger(), ScreenReader.claudeVisibleMarkerFloor(listOf("❯\u00a0")))
-        val empty = ScreenReader.read(before, cursorRow = 5).claudeInput
-        val echo = ScreenReader.read(after, cursorRow = 5).claudeInput
+        val floor = ScreenReader.claudeComposerMarkerFloor(before, cursorRow = 3)
+        assertEquals(0.toBigInteger(), floor)
+        assertNull(ScreenReader.claudeComposerMarkerFloor(before, cursorRow = 0))
+        assertNull(ScreenReader.claudeComposerMarkerFloor(listOf("❯\u00a0"), cursorRow = 0))
+        val empty = ScreenReader.read(before, cursorRow = 3).claudeInput
+        val echo = ScreenReader.read(after, cursorRow = 3).claudeInput
         val step = chatPasteSteps(emptyList(), "x".repeat(3000), "claude").single()
         assertTrue(step.visibleIn(echo, empty, floor))
         assertFalse(step.visibleIn(echo, empty))
         assertFalse(step.visibleIn(echo, echo, floor))
         assertFalse(step.visibleIn(echo, "desktop draft", floor))
-        assertFalse(step.visibleIn("[Pasted text #14]", empty, floor))
-        assertFalse(step.visibleIn("[Pasted text #9]", empty, floor))
+        val withImages = listOf(rule, "❯\u00a0[Image #14] [Pasted text #13 +39", "  lines]", rule)
+        val imageFloor = ScreenReader.claudeComposerMarkerFloor(withImages, cursorRow = 2)
+        assertEquals(14.toBigInteger(), imageFloor)
+        assertFalse(step.visibleIn("[Pasted text #14]", empty, imageFloor))
+        assertFalse(step.visibleIn("[Pasted text #9]", empty, imageFloor))
         assertFalse(step.visibleIn("[Pasted text #15 +0 lines]", empty, floor))
         assertFalse(step.visibleIn("$echo and a desktop draft", empty, floor))
         assertFalse(step.visibleIn("[Pasted text #15] [Pasted text #16]", empty, floor))

@@ -1,0 +1,7 @@
+{"id":"initial","role":"user","text":"Compare the two screenshots.","seq":1}
+{"id":"earlier","role":"assistant","text":"스크린샷 두 장을 비교했어. 첫 번째 답변은 두 화면에서 같은 내용을 보여 주지만 표의 세 번째 열이 화면 밖에 있어. 줄바꿈을 켜면 오른쪽 내용까지 읽을 수 있어.","seq":2}
+{"id":"tool","role":"tool","text":"","tool":{"name":"Read","status":"running","input":"/fixture/comparison.txt"},"seq":3}
+{"id":"queued","role":"user","text":"이것도 참고해.","before":"earlier","seq":4}
+{"id":"tool","role":"tool","text":"","tool":{"name":"Read","status":"completed","input":"/fixture/comparison.txt"},"seq":5}
+{"id":"next","role":"assistant","text":"두 번째 비교도 마쳤어.","seq":6}
+{"id":"queued","role":"user","text":"이것도 참고해.","before":"earlier","durationMs":2200,"seq":7}

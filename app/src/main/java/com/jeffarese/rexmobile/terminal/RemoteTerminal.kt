@@ -1096,7 +1096,7 @@ class RemoteTerminal(
         stopWheel()
         val settled = CompletableDeferred<Unit>()
         val markerFloor = {
-            session.emulator?.let { ScreenReader.claudeVisibleMarkerFloor(ScreenReader.visibleLines(it)) }
+            session.emulator?.let(ScreenReader::claudeComposerMarkerFloor)
         }
         if (!inputPump.isActive || !input.offer(InputQueue.Item.Chat(steps, read, onPaste, settled, markerFloor))) {
             throw java.io.IOException("The pane isn’t ready.")

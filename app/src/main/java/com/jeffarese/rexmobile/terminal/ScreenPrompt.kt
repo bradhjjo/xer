@@ -471,11 +471,17 @@ object ScreenReader {
         return line.getStyle(line.findColumnOfIndex(index).coerceIn(0, emulator.mColumns - 1))
     }
 
-    /** Highest numbered Claude paste or image placeholder anywhere in the current screen. */
-    internal fun claudeVisibleMarkerFloor(lines: List<String>): java.math.BigInteger {
-        // Ignore wrap/indent whitespace so a marker split across rows still counts against freshness.
-        val screen = lines.joinToString("") { row -> row.filterNot(Char::isWhitespace) }
-        return claudeNumberedMarker.findAll(screen).map { it.groupValues[1].toBigInteger() }.maxOrNull()
+    /** Highest numbered Claude placeholder in the live composer, or null if its bounds are uncertain. */
+    internal fun claudeComposerMarkerFloor(emulator: TerminalEmulator): java.math.BigInteger? =
+        if (emulator.isCursorEnabled) claudeComposerMarkerFloor(visibleLines(emulator), emulator.cursorRow) else null
+
+    internal fun claudeComposerMarkerFloor(lines: List<String>, cursorRow: Int): java.math.BigInteger? {
+        val rows = lines.map(::Row)
+        val box = inputBox(rows, rows.indexOfLast { !it.blank }) ?: return null
+        if (cursorRow <= box.first || cursorRow >= box.last) return null
+        // Ignore wrap/indent whitespace so a marker split across composer rows still counts.
+        val input = inputOf(rows, box, null).filterNot(Char::isWhitespace)
+        return claudeNumberedMarker.findAll(input).maxOfOrNull { it.groupValues[1].toBigInteger() }
             ?: java.math.BigInteger.ZERO
     }
 
