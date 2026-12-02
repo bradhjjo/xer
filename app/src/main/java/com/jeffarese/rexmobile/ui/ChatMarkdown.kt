@@ -100,7 +100,7 @@ internal object ChatLook {
     val workingLine = TextStyle(fontSize = 15.4.sp, lineHeight = 23.sp, color = working)
     /** The working verb ("Vibing…") in Instrument Serif Italic; same line height. */
     val workingVerb = TextStyle(fontFamily = FontFamily(Font(com.jeffarese.rexmobile.R.font.instrument_serif_italic, FontWeight.Normal, FontStyle.Italic)),
-        fontStyle = FontStyle.Italic, fontSize = 12.95.sp, lineHeight = 23.sp, color = working)
+        fontStyle = FontStyle.Italic, fontSize = 14.25.sp, lineHeight = 23.sp, color = working)
     /** Tool rows ("Ran 2 commands ›") are set about a tenth smaller than the transcript, as in the Claude app. */
     val toolLine = TextStyle(fontSize = 13.sp, lineHeight = 19.4.sp, color = text)
     val turnDoneLine = TextStyle(fontSize = 15.6.sp, lineHeight = 23.2.sp, color = turnDone)
