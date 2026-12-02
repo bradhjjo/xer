@@ -4,17 +4,20 @@ import android.content.Context
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
@@ -259,9 +262,34 @@ class HomeAnswersTest {
         // Under way: the others take no taps, and the one tapped says so.
         rule.onNodeWithText("Yes").assertIsNotEnabled()
         rule.onNodeWithText("No").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Answering"))
-        assertOutcome("Sent No, but Claude didn't seem to take it")
-        assertEquals(listOf("digit_4 press", "digit_4 release"), pressed.toList())
-        rule.onNodeWithText("Open").assertHasClickAction()
+
+        // Confirmation polls on a real dispatcher. Step Compose one frame per check so a
+        // transient snackbar stays observable while waiting for that work and the card reread.
+        rule.mainClock.autoAdvance = false
+        try {
+            waitUntil(WAIT_MS) {
+                rule.mainClock.advanceTimeByFrame()
+                outcome() != null
+            }
+            assertEquals("Sent No, but Claude didn't seem to take it", outcome())
+            val noKeys = listOf("digit_4 press", "digit_4 release")
+            assertEquals(noKeys, pressed.toList())
+            rule.onNodeWithText("Open").assertHasClickAction()
+            waitUntil(WAIT_MS) {
+                rule.mainClock.advanceTimeByFrame()
+                offers("No")
+            }
+            rule.onNodeWithText("No").assertIsEnabled()
+            onPress = { rex.block("b1").screen = "\u001b[H⏺ Done." }
+            rule.onNodeWithText("No").performSemanticsAction(SemanticsActions.OnClick)
+            waitUntil(WAIT_MS) {
+                rule.mainClock.advanceTimeByFrame()
+                pressed.size == 4 && !offers("No")
+            }
+            assertEquals(noKeys + noKeys, pressed.toList())
+        } finally {
+            rule.mainClock.autoAdvance = true
+        }
     }
 
     private fun vt(name: String) = javaClass.classLoader!!.getResource("screens/$name.vt")!!.readText()

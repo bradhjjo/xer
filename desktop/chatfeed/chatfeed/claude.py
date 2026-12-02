@@ -28,9 +28,6 @@ def _wrappers(tags):
 
 _INJECTED_TEXT = _wrappers(_INJECTED_TAG)
 _USER_WRAPPER = _wrappers(f"{_COMMAND_TAG}|{_INJECTED_TAG}")
-_TASK_NOTIFICATION = re.compile(
-    r"\s*<task-notification>(?:(?!</?task-notification>).)*</task-notification>\s*", re.DOTALL
-)
 _APPENDED_WRAPPER = re.compile(rf"\r?\n\r?\n(?=<(?:{_INJECTED_TAG})(?=[\s/>]))")
 
 
@@ -318,7 +315,9 @@ class Transcript:
         if synthetic and _INJECTED_TEXT.sub("", text).strip() in _INTERRUPTIONS:
             yield from self.notice("turn_interrupted", record, offset)
             return
-        if synthetic or wrappers or _TASK_NOTIFICATION.fullmatch(text) or not isinstance(record_id, str) or not text.strip():
+        origin = record.get("origin")
+        task_notification = isinstance(origin, dict) and origin.get("kind") == "task-notification"
+        if synthetic or wrappers or task_notification or not isinstance(record_id, str) or not text.strip():
             return
 
         self.turn = next(
