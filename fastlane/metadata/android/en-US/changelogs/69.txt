@@ -1,0 +1,1 @@
+Tool rows in Chat no longer have an icon in front.
