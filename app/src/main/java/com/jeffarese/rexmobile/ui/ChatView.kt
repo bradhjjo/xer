@@ -298,7 +298,7 @@ private fun ChatWorking(verb: String?, modifier: Modifier = Modifier, background
                 if (dot.r > 0.02f) drawCircle(ChatLook.working, radius = dot.r * unit, center = center + Offset(dot.x * unit, dot.y * unit))
             }
         }
-        ShimmerLabel(verb ?: "Working…", ChatLook.workingLine, ChatLook.working, ChatLook.workingShimmer,
+        ShimmerLabel(verb ?: "Working…", ChatLook.workingVerb, ChatLook.working, ChatLook.workingShimmer,
             if (backgroundTask == null) Modifier else Modifier.weight(1f, fill = false))
         if (backgroundTask != null) {
             Text("·", style = ChatLook.workingLine.copy(color = ChatLook.muted))
