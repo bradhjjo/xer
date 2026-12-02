@@ -470,7 +470,7 @@ internal fun TerminalScreen(
     val live = state.status == ConnStatus.ONLINE && streamState == StreamState.LIVE
     val sideChatAvailable = !chatShown && ready && live && !syncing && !catchingUp && (claudeProgram || claudeFooter)
     val sideChat = rememberSideChat(viewport, terminal, sideChatAvailable)
-    val working = agentWorking(live, status?.state, interruptible)
+    val working = foregroundTurn(live, isClaude, info.value, status, agentWorking(live, status?.state, interruptible))
     // Stop's one-Escape guard ends with the turn, even while the chat view is closed.
     LaunchedEffect(working) { if (!working) chatPane?.stopSentAt = 0L }
     val keepScreenOn by settings.keepScreenOn.flow.collectOnMain()
@@ -636,7 +636,9 @@ internal fun TerminalScreen(
                 ) {
                     if (chatPane != null && chat != null) ChatCardLayout(Modifier.fillMaxSize(), transcript = { cardBelow ->
                         ChatView(
-                            chat, chatPane.scroll, working = status?.state == "working" && live,
+                            chat, chatPane.scroll, working = if (backgroundTaskLabel(live, isClaude, info.value, status) != null)
+                                working else status?.state == "working" && live,
+                            backgroundTask = backgroundTaskLabel(live, isClaude, info.value, status),
                             onTerminal = { if (chatPane.shown) switchChat() }, onHostSettings = onHosts,
                             modifier = Modifier.fillMaxSize(),
                             screen = info,
@@ -722,7 +724,11 @@ internal fun TerminalScreen(
                 title = win?.let { windowTitle(it, tabMeta) } ?: "Terminal",
                 session = sessionLabel?.takeIf { it.isNotBlank() } ?: sid,
                 program = programOf(tabMeta),
-                workingColor = workingTitleColor(meta.takeIf { live && active && !overviewShown }),
+                workingColor = workingTitleColor(meta.takeIf {
+                    live && active && !overviewShown &&
+                        (!chatShown || working || backgroundTaskLabel(live, isClaude, info.value, status) == null)
+                }),
+                backgroundTask = backgroundTaskLabel(live, isClaude, info.value, status).takeIf { chatShown },
                 onBack = onBack,
                 onOverview = {
                     keyboard?.hide()
@@ -925,10 +931,11 @@ internal fun TerminalTopBar(
     moreEnabled: Boolean = true,
     workingColor: Color? = null,
     chat: Boolean = false,
+    backgroundTask: String? = null,
     menu: @Composable () -> Unit = {},
 ) {
     if (chat) {
-        ChatHeader(title, session, onBack, onOverview, onPalette, onMore, modifier, workingColor, menu)
+        ChatHeader(title, session, onBack, onOverview, onPalette, onMore, modifier, workingColor, backgroundTask, menu)
         return
     }
     Row(

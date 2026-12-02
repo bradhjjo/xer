@@ -205,6 +205,7 @@ internal fun ChatView(
     screen: State<ScreenInfo>? = null,
     awaitingApproval: Boolean = false,
     composerUnderlay: Boolean = false,
+    backgroundTask: String? = null,
 ) {
     // The screen owns the composer slot. Extend only the transcript's paint/layout into it so scrollback
     // can be seen through the bottom fade without changing the slot or the terminal's input layout.
@@ -235,11 +236,13 @@ internal fun ChatView(
                     val verb = if (working && state.agent == "claude") screen?.value?.claudeSpinnerVerb else null
                     when {
                         state.items.isNotEmpty() ->
-                            ChatTranscript(state, scroll, working, verb, awaitingApproval, underlay, Modifier.fillMaxSize())
+                            ChatTranscript(state, scroll, working, verb, awaitingApproval, underlay,
+                                backgroundTask, onTerminal, Modifier.fillMaxSize())
                         status == ChatFeedStatus.Connecting -> ChatExplanation("Connecting to chat…")
                         working -> Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.TopStart) {
-                            ChatWorking(verb)
+                            ChatWorking(verb, backgroundTask = backgroundTask, onTerminal = onTerminal)
                         }
+                        backgroundTask != null -> BackgroundTaskLabel(backgroundTask, onTerminal, Modifier.padding(16.dp))
                     }
                     if (status is ChatFeedStatus.Offline) Text(
                         status.message.takeIf { it.isNotBlank() }?.let { "Chat offline · $it" } ?: "Chat offline",
@@ -266,7 +269,7 @@ private fun ChatExplanation(message: String, action: String = "", onAction: (() 
 }
 
 @Composable
-private fun ChatWorking(verb: String?, modifier: Modifier = Modifier) {
+private fun ChatWorking(verb: String?, modifier: Modifier = Modifier, backgroundTask: String? = null, onTerminal: () -> Unit = {}) {
     val transition = rememberInfiniteTransition(label = "Chat spinner")
     val orbit = transition.animateFloat(
         0f, 1f, infiniteRepeatable(tween(760, easing = LinearEasing), RepeatMode.Restart), label = "Dots",
@@ -279,8 +282,20 @@ private fun ChatWorking(verb: String?, modifier: Modifier = Modifier) {
             drawCircle(ChatLook.working, radius = 1.2.dp.toPx(), center = center - offset)
             drawCircle(ChatLook.working, radius = 2.1.dp.toPx(), center = center + offset)
         }
-        ShimmerLabel(verb ?: "Working…", ChatLook.workingLine, ChatLook.working, ChatLook.workingShimmer)
+        ShimmerLabel(verb ?: "Working…", ChatLook.workingLine, ChatLook.working, ChatLook.workingShimmer,
+            if (backgroundTask == null) Modifier else Modifier.weight(1f, fill = false))
+        if (backgroundTask != null) {
+            Text("·", style = ChatLook.workingLine.copy(color = ChatLook.muted))
+            BackgroundTaskLabel(backgroundTask, onTerminal)
+        }
     }
+}
+
+@Composable
+private fun BackgroundTaskLabel(label: String, onTerminal: () -> Unit, modifier: Modifier = Modifier) {
+    Text(label, modifier.clickable(role = Role.Button, onClickLabel = "Terminal view", onClick = onTerminal),
+        style = ChatLook.workingLine.copy(fontSize = 15.4.sp, color = backgroundTaskBlue),
+        maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable
@@ -328,7 +343,7 @@ private val COMPOSER_CLEARANCE = 11.dp
 @Composable
 private fun ChatTranscript(
     state: ChatFeedState, scroll: LazyListState, working: Boolean, verb: String?, awaitingApproval: Boolean,
-    underlay: Dp, modifier: Modifier,
+    underlay: Dp, backgroundTask: String?, onTerminal: () -> Unit, modifier: Modifier,
 ) {
     val compact = chatLandscape()
     val cramped = compact && WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -336,7 +351,7 @@ private fun ChatTranscript(
     val atLatest by remember(scroll) { derivedStateOf { !scroll.canScrollBackward } }
     // Reverse layout anchors a growing last message; stable keys anchor the reader when history moves.
     // Before remeasurement, reclaim index 0 only if the user is already following the live edge.
-    DisposableEffect(scroll, state.items.lastOrNull()?.id, working) {
+    DisposableEffect(scroll, state.items.lastOrNull()?.id, working, backgroundTask) {
         if (atLatest) scroll.requestScrollToItem(0)
         onDispose { }
     }
@@ -374,9 +389,16 @@ private fun ChatTranscript(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = if (compact) 4.dp else 20.dp,
                 bottom = if (compact) 4.dp else COMPOSER_CLEARANCE + underlay),
         ) {
-            if (!cramped && (working || footerDone != null)) item(key = 0) {
-                val footer = Modifier.padding(top = 16.dp).animateItem(Motion.fade(), Motion.size(), Motion.fade())
-                if (working) ChatWorking(verb, footer) else if (footerDone != null) ChatDone(footerDone, footer)
+            if (!cramped && (working || backgroundTask != null || footerDone != null)) item(key = 0) {
+                val footer = Modifier.padding(
+                    top = if (!compact && !working && backgroundTask != null) 36.dp else 16.dp,
+                    bottom = if (compact || backgroundTask == null) 0.dp else if (working) 16.dp else 31.dp,
+                ).animateItem(Motion.fade(), Motion.size(), Motion.fade())
+                when {
+                    working -> ChatWorking(verb, footer, backgroundTask, onTerminal)
+                    backgroundTask != null -> BackgroundTaskLabel(backgroundTask, onTerminal, footer)
+                    footerDone != null -> ChatDone(footerDone, footer)
+                }
             }
             items(rows.size, key = { rows[rows.lastIndex - it].first().id }) { index ->
                 val position = rows.lastIndex - index
@@ -466,10 +488,12 @@ private fun ChatToolRow(tools: List<ChatTool>, modifier: Modifier) {
     val single = tools.singleOrNull()
     val subject = remember(single) { single?.let(::toolSubject).orEmpty() }
     val label = remember(tools) { toolRowLabel(tools) }
+    val glyph = remember(tools) { toolRowGlyph(tools) }
     Row(
         modifier.clickable(role = Role.Button, onClickLabel = "Show tool activity") { open = true }.padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (glyph != null) ChatToolGlyph(glyph)
         if (label == "Running") {
             ShimmerLabel(label, ChatLook.body, ChatLook.muted, ChatLook.text, Modifier.weight(1f, fill = false))
         } else {
@@ -491,13 +515,34 @@ private fun ChatToolRow(tools: List<ChatTool>, modifier: Modifier) {
     if (open) ChatToolSheet(tools) { open = false }
 }
 
+@Composable
+private fun ChatToolGlyph(glyph: String) {
+    if (glyph != ApprovalTool.BASH.glyph) {
+        Text(glyph, Modifier.padding(end = 10.dp), color = ChatLook.muted, fontFamily = Rex.mono, fontSize = 16.sp)
+        return
+    }
+    // Draw the same >_ as the approval card, with an open chevron at transcript size.
+    Canvas(Modifier.padding(end = 10.dp).size(18.dp)) {
+        val ink = Path().apply {
+            moveTo(3.dp.toPx(), 3.dp.toPx())
+            lineTo(8.5.dp.toPx(), 9.dp.toPx())
+            lineTo(3.dp.toPx(), 15.dp.toPx())
+            moveTo(11.dp.toPx(), 15.dp.toPx())
+            lineTo(17.dp.toPx(), 15.dp.toPx())
+        }
+        drawPath(ink, ChatLook.muted, style = Stroke(1.4.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round,
+            join = androidx.compose.ui.graphics.StrokeJoin.Round))
+    }
+}
+
 /**
  * The row's text when it isn't one finished tool's name and subject. Grouped counts
  * use a stable kind order, regardless of the order the calls were logged.
  */
 internal fun toolRowLabel(tools: List<ChatTool>): String? {
     if (tools.isEmpty()) return null
-    if (tools.any { it.status == "running" }) return "Running"
+    val description = tools.singleOrNull()?.description?.takeIf { it.isNotBlank() }
+    if (tools.any { it.status == "running" }) return description ?: "Running"
     val failure = when {
         tools.any { it.status == "error" } -> "failed"
         tools.any { it.status == "denied" } -> "denied"
@@ -506,12 +551,14 @@ internal fun toolRowLabel(tools: List<ChatTool>): String? {
     val single = tools.singleOrNull()
     if (single != null) return failure?.let {
         buildString {
-            append(single.name)
+            append(description ?: single.name)
             append(" · ").append(it)
-            val subject = toolSubject(single)
-            if (subject.isNotEmpty()) append(": ").append(subject)
+            if (description == null) {
+                val subject = toolSubject(single)
+                if (subject.isNotEmpty()) append(": ").append(subject)
+            }
         }
-    }
+    } ?: description
     val counts = IntArray(ToolKind.entries.size)
     for (tool in tools) counts[toolKind(tool.name).ordinal]++
     return buildString {
@@ -525,6 +572,23 @@ internal fun toolRowLabel(tools: List<ChatTool>): String? {
             else append(", ").append(phrase)
             first = false
         }
+    }
+}
+
+internal fun toolRowGlyph(tools: List<ChatTool>): String? {
+    val first = tools.firstOrNull()?.name ?: return null
+    val kind = toolKind(first)
+    // Unclassified tools may be unrelated; only group exact names in that case.
+    if (tools.any { toolKind(it.name) != kind || kind == ToolKind.OTHER && !it.name.equals(first, ignoreCase = true) }) return null
+    return when (kind) {
+        ToolKind.COMMAND -> ApprovalTool.BASH.glyph
+        ToolKind.EDIT -> {
+            val write = first.equals("Write", ignoreCase = true)
+            if (tools.any { it.name.equals("Write", ignoreCase = true) != write }) null
+            else if (write) ApprovalTool.WRITE.glyph else ApprovalTool.EDIT.glyph
+        }
+        ToolKind.FETCH -> ApprovalTool.WEB.glyph
+        else -> ApprovalTool.OTHER.glyph
     }
 }
 

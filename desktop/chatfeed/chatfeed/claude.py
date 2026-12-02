@@ -28,6 +28,9 @@ def _wrappers(tags):
 
 _INJECTED_TEXT = _wrappers(_INJECTED_TAG)
 _USER_WRAPPER = _wrappers(f"{_COMMAND_TAG}|{_INJECTED_TAG}")
+_TASK_NOTIFICATION = re.compile(
+    r"\s*<task-notification>(?:(?!</?task-notification>).)*</task-notification>\s*", re.DOTALL
+)
 _APPENDED_WRAPPER = re.compile(rf"\r?\n\r?\n(?=<(?:{_INJECTED_TAG})(?=[\s/>]))")
 
 
@@ -258,7 +261,13 @@ class Transcript:
                     continue
                 previous = self.items.get(tool_id)
                 tool = dict(previous["tool"]) if previous else {"output": None, "status": "running"}
-                text = tool_input(name, block.get("input")) or ""
+                value = block.get("input")
+                text = tool_input(name, value) or ""
+                description = value.get("description") if isinstance(value, dict) else None
+                if isinstance(description, str) and description.strip():
+                    tool["description"] = summary(display_text(description), 160)
+                else:
+                    tool.pop("description", None)
                 tool.pop("inputDetail", None)
                 tool.pop("inputTruncated", None)
                 tool.update(name=name, input=summary(text, 160), **detail("input", text))
@@ -309,7 +318,7 @@ class Transcript:
         if synthetic and _INJECTED_TEXT.sub("", text).strip() in _INTERRUPTIONS:
             yield from self.notice("turn_interrupted", record, offset)
             return
-        if synthetic or wrappers or not isinstance(record_id, str) or not text.strip():
+        if synthetic or wrappers or _TASK_NOTIFICATION.fullmatch(text) or not isinstance(record_id, str) or not text.strip():
             return
 
         self.turn = next(

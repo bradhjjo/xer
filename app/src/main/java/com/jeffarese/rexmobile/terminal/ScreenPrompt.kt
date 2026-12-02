@@ -27,6 +27,10 @@ data class ScreenInfo(
     val survey: ClaudeSurvey? = null,
     /** The verb, including ellipsis, in Claude Code's visible spinner. */
     val claudeSpinnerVerb: String? = null,
+    /** Foreground activity around a visible Claude input box. Null if unobserved. */
+    val claudeTaskTurnActive: Boolean? = null,
+    /** Positive count of background shells from the live footer, not from scrollback. */
+    val claudeBackgroundShells: Int? = null,
 )
 
 /**
@@ -438,6 +442,11 @@ object ScreenReader {
         val bottom = rows.subList(maxOf(0, end - 11), end + 1).map { it.text }
         val spinner = bottom.asReversed().firstNotNullOfOrNull { SPINNER.matchEntire(it) }?.groupValues?.get(1)
         val footer = rows.subList(0, end + 1).filter { !it.blank }.takeLast(3).map { it.text }.asReversed()
+        val boxFooter = box?.let { rows.subList(it.last + 1, end + 1) }.orEmpty()
+        val shellCount = boxFooter.firstNotNullOfOrNull { row ->
+            if (row.indent < 2) null else CLAUDE_SHELL_COUNT.find(row.text.trim())
+                ?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 }
+        }
         val yesNoLine = cursorLine?.replace('\u00a0', ' ') ?: rows.getOrNull(cursorRow)?.text
         val fyi = box?.let { fyiOf(lines, rows, it.first, columns, style = style) }
         return ScreenInfo(
@@ -449,6 +458,12 @@ object ScreenReader {
             fyi = fyi,
             survey = box?.let { surveyOf(rows, fyi?.screenRow ?: it.first, style) },
             claudeSpinnerVerb = spinner,
+            claudeTaskTurnActive = box?.let {
+                boxFooter.any { row -> CLAUDE_INTERRUPT_HINT.containsMatchIn(row.text.trim()) } ||
+                    (it.first - 1 downTo maxOf(0, it.first - 11)).asSequence().map { row -> rows[row].text }
+                        .takeWhile { row -> !CLAUDE_TURN_DONE.matches(row) }.any(SPINNER::matches)
+            },
+            claudeBackgroundShells = shellCount,
         )
     }
 
@@ -1014,6 +1029,10 @@ object ScreenReader {
     private const val LEVELS = "low|medium|high|xhigh|max"
     private val WITH_EFFORT = Regex("""\bwith ($LEVELS) effort\b""")
     private val AT_EFFORT = Regex("""@($LEVELS)\b""")
+    private val CLAUDE_SHELL_COUNT = Regex("""(?:^| · )(\d+) shells?(?: · |$)""")
+    private val CLAUDE_INTERRUPT_HINT = Regex("""(?:^| · )esc to interrupt(?: · |$)""", RegexOption.IGNORE_CASE)
+    private val CLAUDE_TURN_DONE = Regex("""^\s*✻ \p{L}+ for .+ · done .*$""")
+
     /**
      * Claude Code's spinner: one of its frames, one space, and a single word with an ellipsis, as
      * "✽ Lollygagging…". A tool's row cut short at phone width, as "✔  Synchronizing…  24s", has

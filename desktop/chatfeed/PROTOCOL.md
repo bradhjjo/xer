@@ -70,6 +70,9 @@ can lead the new generation's backlog. Compaction and interruption do not reset 
 Only what the agent's own TUI shows as conversation is sent: no system prompts, injected context,
 hooks, thinking content, or structured file/image attachments. `input` and `output` are the legacy
 summaries (Claude: at most 160 and 200 characters respectively; Codex and Pi: 240 each).
+Claude tools can carry an optional `description` from the call's input (one line, at most 160
+characters) for use as a row label. The `input` and `inputDetail` still describe the command itself.
+Old clients ignore the new field; new clients fall back to the name and input when it is absent.
 
 A tool may also have `inputDetail` and/or `outputDetail`: text from the same display sources as the
 summaries, with whitespace and literal text preserved (including JSON and tags inside tool text).
