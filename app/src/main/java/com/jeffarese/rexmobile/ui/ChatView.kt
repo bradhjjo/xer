@@ -341,7 +341,7 @@ private val SPINNER_STEPS: List<SpinnerStep> = run {
             Figure.TRIANGLE -> random.nextInt(2, 5)
         }
         val each = when (figure) { Figure.SQUARE -> 620; Figure.LINE -> 1830; Figure.TRIANGLE -> 700 }
-        val ms = (each * count * (0.88f + 0.24f * random.nextFloat())).toInt()
+        val ms = (each * count * (0.88f + 0.24f * random.nextFloat()) / SPINNER_SPEED).toInt()
         figures += SpinnerStep("${figure.name.lowercase()} $count", ms, figureDots(figure, count))
         total += ms + FOLD_MS
         last = figure
@@ -355,7 +355,9 @@ private val SPINNER_STEPS: List<SpinnerStep> = run {
 }
 
 internal val SPINNER_CYCLE_MS: Int = SPINNER_STEPS.sumOf { it.ms }
-private const val FOLD_MS = 470
+/** Played a little slower than the recordings (0.8×), which read as hurried at chat size. */
+private const val SPINNER_SPEED = 0.8f
+private const val FOLD_MS = (470 / SPINNER_SPEED).toInt()
 private const val DOT = 0.38f
 
 /**
