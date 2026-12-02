@@ -1,0 +1,1 @@
+Settings has a new Usage page: a ring per account showing what's left of its 5-hour and weekly limits, which Claude Code and Codex account has the most room, the next agy profile with quota, and which account each agent (Claude Code, Codex, Pi, OMP, agy) uses. It needs the updated desktop chat feed.
