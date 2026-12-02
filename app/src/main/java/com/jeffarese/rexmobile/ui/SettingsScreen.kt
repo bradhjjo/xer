@@ -143,7 +143,7 @@ private val ALERT_CHANNELS = listOf(
     Notifier.CHANNEL_PROGRAMS to "Program notifications",
 )
 
-private enum class Page { LICENSES, CRASH, RETURNS, KEYS, STRIP, THEMES }
+private enum class Page { LICENSES, CRASH, RETURNS, KEYS, STRIP, THEMES, USAGE }
 
 private const val PRIVACY_POLICY = "https://github.com/bradhjjo/xer/blob/main/PRIVACY.md"
 
@@ -244,6 +244,10 @@ private fun SettingsPage(
             ThemesPage(model, onBack = onClose)
             return
         }
+        Page.USAGE -> {
+            UsagePage(model, onBack = onClose)
+            return
+        }
         Page.STRIP -> {
             val items by settings.stripItems.flow.collectOnMain()
             ArrangePage(
@@ -301,6 +305,13 @@ private fun SettingsPage(
                         hosts.takeIf { it.isNotEmpty() }?.joinToString(", ") { it.label } ?: "Add the Rex servers this phone connects to",
                         onClick = onHosts,
                     ) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Rex.textDim) }
+                    val usageState by model.usageFeed.state.collectOnMain()
+                    if (usageState.showsUsage(hosts)) {
+                        Divider()
+                        SettingRow("Usage", "Limits by account and agent", onClick = { onPage(Page.USAGE) }) {
+                            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Rex.textDim)
+                        }
+                    }
                 }
             }
 
