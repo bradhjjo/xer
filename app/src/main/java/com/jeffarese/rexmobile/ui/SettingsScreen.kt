@@ -1019,7 +1019,7 @@ private fun ReadAloudSettings(model: AppModel) {
             InstallPhase.MISSING, InstallPhase.PAUSED -> {
                 val paused = state.phase == InstallPhase.PAUSED
                 SettingRow(if (paused) "Resume download" else "Download · 399 MB",
-                    if (paused) "${state.bytes / 1_000_000} MB saved · unmetered network only" else "Validated unmetered network only", onClick = {
+                    if (paused) "${state.bytes / 1_000_000} MB saved · may use mobile data" else "Wi-Fi or mobile data", onClick = {
                         if (accepted) store.download() else { downloadAfterAccept = true; showLicense = true }
                     }) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Rex.textDim) }
                 if (paused) {

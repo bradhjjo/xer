@@ -45,7 +45,7 @@ locally in Settings.
 
 | Permission | Why |
 |---|---|
-| Internet, network state | To reach your servers, reconnect when the phone changes network, and download an optional voice model on a validated unmetered network |
+| Internet, network state | To reach your servers, reconnect when the phone changes network, and download an optional voice model when you ask, on Wi-Fi or mobile data |
 | Notifications | To say when an agent needs you, finishes or fails |
 | Foreground service | To keep connected to your servers while the app is away, if you turn on Notify when away |
 | Run in the background (battery) | Asked for when you turn on Notify when away, so Android doesn't close that connection |

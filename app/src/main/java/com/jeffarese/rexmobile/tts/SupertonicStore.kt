@@ -68,7 +68,7 @@ internal class SupertonicStore(
                     lock.withLock {
                         recover(when {
                             error is CancellationException -> null
-                            network.networkLost -> "Download paused. Connect to an unmetered network to resume."
+                            network.networkLost -> "Download paused because the network changed. Resume to continue."
                             error is DownloadProblem -> error.message
                             else -> "Download interrupted. Check your connection and available storage, then resume."
                         })
@@ -133,8 +133,9 @@ internal class SupertonicStore(
     }
 }
 
+/** Any validated network, Wi-Fi or mobile data: the user starts the download, and Settings says it may use mobile data. */
 private fun NetworkCapabilities?.allowsDownload() = this != null &&
-    hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) && hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
 
 /** Socket and DNS are bound to the selected default network, even across CDN redirects. */
 private class NetworkTransfer(private val manager: ConnectivityManager) : ModelTransport, AutoCloseable {
@@ -156,7 +157,7 @@ private class NetworkTransfer(private val manager: ConnectivityManager) : ModelT
     }
 
     fun start() {
-        selected = manager.activeNetwork ?: throw DownloadProblem("Connect to a validated unmetered network to download.")
+        selected = manager.activeNetwork ?: throw DownloadProblem("Connect to the internet to download.")
         verifyNetwork()
         manager.registerDefaultNetworkCallback(callback)
         registered = true
@@ -176,7 +177,7 @@ private class NetworkTransfer(private val manager: ConnectivityManager) : ModelT
     private fun verifyNetwork() {
         if (manager.activeNetwork != selected || !manager.getNetworkCapabilities(selected).allowsDownload()) {
             lost()
-            throw DownloadProblem("Connect to a validated unmetered network to download.")
+            throw DownloadProblem("Connect to the internet to download.")
         }
         check()
     }
