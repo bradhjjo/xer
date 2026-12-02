@@ -462,6 +462,34 @@ class ChatViewTest {
     }
 
     @Test
+    fun oldFeedStaysTextOnlyAndMissingImagesCanBeOpenedAndDismissed() {
+        fun item(frame: String) = (ChatSseEvent("item", frame).decode() as ChatEvent.Item).item
+        val old = item("""{"id":"old","role":"user","text":"Text only","seq":1}""")
+        val modern = item("""{"id":"new","role":"user","text":"Two attachments","seq":2,"imageCount":2,
+            "images":[{"id":"one","mediaType":"image/png"},{"id":"two","mediaType":"image/jpeg"}]}""")
+        var items by mutableStateOf(listOf(old))
+        rule.setContent {
+            RexTheme {
+                ChatView(ChatFeedState(ChatFeedStatus.Live, items = items), LazyListState(), false, {}, null, Modifier.fillMaxSize())
+            }
+        }
+        rule.onNodeWithText("Text only").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Image attachment 1").assertDoesNotExist()
+        rule.runOnIdle { items = listOf(old, modern) }
+        val first = rule.onNodeWithContentDescription("Image attachment 1")
+        val second = rule.onNodeWithContentDescription("Image attachment 2")
+        val firstBounds = first.getUnclippedBoundsInRoot()
+        val secondBounds = second.getUnclippedBoundsInRoot()
+        assertEquals(firstBounds.top, secondBounds.top)
+        assertTrue(firstBounds.right < secondBounds.left)
+        assertTrue(firstBounds.bottom < rule.onNodeWithText("Two attachments").getUnclippedBoundsInRoot().top)
+        first.performClick()
+        rule.onNodeWithContentDescription("Full-size image").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Close image").performClick()
+        rule.onNodeWithContentDescription("Full-size image").assertDoesNotExist()
+    }
+
+    @Test
     fun sessionDividersSeparateGroupedToolsAndFailuresAreVisibleBeforeOpeningDetails() {
         fun tool(id: String, name: String, status: String = "completed") =
             ChatItem(id, role = "tool", tool = ChatTool(name, status = status))

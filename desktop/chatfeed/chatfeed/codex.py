@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import re
 
 from .detail import detail, display_text
+from .images import image_refs
 
 
 TEXT_TYPES = {'Text', 'text', 'input_text', 'output_text', 'InputText', 'OutputText'}
@@ -93,10 +94,12 @@ class Rollout:
         self.aliases = {}  # typed id -> raw wrapper id, only when confidently matched
         self.tool_starts = {}  # call id -> (turn, displayed item id), for exact joins too
 
-    def store(self, item_id, turn, role, text, ts, tool=None):
+    def store(self, item_id, turn, role, text, ts, tool=None, images=()):
         if not isinstance(item_id, str) or not item_id or not isinstance(text, str):
             return
         row = dict(id=item_id, turn=turn, role=role, text=text, tool=tool, ts=ts, partial=False)
+        if images:
+            row['_images'] = images
         if self.items.get(item_id) != row:
             self.items[item_id] = row
             yield row
@@ -170,12 +173,13 @@ class Rollout:
                     role = 'user' if kind == 'UserMessage' else 'assistant'
                     text = item.get('text', '') if kind == 'Plan' else fragments(item.get('content'))
                     yield from self.store(item.get('id') or fallback_id, turn, role, text,
-                                          timestamp(p.get('completed_at_ms'), ts))
+                                          timestamp(p.get('completed_at_ms'), ts),
+                                          images=image_refs('codex', record, offset) if role == 'user' else ())
                 elif kind in TYPED_TOOLS:
                     yield from self.typed_tool(item, turn, timestamp(p.get('started_at_ms'), ts))
             elif sub == 'user_message':  # legacy; raw role=user includes harness text
                 yield from self.store(p.get('id') or fallback_id, turn, 'user',
-                                      p.get('message', ''), ts)
+                                      p.get('message', ''), ts, images=image_refs('codex', record, offset))
             elif sub in {'task_complete', 'turn_complete', 'turn_aborted'}:
                 for key in list(self.pending):
                     if key[0] == turn:

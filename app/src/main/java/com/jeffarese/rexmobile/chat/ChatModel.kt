@@ -30,7 +30,11 @@ data class ChatItem(
     val noticeKind: String? = null,
     /** A confirmed queued prompt was shown before this already-streamed row. */
     val before: String? = null,
+    val images: List<ChatImage> = emptyList(),
 )
+
+@Serializable
+data class ChatImage(val id: String, val mediaType: String, val width: Int? = null, val height: Int? = null)
 
 internal val ChatItem.isSessionNotice: Boolean
     get() = role == "notice" && when (noticeKind) {

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import re
 
 from .detail import detail, display_text
+from .images import image_refs
 
 
 _COMMAND_TAG = r"command-(?:name|message|args)|local-command-[\w-]+"
@@ -318,7 +319,10 @@ class Transcript:
         if synthetic and _INJECTED_TEXT.sub("", text).strip() in _INTERRUPTIONS:
             yield from self.notice("turn_interrupted", record, offset)
             return
-        if synthetic or wrappers or _TASK_NOTIFICATION.fullmatch(text) or not isinstance(record_id, str) or not text.strip():
+        if synthetic or wrappers or _TASK_NOTIFICATION.fullmatch(text) or not isinstance(record_id, str):
+            return
+        images = image_refs("claude", record, offset)
+        if not text.strip() and not images:
             return
 
         self.turn = next(
@@ -329,6 +333,8 @@ class Transcript:
         self.last_notice = None
         self.thinking.clear()
         item = self.item(record_id, record, "user", text)
+        if images:
+            item["_images"] = images
         prompt, self.dequeued = self.dequeued, None
         # Only a logged user message confirms that a dequeued prompt actually ran.
         # Keep SSE sequence in append order and give the client its presentation anchor.

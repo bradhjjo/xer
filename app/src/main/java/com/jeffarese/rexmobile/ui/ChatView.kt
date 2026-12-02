@@ -104,6 +104,8 @@ import androidx.compose.ui.unit.sp
 import com.jeffarese.rexmobile.chat.ChatFeed
 import com.jeffarese.rexmobile.chat.ChatFeedState
 import com.jeffarese.rexmobile.chat.ChatFeedStatus
+import com.jeffarese.rexmobile.chat.ChatImage
+import com.jeffarese.rexmobile.chat.ChatImageSource
 import com.jeffarese.rexmobile.chat.ChatItem
 import com.jeffarese.rexmobile.chat.ChatTool
 import com.jeffarese.rexmobile.chat.latestTurnDone
@@ -206,6 +208,7 @@ internal fun ChatView(
     awaitingApproval: Boolean = false,
     composerUnderlay: Boolean = false,
     backgroundTask: String? = null,
+    images: ChatImageSource? = null,
 ) {
     // The screen owns the composer slot. Extend only the transcript's paint/layout into it so scrollback
     // can be seen through the bottom fade without changing the slot or the terminal's input layout.
@@ -237,7 +240,7 @@ internal fun ChatView(
                     when {
                         state.items.isNotEmpty() ->
                             ChatTranscript(state, scroll, working, verb, awaitingApproval, underlay,
-                                backgroundTask, onTerminal, Modifier.fillMaxSize())
+                                backgroundTask, onTerminal, Modifier.fillMaxSize(), images)
                         status == ChatFeedStatus.Connecting -> ChatExplanation("Connecting to chat…")
                         working -> Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.TopStart) {
                             ChatWorking(verb, backgroundTask = backgroundTask, onTerminal = onTerminal)
@@ -344,10 +347,12 @@ private val COMPOSER_CLEARANCE = 11.dp
 private fun ChatTranscript(
     state: ChatFeedState, scroll: LazyListState, working: Boolean, verb: String?, awaitingApproval: Boolean,
     underlay: Dp, backgroundTask: String?, onTerminal: () -> Unit, modifier: Modifier,
+    images: ChatImageSource?,
 ) {
     val compact = chatLandscape()
     val cramped = compact && WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val scope = rememberCoroutineScope()
+    var openImage by remember(images, state.generation) { mutableStateOf<ChatImage?>(null) }
     val atLatest by remember(scroll) { derivedStateOf { !scroll.canScrollBackward } }
     // Reverse layout anchors a growing last message; stable keys anchor the reader when history moves.
     // Before remeasurement, reclaim index 0 only if the user is already following the live edge.
@@ -407,7 +412,7 @@ private fun ChatTranscript(
                 val modifier = Modifier.padding(top = if (previous == null) 0.dp else entryGap(previous, row.first()))
                     .animateItem(Motion.fade(), Motion.size(), Motion.fade())
                 if (row.first().role == "tool" && row.first().tool != null) ChatToolRow(row.mapNotNull { it.tool }, modifier)
-                else ChatEntry(row.first(), !cramped && row.first().id in turnEnds, modifier)
+                else ChatEntry(row.first(), !cramped && row.first().id in turnEnds, modifier, images) { openImage = it }
             }
         }
         if (!atLatest) Box(
@@ -418,6 +423,7 @@ private fun ChatTranscript(
                 .roundClickable("Jump to latest") { scope.launch { scroll.scrollToItem(0) } },
             contentAlignment = Alignment.Center,
         ) { Icon(Icons.Outlined.ArrowDownward, "Jump to latest", tint = ChatLook.text, modifier = Modifier.size(20.dp)) }
+        openImage?.let { image -> ChatImageViewer(images, image) { openImage = null } }
     }
 }
 
@@ -430,12 +436,19 @@ private fun entryGap(previous: ChatItem, item: ChatItem) = when {
 }
 
 @Composable
-private fun ChatEntry(item: ChatItem, turnEnd: Boolean, modifier: Modifier) {
+private fun ChatEntry(
+    item: ChatItem, turnEnd: Boolean, modifier: Modifier, images: ChatImageSource?, onImage: (ChatImage) -> Unit,
+) {
     when (item.role) {
         // A bubble from 86dp in to the right edge, whatever its length.
-        "user" -> Box(modifier.fillMaxWidth().padding(start = 70.dp)) {
-            ChatMarkdown(item.text, Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                .background(ChatLook.bubble).padding(horizontal = 12.dp, vertical = 12.5.dp))
+        "user" -> Column(
+            modifier.fillMaxWidth().padding(start = 70.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (item.images.isNotEmpty()) ChatImageAttachments(item.images, images, onImage)
+            if (item.text.isNotBlank() || item.images.isEmpty()) {
+                ChatMarkdown(item.text, Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                    .background(ChatLook.bubble).padding(horizontal = 12.dp, vertical = 12.5.dp))
+            }
         }
         "assistant" -> Column(modifier.fillMaxWidth()) {
             ChatMarkdown(item.text, Modifier.fillMaxWidth())

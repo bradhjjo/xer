@@ -1,8 +1,8 @@
 """HTTP transport and shared per-pane SSE history."""
 
 import argparse
-from collections import deque
-from hashlib import sha256
+from collections import OrderedDict, deque
+from hashlib import blake2b, sha256
 import ipaddress
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -11,11 +11,12 @@ import re
 import socket
 import stat
 import subprocess
-from threading import Lock
+from threading import BoundedSemaphore, Lock
 import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from .detail import utf8_prefix
+from .images import open_log, read_image
 from .parsers import Parser
 from .resolver import Resolver, Unsupported, run_json
 
@@ -24,6 +25,7 @@ VERSION = "0.4.21"
 RESOLVE_INTERVAL = 2
 PING_INTERVAL = 15
 MAX_EVENT_BYTES = 256 * 1024
+MAX_IMAGE_REFS = 4096
 # A replay can also include hello, reset and synced. Reserve room for all three.
 MAX_HISTORY_BYTES = 4 * 1024 * 1024 - 3 * MAX_EVENT_BYTES
 
@@ -122,6 +124,8 @@ class Pane:
         self.history_bytes = 0
         self.seq = 0
         self.carried_clear = False
+        self.images = OrderedDict()
+        self.image_key = os.urandom(16)
 
     def start_generation(self):
         # An integer (xer keeps it as a Long) that a restarted service never repeats.
@@ -130,10 +134,28 @@ class Pane:
         self.history_bytes = 0
         self.seq = 0
         self.carried_clear = False
+        self.images.clear()
 
     def append(self, row):
         self.seq += 1
-        row, size = fit_item({**row, 'seq': self.seq})
+        row = {**row, 'seq': self.seq}
+        refs = row.pop('_images', ())
+        if refs:
+            images = []
+            for ref in refs:
+                key = f"{self.generation}:{ref.offset}:{ref.index}:".encode() + ref.digest
+                ident = blake2b(key, key=self.image_key, digest_size=16).hexdigest()
+                self.images[ident] = ref
+                self.images.move_to_end(ident)
+                if len(self.images) > MAX_IMAGE_REFS:
+                    self.images.popitem(last=False)
+                metadata = {"id": ident, "mediaType": ref.mime}
+                if ref.size:
+                    metadata.update(width=ref.size[0], height=ref.size[1])
+                images.append(metadata)
+            row["imageCount"] = len(images)
+            row["images"] = images
+        row, size = fit_item(row)
         while self.history and self.history_bytes + size > MAX_HISTORY_BYTES:
             _, expired_size = self.history.popleft()
             self.history_bytes -= expired_size
@@ -168,6 +190,7 @@ class Pane:
                 self.parser = None
                 self.history.clear()
                 self.history_bytes = 0
+                self.images.clear()
                 return
             if session != self.session:
                 carried = self.switch_session(session)
@@ -183,7 +206,7 @@ class Pane:
             self.checked = float("-inf")
 
     def read_log(self, carried=None):
-        with self.session.path.open("rb") as source:
+        with open_log(self.session.path) as source:
             info = os.fstat(source.fileno())
             if not stat.S_ISREG(info.st_mode):
                 raise OSError("Session log is not a regular file")
@@ -220,6 +243,14 @@ class Pane:
                         if row.get("noticeKind") == "context_cleared":
                             continue
                     self.append(row)
+
+    def image(self, ident, original):
+        with self.lock:
+            self.refresh(time.monotonic())
+            ref, session, identity = self.images.get(ident), self.session, self.identity
+            if ref is None or session is None:
+                return None
+        return read_image(session.path, identity, session.agent, ref, original)
 
     def events(self, cursor, *, announced, previous_reason):
         """Return a consistent set of events and the next streaming cursor."""
@@ -260,6 +291,7 @@ class Server(ThreadingHTTPServer):
         self.insecure = insecure
         self.panes = {}
         self.lock = Lock()
+        self.image_slots = BoundedSemaphore(4)
 
     def pane(self, pane):
         with self.lock:
@@ -287,17 +319,51 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        match = re.fullmatch(r"/v1/panes/([^/]+)/chat", url.path)
+        match = re.fullmatch(r"/v1/panes/([^/]+)/chat(?:/images/([a-f0-9]{32}))?", url.path)
         pane = unquote(match[1]) if match else ""
         if not re.fullmatch(r"block:[A-Za-z0-9_-]+", pane):
             self.send_error(404)
             return
-        since = parse_qs(url.query).get("since", ())
+        query = parse_qs(url.query)
+        if match[2]:
+            try:
+                self.image(pane, match[2], query.get("original") == ["1"])
+            except (ConnectionError, TimeoutError):
+                pass
+            return
+        since = query.get("since", ())
         cursor = parse_since(since[0]) if len(since) == 1 else None
         try:
             self.stream(self.server.pane(pane), cursor)
         except (ConnectionError, TimeoutError):
             pass
+
+    def image(self, pane, ident, original):
+        # Image IDs can only have been issued by an existing chat stream in this pane.
+        with self.server.lock:
+            target = self.server.panes.get(pane)
+        if target is None:
+            self.send_error(404)
+            return
+        if not self.server.image_slots.acquire(blocking=False):
+            self.send_error(503)
+            return
+        try:
+            image = target.image(ident, original)
+            if image is None:
+                self.send_error(404)
+                return
+            content_type, body = image
+            self.connection.settimeout(10)
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "private, no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(body)
+        finally:
+            self.server.image_slots.release()
 
     def stream(self, pane, cursor):
         self.connection.settimeout(10)

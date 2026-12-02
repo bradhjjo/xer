@@ -1,6 +1,7 @@
 """Normalize Pi session messages."""
 
 from .detail import detail, display_text
+from .images import image_refs
 
 
 SUMMARY_LIMIT = 240
@@ -40,7 +41,7 @@ class Conversation:
         self.turn = None
         self.calls = {}
 
-    def ingest(self, entry):
+    def ingest(self, entry, images):
         if entry.get("type") != "message":
             return
         ident = entry["id"]
@@ -51,9 +52,12 @@ class Conversation:
         content = msg.get("content")
         if role == "user":
             text = text_content(content)
-            if text.strip():
+            if text.strip() or images:
                 self.turn = ident
-                yield item(entry, ident, ident, "user", text)
+                row = item(entry, ident, ident, "user", text)
+                if images:
+                    row["_images"] = images
+                yield row
         elif role == "assistant" and msg.get("stopReason") != "pending":
             yield from self.assistant(entry, content)
             if msg.get("stopReason") in ("error", "aborted"):
@@ -118,7 +122,7 @@ class Session:
         self.conversation = Conversation()
         self.reset = False
 
-    def consume(self, entry, _offset):
+    def consume(self, entry, offset):
         ident = entry.get("id")
         parent = entry.get("parentId")
         if entry.get("type") == "session" or not isinstance(ident, str):
@@ -126,10 +130,16 @@ class Session:
         if ident in self.entries or (parent is not None and
                                      (not isinstance(parent, str) or parent not in self.entries)):
             return
-        self.entries[ident] = entry
+        images = image_refs("pi", entry, offset)
+        msg = entry.get("message")
+        if isinstance(msg, dict) and isinstance(content := msg.get("content"), list):
+            # Branch replay retains entries, but only their text, tools and image references.
+            content = [block for block in content if not isinstance(block, dict) or block.get("type") != "image"]
+            entry = {**entry, "message": {**msg, "content": content}}
+        self.entries[ident] = entry, images
         if parent == self.leaf:
             self.leaf = ident
-            yield from self.conversation.ingest(entry)
+            yield from self.conversation.ingest(entry, images)
             return
 
         # The new leaf diverges from the displayed history. Replay its ancestors.
@@ -140,6 +150,6 @@ class Session:
         while ident is not None:
             ancestor = self.entries[ident]
             path.append(ancestor)
-            ident = ancestor.get("parentId")
+            ident = ancestor[0].get("parentId")
         for ancestor in reversed(path):
-            yield from self.conversation.ingest(ancestor)
+            yield from self.conversation.ingest(*ancestor)

@@ -7,6 +7,7 @@ from .detail import DETAIL_KEYS
 from .claude import Transcript
 from .codex import Rollout
 from .pi import Session
+from .images import MAX_LOG_LINE_BYTES
 
 
 # Agent parsers retain rows for correlation. Keep at most 2 MiB of additional
@@ -20,7 +21,8 @@ class Parser:
         self.parser = {"claude": Transcript, "codex": Rollout, "pi": Session}[agent]()
         self.items = {}
         self.detailed = OrderedDict()
-        self.pending = b""
+        self.pending = bytearray()
+        self.line_size = 0
         self.offset = 0
         self.reset = False
 
@@ -43,14 +45,30 @@ class Parser:
         self.detailed.clear()
         return True
 
+    def lines(self, data):
+        start = 0
+        while start < len(data):
+            newline = data.find(b"\n", start)
+            end = len(data) if newline == -1 else newline + 1
+            self.line_size += end - start
+            if self.line_size <= MAX_LOG_LINE_BYTES:
+                self.pending.extend(memoryview(data)[start:end])
+            else:
+                self.pending.clear()
+            if newline == -1:
+                break
+            offset = self.offset
+            self.offset += self.line_size
+            self.line_size = 0
+            if self.pending:
+                yield offset, self.pending
+                self.pending.clear()
+            start = end
+
     def iter_updates(self, data):
         """Yield changed items, or None immediately before a branch reset."""
-        lines = (self.pending + data).split(b"\n")
-        self.pending = lines.pop()
         self.reset = False
-        for line in lines:
-            offset = self.offset
-            self.offset += len(line) + 1
+        for offset, line in self.lines(data):
             try:
                 record = json.loads(line)
             except (ValueError, RecursionError):
