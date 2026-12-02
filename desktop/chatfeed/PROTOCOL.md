@@ -78,6 +78,9 @@ A tool may also have `inputDetail` and/or `outputDetail`: text from the same dis
 summaries, with whitespace and literal text preserved (including JSON and tags inside tool text).
 Agent-provided non-text content blocks and Claude's separate/appended reminder envelopes are
 omitted; base64 data URIs in display text are replaced with a placeholder.
+Claude user records with `origin.kind` equal to `task-notification` are also omitted. A literal
+`<task-notification>…</task-notification>` prompt remains visible, including in older transcripts
+without origin metadata.
 Each string is limited to **16 KiB (16,384 UTF-8 bytes)**
 before JSON escaping and ends at a complete character. The corresponding optional boolean
 `inputTruncated` or `outputTruncated` is `true` if the string was clipped; no ellipsis is added to

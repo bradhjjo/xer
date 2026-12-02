@@ -58,16 +58,20 @@ class ParserTest(unittest.TestCase):
         parser = Parser("claude")
         envelope = "<task-notification>\n<task-id>abc</task-id>\n<status>completed</status>\n</task-notification>"
 
-        def record(ident, text):
-            return dict(type="user", uuid=ident, message={"content": [{"type": "text", "text": text}]})
+        def record(ident, text, **metadata):
+            return dict(type="user", uuid=ident, promptId=ident, turnPromptId=ident,
+                        userType="external", message={"role": "user", "content": text}, **metadata)
 
-        literal = ["Explain " + envelope, envelope + "\nWhat happened?", "<task-notification>",
-                   envelope + " literal </task-notification>"]
-        rows = parser.feed(lines(record("u", "Wait"), record("bg", "\n" + envelope),
+        injected = record("bg", "\n" + envelope, rowSource="recorded",
+                          origin={"kind": "task-notification", "producer": "session-task", "runId": "abc"})
+        rows = parser.feed(lines(record("u", "Wait", origin={"kind": "human"}), injected,
                                  dict(type="system", subtype="turn_duration", durationMs=250),
-                                 *(record(str(i), text) for i, text in enumerate(literal))))
+                                 record("typed", envelope, origin={"kind": "human"}),
+                                 record("legacy", envelope),
+                                 record("malformed", envelope, origin="task-notification")))
         self.assertEqual([(r["id"], r.get("durationMs")) for r in rows[:2]], [("u", None), ("u", 250)])
-        self.assertEqual([r["text"] for r in rows[2:]], literal)
+        self.assertEqual([(r["id"], r["text"]) for r in rows[2:]],
+                         [(ident, envelope) for ident in ("typed", "legacy", "malformed")])
 
     def test_claude_preserves_numbered_read_text_not_reminders_or_attachments(self):
         parser = Parser('claude')
