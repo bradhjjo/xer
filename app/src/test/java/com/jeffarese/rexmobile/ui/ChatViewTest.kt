@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -23,6 +24,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -48,11 +50,15 @@ import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.jeffarese.rexmobile.FakeRex
 import com.jeffarese.rexmobile.RexMobileApp
+import com.jeffarese.rexmobile.chat.ChatEvent
 import com.jeffarese.rexmobile.chat.ChatFeed
 import com.jeffarese.rexmobile.chat.ChatFeedState
 import com.jeffarese.rexmobile.chat.ChatFeedStatus
 import com.jeffarese.rexmobile.chat.ChatItem
+import com.jeffarese.rexmobile.chat.ChatSseEvent
+import com.jeffarese.rexmobile.chat.ChatTimeline
 import com.jeffarese.rexmobile.chat.ChatTool
+import com.jeffarese.rexmobile.chat.decode
 import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.ConnStatus
 import com.jeffarese.rexmobile.rex.StreamState
@@ -73,6 +79,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
@@ -176,6 +183,56 @@ class ChatViewTest {
         val prompt = rule.onNodeWithText("First prompt").getUnclippedBoundsInRoot()
         assertTrue(prompt.top - transcript.top in 20.dp..40.dp)
         rule.onNodeWithContentDescription("Jump to latest").assertDoesNotExist()
+    }
+
+    @Test
+    fun queuedClaudePromptPrecedesBothAnswersWithoutRepeatingEither() {
+        val events = javaClass.classLoader!!.getResource("queued-claude-items.jsonl")!!.readText()
+            .lineSequence().filter(String::isNotBlank).map { ChatSseEvent("item", it).decode() as ChatEvent.Item }.toList()
+        val early = ChatTimeline().reduce(ChatEvent.Hello("claude", 1)).reduce(events.take(3)).reduce(ChatEvent.Synced(1, 3))
+        var state by mutableStateOf(early.state)
+        rule.setContent { RexTheme {
+            ChatView(state, LazyListState(), working = false, onTerminal = {}, onHostSettings = null,
+                modifier = Modifier.fillMaxSize())
+        } }
+        rule.onNodeWithText(events[1].item.text).assertIsDisplayed()
+        rule.runOnIdle { state = early.reduce(events).reduce(events).reduce(ChatEvent.Synced(1, 7)).state }
+
+        val texts = listOf(events[0].item.text, "이것도 참고해.", events[1].item.text, "Read comparison.txt", "두 번째 비교도 마쳤어.")
+        val bounds = texts.map { text ->
+            rule.onAllNodesWithText(text).assertCountEquals(1)
+            rule.onNodeWithText(text).assertIsDisplayed().getUnclippedBoundsInRoot()
+        }
+        bounds.zipWithNext().forEach { (previous, next) -> assertTrue(previous.bottom <= next.top) }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun wideTableStacksOnPhoneAndFitsAsGridWhenThereIsRoom() {
+        var width by mutableStateOf(220.dp)
+        val left = "MMMMMM LEFT"
+        val right = "MMMMMM RIGHT"
+        rule.setContent { RexTheme {
+            Column(Modifier.width(width)) {
+                ChatMarkdown("항목 | xer | Claude 앱\n--- | --- | ---\n상태 | $left | $right")
+                ChatMarkdown("이름 | 값\n--- | ---\n두 열 | 줄바꿈이 필요한 훨씬 더 긴 두 번째 열을 끝까지 표시해.")
+            }
+        } }
+        fun bounds(text: String) = rule.onNodeWithText(text).assertIsDisplayed().getUnclippedBoundsInRoot()
+        val label = bounds("상태")
+        val leftCell = bounds(left)
+        val rightCell = bounds(right)
+        assertTrue("phone row label $label is not above the cell $leftCell", label.bottom <= leftCell.top)
+        assertEquals(leftCell.top, rightCell.top)
+        assertTrue(rightCell.right <= label.left + 220.dp)
+        assertTrue((leftCell.right - leftCell.left) - (rightCell.right - rightCell.left) in (-1).dp..1.dp)
+        val longValue = bounds("줄바꿈이 필요한 훨씬 더 긴 두 번째 열을 끝까지 표시해.")
+        assertEquals(bounds("두 열").top, longValue.top)
+        assertTrue(longValue.right <= label.left + 220.dp)
+
+        rule.runOnIdle { width = 410.dp }
+        assertEquals(bounds("상태").top, bounds(right).top)
+        assertTrue(bounds("상태").right <= bounds(left).left)
     }
 
     @Test

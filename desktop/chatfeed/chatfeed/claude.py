@@ -1,5 +1,7 @@
 """Normalize a Claude Code 2.1.332 transcript into chat JSONL."""
 
+from collections import deque
+from dataclasses import dataclass
 import re
 
 from .detail import detail, display_text
@@ -127,6 +129,12 @@ def tool_result(record, block):
     return {"status": status, "output": summary(text, 200) or None, **detail("output", text)}
 
 
+@dataclass
+class QueuedPrompt:
+    text: str
+    before: str = None
+
+
 class Transcript:
     def __init__(self):
         self.items = {}
@@ -134,8 +142,14 @@ class Transcript:
         self.turn_user = None
         self.thinking = {}
         self.last_notice = None
+        self.queued = deque()
+        self.dequeued = None
 
     def put(self, item):
+        if item["role"] in ("assistant", "tool") and item["id"] not in self.items:
+            for prompt in (*self.queued, self.dequeued):
+                if prompt is not None and prompt.before is None:
+                    prompt.before = item["id"]
         self.items[item["id"]] = item
 
     def item(self, item_id, record, role, text="", tool=None):
@@ -154,6 +168,24 @@ class Transcript:
         self.turn = self.turn_user = None
         self.thinking.clear()
 
+    def queue_operation(self, record):
+        operation = record.get("operation")
+        text = text_content(record.get("content")).strip()
+        if operation == "enqueue" and text:
+            self.queued.append(QueuedPrompt(text))
+        elif operation == "dequeue":
+            self.dequeued = self.queued.popleft() if self.queued else None
+            if text and self.dequeued and text != self.dequeued.text:
+                self.dequeued = None
+        elif operation in ("clear", "remove"):
+            if operation == "remove" and text:
+                self.queued = deque(prompt for prompt in self.queued if prompt.text != text)
+                if self.dequeued and self.dequeued.text == text:
+                    self.dequeued = None
+            else:
+                self.queued.clear()
+                self.dequeued = None
+
     def notice(self, kind, record, offset):
         # The same clear or interruption can be logged in two different record formats.
         if kind == self.last_notice and kind != "context_compacted":
@@ -170,6 +202,9 @@ class Transcript:
         if record.get("isSidechain") is True or record.get("isCompactSummary") is True:
             return
         kind = record.get("type")
+        if kind == "queue-operation":
+            self.queue_operation(record)
+            return
         if kind == "system" and record.get("subtype") == "turn_duration":
             user = self.items.get(self.turn_user)
             duration = record.get("durationMs")
@@ -284,4 +319,10 @@ class Transcript:
         self.turn_user = record_id
         self.last_notice = None
         self.thinking.clear()
-        yield self.item(record_id, record, "user", text)
+        item = self.item(record_id, record, "user", text)
+        prompt, self.dequeued = self.dequeued, None
+        # Only a logged user message confirms that a dequeued prompt actually ran.
+        # Keep SSE sequence in append order and give the client its presentation anchor.
+        if prompt and prompt.before and prompt.text == text.strip():
+            item["before"] = prompt.before
+        yield item

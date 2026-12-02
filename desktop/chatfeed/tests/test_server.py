@@ -42,6 +42,30 @@ class PaneTest(unittest.TestCase):
     def read(self, cursor=None, announced=False, reason=None):
         return self.pane.events(cursor, announced=announced, previous_reason=reason)
 
+    def test_queued_claude_prompt_keeps_both_answers_in_live_and_replay(self):
+        fixtures = Path(__file__).resolve().parents[3] / "app/src/test/resources"
+        transcript = (fixtures / "queued-claude.jsonl").read_bytes().splitlines(keepends=True)
+        expected = [json.loads(line) for line in (fixtures / "queued-claude-items.jsonl").read_text().splitlines()]
+        self.path.write_bytes(b"".join(transcript[:4]))
+        early, cursor, _, _ = self.read()
+        with self.path.open("ab") as output:
+            output.writelines(transcript[4:])
+        late, latest, _, _ = self.read(cursor, announced=True)
+        replay, _, _, _ = self.read()
+        self.assertEqual(self.read(latest, announced=True)[0], [])
+
+        def items(events):
+            return [row for name, row in events if name == "item"]
+
+        self.assertEqual(items(early + late), items(replay))
+        projected = []
+        for row in items(replay):
+            item = {key: row[key] for key in ("id", "role", "text", "seq", "before", "durationMs") if key in row}
+            if row["tool"]:
+                item["tool"] = {key: row["tool"][key] for key in ("name", "status", "input")}
+            projected.append(item)
+        self.assertEqual(projected, expected)
+
     def test_initial_backlog_and_resume(self):
         rows, first, _, _ = self.read()
         self.assertEqual([name for name, _ in rows], ["hello", "reset", "item", "synced"])

@@ -28,6 +28,8 @@ data class ChatItem(
     val thinkingDurationMs: Long? = null,
     /** Optional session divider kind. Unknown kinds still display as plain notices. */
     val noticeKind: String? = null,
+    /** A confirmed queued prompt was shown before this already-streamed row. */
+    val before: String? = null,
 )
 
 internal val ChatItem.isSessionNotice: Boolean

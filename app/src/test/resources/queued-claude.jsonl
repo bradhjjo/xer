@@ -1,0 +1,9 @@
+{"type":"user","uuid":"initial","sessionId":"g9-fixture","parentUuid":null,"timestamp":"2026-01-01T12:00:00Z","message":{"role":"user","content":"Compare the two screenshots."}}
+{"type":"queue-operation","operation":"enqueue","sessionId":"g9-fixture","timestamp":"2026-01-01T12:00:03Z","content":"이것도 참고해."}
+{"type":"assistant","uuid":"earlier","sessionId":"g9-fixture","parentUuid":"initial","timestamp":"2026-01-01T12:00:04Z","message":{"id":"msg_first","role":"assistant","content":[{"type":"text","text":"스크린샷 두 장을 비교했어. 첫 번째 답변은 두 화면에서 같은 내용을 보여 주지만 표의 세 번째 열이 화면 밖에 있어. 줄바꿈을 켜면 오른쪽 내용까지 읽을 수 있어."}]}}
+{"type":"assistant","uuid":"call","sessionId":"g9-fixture","parentUuid":"earlier","timestamp":"2026-01-01T12:00:05Z","message":{"id":"msg_first","role":"assistant","content":[{"type":"tool_use","id":"tool","name":"Read","input":{"file_path":"/fixture/comparison.txt"}}]}}
+{"type":"queue-operation","operation":"dequeue","sessionId":"g9-fixture","timestamp":"2026-01-01T12:00:06Z"}
+{"type":"user","uuid":"queued","sessionId":"g9-fixture","parentUuid":"call","timestamp":"2026-01-01T12:00:06Z","message":{"role":"user","content":[{"type":"text","text":"이것도 참고해."}]}}
+{"type":"user","uuid":"result","sessionId":"g9-fixture","parentUuid":"queued","timestamp":"2026-01-01T12:00:07Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool","content":"Comparison notes."}]}}
+{"type":"assistant","uuid":"next","sessionId":"g9-fixture","parentUuid":"result","timestamp":"2026-01-01T12:00:08Z","message":{"id":"msg_next","role":"assistant","content":[{"type":"text","text":"두 번째 비교도 마쳤어."}]}}
+{"type":"system","subtype":"turn_duration","durationMs":2200,"uuid":"duration","sessionId":"g9-fixture","timestamp":"2026-01-01T12:00:08Z"}

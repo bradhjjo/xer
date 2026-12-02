@@ -11,6 +11,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -172,18 +175,32 @@ class RemoteTerminalTest {
     fun aLongSnapshotShowsItsScreenBeforeItEnds() {
         rex.slowSnapshots = true
         rex.snapshot = snapshotFixture()
-        val t = start()
-        waitFor("the screen restored") { !t.syncing.value && screen().contains("$ the prompt") }
+        host.connect()
+        runBlocking { withTimeout(10_000) { host.state.first { it.status == ConnStatus.ONLINE } } }
+        val t = RemoteTerminal(host, "s1", "b1", rex).also { terminal = it; it.start() }
+        val looper = shadowOf(Looper.getMainLooper())
+        val control = rex.controls.last()
+        // The ticket request queues its reply on the same socket.
+        control.awaitDelivered()
+        control.awaitDelivered()
+        looper.idle()
+        val data = rex.datas.single()
+        data.awaitSnapshot()
+        looper.idle()
+        assertFalse(t.syncing.value)
+        assertTrue(screen().contains("$ the prompt"))
         assertTrue("catching up", t.catchingUp.value)
         // Nothing is read on the side, nor redrawn.
-        pump(RemoteTerminal.EARLY_SCREEN_AFTER_MS + 500)
+        looper.idleFor(Duration.ofMillis(RemoteTerminal.EARLY_SCREEN_AFTER_MS + 500))
         assertEquals(0, rex.count(format))
         assertEquals(0, rex.count("$TERMINAL_CREATOR.size"))
 
         // Output since the stream began follows the snapshot.
-        rex.datas.last().endSnapshot()
-        rex.datas.last().output("\r\nand its reply".toByteArray())
-        waitFor("caught up") { !t.catchingUp.value }
+        data.endSnapshot()
+        data.output("\r\nand its reply".toByteArray())
+        data.awaitDelivered()
+        looper.idleFor(Duration.ofMillis(RemoteTerminal.HIDDEN_FLUSH_MS))
+        assertFalse(t.catchingUp.value)
         assertTrue(screen().contains("and its reply"))
         assertEquals(0, rex.count(format))
     }
