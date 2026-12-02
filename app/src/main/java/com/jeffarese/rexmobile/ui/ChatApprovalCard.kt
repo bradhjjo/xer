@@ -48,7 +48,7 @@ internal data class ChatApproval(
     data class Action(val label: String, val option: PromptOption, val primary: Boolean = false)
 }
 
-private enum class ApprovalTool(val title: String, val glyph: String) {
+internal enum class ApprovalTool(val title: String, val glyph: String) {
     BASH("Bash wants to run:", ">_"),
     EDIT("Edit wants to change:", "✎"),
     WRITE("Write wants to create:", "+"),

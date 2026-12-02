@@ -49,6 +49,8 @@ data class ChatTool(
     val outputDetail: String? = null,
     val inputTruncated: Boolean = false,
     val outputTruncated: Boolean = false,
+    /** Optional display label supplied by the tool call, not a replacement for its input. */
+    val description: String? = null,
 ) {
     internal val hasDetail get() = inputDetail != null || outputDetail != null
 

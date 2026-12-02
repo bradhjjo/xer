@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -54,6 +55,7 @@ internal fun ChatHeader(
     onMore: () -> Unit,
     modifier: Modifier,
     workingColor: Color?,
+    backgroundTask: String? = null,
     menu: @Composable () -> Unit,
 ) {
     val compact = chatLandscape()
@@ -84,7 +86,7 @@ internal fun ChatHeader(
             }
         }
         ChatHeaderButton(Icons.Outlined.ViewAgenda, "Tabs", RoundedCornerShape(topStart = 24.dp,
-            bottomStart = 24.dp, topEnd = 8.dp, bottomEnd = 8.dp), onOverview)
+            bottomStart = 24.dp, topEnd = 8.dp, bottomEnd = 8.dp), onOverview, backgroundTask)
         Box(Modifier.padding(start = 2.dp)) {
             ChatHeaderButton(Icons.Outlined.MoreVert, "More", RoundedCornerShape(topEnd = 24.dp,
                 bottomEnd = 24.dp, topStart = 8.dp, bottomStart = 8.dp), onMore)
@@ -106,11 +108,17 @@ private fun ChatSession(session: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun ChatHeaderButton(icon: ImageVector, label: String, shape: Shape, onClick: () -> Unit) {
+private fun ChatHeaderButton(icon: ImageVector, label: String, shape: Shape, onClick: () -> Unit, backgroundTask: String? = null) {
     val size = if (chatLandscape()) 36.dp else 44.dp
     IconButton(onClick = onClick, modifier = Modifier.size(size)) {
         Box(Modifier.size(size).background(ChatLook.composerButton, shape), contentAlignment = Alignment.Center) {
-            Icon(icon, label, tint = ChatLook.text, modifier = Modifier.size(22.dp))
+            if (backgroundTask == null) {
+                Icon(icon, label, tint = ChatLook.text, modifier = Modifier.size(22.dp))
+            } else {
+                Box(Modifier.semantics { contentDescription = label; stateDescription = backgroundTask }) {
+                    BackgroundTaskRing()
+                }
+            }
         }
     }
 }

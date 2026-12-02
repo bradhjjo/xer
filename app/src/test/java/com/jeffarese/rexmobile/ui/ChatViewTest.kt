@@ -455,6 +455,32 @@ class ChatViewTest {
     }
 
     @Test
+    fun backgroundTaskStaysVisibleWhenForegroundWorkEndsAndOpensTerminal() {
+        var working by mutableStateOf(true)
+        var task by mutableStateOf<String?>("1 running task")
+        var openedTerminal = false
+        val screen = mutableStateOf(ScreenInfo(claudeSpinnerVerb = "Perusing…"))
+        val state = ChatFeedState(ChatFeedStatus.Live, agent = "claude",
+            items = listOf(ChatItem("reply", role = "assistant", text = "The shell is in the background.")))
+        val scroll = LazyListState()
+        rule.setContent { RexTheme {
+            ChatView(state, scroll, working, { openedTerminal = true }, null, Modifier.fillMaxSize(),
+                screen = screen, backgroundTask = task)
+        } }
+
+        rule.onNodeWithText("Perusing…").assertIsDisplayed()
+        rule.onNodeWithText("1 running task").assertIsDisplayed()
+        rule.runOnIdle { working = false }
+        rule.onNodeWithText("Perusing…").assertDoesNotExist()
+        rule.onNodeWithText("1 running task").assertIsDisplayed().performClick()
+        rule.runOnIdle {
+            assertTrue(openedTerminal)
+            task = null
+        }
+        rule.onNodeWithText("1 running task").assertDoesNotExist()
+    }
+
+    @Test
     fun followsTheLatestUntilTheReaderScrollsBack() {
         fun line(number: Int) = ChatItem("$number", role = "notice", text = "Message $number")
         var state by mutableStateOf(ChatFeedState(ChatFeedStatus.Live, items = (0..79).map(::line)))

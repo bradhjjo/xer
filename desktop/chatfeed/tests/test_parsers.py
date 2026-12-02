@@ -20,7 +20,9 @@ class ParserTest(unittest.TestCase):
         def claude(kind, ident, content, **fields):
             return dict(type=kind, uuid=ident, message={"content": content}, **fields)
 
-        tool = {"type": "tool_use", "id": "call", "name": "Bash", "input": {"command": "x" * 300}}
+        tool = {"type": "tool_use", "id": "call", "name": "Bash", "input": {
+            "command": "x" * 300, "description": "  Wait in\n the background  "
+        }}
         rows = parser.feed(lines(
             claude("user", "hidden", "harness prompt", isMeta=True),
             claude("user", "hidden2", "<system-reminder>context</system-reminder>"),
@@ -30,6 +32,8 @@ class ParserTest(unittest.TestCase):
         self.assertEqual([row["id"] for row in rows], ["u", "call"])
         self.assertEqual([row["turn"] for row in rows], ["u", "u"])
         self.assertEqual(rows[1]["tool"]["status"], "running")
+        self.assertEqual(rows[1]["tool"]["description"], "Wait in the background")
+        self.assertEqual(rows[1]["tool"]["inputDetail"], "x" * 300)
         self.assertLessEqual(len(rows[1]["tool"]["input"]), 240)
 
         denied = claude("user", "denial", [
@@ -37,7 +41,23 @@ class ParserTest(unittest.TestCase):
         ], toolDenialBeforeRun=True)
         final, = parser.feed(lines(denied))
         self.assertEqual((final["id"], final["tool"]["status"]), ("call", "denied"))
+        self.assertEqual(final["tool"]["description"], "Wait in the background")
         self.assertEqual(parser.feed(lines(denied)), [])
+
+    def test_claude_background_notifications_do_not_open_a_turn(self):
+        parser = Parser("claude")
+        envelope = "<task-notification>\n<task-id>abc</task-id>\n<status>completed</status>\n</task-notification>"
+
+        def record(ident, text):
+            return dict(type="user", uuid=ident, message={"content": [{"type": "text", "text": text}]})
+
+        literal = ["Explain " + envelope, envelope + "\nWhat happened?", "<task-notification>",
+                   envelope + " literal </task-notification>"]
+        rows = parser.feed(lines(record("u", "Wait"), record("bg", "\n" + envelope),
+                                 dict(type="system", subtype="turn_duration", durationMs=250),
+                                 *(record(str(i), text) for i, text in enumerate(literal))))
+        self.assertEqual([(r["id"], r.get("durationMs")) for r in rows[:2]], [("u", None), ("u", 250)])
+        self.assertEqual([r["text"] for r in rows[2:]], literal)
 
     def test_claude_preserves_numbered_read_text_not_reminders_or_attachments(self):
         parser = Parser('claude')
