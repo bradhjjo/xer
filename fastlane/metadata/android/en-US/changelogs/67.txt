@@ -1,0 +1,1 @@
+The chat spinner now moves like the Claude app's: a square, a turning line and a flipping triangle in a shuffled order, with moves that carry momentum. The working line and tool rows are a little smaller, the compaction divider says how many tokens it saved, and Usage shows the Codex account Orca actually runs Codex with.
