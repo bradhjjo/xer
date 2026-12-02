@@ -25,6 +25,10 @@ ads or crash reporting of its own. Its developer receives nothing from the app.
   Those services see your IP address and ordinary HTTPS request information, including the model file
   and byte range requested. No chat text, audio, credentials, or Rex host information is sent with
   those requests.
+- **Cloudflare or Google DNS, only when the phone's own DNS can't find GitHub or Hugging Face.** For
+  the update check and the model download above, if the phone's resolver fails (as can happen over a
+  VPN on mobile data), xer asks Cloudflare's DNS over HTTPS, then Google's, for that public server
+  name. They see your IP address and the name looked up. Your Rex hosts' names are never sent there.
 - **Your Android text-to-speech engine, if Read aloud uses the system voice.** xer hands the cleaned
   answer text to the installed engine and selects only a voice the engine marks as offline. The
   engine is separate software; its own privacy policy applies. Supertonic synthesis, by contrast,

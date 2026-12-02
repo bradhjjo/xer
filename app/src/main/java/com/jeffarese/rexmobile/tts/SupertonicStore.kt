@@ -19,6 +19,7 @@ import okhttp3.ConnectionPool
 import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import com.jeffarese.rexmobile.model.PublicDns
 
 internal enum class InstallPhase { CHECKING, MISSING, PAUSED, DOWNLOADING, VERIFYING, READY, DELETING }
 internal data class InstallState(val phase: InstallPhase, val bytes: Long = 0, val error: String? = null)
@@ -70,7 +71,8 @@ internal class SupertonicStore(
                             error is CancellationException -> null
                             network.networkLost -> "Download paused because the network changed. Resume to continue."
                             error is DownloadProblem -> error.message
-                            else -> "Download interrupted. Check your connection and available storage, then resume."
+                            error is java.net.UnknownHostException -> "Couldn't find the download server (${error.message}). Check your connection, then resume."
+                            else -> "Download interrupted (${error.message ?: error.javaClass.simpleName}). Check your connection and available storage, then resume."
                         })
                     }
                 }
@@ -161,16 +163,16 @@ private class NetworkTransfer(private val manager: ConnectivityManager) : ModelT
         verifyNetwork()
         manager.registerDefaultNetworkCallback(callback)
         registered = true
-        client = OkHttpClient.Builder()
+        val base = OkHttpClient.Builder()
             .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
             .socketFactory(selected.socketFactory)
-            .dns(object : Dns {
-                override fun lookup(hostname: String) = selected.getAllByName(hostname).toList()
-            })
             .proxy(java.net.Proxy.NO_PROXY)
             .followSslRedirects(false)
             .connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS)
             .build()
+        client = base.newBuilder().dns(PublicDns.over(base, object : Dns {
+            override fun lookup(hostname: String) = selected.getAllByName(hostname).toList()
+        })).build()
         verifyNetwork()
     }
 

@@ -1,0 +1,1 @@
+Update checks and the voice model download work when the phone's DNS can't find GitHub or Hugging Face, as over Tailscale on mobile data.
