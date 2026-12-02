@@ -94,7 +94,9 @@ internal object ChatLook {
 
     val body = TextStyle(fontSize = 14.5.sp, lineHeight = 21.6.sp, color = text)
     /** The Claude app draws its working verb and turn-done line a little larger than the transcript. */
-    val workingLine = TextStyle(fontSize = 16.25.sp, lineHeight = 24.2.sp, color = working)
+    val workingLine = TextStyle(fontSize = 15.4.sp, lineHeight = 23.sp, color = working)
+    /** Tool rows ("Ran 2 commands ›") are set about a tenth smaller than the transcript, as in the Claude app. */
+    val toolLine = TextStyle(fontSize = 13.sp, lineHeight = 19.4.sp, color = text)
     val turnDoneLine = TextStyle(fontSize = 15.6.sp, lineHeight = 23.2.sp, color = turnDone)
     val code get() = TextStyle(fontFamily = RexFonts.monoFamily(), fontSize = 11.5.sp, lineHeight = 15.8.sp, color = codeText, fontFeatureSettings = NO_LIGATURES)
     val inlineCode get() = SpanStyle(fontFamily = RexFonts.monoFamily(), fontSize = 13.sp, color = Color(0xff80a6d4), fontFeatureSettings = NO_LIGATURES)

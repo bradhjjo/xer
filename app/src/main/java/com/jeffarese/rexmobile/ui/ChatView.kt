@@ -121,9 +121,6 @@ import com.jeffarese.rexmobile.model.ConnStatus
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.IOException
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
 internal class PaneChatState {
     var shown by mutableStateOf(false)
@@ -274,16 +271,16 @@ private fun ChatExplanation(message: String, action: String = "", onAction: (() 
 @Composable
 private fun ChatWorking(verb: String?, modifier: Modifier = Modifier, backgroundTask: String? = null, onTerminal: () -> Unit = {}) {
     val transition = rememberInfiniteTransition(label = "Chat spinner")
-    val orbit = transition.animateFloat(
-        0f, 1f, infiniteRepeatable(tween(760, easing = LinearEasing), RepeatMode.Restart), label = "Dots",
+    val cycle = transition.animateFloat(
+        0f, 1f, infiniteRepeatable(tween(SPINNER_CYCLE_MS, easing = LinearEasing), RepeatMode.Restart), label = "Dots",
     )
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         Canvas(Modifier.size(width = 28.dp, height = 22.dp)) {
-            val angle = orbit.value * (2 * PI)
             val center = Offset(10.3.dp.toPx(), size.height / 2 - 0.7.dp.toPx())
-            val offset = Offset(cos(angle).toFloat() * 4.dp.toPx(), sin(angle).toFloat() * 1.6.dp.toPx())
-            drawCircle(ChatLook.working, radius = 1.2.dp.toPx(), center = center - offset)
-            drawCircle(ChatLook.working, radius = 2.1.dp.toPx(), center = center + offset)
+            val unit = 4.dp.toPx()
+            for (dot in spinnerDots(cycle.value)) {
+                if (dot.r > 0.02f) drawCircle(ChatLook.working, radius = dot.r * unit, center = center + Offset(dot.x * unit, dot.y * unit))
+            }
         }
         ShimmerLabel(verb ?: "Working…", ChatLook.workingLine, ChatLook.working, ChatLook.workingShimmer,
             if (backgroundTask == null) Modifier else Modifier.weight(1f, fill = false))
@@ -294,10 +291,169 @@ private fun ChatWorking(verb: String?, modifier: Modifier = Modifier, background
     }
 }
 
+/** One dot of the spinner: centre and radius in units where the square's corners sit at -1 and 1 (y down). */
+internal data class SpinnerDot(val x: Float, val y: Float, val r: Float)
+
+/**
+ * The Claude app's working spinner, measured from screen recordings. It runs through three figures in no fixed
+ * order, folding into a single pulsing dot between them: four dots on a square whose diagonal pairs swap places,
+ * three dots on a line with a small one running between the ends while the line turns over, and a triangle that
+ * keeps flipping as one dot dives through the middle. [cycle] goes from 0 to 1 over [SPINNER_CYCLE_MS], a shuffled
+ * run of about a minute and a half, so the order does not visibly repeat.
+ */
+internal fun spinnerDots(cycle: Float): List<SpinnerDot> {
+    var t = (cycle - kotlin.math.floor(cycle)) * SPINNER_CYCLE_MS
+    for ((i, step) in SPINNER_STEPS.withIndex()) {
+        if (t < step.ms || i == SPINNER_STEPS.lastIndex) return step.dots((t / step.ms).coerceIn(0f, 1f))
+        t -= step.ms
+    }
+    return squareDots(0f, 1)
+}
+
+/** The shuffled run as "square 5", "fold", "line 2"…, for tests. */
+internal fun spinnerPlan(): List<String> = SPINNER_STEPS.map { it.name }
+
+private enum class Figure { SQUARE, LINE, TRIANGLE }
+
+private class SpinnerStep(val name: String, val ms: Int, val dots: (Float) -> List<SpinnerDot>)
+
+private fun figureDots(figure: Figure, count: Int): (Float) -> List<SpinnerDot> = when (figure) {
+    Figure.SQUARE -> { p -> squareDots(p, count) }
+    Figure.LINE -> { p -> lineDots(p, count) }
+    Figure.TRIANGLE -> { p -> triangleDots(p, count) }
+}
+
+/**
+ * Picks figures at random (never the same one twice running) with random repeat counts and tempos, as in the
+ * recordings: square swaps 2 to 12 times, the line 1 to 4 rounds, the triangle 2 to 4 flips. Starts and ends on
+ * the square so the run loops through a fold like any other change.
+ */
+private val SPINNER_STEPS: List<SpinnerStep> = run {
+    val random = kotlin.random.Random(27)
+    val figures = mutableListOf<SpinnerStep>()
+    var last: Figure? = null
+    var total = 0
+    while (total < 90_000 || last == Figure.SQUARE) {
+        val figure = if (last == null) Figure.SQUARE else Figure.entries.filter { it != last }.random(random)
+        val count = when (figure) {
+            Figure.SQUARE -> random.nextInt(2, 13)
+            Figure.LINE -> random.nextInt(1, 5)
+            Figure.TRIANGLE -> random.nextInt(2, 5)
+        }
+        val each = when (figure) { Figure.SQUARE -> 620; Figure.LINE -> 1830; Figure.TRIANGLE -> 700 }
+        val ms = (each * count * (0.88f + 0.24f * random.nextFloat())).toInt()
+        figures += SpinnerStep("${figure.name.lowercase()} $count", ms, figureDots(figure, count))
+        total += ms + FOLD_MS
+        last = figure
+    }
+    figures.flatMapIndexed { i, step ->
+        val next = figures[(i + 1) % figures.size]
+        val from = step.dots(1f)
+        val to = next.dots(0f)
+        listOf(step, SpinnerStep("fold", FOLD_MS) { p -> foldDots(from, to, p) })
+    }
+}
+
+internal val SPINNER_CYCLE_MS: Int = SPINNER_STEPS.sumOf { it.ms }
+private const val FOLD_MS = 470
+private const val DOT = 0.38f
+
+/**
+ * A move with weight: the dot gathers itself (a slight pull back), speeds up, runs a little past where it is going
+ * and settles back, so a change of direction reads as momentum rather than a mechanical turn.
+ */
+internal fun inertia(t: Float): Float {
+    val c = 1.4f
+    return if (t < 0.5f) {
+        val u = 2 * t
+        0.5f * (-c * u * u + (1 + c) * u * u * u)
+    } else {
+        val v = 2 * t - 2
+        0.5f + 0.5f * (1 + (c + 1) * v * v * v + c * v * v)
+    }
+}
+
+/**
+ * Four corners; the diagonal pairs swap in turn, [count] times. The dot going down bows out under the diagonal and
+ * the one coming up over it (a cubic fitted to the recording).
+ */
+private fun squareDots(p: Float, count: Int): List<SpinnerDot> {
+    val step = (p * count).toInt().coerceAtMost(count - 1)
+    val m = inertia(p * count - step)
+    val flip = if (step % 2 == 0) 1f else -1f   // mirror x for the other diagonal
+    val a = 1 - m
+    val fx = a * a * a * -1f + 3 * a * a * m * -0.64f + 3 * a * m * m * 0.07f + m * m * m
+    val fy = a * a * a * -1f + 3 * a * a * m * 0.06f + 3 * a * m * m * 1.86f + m * m * m
+    return listOf(
+        SpinnerDot(flip, -1f, DOT), SpinnerDot(-flip, 1f, DOT),
+        SpinnerDot(fx * flip, fy, DOT), SpinnerDot(-fx * flip, -fy, DOT),
+    )
+}
+
+/**
+ * Two big dots at the ends of a line and a small one that slides out of one end to the other, then the line turns
+ * half over (the small dot swinging out so the three make a triangle), and the small dot runs back across and sinks
+ * into the far end. Repeats [count] times, each round starting where the last one left the line.
+ */
+private fun lineDots(p: Float, count: Int): List<SpinnerDot> {
+    val round = (p * count).toInt().coerceAtMost(count - 1)
+    val q = p * count - round
+    val end = 1.4f
+    val small: Float
+    val r: Float
+    val turn: Float
+    val bend: Float
+    when {
+        q < 0.4f -> { val m = inertia(q / 0.4f); small = 1.1f - 2.1f * m; r = 0.25f * (q / 0.08f).coerceAtMost(1f); turn = 0f; bend = 0f }
+        q < 0.7f -> { val m = inertia((q - 0.4f) / 0.3f); small = -1f; r = 0.25f; turn = m; bend = kotlin.math.sin(kotlin.math.PI.toFloat() * m.coerceIn(0f, 1f)) }
+        else -> { val m = inertia((q - 0.7f) / 0.3f); small = -1f + 2.1f * m; r = 0.25f * (1f - ((m - 0.8f) / 0.2f).coerceIn(0f, 1f)); turn = 1f; bend = 0f }
+    }
+    val a = (turn + round) * kotlin.math.PI.toFloat()
+    val c = kotlin.math.cos(a); val s = kotlin.math.sin(a)
+    fun at(x: Float, off: Float, size: Float) = SpinnerDot(x * c - off * s, x * s + off * c, size)
+    return listOf(at(-end, 0f, 0.37f), at(end, 0f, 0.37f), at(small, -0.9f * bend, r))
+}
+
+/**
+ * A triangle that flips: the lone dot dives through the middle, shrinking as it passes, while the other two slide
+ * across to the opposite side. Starts pointing up and flips [count] times.
+ */
+private fun triangleDots(p: Float, count: Int): List<SpinnerDot> {
+    val step = (p * count).toInt().coerceAtMost(count - 1)
+    val m = inertia(p * count - step)
+    val down = if (step % 2 == 0) m else 1f - m   // 0 = pointing up, 1 = pointing down
+    val tipY = -1.25f + 2.5f * down
+    val sideY = 0.6f - 1.15f * down
+    val tipR = 0.1f + 0.32f * (kotlin.math.abs(tipY) / 1.25f).coerceAtMost(1f)
+    return listOf(SpinnerDot(0f, tipY, tipR), SpinnerDot(-1.1f, sideY, 0.42f), SpinnerDot(1.1f, sideY, 0.42f))
+}
+
+/**
+ * Between figures: the dots of [from] fall into the middle, faster as they go, and merge; the one dot shrinks and
+ * swells, then bursts out into [to], overshooting a little before it settles.
+ */
+private fun foldDots(from: List<SpinnerDot>, to: List<SpinnerDot>, p: Float): List<SpinnerDot> = when {
+    p < 0.22f -> {
+        val m = (p / 0.22f).let { it * it * it }
+        from.map { SpinnerDot(it.x * (1 - m), it.y * (1 - m), it.r + (0.45f - it.r) * m) }
+    }
+    p < 0.8f -> {
+        val m = (p - 0.22f) / 0.58f
+        // 0.45 down to 0.18 by the first third, then up to 0.62.
+        val r = if (m < 0.35f) 0.45f - 0.27f * (m / 0.35f) else 0.18f + 0.44f * ((m - 0.35f) / 0.65f).let { it * it }
+        listOf(SpinnerDot(0f, 0f, r))
+    }
+    else -> {
+        val v = (p - 0.8f) / 0.2f - 1f
+        val m = 1f + 2.7f * v * v * v + 1.7f * v * v   // ease out with overshoot
+        to.map { SpinnerDot(it.x * m, it.y * m, 0.62f + (it.r - 0.62f) * m.coerceAtMost(1f)) }
+    }
+}
+
 @Composable
 private fun BackgroundTaskLabel(label: String, onTerminal: () -> Unit, modifier: Modifier = Modifier) {
     Text(label, modifier.clickable(role = Role.Button, onClickLabel = "Terminal view", onClick = onTerminal),
-        style = ChatLook.workingLine.copy(fontSize = 15.4.sp, color = backgroundTaskBlue),
+        style = ChatLook.workingLine.copy(fontSize = 14.6.sp, color = backgroundTaskBlue),
         maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
@@ -508,18 +664,18 @@ private fun ChatToolRow(tools: List<ChatTool>, modifier: Modifier) {
     ) {
         if (glyph != null) ChatToolGlyph(glyph)
         if (label == "Running") {
-            ShimmerLabel(label, ChatLook.body, ChatLook.muted, ChatLook.text, Modifier.weight(1f, fill = false))
+            ShimmerLabel(label, ChatLook.toolLine, ChatLook.muted, ChatLook.text, Modifier.weight(1f, fill = false))
         } else {
             Text(
                 buildAnnotatedString {
                     withStyle(SpanStyle(color = ChatLook.muted)) { append(label ?: single!!.name) }
                     if (label == null && subject.isNotEmpty()) {
                         append(" ")
-                        withStyle(SpanStyle(fontFamily = RexFonts.monoFamily(), fontSize = 13.5.sp, color = ChatLook.text,
+                        withStyle(SpanStyle(fontFamily = RexFonts.monoFamily(), fontSize = 12.2.sp, color = ChatLook.text,
                             fontFeatureSettings = ChatLook.NO_LIGATURES)) { append(subject) }
                     }
                 },
-                Modifier.weight(1f, fill = false), style = ChatLook.body, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                Modifier.weight(1f, fill = false), style = ChatLook.toolLine, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = ChatLook.muted,
