@@ -530,16 +530,7 @@ private fun ChatTranscript(
             }
         }
     }
-    val turnEnds = remember(items, working) {
-        buildSet {
-            items.forEachIndexed { i, item ->
-                if (item.role != "assistant") return@forEachIndexed
-                // The turn ends here only if the next entry, tool or not, is the user's, or nothing while idle.
-                val next = items.getOrNull(i + 1)
-                if (next?.role == "user" || next == null && !working) add(item.id)
-            }
-        }
-    }
+    val turnEnds = remember(items, working) { chatTurnEnds(items, working) }
     Box(modifier) {
         LazyColumn(
             state = scroll, reverseLayout = true, verticalArrangement = Arrangement.Top,
@@ -584,6 +575,21 @@ private fun ChatTranscript(
         openImage?.let { image -> ChatImageViewer(images, image) { openImage = null } }
     }
 }
+
+/**
+ * Answers that end a turn and get the copy and read-aloud buttons. The turn ends at an answer when the next
+ * user or tool entry is the user's, or there is none while idle. Notices in between, such as a compaction
+ * divider, don't count.
+ */
+internal fun chatTurnEnds(items: List<ChatItem>, working: Boolean): Set<String> = buildSet {
+    items.forEachIndexed { i, item ->
+        if (item.role != "assistant") return@forEachIndexed
+        val next = items.subList(i + 1, items.size).firstOrNull { it.role in TURN_ROLES }
+        if (next?.role == "user" || next == null && !working) add(item.id)
+    }
+}
+
+private val TURN_ROLES = setOf("user", "assistant", "tool")
 
 /** Gaps between entries measured from the Claude app: about 16dp, a little less after a bubble's answer. */
 private fun entryGap(previous: ChatItem, item: ChatItem) = when {
