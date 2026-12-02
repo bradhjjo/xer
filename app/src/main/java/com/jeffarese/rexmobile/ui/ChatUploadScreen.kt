@@ -55,7 +55,7 @@ internal fun chatPasteSteps(files: List<UploadedChatFile>, draft: String, agent:
     }
     val body = draft.replace("\r\n", "\n").replace('\r', '\n')
     if (body.any { it.isISOControl() && it != '\n' && it != '\t' }) throw IOException("The draft contains unsupported control characters.")
-    val paths = regular.joinToString(" ", transform = ::escaped)
+    val paths = regular.map(::escaped)
     val message = body.takeUnless(String::isBlank).orEmpty()
     return buildList {
         // Claude only converts a standalone image path paste to an actual image. Keep them in
@@ -68,19 +68,39 @@ internal fun chatPasteSteps(files: List<UploadedChatFile>, draft: String, agent:
                     new.images.last() !in old.images
             })
         }
-        val tail = listOf(paths, message).filter(String::isNotEmpty).joinToString(" ")
+        val pathText = paths.joinToString(" ")
+        val tail = listOf(pathText, message).filter(String::isNotEmpty).joinToString(" ")
+        if (tail.isEmpty()) return@buildList
         val lead = if (images.isEmpty()) "" else " "
-        if (tail.isNotEmpty()) {
-            if (paths.isNotEmpty() && message.isNotEmpty() && collapsedPaste(agent, lead + tail) != null) {
-                // Don't let the agent hide uploaded paths inside a collapsed body. Verify them
-                // separately; the second paste includes the separator even if the marker hides it.
-                add(bodyStep(lead + paths, images.size, "", paths))
-                val paste = " $message"
-                add(bodyStep(paste, images.size, paths, tail, collapsedPaste(agent, paste)))
-            } else {
-                add(bodyStep(lead + tail, images.size, "", tail,
-                    collapsedPaste(agent, lead + tail).takeIf { paths.isEmpty() }))
+        val combined = lead + tail
+        val marker = collapsedPaste(agent, combined)
+        if (paths.isEmpty() || marker == null) {
+            add(bodyStep(combined, images.size, "", tail, marker))
+            return@buildList
+        }
+
+        // Never hide paths inside a collapse marker. Check the full accumulated composer
+        // after each batch; only the draft may collapse.
+        var prefix = ""
+        var batch = lead
+        fun flushPaths() {
+            val next = (prefix + batch).trimStart()
+            add(bodyStep(batch, images.size, prefix, next))
+            prefix = next
+            batch = ""
+        }
+        for ((index, path) in paths.withIndex()) {
+            val part = if (index == 0) path else " $path"
+            if (collapsedPaste(agent, batch + part) != null && batch.isNotBlank()) flushPaths()
+            if (collapsedPaste(agent, batch + part) != null) {
+                throw IOException("An upload path is too long to verify in Chat.")
             }
+            batch += part
+        }
+        flushPaths()
+        if (message.isNotEmpty()) {
+            val paste = " $message"
+            add(bodyStep(paste, images.size, prefix, tail, collapsedPaste(agent, paste)))
         }
     }
 }

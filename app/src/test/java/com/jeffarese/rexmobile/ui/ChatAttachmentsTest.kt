@@ -184,6 +184,28 @@ class ChatAttachmentsTest {
         }
     }
 
+    @Test fun tenLongPathsAreVerifiedInOrderBeforeOneEnter() = runBlocking {
+        val files = (1..10).map {
+            UploadedChatFile("/home/test/.cache/xer-uploads/12345678-1234-1234-1234-123456789012/" +
+                "attachment-$it-${"long-file-name-".repeat(7)}.txt", false)
+        }
+        for ((agent, limit) in mapOf("claude" to 800, "codex" to 1000, "pi" to 1000)) {
+            for (draft in listOf("", "Reply without using tools.")) {
+                val steps = chatPasteSteps(files, draft, agent)
+                val expected = (files.map { it.path } + draft).joinToString(" ").trimEnd()
+                var composer = ""
+                val submitted = mutableListOf<String>()
+                sendChatSequence(steps, { composer }, {}, { paste ->
+                    assertTrue(paste.length <= limit)
+                    composer += paste
+                }, { submitted += composer }, confirmationMs = 100)
+                assertEquals(listOf(expected), submitted)
+                val beforeLast = steps.dropLast(1).joinToString("") { it.text }
+                assertFalse(steps.last().visibleIn(expected + " /other.txt", beforeLast))
+            }
+        }
+    }
+
     @Test fun onlyOrphanedCameraFilesOlderThanADayAreRemoved() {
         val dir = kotlin.io.path.createTempDirectory().toFile()
         try {

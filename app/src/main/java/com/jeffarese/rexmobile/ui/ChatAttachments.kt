@@ -61,6 +61,7 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.util.UUID
 
 internal const val MAX_CHAT_ATTACHMENTS = 10
 internal const val MAX_CHAT_ATTACHMENT_BYTES = 25_000_000L
@@ -92,6 +93,8 @@ internal data class ChatAttachment(
     val image: Boolean,
     val cameraFile: File? = null,
 ) {
+    val chipKey: String = UUID.randomUUID().toString()
+
     fun discard() = discardCamera(cameraFile)
 
     // Keep the provider's display name on the chip; sanitize separately for the server.
@@ -322,15 +325,17 @@ private fun cameraUri(context: android.content.Context, file: File): Uri =
     FileProvider.getUriForFile(context, "${context.packageName}.chat-attachments", file)
 
 @Composable
-internal fun AttachmentChips(draft: ChatAttachmentDraft, enabled: Boolean) {
+internal fun AttachmentChips(
+    draft: ChatAttachmentDraft,
+    enabled: Boolean,
+    loadThumbnail: suspend (ContentResolver, Uri) -> ImageBitmap? = ::attachmentThumbnail,
+) {
     if (draft.files.isEmpty()) return
     LazyRow(Modifier.fillMaxWidth().padding(bottom = 5.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        items(draft.files) { attachment ->
+        items(draft.files, key = ChatAttachment::chipKey) { attachment ->
             val context = LocalContext.current
             val thumbnail by produceState<ImageBitmap?>(null, attachment) {
-                value = if (attachment.image && Build.VERSION.SDK_INT >= 29) runInterruptible(Dispatchers.IO) {
-                    runCatching { context.contentResolver.loadThumbnail(attachment.uri, Size(96, 96), null).asImageBitmap() }.getOrNull()
-                } else null
+                value = if (attachment.image) loadThumbnail(context.contentResolver, attachment.uri) else null
             }
             val shape = RoundedCornerShape(12.dp)
             Row(Modifier.clip(shape).background(ChatLook.composer).border(1.dp, ChatLook.composerEdge, shape)
@@ -350,3 +355,8 @@ internal fun AttachmentChips(draft: ChatAttachmentDraft, enabled: Boolean) {
     }
     if (draft.uploading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 5.dp), color = ChatLook.text)
 }
+
+private suspend fun attachmentThumbnail(resolver: ContentResolver, uri: Uri): ImageBitmap? =
+    if (Build.VERSION.SDK_INT >= 29) runInterruptible(Dispatchers.IO) {
+        runCatching { resolver.loadThumbnail(uri, Size(96, 96), null).asImageBitmap() }.getOrNull()
+    } else null

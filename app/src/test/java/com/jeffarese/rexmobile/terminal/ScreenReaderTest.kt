@@ -578,6 +578,14 @@ class ScreenReaderTest {
     }
 
     @Test
+    fun codexMultilineDraftCanStartBelowATrimmedPromptRow() {
+        val session = TestSession(columns = 60, rows = 8)
+        session.print("• Done.\r\n\u001b[1m›\u001b[0m \r\n  check this\r\n\r\n  ? for shortcuts\u001b[3;13H\u001b[?25h")
+        assertNull(ScreenReader.codexChatInput(session.emulator))
+        assertEquals("\ncheck this", ScreenReader.codexChatInput(session.emulator, allowMultiline = true))
+    }
+
+    @Test
     fun fullscreenOnTheAlternateScreenWithTheMouse() {
         val t = TestSession(columns = 40, rows = 10)
         t.print("$ claude\r\n")

@@ -30,6 +30,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import com.jeffarese.rexmobile.terminal.AnswerDelivery
 import com.jeffarese.rexmobile.terminal.PromptOption
 import com.jeffarese.rexmobile.terminal.QuestionTab
 import com.jeffarese.rexmobile.terminal.ReviewedAnswer
@@ -112,10 +113,10 @@ class PromptOverlayTest {
                     Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { underTaps++ } })
                     BottomOverlay(
                         info = info, live = live(), blocked = blocked, scrolledBack = { false }, onJump = {},
-                        onChoose = { _, o -> chosen.add(o.label); CompletableDeferred(true) },
+                        onChoose = { _, o -> chosen.add(o.label); CompletableDeferred(AnswerDelivery.SENT) },
                         onHighlight = { _, o -> chosen += "see ${o.label}" },
                         onTab = { _, i -> chosen += "tab $i" },
-                        onOwn = { _, text -> chosen.add("own $text"); CompletableDeferred(true) },
+                        onOwn = { _, text -> chosen.add("own $text"); CompletableDeferred(AnswerDelivery.SENT) },
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
                 }
@@ -206,13 +207,18 @@ class PromptOverlayTest {
         val info = mutableStateOf(ScreenInfo(prompt = fruits(false, false, false)))
         show(info)
         rule.onNodeWithText("Apple").performClick()
+        rule.onNodeWithText("Apple").performClick()
+        rule.onNodeWithText("Banana").performClick()
+        rule.onNodeWithText("Apple").performClick()
+        assertEquals(listOf("Apple", "Banana"), chosen)
         // A tick doesn't answer: the card stays, and shows the tick once the screen does.
         rule.onNodeWithText("Which fruits do you like?").assertIsDisplayed()
         info.value = ScreenInfo(prompt = fruits(true, false, false))
         rule.onNodeWithText("Apple").assertIsOn()
+        rule.onNodeWithText("Apple").performClick()
         rule.onNodeWithText("Cherry").assertIsDisplayed().performClick()
         rule.onNodeWithText("Submit").performClick()
-        assertEquals(listOf("Apple", "Cherry", "Submit"), chosen)
+        assertEquals(listOf("Apple", "Banana", "Apple", "Cherry", "Submit"), chosen)
         // Submit answers, so the card goes.
         rule.onNodeWithText("Which fruits do you like?").assertDoesNotExist()
     }
