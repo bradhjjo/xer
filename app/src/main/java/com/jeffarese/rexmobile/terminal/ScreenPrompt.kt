@@ -29,6 +29,8 @@ data class ScreenInfo(
     val survey: ClaudeSurvey? = null,
     /** The verb, including ellipsis, in Claude Code's visible spinner. */
     val claudeSpinnerVerb: String? = null,
+    /** What follows the verb, such as "(1m 26s · ↓ 2.1k tokens · thinking)", possibly cut off at the edge. */
+    val claudeSpinnerStatus: String? = null,
     /** Foreground activity around a visible Claude input box. Null if unobserved. */
     val claudeTaskTurnActive: Boolean? = null,
     /** Positive count of background shells from the live footer, not from scrollback. */
@@ -450,7 +452,8 @@ object ScreenReader {
         // slash command menu takes the footer's place and can run taller than that.
         val near = box?.last?.takeIf { it < end - 6 } ?: end
         val bottom = rows.subList(maxOf(0, near - 11), near + 1).map { it.text }
-        val spinner = bottom.asReversed().firstNotNullOfOrNull { SPINNER.matchEntire(it) }?.groupValues?.get(1)
+        val spinnerMatch = bottom.asReversed().firstNotNullOfOrNull { SPINNER.matchEntire(it) }
+        val spinner = spinnerMatch?.groupValues?.get(1)
         val footer = rows.subList(0, end + 1).filter { !it.blank }.takeLast(3).map { it.text }.asReversed()
         val boxFooter = box?.let { rows.subList(it.last + 1, end + 1) }.orEmpty()
         val shellCount = boxFooter.firstNotNullOfOrNull { row ->
@@ -470,6 +473,7 @@ object ScreenReader {
             fyi = fyi,
             survey = box?.let { surveyOf(rows, fyi?.screenRow ?: it.first, style) },
             claudeSpinnerVerb = spinner,
+            claudeSpinnerStatus = spinnerMatch?.groupValues?.get(2)?.trim()?.takeIf { it.isNotEmpty() },
             claudeTaskTurnActive = box?.let {
                 boxFooter.any { row -> CLAUDE_INTERRUPT_HINT.containsMatchIn(row.text.trim()) } ||
                     (it.first - 1 downTo maxOf(0, it.first - 11)).asSequence().map { row -> rows[row].text }
@@ -1050,7 +1054,7 @@ object ScreenReader {
      * "✽ Lollygagging…". A tool's row cut short at phone width, as "✔  Synchronizing…  24s", has
      * two spaces after a different glyph, and stays when the turn is over.
      */
-    private val SPINNER = Regex("""^\s*[·✢✳✶✻✽*] (\p{L}[\p{L}'’-]*…)(?:\s.*)?$""")
+    private val SPINNER = Regex("""^\s*[·✢✳✶✻✽*] (\p{L}[\p{L}'’-]*…)(?:\s(.*))?$""")
 
     private fun modeOf(line: String): String? =
         (MODE.find(line) ?: MODE_HINT.find(line))?.groupValues?.get(1)

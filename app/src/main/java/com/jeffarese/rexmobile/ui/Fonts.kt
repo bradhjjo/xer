@@ -11,6 +11,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.core.content.res.ResourcesCompat
 import com.jeffarese.rexmobile.R
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.font.FontVariation
+import com.jeffarese.rexmobile.model.ChatFont
 import com.jeffarese.rexmobile.model.TerminalFont
 import android.graphics.fonts.Font as PlatformFont
 import android.graphics.fonts.FontFamily as PlatformFontFamily
@@ -61,6 +64,20 @@ object RexFonts {
     private fun terminal(choice: TerminalFont): TerminalTypefaces = when (choice) {
         TerminalFont.D2CODING -> d2coding
         TerminalFont.JETENDARD -> jetendard
+    }
+
+    /** Pretendard's variable font at the weights the chat uses. */
+    @OptIn(ExperimentalTextApi::class)
+    private val pretendard by lazy {
+        FontFamily(listOf(400, 500, 600, 700).map { weight ->
+            Font(R.font.pretendard_variable, FontWeight(weight), variationSettings = FontVariation.Settings(FontVariation.weight(weight)))
+        })
+    }
+
+    /** The chat font, or null for the phone's own. */
+    fun chatFamily(choice: ChatFont): FontFamily? = when (choice) {
+        ChatFont.PRETENDARD -> pretendard
+        ChatFont.SYSTEM -> null
     }
 
     /** For Compose: regular and bold, with the symbol fonts when there are custom fallbacks. */

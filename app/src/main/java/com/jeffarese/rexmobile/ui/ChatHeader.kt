@@ -59,48 +59,50 @@ internal fun ChatHeader(
     menu: @Composable () -> Unit,
 ) {
     val compact = chatLandscape()
-    Row(
-        modifier.fillMaxWidth().height(chatHeaderHeight()).background(ChatLook.outside)
-            .then(if (onPalette == null) Modifier else Modifier.pullForPalette(onOpen = onPalette))
-            .padding(start = 16.dp, end = 16.dp, top = if (compact) 0.dp else 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ChatHeaderButton(Icons.AutoMirrored.Outlined.ArrowBack, "Back", CircleShape, onBack)
-        Box(
-            Modifier.weight(1f).padding(start = 12.dp, end = 8.dp)
-                .clickable(role = Role.Button, onClickLabel = "Open tab overview", onClick = onOverview)
-                .semantics {
-                    if (paneCount > 1) {
-                        stateDescription = if (workingColor != null) "Working, $paneCount panes" else "$paneCount panes"
-                    } else if (workingColor != null) {
-                        stateDescription = "Working"
-                    }
-                },
-            contentAlignment = Alignment.CenterStart,
+    ChatFontScope {
+        Row(
+            modifier.fillMaxWidth().height(chatHeaderHeight()).background(ChatLook.outside)
+                .then(if (onPalette == null) Modifier else Modifier.pullForPalette(onOpen = onPalette))
+                .padding(start = 16.dp, end = 16.dp, top = if (compact) 0.dp else 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (paneCount > 1) {
-                    TopBarProgramIcon(program, paneCount)
-                    Box(Modifier.width(8.dp))
-                }
-                if (compact) {
-                    ChatTitle(title, Modifier.weight(2f, fill = false))
-                    Box(Modifier.width(12.dp))
-                    ChatSession(session, Modifier.weight(1f, fill = false))
-                } else {
-                    Column {
-                        ChatTitle(title)
-                        ChatSession(session)
+            ChatHeaderButton(Icons.AutoMirrored.Outlined.ArrowBack, "Back", CircleShape, onBack)
+            Box(
+                Modifier.weight(1f).padding(start = 12.dp, end = 8.dp)
+                    .clickable(role = Role.Button, onClickLabel = "Open tab overview", onClick = onOverview)
+                    .semantics {
+                        if (paneCount > 1) {
+                            stateDescription = if (workingColor != null) "Working, $paneCount panes" else "$paneCount panes"
+                        } else if (workingColor != null) {
+                            stateDescription = "Working"
+                        }
+                    },
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (paneCount > 1) {
+                        TopBarProgramIcon(program, paneCount)
+                        Box(Modifier.width(8.dp))
+                    }
+                    if (compact) {
+                        ChatTitle(title, Modifier.weight(2f, fill = false))
+                        Box(Modifier.width(12.dp))
+                        ChatSession(session, Modifier.weight(1f, fill = false))
+                    } else {
+                        Column {
+                            ChatTitle(title)
+                            ChatSession(session)
+                        }
                     }
                 }
             }
-        }
-        gauge?.let {
-            UsageGaugeButton(it, onUsage, size = if (compact) 36.dp else 44.dp, background = ChatLook.composerButton)
-        }
-        Box(Modifier.padding(start = 6.dp)) {
-            ChatHeaderButton(Icons.Outlined.MoreVert, "More", CircleShape, onMore)
-            menu()
+            gauge?.let {
+                UsageGaugeButton(it, onUsage, size = if (compact) 36.dp else 44.dp, background = ChatLook.composerButton)
+            }
+            Box(Modifier.padding(start = 6.dp)) {
+                ChatHeaderButton(Icons.Outlined.MoreVert, "More", CircleShape, onMore)
+                menu()
+            }
         }
     }
 }

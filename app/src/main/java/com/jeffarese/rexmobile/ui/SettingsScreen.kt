@@ -127,6 +127,7 @@ import com.jeffarese.rexmobile.model.RexTheme
 import com.jeffarese.rexmobile.model.Themes
 import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.KeepScreenOn
+import com.jeffarese.rexmobile.model.ChatFont
 import com.jeffarese.rexmobile.model.TerminalFont
 import com.jeffarese.rexmobile.model.Notifier
 import com.jeffarese.rexmobile.model.Settings
@@ -276,6 +277,7 @@ private fun SettingsPage(
     val hosts by model.hostStore.hosts.collectOnMain()
     val textPx by settings.textSizePx.flow.collectOnMain()
     val terminalFont by settings.terminalFont.flow.collectOnMain()
+    val chatFont by settings.chatFont.flow.collectOnMain()
     val phoneMode by settings.phoneMode.flow.collectOnMain()
     val keepScreenOn by settings.keepScreenOn.flow.collectOnMain()
     val haptics by settings.haptics.flow.collectOnMain()
@@ -379,6 +381,10 @@ private fun SettingsPage(
                     Divider()
                     ChoiceRow("Terminal font", terminalFont, TerminalFont.entries, label = { it.label }) {
                         settings.terminalFont.value = it
+                    }
+                    Divider()
+                    ChoiceRow("Chat font", chatFont, ChatFont.entries, label = { it.label }) {
+                        settings.chatFont.value = it
                     }
                     Divider()
                     SwitchRow(
@@ -1099,7 +1105,7 @@ private fun LicensesPage(onBack: () -> Unit) {
     val texts = remember {
         listOf(
             "licenses/ENGINE-LICENSES.txt", "licenses/GLYPH-LICENSES.txt", "licenses/FONT-LICENSE-OFL.txt",
-            "licenses/D2CODING-OFL.txt", "licenses/JETENDARD-OFL.txt",
+            "licenses/D2CODING-OFL.txt", "licenses/JETENDARD-OFL.txt", "licenses/PRETENDARD-OFL.txt",
         ).mapNotNull { name ->
             runCatching { context.assets.open(name).bufferedReader().use { it.readText() } }.getOrNull()?.let(::reflow)
         }

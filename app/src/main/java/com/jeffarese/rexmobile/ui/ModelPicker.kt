@@ -41,7 +41,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jeffarese.rexmobile.chat.ChatItem
@@ -56,6 +59,8 @@ internal class ClaudePickerState(private val app: AppModel, private val blockId:
         private set
     var ultracode by mutableStateOf(false)
         private set
+    /** Held here, not in the pill, so the sheet stays open when the composer folds to one row behind it. */
+    var sheetOpen by mutableStateOf(false)
 
     private var observedModel: String? = null
     private var observedEffort: String? = null
@@ -139,10 +144,17 @@ internal fun ModelPicker(
     onCommand: (String) -> Unit,
     compact: Boolean,
 ) {
-    var open by remember { mutableStateOf(false) }
+    var open by picker::sheetOpen
     var effortPage by remember { mutableStateOf(false) }
     LaunchedEffect(enabled) { if (!enabled) open = false }
-    val label = listOfNotNull(picker.model, picker.effort?.let(::effortLabel)).joinToString(" ").ifEmpty { "Model" }
+    // As in the Claude app, the effort is muted after the model's name.
+    val label = buildAnnotatedString {
+        append(picker.model ?: if (picker.effort == null) "Model" else "")
+        picker.effort?.let {
+            if (picker.model != null) append(" ")
+            withStyle(SpanStyle(color = ChatLook.muted)) { append(effortLabel(it)) }
+        }
+    }
     Text(
         label,
         modifier = Modifier.alpha(if (enabled) 1f else 0.4f)

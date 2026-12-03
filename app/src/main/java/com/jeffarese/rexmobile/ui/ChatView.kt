@@ -19,6 +19,20 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import android.content.Intent
 import android.os.SystemClock
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.key
+import androidx.compose.animation.core.withInfiniteAnimationFrameMillis
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -234,56 +248,60 @@ internal fun ChatView(
     val hasComposerSlot = state.status != ChatFeedStatus.NotConfigured && state.status !is ChatFeedStatus.Unsupported
     val compact = chatLandscape()
     val underlay = if (composerUnderlay && composer == null && hasComposerSlot && !compact) 112.dp else 0.dp
-    Box(modifier.background(ChatLook.outside).keepTapsOffTerminal()) {
-        val panelShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
-        Box(
-            // Clipped while drawing, not as a layer: a clipping layer also clips touches to its outline.
-            Modifier.fillMaxSize().drawWithContent {
-                    val panelSize = Size(size.width, size.height + underlay.toPx())
-                    val outline = panelShape.createOutline(panelSize, layoutDirection, this)
-                    val path = Path().apply { addOutline(outline) }
-                    drawPath(path, ChatLook.panel)
-                    clipPath(path) { this@drawWithContent.drawContent() }
-                    clipRect(bottom = 26.dp.toPx()) {
-                        drawPath(path, ChatLook.panelEdge, style = Stroke(width = 1.dp.toPx()))
-                    }
-                },
-        ) {
-            when (val status = state.status) {
-                ChatFeedStatus.NotConfigured -> ChatExplanation("Chat isn’t configured for this host.", "Host settings", onHostSettings)
-                is ChatFeedStatus.Unsupported -> ChatExplanation(
-                    status.reason.ifBlank { "No supported agent in this pane." }, "Terminal view", onTerminal,
-                )
-                else -> {
-                    val verb = if (working && state.agent == "claude") screen?.value?.claudeSpinnerVerb else null
-                    when {
-                        state.items.isNotEmpty() ->
-                            ChatTranscript(state, scroll, working, verb, awaitingApproval, underlay,
-                                backgroundTask, onTerminal, Modifier.fillMaxSize(), images, speech, speak)
-                        status == ChatFeedStatus.Connecting -> ChatExplanation("Connecting to chat…")
-                        working -> Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.TopStart) {
-                            ChatWorking(verb, backgroundTask = backgroundTask, onTerminal = onTerminal)
+    ChatFontScope {
+        Box(modifier.background(ChatLook.outside).keepTapsOffTerminal()) {
+            val panelShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+            Box(
+                // Clipped while drawing, not as a layer: a clipping layer also clips touches to its outline.
+                Modifier.fillMaxSize().drawWithContent {
+                        val panelSize = Size(size.width, size.height + underlay.toPx())
+                        val outline = panelShape.createOutline(panelSize, layoutDirection, this)
+                        val path = Path().apply { addOutline(outline) }
+                        drawPath(path, ChatLook.panel)
+                        clipPath(path) { this@drawWithContent.drawContent() }
+                        clipRect(bottom = 26.dp.toPx()) {
+                            drawPath(path, ChatLook.panelEdge, style = Stroke(width = 1.dp.toPx()))
                         }
-                        backgroundTask != null -> BackgroundTaskLabel(backgroundTask, onTerminal, Modifier.padding(16.dp))
-                    }
-                    if (status is ChatFeedStatus.Offline) Text(
-                        status.message.takeIf { it.isNotBlank() }?.let { "Chat offline · $it" } ?: "Chat offline",
-                        color = ChatLook.error, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth().padding(top = if (compact) 2.dp else 8.dp, start = 20.dp, end = 20.dp),
+                    },
+            ) {
+                when (val status = state.status) {
+                    ChatFeedStatus.NotConfigured -> ChatExplanation("Chat isn’t configured for this host.", "Host settings", onHostSettings)
+                    is ChatFeedStatus.Unsupported -> ChatExplanation(
+                        status.reason.ifBlank { "No supported agent in this pane." }, "Terminal view", onTerminal,
                     )
+                    else -> {
+                        val spin = if (working && state.agent == "claude") {
+                            ClaudeSpin(claudeThinkingLabel(screen?.value?.claudeSpinnerStatus))
+                        } else null
+                        when {
+                            state.items.isNotEmpty() ->
+                                ChatTranscript(state, scroll, working, spin, awaitingApproval, underlay,
+                                    backgroundTask, onTerminal, Modifier.fillMaxSize(), images, speech, speak)
+                            status == ChatFeedStatus.Connecting -> ChatExplanation("Connecting to chat…")
+                            working -> Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.TopStart) {
+                                ChatWorking(spin, backgroundTask = backgroundTask, onTerminal = onTerminal)
+                            }
+                            backgroundTask != null -> BackgroundTaskLabel(backgroundTask, onTerminal, Modifier.padding(16.dp))
+                        }
+                        if (status is ChatFeedStatus.Offline) Text(
+                            status.message.takeIf { it.isNotBlank() }?.let { "Chat offline · $it" } ?: "Chat offline",
+                            color = ChatLook.error, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth().padding(top = if (compact) 2.dp else 8.dp, start = 20.dp, end = 20.dp),
+                        )
+                    }
                 }
-            }
-            // Shade content as it scrolls behind the lip without covering it with a touch target.
-            Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(10.dp)
-                .background(Brush.verticalGradient(listOf(ChatLook.panel, ChatLook.panel.copy(alpha = 0f)))))
-            if (speech?.active == true) {
-                TextButton(onClick = { readAloud.stop(speechOwner) },
-                    modifier = Modifier.align(Alignment.TopEnd).background(ChatLook.panel, RoundedCornerShape(16.dp))) {
-                    Icon(Icons.Outlined.Stop, "Stop read aloud", modifier = Modifier.size(18.dp))
-                    Text(speech.label, modifier = Modifier.padding(start = 6.dp), fontSize = 12.sp)
+                // Shade content as it scrolls behind the lip without covering it with a touch target.
+                Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(10.dp)
+                    .background(Brush.verticalGradient(listOf(ChatLook.panel, ChatLook.panel.copy(alpha = 0f)))))
+                if (speech?.active == true) {
+                    TextButton(onClick = { readAloud.stop(speechOwner) },
+                        modifier = Modifier.align(Alignment.TopEnd).background(ChatLook.panel, RoundedCornerShape(16.dp))) {
+                        Icon(Icons.Outlined.Stop, "Stop read aloud", modifier = Modifier.size(18.dp))
+                        Text(speech.label, modifier = Modifier.padding(start = 6.dp), fontSize = 12.sp)
+                    }
                 }
+                if (composer != null) Box(Modifier.align(Alignment.BottomCenter)) { composer() }
             }
-            if (composer != null) Box(Modifier.align(Alignment.BottomCenter)) { composer() }
         }
     }
 }
@@ -297,25 +315,85 @@ private fun ChatExplanation(message: String, action: String = "", onAction: (() 
     }
 }
 
+/** Claude's side of a working turn: whether it is thinking, as "1m 26s · thinking…", or null when it isn't. */
+internal data class ClaudeSpin(val thinking: String?)
+
+private val ELAPSED = Regex("""(?:\d+h )?(?:\d+m )?\d+s""")
+
+/**
+ * The Claude app's grey thinking line from Claude Code's spinner status, such as "(1m 26s · ↓ 2.1k tokens · thinking)":
+ * the turn's time and "thinking…" or "thought for 3s". Null when the status says neither, as while Claude writes.
+ */
+internal fun claudeThinkingLabel(status: String?): String? {
+    val parts = status?.removePrefix("(")?.substringBefore(")")?.split(" · ")?.map { it.trim() } ?: return null
+    // Claude Code can say "thinking with medium effort"; the app says "thinking…".
+    val think = parts.firstOrNull { it.startsWith("thought for ") || it.startsWith("thinking") } ?: return null
+    val label = if (think.startsWith("thought for ")) think else "thinking…"
+    return listOfNotNull(parts.firstOrNull(ELAPSED::matches), label).joinToString(" · ")
+}
+
+/**
+ * The Claude app's working line, matched to a recording of it: four dots trading corners and a verb that changes
+ * every [CLAUDE_VERB_MS] while Claude works; three dots on a line and a grey "1m 26s · thinking…" while it thinks.
+ * Other agents keep the dots with "Working…". Nothing shimmers: the app's text holds still.
+ */
 @Composable
-private fun ChatWorking(verb: String?, modifier: Modifier = Modifier, backgroundTask: String? = null, onTerminal: () -> Unit = {}) {
-    val transition = rememberInfiniteTransition(label = "Chat spinner")
-    val cycle = transition.animateFloat(
-        0f, 1f, infiniteRepeatable(tween(SPINNER_CYCLE_MS, easing = LinearEasing), RepeatMode.Restart), label = "Dots",
-    )
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Canvas(Modifier.size(width = 28.dp, height = 22.dp)) {
-            val center = Offset(10.3.dp.toPx(), size.height / 2 - 0.7.dp.toPx())
-            val unit = 4.dp.toPx()
-            for (dot in spinnerDots(cycle.value)) {
+private fun ChatWorking(spin: ClaudeSpin?, modifier: Modifier = Modifier, backgroundTask: String? = null, onTerminal: () -> Unit = {}) {
+    val verb = rememberClaudeVerb()
+    val thinking = spin?.thinking
+    val dots by rememberSpinnerDots(line = thinking != null)
+    val above = with(LocalDensity.current) { SPINNER_ABOVE_BASELINE.roundToPx() }
+    Row(modifier) {
+        Canvas(Modifier.size(width = 28.dp, height = 22.dp).alignBy { it.measuredHeight / 2 + above }) {
+            val center = Offset(SPINNER_X.toPx(), size.height / 2)
+            val unit = SPINNER_UNIT.toPx()
+            for (dot in dots) {
                 if (dot.r > 0.02f) drawCircle(ChatLook.working, radius = dot.r * unit, center = center + Offset(dot.x * unit, dot.y * unit))
             }
         }
-        ShimmerLabel(verb ?: "Working…", ChatLook.workingLine, ChatLook.working, ChatLook.workingShimmer,
-            if (backgroundTask == null) Modifier else Modifier.weight(1f, fill = false))
+        val label = Modifier.alignByBaseline().then(if (backgroundTask == null) Modifier else Modifier.weight(1f, fill = false))
+        if (thinking != null) RollingText(thinking, ChatLook.workingLine.copy(color = ChatLook.turnDone), label)
+        else Text(if (spin != null) verb else "Working…", label, style = ChatLook.workingLine, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (backgroundTask != null) {
-            Text("·", style = ChatLook.workingLine.copy(color = ChatLook.muted))
-            BackgroundTaskLabel(backgroundTask, onTerminal)
+            Text("·", Modifier.alignByBaseline(), style = ChatLook.workingLine.copy(color = ChatLook.muted))
+            BackgroundTaskLabel(backgroundTask, onTerminal, Modifier.alignByBaseline())
+        }
+    }
+}
+
+/** The verb on show: a random one when the turn starts, then the next every [CLAUDE_VERB_MS]. */
+@Composable
+private fun rememberClaudeVerb(): String {
+    val first = remember { CLAUDE_VERBS.indices.random() }
+    var index by remember { mutableStateOf(first) }
+    LaunchedEffect(Unit) {
+        // Frame time, which doesn't hold a test's clock up the way an endless delay would.
+        var start = -1L
+        while (true) withInfiniteAnimationFrameMillis { now ->
+            if (start < 0) start = now
+            index = claudeVerbIndex(first, now - start)
+        }
+    }
+    return CLAUDE_VERBS[index] + "…"
+}
+
+/** Which verb shows [elapsedMs] into a turn that started on verb [first]. */
+internal fun claudeVerbIndex(first: Int, elapsedMs: Long): Int = ((first + elapsedMs / CLAUDE_VERB_MS) % CLAUDE_VERBS.size).toInt()
+
+/** Text whose digits roll up to their new value, as the Claude app's turn timer does. */
+@Composable
+private fun RollingText(text: String, style: TextStyle, modifier: Modifier = Modifier) {
+    Row(modifier.clearAndSetSemantics { this.text = AnnotatedString(text) }) {
+        text.forEachIndexed { i, c ->
+            key(i) {
+                AnimatedContent(c, transitionSpec = {
+                    if (initialState.isDigit() && targetState.isDigit()) {
+                        ((slideInVertically(tween(ROLL_MS)) { it } + fadeIn(tween(ROLL_MS))) togetherWith
+                            (slideOutVertically(tween(ROLL_MS)) { -it } + fadeOut(tween(ROLL_MS))))
+                            .using(SizeTransform(clip = true))
+                    } else EnterTransition.None togetherWith ExitTransition.None
+                }, label = "Roll") { Text(it.toString(), style = style, maxLines = 1) }
+            }
         }
     }
 }
@@ -323,71 +401,52 @@ private fun ChatWorking(verb: String?, modifier: Modifier = Modifier, background
 /** One dot of the spinner: centre and radius in units where the square's corners sit at -1 and 1 (y down). */
 internal data class SpinnerDot(val x: Float, val y: Float, val r: Float)
 
-/**
- * The Claude app's working spinner, measured from screen recordings. It runs through three figures in no fixed
- * order, folding into a single pulsing dot between them: four dots on a square whose diagonal pairs swap places,
- * three dots on a line with a small one running between the ends while the line turns over, and a triangle that
- * keeps flipping as one dot dives through the middle. [cycle] goes from 0 to 1 over [SPINNER_CYCLE_MS], a shuffled
- * run of about a minute and a half, so the order does not visibly repeat.
- */
-internal fun spinnerDots(cycle: Float): List<SpinnerDot> {
-    var t = (cycle - kotlin.math.floor(cycle)) * SPINNER_CYCLE_MS
-    for ((i, step) in SPINNER_STEPS.withIndex()) {
-        if (t < step.ms || i == SPINNER_STEPS.lastIndex) return step.dots((t / step.ms).coerceIn(0f, 1f))
-        t -= step.ms
-    }
-    return squareDots(0f, 1)
-}
-
-/** The shuffled run as "square 5", "fold", "line 2"…, for tests. */
-internal fun spinnerPlan(): List<String> = SPINNER_STEPS.map { it.name }
-
-private enum class Figure { SQUARE, LINE, TRIANGLE }
-
-private class SpinnerStep(val name: String, val ms: Int, val dots: (Float) -> List<SpinnerDot>)
-
-private fun figureDots(figure: Figure, count: Int): (Float) -> List<SpinnerDot> = when (figure) {
-    Figure.SQUARE -> { p -> squareDots(p, count) }
-    Figure.LINE -> { p -> lineDots(p, count) }
-    Figure.TRIANGLE -> { p -> triangleDots(p, count) }
-}
+/** The spinner's dots at [ms] into a figure: the square while Claude works, the line while it thinks. */
+internal fun spinnerDots(line: Boolean, ms: Long): List<SpinnerDot> =
+    if (line) lineDots((ms % (2 * LINE_MS)) / (2f * LINE_MS), 2)
+    else squareDots((ms % (2 * SWAP_MS)) / (2f * SWAP_MS), 2)
 
 /**
- * Picks figures at random (never the same one twice running) with random repeat counts and tempos, as in the
- * recordings: square swaps 2 to 12 times, the line 1 to 4 rounds, the triangle 2 to 4 flips. Starts and ends on
- * the square so the run loops through a fold like any other change.
+ * The dots, frame by frame. A change between square and line folds the dots into one and out into the other over
+ * [FOLD_MS], from wherever they are, as the app does when thinking starts and ends.
  */
-private val SPINNER_STEPS: List<SpinnerStep> = run {
-    val random = kotlin.random.Random(27)
-    val figures = mutableListOf<SpinnerStep>()
-    var last: Figure? = null
-    var total = 0
-    while (total < 90_000 || last == Figure.SQUARE) {
-        val figure = if (last == null) Figure.SQUARE else Figure.entries.filter { it != last }.random(random)
-        val count = when (figure) {
-            Figure.SQUARE -> random.nextInt(2, 13)
-            Figure.LINE -> random.nextInt(1, 5)
-            Figure.TRIANGLE -> random.nextInt(2, 5)
+@Composable
+private fun rememberSpinnerDots(line: Boolean): State<List<SpinnerDot>> {
+    val dots = remember { mutableStateOf(spinnerDots(line, 0)) }
+    val wanted by rememberUpdatedState(line)
+    LaunchedEffect(Unit) {
+        var showing = wanted
+        var since = -1L
+        var fold: Pair<List<SpinnerDot>, Long>? = null
+        while (true) withInfiniteAnimationFrameMillis { now ->
+            if (since < 0) since = now
+            if (fold == null && wanted != showing) fold = spinnerDots(showing, now - since) to now
+            val current = fold
+            dots.value = when {
+                current == null -> spinnerDots(showing, now - since)
+                now - current.second >= FOLD_MS -> {
+                    showing = !showing
+                    since = now
+                    fold = null
+                    spinnerDots(showing, 0)
+                }
+                else -> foldDots(current.first, spinnerDots(!showing, 0), (now - current.second) / FOLD_MS.toFloat())
+            }
         }
-        val each = when (figure) { Figure.SQUARE -> 620; Figure.LINE -> 1830; Figure.TRIANGLE -> 700 }
-        val ms = (each * count * (0.88f + 0.24f * random.nextFloat()) / SPINNER_SPEED).toInt()
-        figures += SpinnerStep("${figure.name.lowercase()} $count", ms, figureDots(figure, count))
-        total += ms + FOLD_MS
-        last = figure
     }
-    figures.flatMapIndexed { i, step ->
-        val next = figures[(i + 1) % figures.size]
-        val from = step.dots(1f)
-        val to = next.dots(0f)
-        listOf(step, SpinnerStep("fold", FOLD_MS) { p -> foldDots(from, to, p) })
-    }
+    return dots
 }
 
-internal val SPINNER_CYCLE_MS: Int = SPINNER_STEPS.sumOf { it.ms }
-/** Played a little slower than the recordings (0.8×), which read as hurried at chat size. */
-private const val SPINNER_SPEED = 0.8f
-private const val FOLD_MS = (470 / SPINNER_SPEED).toInt()
-private const val DOT = 0.38f
+/** Times from a 30 fps recording of the Claude app: a corner swap, a round of the line, and a fold. */
+private const val SWAP_MS = 630L
+private const val LINE_MS = 1830L
+private const val FOLD_MS = 470L
+private const val ROLL_MS = 260
+/** The square's half side, its dots' radius in those units, and where it sits: measured on the Claude app. */
+private val SPINNER_UNIT = 4.92.dp
+private const val DOT = 0.40f
+private val SPINNER_X = 9.7.dp
+private val SPINNER_ABOVE_BASELINE = 5.17.dp
 
 /**
  * A move with weight: the dot gathers itself (a slight pull back), speeds up, runs a little past where it is going
@@ -429,34 +488,22 @@ private fun squareDots(p: Float, count: Int): List<SpinnerDot> {
 private fun lineDots(p: Float, count: Int): List<SpinnerDot> {
     val round = (p * count).toInt().coerceAtMost(count - 1)
     val q = p * count - round
-    val end = 1.4f
+    // Ends 6.44dp apart from the middle and dots of 1.73dp and 1.33dp, measured on the Claude app.
+    val end = 1.31f
+    val k = end / 1.4f
     val small: Float
     val r: Float
     val turn: Float
     val bend: Float
     when {
-        q < 0.4f -> { val m = inertia(q / 0.4f); small = 1.1f - 2.1f * m; r = 0.25f * (q / 0.08f).coerceAtMost(1f); turn = 0f; bend = 0f }
-        q < 0.7f -> { val m = inertia((q - 0.4f) / 0.3f); small = -1f; r = 0.25f; turn = m; bend = kotlin.math.sin(kotlin.math.PI.toFloat() * m.coerceIn(0f, 1f)) }
-        else -> { val m = inertia((q - 0.7f) / 0.3f); small = -1f + 2.1f * m; r = 0.25f * (1f - ((m - 0.8f) / 0.2f).coerceIn(0f, 1f)); turn = 1f; bend = 0f }
+        q < 0.4f -> { val m = inertia(q / 0.4f); small = 1.1f - 2.1f * m; r = 0.27f * (q / 0.08f).coerceAtMost(1f); turn = 0f; bend = 0f }
+        q < 0.7f -> { val m = inertia((q - 0.4f) / 0.3f); small = -1f; r = 0.27f; turn = m; bend = kotlin.math.sin(kotlin.math.PI.toFloat() * m.coerceIn(0f, 1f)) }
+        else -> { val m = inertia((q - 0.7f) / 0.3f); small = -1f + 2.1f * m; r = 0.27f * (1f - ((m - 0.8f) / 0.2f).coerceIn(0f, 1f)); turn = 1f; bend = 0f }
     }
     val a = (turn + round) * kotlin.math.PI.toFloat()
     val c = kotlin.math.cos(a); val s = kotlin.math.sin(a)
     fun at(x: Float, off: Float, size: Float) = SpinnerDot(x * c - off * s, x * s + off * c, size)
-    return listOf(at(-end, 0f, 0.37f), at(end, 0f, 0.37f), at(small, -0.9f * bend, r))
-}
-
-/**
- * A triangle that flips: the lone dot dives through the middle, shrinking as it passes, while the other two slide
- * across to the opposite side. Starts pointing up and flips [count] times.
- */
-private fun triangleDots(p: Float, count: Int): List<SpinnerDot> {
-    val step = (p * count).toInt().coerceAtMost(count - 1)
-    val m = inertia(p * count - step)
-    val down = if (step % 2 == 0) m else 1f - m   // 0 = pointing up, 1 = pointing down
-    val tipY = -1.25f + 2.5f * down
-    val sideY = 0.6f - 1.15f * down
-    val tipR = 0.1f + 0.32f * (kotlin.math.abs(tipY) / 1.25f).coerceAtMost(1f)
-    return listOf(SpinnerDot(0f, tipY, tipR), SpinnerDot(-1.1f, sideY, 0.42f), SpinnerDot(1.1f, sideY, 0.42f))
+    return listOf(at(-end, 0f, 0.35f), at(end, 0f, 0.35f), at(small * k, -0.9f * k * bend, r))
 }
 
 /**
@@ -490,11 +537,12 @@ private fun BackgroundTaskLabel(label: String, onTerminal: () -> Unit, modifier:
 
 @Composable
 private fun ChatDone(label: String, modifier: Modifier) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Canvas(Modifier.size(width = 28.dp, height = 22.dp)) {
-            drawCircle(ChatLook.working, 1.2.dp.toPx(), Offset(10.3.dp.toPx(), size.height / 2 - 0.7.dp.toPx()))
+    val above = with(LocalDensity.current) { SPINNER_ABOVE_BASELINE.roundToPx() }
+    Row(modifier) {
+        Canvas(Modifier.size(width = 28.dp, height = 22.dp).alignBy { it.measuredHeight / 2 + above }) {
+            drawCircle(ChatLook.working, 1.2.dp.toPx(), Offset(SPINNER_X.toPx(), size.height / 2))
         }
-        Text(label, style = ChatLook.turnDoneLine)
+        Text(label, Modifier.alignByBaseline(), style = ChatLook.turnDoneLine)
     }
 }
 
@@ -532,7 +580,7 @@ private val COMPOSER_CLEARANCE = 11.dp
 
 @Composable
 private fun ChatTranscript(
-    state: ChatFeedState, scroll: LazyListState, working: Boolean, verb: String?, awaitingApproval: Boolean,
+    state: ChatFeedState, scroll: LazyListState, working: Boolean, spin: ClaudeSpin?, awaitingApproval: Boolean,
     underlay: Dp, backgroundTask: String?, onTerminal: () -> Unit, modifier: Modifier,
     images: ChatImageSource?, speech: SpeechState?, speak: ((ChatItem) -> Unit)?,
 ) {
@@ -588,7 +636,7 @@ private fun ChatTranscript(
                     bottom = if (compact || backgroundTask == null) 0.dp else if (working) 16.dp else 31.dp,
                 ).animateItem(Motion.fade(), Motion.size(), Motion.fade())
                 when {
-                    working -> ChatWorking(verb, footer, backgroundTask, onTerminal)
+                    working -> ChatWorking(spin, footer, backgroundTask, onTerminal)
                     backgroundTask != null -> BackgroundTaskLabel(backgroundTask, onTerminal, footer)
                     footerDone != null -> ChatDone(footerDone, footer)
                 }
@@ -655,8 +703,9 @@ private fun ChatEntry(
             modifier.fillMaxWidth().padding(start = 70.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (item.images.isNotEmpty()) ChatImageAttachments(item.images, images, onImage)
-            if (item.text.isNotBlank() || item.images.isEmpty()) {
-                ChatMarkdown(item.text, Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+            val text = userText(item)
+            if (text.isNotBlank() || item.images.isEmpty()) {
+                ChatMarkdown(text, Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
                     .background(ChatLook.bubble).padding(horizontal = 12.dp, vertical = 12.5.dp))
             }
         }
@@ -668,6 +717,12 @@ private fun ChatEntry(
         else -> Text(item.text, modifier, style = ChatLook.body.copy(color = ChatLook.muted))
     }
 }
+
+private val IMAGE_PLACEHOLDER = Regex("""\[Image #[0-9]+][ \t]*""")
+
+/** A prompt's text without Claude Code's "[Image #N]" placeholders when its images are shown above it, as the Claude app does. */
+internal fun userText(item: ChatItem): String =
+    if (item.images.isEmpty()) item.text else item.text.replace(IMAGE_PLACEHOLDER, "").trim()
 
 @Composable
 private fun ChatActions(text: String, speech: SpeechState?, speak: (() -> Unit)?) {
@@ -839,7 +894,7 @@ internal fun ChatComposer(
     var fieldFocused by remember(pane) { mutableStateOf(false) }
     // Like the Claude app, one row until the field is in use; then the model picker gets its own row.
     val twoRows = picker != null && !compact &&
-        ((fieldFocused && keyboard) || pane.draft.isNotEmpty() || attachments.files.isNotEmpty())
+        ((fieldFocused && keyboard) || pane.draft.isNotEmpty() || attachments.files.isNotEmpty() || picker.sheetOpen)
     val fieldSize = if (compact) 14.sp else 17.sp
     val fieldLine = if (compact) 17.sp else 22.sp
     // One Escape per Stop tap: the button stays dimmed until the interrupted turn ends or the guard
@@ -894,105 +949,107 @@ internal fun ChatComposer(
             }
         }
     }
-    Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(
-        0f to ChatLook.panel.copy(alpha = 0.12f), 0.8f to ChatLook.panel,
-    )).imePadding().navigationBarsPadding()
-        .padding(start = 16.dp, end = 16.dp, top = if (compact) 0.dp else 4.dp, bottom = bottomInset)) {
-        if (!compact) pane.error?.let {
-            Text(it, color = ChatLook.error, fontSize = 13.sp,
-                modifier = Modifier.padding(bottom = 6.dp).background(ChatLook.panel, RoundedCornerShape(8.dp))
-                    .padding(horizontal = 8.dp, vertical = 4.dp))
-        }
-        val commands = if (input?.isClaude == true && attachments.files.isEmpty()) slashSuggestions(pane.draft) else null
-        if (commands != null) ChatSlashMenu(commands, compact, editable) { s ->
-            pane.draft = s.text
-            pane.error = null
-        }
-        AttachmentChips(attachments, enabled)
-        val field: @Composable (Modifier) -> Unit = { modifier ->
-            Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-                val suggested = suggestion?.takeIf { pane.draft.isEmpty() && attachments.files.isEmpty() }
-                if (suggested != null) {
-                    Box(Modifier.padding(start = 8.dp).align(Alignment.CenterVertically).size(if (compact) 24.dp else 28.dp)
-                        .background(ChatLook.working.copy(alpha = 0.16f), CircleShape)
-                        .roundClickable("Use suggestion: $suggested", editable) { pane.draft = suggested; pane.error = null },
-                        contentAlignment = Alignment.Center) {
-                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "Use suggestion: $suggested", tint = ChatLook.working,
-                            modifier = Modifier.size(if (compact) 18.dp else 20.dp))
-                    }
-                }
-                BasicTextField(
-                    value = pane.draft,
-                    onValueChange = { if (!attachments.uploading) { pane.draft = it; pane.error = null } },
-                    enabled = enabled, readOnly = attachments.uploading, maxLines = if (compact) 1 else 5,
-                    textStyle = ChatLook.body.copy(fontSize = fieldSize, lineHeight = fieldLine),
-                    cursorBrush = SolidColor(ChatLook.text),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
-                    modifier = Modifier.weight(1f).padding(horizontal = 12.dp).onFocusChanged { fieldFocused = it.isFocused },
-                    decorationBox = { field ->
-                        Box {
-                            if (pane.draft.isEmpty()) Text(suggested ?: if (working) "Queue a message" else "Reply or hold to talk",
-                                style = ChatLook.body.copy(fontSize = fieldSize,
-                                lineHeight = fieldLine, color = ChatLook.composerHint), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            field()
+    ChatFontScope {
+        Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(
+            0f to ChatLook.panel.copy(alpha = 0.12f), 0.8f to ChatLook.panel,
+        )).imePadding().navigationBarsPadding()
+            .padding(start = 16.dp, end = 16.dp, top = if (compact) 0.dp else 4.dp, bottom = bottomInset)) {
+            if (!compact) pane.error?.let {
+                Text(it, color = ChatLook.error, fontSize = 13.sp,
+                    modifier = Modifier.padding(bottom = 6.dp).background(ChatLook.panel, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp))
+            }
+            val commands = if (input?.isClaude == true && attachments.files.isEmpty()) slashSuggestions(pane.draft) else null
+            if (commands != null) ChatSlashMenu(commands, compact, editable) { s ->
+                pane.draft = s.text
+                pane.error = null
+            }
+            AttachmentChips(attachments, enabled)
+            val field: @Composable (Modifier) -> Unit = { modifier ->
+                Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+                    val suggested = suggestion?.takeIf { pane.draft.isEmpty() && attachments.files.isEmpty() }
+                    if (suggested != null) {
+                        Box(Modifier.padding(start = 8.dp).align(Alignment.CenterVertically).size(if (compact) 24.dp else 28.dp)
+                            .background(ChatLook.working.copy(alpha = 0.16f), CircleShape)
+                            .roundClickable("Use suggestion: $suggested", editable) { pane.draft = suggested; pane.error = null },
+                            contentAlignment = Alignment.Center) {
+                            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "Use suggestion: $suggested", tint = ChatLook.working,
+                                modifier = Modifier.size(if (compact) 18.dp else 20.dp))
                         }
-                    },
-                )
-            }
-        }
-        Column(
-            Modifier.fillMaxWidth().heightIn(min = if (compact) 36.dp else 56.dp)
-                .clip(pillShape).background(ChatLook.composer.copy(alpha = 0.96f)).border(1.dp, ChatLook.composerEdge, pillShape)
-                .padding(horizontal = 10.dp, vertical = if (compact) 1.dp else 10.dp),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 8.dp, Alignment.CenterVertically),
-        ) {
-            val plus: @Composable () -> Unit = {
-                AttachmentMenu(pane, attachments) { open ->
-                    ComposerCircle(Icons.Outlined.Add, "Add attachments", ChatLook.composerButton, ChatLook.plusIcon,
-                        editable, circleSize, onClick = open)
-                }
-            }
-            val modelPill: @Composable (Modifier) -> Unit = { space ->
-                if (picker != null) Box(space.padding(start = 8.dp, end = 8.dp)) {
-                    ModelPicker(picker, editable && pickerEnabled, sendCommand, compact)
-                }
-            }
-            val actions: @Composable () -> Unit = {
-                ComposerCircle(Icons.Outlined.Mic, "Talk", ChatLook.composerButton, ChatLook.micIcon, editable, circleSize) {
-                    runCatching {
-                        voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
-                    }.onFailure { pane.error = "No voice input on this phone." }
-                }
-                Box(Modifier.width(12.dp))
-                if (working && pane.draft.isBlank() && attachments.files.isEmpty()) {
-                    ComposerCircle(OutlinedStop, "Stop", Color(0xff313131), Color(0xfff0efeb),
-                        editable && stopEnabled, circleSize, dimWhenDisabled = true, onClick = onStop)
-                } else {
-                    val canSend = editable && (pane.draft.isNotBlank() || attachments.files.isNotEmpty())
-                    ComposerCircle(Icons.Outlined.ArrowUpward, "Send chat message",
-                        if (canSend) ChatLook.text else ChatLook.send, ChatLook.sendArrow, canSend, circleSize, onClick = send)
-                }
-            }
-            // The field keeps its place in the first row, so it keeps focus when the second row opens.
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (!twoRows) {
-                    plus()
-                    if (compact) modelPill(Modifier.widthIn(max = 148.dp))
-                }
-                field(if (twoRows) Modifier.weight(1f).heightIn(min = 26.dp) else Modifier.weight(1f))
-                if (!twoRows) {
-                    if (compact) pane.error?.let {
-                        Text(it, Modifier.weight(1f, fill = false).align(Alignment.CenterVertically).padding(end = 8.dp),
-                            color = ChatLook.error, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
+                    BasicTextField(
+                        value = pane.draft,
+                        onValueChange = { if (!attachments.uploading) { pane.draft = it; pane.error = null } },
+                        enabled = enabled, readOnly = attachments.uploading, maxLines = if (compact) 1 else 5,
+                        textStyle = ChatLook.body.copy(fontSize = fieldSize, lineHeight = fieldLine),
+                        cursorBrush = SolidColor(ChatLook.text),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
+                        modifier = Modifier.weight(1f).padding(horizontal = 12.dp).onFocusChanged { fieldFocused = it.isFocused },
+                        decorationBox = { field ->
+                            Box {
+                                if (pane.draft.isEmpty()) Text(suggested ?: if (working) "Queue a message" else "Reply or hold to talk",
+                                    style = ChatLook.body.copy(fontSize = fieldSize,
+                                    lineHeight = fieldLine, color = ChatLook.composerHint), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                field()
+                            }
+                        },
+                    )
+                }
+            }
+            Column(
+                Modifier.fillMaxWidth().heightIn(min = if (compact) 36.dp else 56.dp)
+                    .clip(pillShape).background(ChatLook.composer.copy(alpha = 0.96f)).border(1.dp, ChatLook.composerEdge, pillShape)
+                    .padding(horizontal = 10.dp, vertical = if (compact) 1.dp else 10.dp),
+                verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 8.dp, Alignment.CenterVertically),
+            ) {
+                val plus: @Composable () -> Unit = {
+                    AttachmentMenu(pane, attachments) { open ->
+                        ComposerCircle(Icons.Outlined.Add, "Add attachments", ChatLook.composerButton, ChatLook.plusIcon,
+                            editable, circleSize, onClick = open)
+                    }
+                }
+                val modelPill: @Composable (Modifier) -> Unit = { space ->
+                    if (picker != null) Box(space.padding(start = 8.dp, end = 8.dp)) {
+                        ModelPicker(picker, editable && pickerEnabled, sendCommand, compact)
+                    }
+                }
+                val actions: @Composable () -> Unit = {
+                    ComposerCircle(Icons.Outlined.Mic, "Talk", ChatLook.composerButton, ChatLook.micIcon, editable, circleSize) {
+                        runCatching {
+                            voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
+                        }.onFailure { pane.error = "No voice input on this phone." }
+                    }
+                    Box(Modifier.width(12.dp))
+                    if (working && pane.draft.isBlank() && attachments.files.isEmpty()) {
+                        ComposerCircle(OutlinedStop, "Stop", Color(0xff313131), Color(0xfff0efeb),
+                            editable && stopEnabled, circleSize, dimWhenDisabled = true, onClick = onStop)
+                    } else {
+                        val canSend = editable && (pane.draft.isNotBlank() || attachments.files.isNotEmpty())
+                        ComposerCircle(Icons.Outlined.ArrowUpward, "Send chat message",
+                            if (canSend) ChatLook.text else ChatLook.send, ChatLook.sendArrow, canSend, circleSize, onClick = send)
+                    }
+                }
+                // The field keeps its place in the first row, so it keeps focus when the second row opens.
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    if (!twoRows) {
+                        plus()
+                        if (compact) modelPill(Modifier.widthIn(max = 148.dp))
+                    }
+                    field(if (twoRows) Modifier.weight(1f).heightIn(min = 26.dp) else Modifier.weight(1f))
+                    if (!twoRows) {
+                        if (compact) pane.error?.let {
+                            Text(it, Modifier.weight(1f, fill = false).align(Alignment.CenterVertically).padding(end = 8.dp),
+                                color = ChatLook.error, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        actions()
+                    }
+                }
+                if (twoRows) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    plus()
+                    modelPill(Modifier.weight(1f))
                     actions()
                 }
-            }
-            if (twoRows) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                plus()
-                modelPill(Modifier.weight(1f))
-                actions()
             }
         }
     }

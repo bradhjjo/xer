@@ -183,6 +183,8 @@ class MainActivity : ComponentActivity() {
                 val model = remember { (application as RexMobileApp).model }
                 val appearance by model.settings.appearance.flow.collectOnMain()
                 LaunchedEffect(appearance) { startingTheme(appearance) }
+                val chatFont by model.settings.chatFont.flow.collectOnMain()
+                remember(chatFont) { com.jeffarese.rexmobile.ui.ChatLook.font = com.jeffarese.rexmobile.ui.RexFonts.chatFamily(chatFont) }
                 val firstRun = remember { FirstRun(this) }
                 var stack by remember {
                     mutableStateOf(listOf(if (firstRun.shouldShow(model.hostStore.hosts.value)) Screen.Welcome else Screen.Home))

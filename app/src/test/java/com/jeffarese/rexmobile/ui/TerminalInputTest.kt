@@ -35,6 +35,14 @@ class TerminalInputTest {
     }
 
     @Test
+    fun userTextDropsImagePlaceholdersOnlyWhenImagesShow() {
+        val image = com.jeffarese.rexmobile.chat.ChatImage("i", "image/png")
+        val item = com.jeffarese.rexmobile.chat.ChatItem("u", role = "user", text = "[Image #4] 1. Fix it\n[Image #5]")
+        assertEquals("1. Fix it", userText(item.copy(images = listOf(image, image))))
+        assertEquals("[Image #4] 1. Fix it\n[Image #5]", userText(item))
+    }
+
+    @Test
     fun ctrlMakesControlCharacters() {
         assertArrayEquals(bytes(3), typedBytes("c", ctrl = true))
         assertArrayEquals(bytes(3), typedBytes("C", ctrl = true))

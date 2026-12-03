@@ -20,6 +20,12 @@ enum class TerminalFont(val label: String) {
     JETENDARD("Jetendard"),
 }
 
+/** The chat view's font: Pretendard, a sans close to the Claude app's, or the phone's own. */
+enum class ChatFont(val label: String) {
+    PRETENDARD("Pretendard"),
+    SYSTEM("System"),
+}
+
 /** One setting: its current value, which screens can watch, and what saves it. */
 class Setting<T>(initial: T, private val save: (T) -> Unit) {
     private val _flow = MutableStateFlow(initial)
@@ -52,6 +58,10 @@ class Settings(context: Context, private val prefs: SharedPreferences) {
 
     val terminalFont = Setting(readTerminalFont(prefs)) {
         prefs.edit().putString(TERMINAL_FONT, it.name).apply()
+    }
+
+    val chatFont = Setting(readChatFont(prefs)) {
+        prefs.edit().putString(CHAT_FONT, it.name).apply()
     }
 
     /** Resize terminals to this phone (true), or mirror the desktop's size. The terminal's top bar toggles it too. */
@@ -174,6 +184,7 @@ class Settings(context: Context, private val prefs: SharedPreferences) {
     companion object {
         const val TEXT_SIZE = "phone_text_px"
         private const val TERMINAL_FONT = "terminal_font"
+        private const val CHAT_FONT = "chat_font"
         const val PHONE_MODE = "phone_mode"
         const val TERMINAL_HEADER_COLLAPSED = "terminal_header_collapsed"
         const val CLAUDE_STRIP_SHOWN = "claude_strip_shown"
@@ -206,6 +217,11 @@ class Settings(context: Context, private val prefs: SharedPreferences) {
         internal fun readTerminalFont(prefs: SharedPreferences): TerminalFont {
             val name = prefs.getString(TERMINAL_FONT, null)
             return TerminalFont.entries.firstOrNull { it.name == name } ?: TerminalFont.D2CODING
+        }
+
+        internal fun readChatFont(prefs: SharedPreferences): ChatFont {
+            val name = prefs.getString(CHAT_FONT, null)
+            return ChatFont.entries.firstOrNull { it.name == name } ?: ChatFont.PRETENDARD
         }
 
         /** [all] in [order], with what [order] leaves out after it in its own order; ids no longer in [all] drop out. */

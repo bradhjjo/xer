@@ -1,34 +1,21 @@
 package com.jeffarese.rexmobile.ui
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
 import kotlin.math.hypot
 
 class ChatSpinnerTest {
-    private val figures = spinnerPlan().filter { it != "fold" }
-
     @Test
-    fun startsAsFourDotsOnTheCorners() {
-        val dots = spinnerDots(0f)
-        assertEquals(4, dots.size)
-        dots.forEach { assertEquals(1f, abs(it.x), 1e-3f); assertEquals(1f, abs(it.y), 1e-3f) }
-    }
-
-    @Test
-    fun figuresComeInAShuffledOrderWithAFoldBetweenEach() {
-        val plan = spinnerPlan()
-        assertTrue(plan.first().startsWith("square"))
-        plan.forEachIndexed { i, step -> assertEquals("step $i", i % 2 == 1, step == "fold") }
-        figures.zipWithNext().forEach { (a, b) -> assertNotEquals(a.substringBefore(' '), b.substringBefore(' ')) }
-        assertNotEquals(figures.first().substringBefore(' '), figures.last().substringBefore(' '))
-        for (kind in listOf("square", "line", "triangle")) assertTrue(kind, figures.count { it.startsWith(kind) } >= 3)
-        // Not a fixed three-step loop, and repeat counts vary.
-        assertTrue(figures.windowed(3).map { it.joinToString { f -> f.substringBefore(' ') } }.toSet().size > 1)
-        assertTrue(figures.filter { it.startsWith("square") }.toSet().size > 2)
-        assertTrue(SPINNER_CYCLE_MS in 90_000..130_000)
+    fun workingIsFourDotsOnTheCornersAndThinkingThreeOnALine() {
+        val square = spinnerDots(line = false, ms = 0)
+        assertEquals(4, square.size)
+        square.forEach { assertEquals(1f, abs(it.x), 1e-3f); assertEquals(1f, abs(it.y), 1e-3f) }
+        val line = spinnerDots(line = true, ms = 0)
+        assertEquals(3, line.size)
+        line.forEach { assertEquals(0f, it.y, 1e-3f) }
     }
 
     @Test
@@ -43,25 +30,41 @@ class ChatSpinnerTest {
     }
 
     @Test
-    fun showsEveryFigureAndTheFoldDot() {
-        val counts = (0 until 20_000).map { spinnerDots(it / 20_000f).size }.toSet()
-        assertEquals(setOf(1, 3, 4), counts)
+    fun noDotJumpsAcrossLoops() {
+        for (line in listOf(false, true)) {
+            var prev = spinnerDots(line, 0)
+            for (ms in 1L..8_000L) {
+                val dots = spinnerDots(line, ms)
+                for (dot in dots) {
+                    val d = prev.minOf { hypot(dot.x - it.x, dot.y - it.y) }
+                    assertTrue("$dot jumps $d at $ms ms", d < 0.15f)
+                }
+                prev = dots
+            }
+        }
     }
 
     @Test
-    fun noDotJumps() {
-        val n = 60_000
-        var prev = spinnerDots(0f)
-        for (i in 1..n) {
-            val dots = spinnerDots(i.toFloat() / n)
-            if (dots.size == prev.size) {
-                // Dots are drawn alike, so match each one to the nearest dot of the previous frame.
-                for (dot in dots) {
-                    val d = prev.minOf { hypot(dot.x - it.x, dot.y - it.y) }
-                    assertTrue("$dot jumps $d at ${i.toFloat() / n}", d < 0.15f)
-                }
-            }
-            prev = dots
-        }
+    fun thinkingLabelComesFromClaudeCodesSpinnerStatus() {
+        assertEquals("1m 26s · thinking…", claudeThinkingLabel("(1m 26s · ↓ 2.1k tokens · thinking)"))
+        assertEquals("1s · thinking…", claudeThinkingLabel("(1s · thinking with medium effort)"))
+        assertEquals("10m 48s · thought for 3s", claudeThinkingLabel("(10m 48s · ↓ 31.3k tokens · thought for 3s)"))
+        assertEquals("2s · thinking…", claudeThinkingLabel("(running Stop hook · 2s · thinking"))
+        assertNull(claudeThinkingLabel("(1s · ↓ 4 tokens)"))
+        assertNull(claudeThinkingLabel(null))
+    }
+
+    @Test
+    fun verbsMoveOnEverySixSecondsAndWrapAround() {
+        assertEquals(5, claudeVerbIndex(5, 5_999))
+        assertEquals(6, claudeVerbIndex(5, 6_000))
+        assertEquals(0, claudeVerbIndex(CLAUDE_VERBS.lastIndex, 6_000))
+    }
+
+    @Test
+    fun verbsAreClaudeCodesWithTheAppsScheming() {
+        assertEquals(188, CLAUDE_VERBS.size)
+        assertTrue("Scheming" in CLAUDE_VERBS)
+        assertEquals(CLAUDE_VERBS.indexOf("Schlepping") - 1, CLAUDE_VERBS.indexOf("Scheming"))
     }
 }

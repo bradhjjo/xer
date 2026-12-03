@@ -27,8 +27,10 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,6 +55,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
@@ -90,18 +93,26 @@ internal object ChatLook {
     val error = Color(0xffffa9a9)
     val working = Color(0xffda7757)
     val turnDone = Color(0xff98958e)
-    val workingShimmer = Color(0xffffb597)
 
-    val body = TextStyle(fontSize = 14.5.sp, lineHeight = 21.6.sp, color = text)
+    /** The chat font from Settings, or null for the phone's own; the chat's text styles and [ChatFontScope] use it. */
+    var font: FontFamily? by mutableStateOf(null)
+
+    val body get() = TextStyle(fontFamily = font, fontSize = 14.5.sp, lineHeight = 21.6.sp, color = text)
     /** The Claude app draws its working verb and turn-done line a little larger than the transcript. */
-    val workingLine = TextStyle(fontSize = 15.4.sp, lineHeight = 23.sp, color = working)
+    val workingLine get() = TextStyle(fontFamily = font, fontSize = 15.1.sp, lineHeight = 23.sp, color = working)
     /** Tool rows ("Ran 2 commands ›") are set about a tenth smaller than the transcript, as in the Claude app. */
-    val toolLine = TextStyle(fontSize = 13.sp, lineHeight = 19.4.sp, color = text)
-    val turnDoneLine = TextStyle(fontSize = 15.6.sp, lineHeight = 23.2.sp, color = turnDone)
+    val toolLine get() = TextStyle(fontFamily = font, fontSize = 13.sp, lineHeight = 19.4.sp, color = text)
+    val turnDoneLine get() = TextStyle(fontFamily = font, fontSize = 15.6.sp, lineHeight = 23.2.sp, color = turnDone)
     val code get() = TextStyle(fontFamily = RexFonts.monoFamily(), fontSize = 11.5.sp, lineHeight = 15.8.sp, color = codeText, fontFeatureSettings = NO_LIGATURES)
     val inlineCode get() = SpanStyle(fontFamily = RexFonts.monoFamily(), fontSize = 13.sp, color = Color(0xff80a6d4), fontFeatureSettings = NO_LIGATURES)
     /** JetBrains Mono joins => into one arrow; the Claude app shows the characters. */
     const val NO_LIGATURES = "liga 0, calt 0"
+}
+
+/** Gives text inside, styled or not, the chat font from Settings. */
+@Composable
+internal fun ChatFontScope(content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalTextStyle provides LocalTextStyle.current.merge(TextStyle(fontFamily = ChatLook.font)), content = content)
 }
 
 @Composable

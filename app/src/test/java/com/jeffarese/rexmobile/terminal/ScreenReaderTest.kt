@@ -670,6 +670,8 @@ class ScreenReaderTest {
         assertTrue(fixture("claude-working-3").interruptible) // "✽ Lollygagging… (1s · ↓ 4 tokens)"
         assertEquals("Combobulating…", fixture("claude-working").claudeSpinnerVerb)
         assertEquals("Lollygagging…", fixture("claude-working-3").claudeSpinnerVerb)
+        assertEquals("(1s · thinking with medium effort)", fixture("claude-working").claudeSpinnerStatus)
+        assertEquals("(1s · ↓ 4 tokens)", fixture("claude-working-3").claudeSpinnerStatus)
         assertFalse(fixture("claude-idle-manual").interruptible) // "✻ Churned for 2s · done 1:32 AM"
         assertFalse(fixture("claude-after-esc").interruptible)
         // Claude Code hides the spinner while a reply streams in, so this screen can't tell.

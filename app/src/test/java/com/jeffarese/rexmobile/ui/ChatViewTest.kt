@@ -136,6 +136,10 @@ class ChatViewTest {
         condition()
     }
 
+    /** The Claude verb the working line shows, which starts at random. */
+    private fun shownVerb(): String =
+        CLAUDE_VERBS.map { "$it…" }.first { rule.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }
+
     @Test
     fun menuAndPaletteShareTheChatAndPreserveTheViewportAndDraft() = withTerminal { fixture ->
         val remote = fixture.terminal
@@ -416,9 +420,10 @@ class ChatViewTest {
         )))
         val scroll = LazyListState()
         rule.setContent { RexTheme { ChatView(state, scroll, true, {}, null, Modifier.fillMaxSize()) } }
-        listOf("A bold question", "Bullet", "First", "echo hi", "Agent notice", "Working…").forEach {
+        listOf("A bold question", "Bullet", "First", "echo hi", "Agent notice").forEach {
             rule.onNodeWithText(it).assertIsDisplayed()
         }
+        rule.onNodeWithText(shownVerb()).assertIsDisplayed()
         rule.onNodeWithText("and a link", substring = true).assertIsDisplayed()
         val runningRow = rule.onNode(hasText("Running") and hasClickAction())
         runningRow.performClick()
@@ -583,8 +588,8 @@ class ChatViewTest {
     }
 
     @Test
-    fun claudeVerbFollowsTheScreenAndGivesWayToLoggedTiming() {
-        val screen = mutableStateOf(ScreenInfo(claudeSpinnerVerb = "Scheming…"))
+    fun claudeLineCyclesVerbsShowsThinkingAndGivesWayToLoggedTiming() {
+        val screen = mutableStateOf(ScreenInfo(claudeSpinnerVerb = "Zzzing…"))
         val scroll = LazyListState()
         var agent by mutableStateOf("claude")
         var working by mutableStateOf(true)
@@ -594,13 +599,14 @@ class ChatViewTest {
             ChatView(ChatFeedState(ChatFeedStatus.Live, agent = agent, items = items), scroll, working,
                 {}, null, Modifier.fillMaxSize(), screen = screen, awaitingApproval = awaitingApproval)
         } }
-        rule.onNodeWithText("Scheming…").assertIsDisplayed()
+        // The app's own verbs, not the terminal's.
+        rule.onNodeWithText("Zzzing…").assertDoesNotExist()
+        rule.onNodeWithText(shownVerb()).assertIsDisplayed()
         rule.onNodeWithText("Worked 39s · thought for 6s", substring = true).assertDoesNotExist()
-        rule.runOnIdle { screen.value = ScreenInfo(claudeSpinnerVerb = "Lollygagging…") }
-        rule.onNodeWithText("Lollygagging…").assertIsDisplayed()
-        rule.runOnIdle { screen.value = ScreenInfo() }
-        rule.onNodeWithText("Working…").assertIsDisplayed()
-        rule.runOnIdle { screen.value = ScreenInfo(claudeSpinnerVerb = "Lollygagging…") }
+        rule.runOnIdle { screen.value = ScreenInfo(claudeSpinnerStatus = "(1m 26s · ↓ 2.1k tokens · thinking)") }
+        rule.onNodeWithText("1m 26s · thinking…").assertIsDisplayed()
+        rule.runOnIdle { screen.value = ScreenInfo(claudeSpinnerStatus = "(1m 27s · thought for 1s)") }
+        rule.onNodeWithText("1m 27s · thought for 1s").assertIsDisplayed()
         rule.runOnIdle { agent = "codex" }
         rule.onNodeWithText("Working…").assertIsDisplayed()
         rule.runOnIdle {
@@ -627,10 +633,10 @@ class ChatViewTest {
                 screen = screen, backgroundTask = task)
         } }
 
-        rule.onNodeWithText("Perusing…").assertIsDisplayed()
+        val verb = shownVerb()
         rule.onNodeWithText("1 running task").assertIsDisplayed()
         rule.runOnIdle { working = false }
-        rule.onNodeWithText("Perusing…").assertDoesNotExist()
+        rule.onNodeWithText(verb).assertDoesNotExist()
         rule.onNodeWithText("1 running task").assertIsDisplayed().performClick()
         rule.runOnIdle {
             assertTrue(openedTerminal)
