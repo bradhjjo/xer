@@ -56,6 +56,7 @@ import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
@@ -301,6 +302,7 @@ internal fun CommandPalette(
                 ) {
                     Column {
                         val focus = remember { FocusRequester() }
+                        val focusManager = LocalFocusManager.current
                         val keyboard = LocalSoftwareKeyboardController.current
                         OutlinedTextField(
                             query, { if (!closing) query = it },
@@ -316,9 +318,15 @@ internal fun CommandPalette(
                                 focusedPlaceholderColor = Rex.textDim, unfocusedPlaceholderColor = Rex.textDim,
                             ),
                         )
-                        LaunchedEffect(Unit) {
-                            focus.requestFocus()
-                            keyboard?.show()
+                        LaunchedEffect(closing) {
+                            // This search owns a separate dialog window until the exit finishes.
+                            if (closing) {
+                                keyboard?.hide()
+                                focusManager.clearFocus(force = true)
+                            } else {
+                                focus.requestFocus()
+                                keyboard?.show()
+                            }
                         }
                         AnimatedContent(
                             results, Modifier.weight(1f, fill = false), contentKey = { it.isEmpty() },

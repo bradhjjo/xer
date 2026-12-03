@@ -49,6 +49,7 @@ internal fun chatHeaderHeight() = with(LocalDensity.current) {
 internal fun ChatHeader(
     title: String,
     session: String,
+    program: String,
     onBack: () -> Unit,
     onOverview: () -> Unit,
     onPalette: (() -> Unit)?,
@@ -58,6 +59,7 @@ internal fun ChatHeader(
     backgroundTask: String? = null,
     gauge: AgentGauge? = null,
     onUsage: () -> Unit = {},
+    paneCount: Int = 1,
     menu: @Composable () -> Unit,
 ) {
     val compact = chatLandscape()
@@ -71,19 +73,29 @@ internal fun ChatHeader(
         Box(
             Modifier.weight(1f).padding(start = 12.dp, end = 8.dp)
                 .clickable(role = Role.Button, onClickLabel = "Open tab overview", onClick = onOverview)
-                .semantics { if (workingColor != null) stateDescription = "Working" },
+                .semantics {
+                    if (paneCount > 1) {
+                        stateDescription = if (workingColor != null) "Working, $paneCount panes" else "$paneCount panes"
+                    } else if (workingColor != null) {
+                        stateDescription = "Working"
+                    }
+                },
             contentAlignment = Alignment.CenterStart,
         ) {
-            if (compact) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    ChatTitle(title, workingColor, Modifier.weight(2f, fill = false))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (paneCount > 1) {
+                    TopBarProgramIcon(program, paneCount)
+                    Box(Modifier.width(8.dp))
+                }
+                if (compact) {
+                    ChatTitle(title, Modifier.weight(2f, fill = false))
                     Box(Modifier.width(12.dp))
                     ChatSession(session, Modifier.weight(1f, fill = false))
-                }
-            } else {
-                Column {
-                    ChatTitle(title, workingColor)
-                    ChatSession(session)
+                } else {
+                    Column {
+                        ChatTitle(title)
+                        ChatSession(session)
+                    }
                 }
             }
         }
@@ -101,9 +113,9 @@ internal fun ChatHeader(
 }
 
 @Composable
-private fun ChatTitle(title: String, workingColor: Color?, modifier: Modifier = Modifier) {
+private fun ChatTitle(title: String, modifier: Modifier = Modifier) {
     TitleText(title, color = ChatLook.text, fontSize = 16.sp, fontWeight = FontWeight.Medium,
-        modifier = modifier, maxLines = 1, overflow = TextOverflow.Ellipsis, workingColor = workingColor)
+        modifier = modifier, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable

@@ -9,13 +9,18 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -131,6 +136,24 @@ class TerminalScreenTest {
     }
 
     @Test
+    fun theTitleAnnouncesTerminalPanesWithoutMovingWhenAPaneCloses() {
+        val state = openTwoPaneTab()
+        val title = rule.onNodeWithText("Named tab")
+        val paneHint = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "2 panes")
+        title.assert(paneHint)
+        val before = rule.onNodeWithText("Named tab", useUnmergedTree = true).getUnclippedBoundsInRoot()
+
+        val session = state.value.views.getValue("session")
+        val tab = session.windows!!.first()
+        val layer = tab.layers!!.single()
+        val singlePane = tab.copy(layers = listOf(layer.copy(blocks = layer.blocks!!.filter { it.blockId != "b" })))
+        state.update { it.copy(views = mapOf("session" to session.copy(windows = listOf(singlePane)))) }
+
+        rule.onNode(paneHint).assertDoesNotExist()
+        assertEquals(before, rule.onNodeWithText("Named tab", useUnmergedTree = true).getUnclippedBoundsInRoot())
+    }
+
+    @Test
     fun theTitleOpensTheOverviewOverTheTerminalAndCloseLeavesIt() {
         openTwoPaneTab()
         rule.onNodeWithText("Named tab").performClick()
@@ -222,6 +245,7 @@ class TerminalScreenTest {
         rule.mainClock.advanceTimeBy(100)
         second.assertIsSelected()
         map.assertIsDisplayed()
+        map.assertWidthIsEqualTo(50.dp).assertHeightIsEqualTo(32.dp)
         rule.onNodeWithTag("terminal-outgoing").assertExists()
         rule.onNodeWithTag("terminal-cover").assertExists()
 
@@ -231,7 +255,9 @@ class TerminalScreenTest {
         rule.mainClock.advanceTimeBy(800)
         first.assertIsSelected()
         map.assertIsDisplayed()
-        rule.mainClock.advanceTimeBy(600)
+        rule.mainClock.advanceTimeBy(450)
+        map.assertExists()
+        rule.mainClock.advanceTimeBy(Motion.FADE_MS.toLong())
         map.assertDoesNotExist()
 
         first.performClick()

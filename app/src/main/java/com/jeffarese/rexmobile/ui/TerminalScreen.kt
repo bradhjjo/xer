@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -399,7 +400,7 @@ internal fun TerminalScreen(
 
     val modifiers = remember { StickyModifiers() }
     viewport.onModifiersConsumed = { modifiers.clear() }
-    viewport.onTap = { if (directTyping && !chatShown) viewport.showKeyboard() }
+    viewport.onTap = { if (active && directTyping && !chatShown) viewport.showKeyboard() }
     // Esc from a hardware keyboard goes to the server as a key, encoded for the program's keyboard mode.
     viewport.onRemoteKey = terminal?.let { t ->
         { key: RemoteKey -> if (active && !chatShown && !paneSwitch.inputBlocked) t.sendKey(key) }
@@ -736,6 +737,7 @@ internal fun TerminalScreen(
                 title = win?.let { windowTitle(it, tabMeta) } ?: "Terminal",
                 session = sessionLabel?.takeIf { it.isNotBlank() } ?: sid,
                 program = programOf(tabMeta),
+                paneCount = blockIds.size,
                 workingColor = workingTitleColor(meta.takeIf {
                     live && active && !overviewShown &&
                         (!chatShown || working || backgroundTaskLabel(live, isClaude, info.value, status) == null)
@@ -818,6 +820,7 @@ internal fun TerminalScreen(
             }
         }
 
+        val claudePicker = rememberClaudePicker(model, blockId, info, chat?.agent?.let { it == "claude" } ?: isClaude)
         AnimatedContent(chatShown, transitionSpec = { Motion.crossFade() }, label = "pane input") { showChat ->
             if (showChat && chatPane != null) {
                 when (chat?.status) {
@@ -826,7 +829,9 @@ internal fun TerminalScreen(
                     else -> ChatBottom(chatPane, chatInput, chatShown && active,
                         awaitingApproval = chatShown && live && !syncing && acceptsInput && !catchingUp &&
                             info.value.prompt?.claudeQuestion == false,
-                        working = working, screen = info.value)
+                        working = working, screen = info.value,
+                        picker = claudePicker.takeIf { chat?.agent?.let { it == "claude" } ?: isClaude },
+                        pickerEnabled = waiting == null && !catchingUp && chatInput.canStop(info.value))
 
                 }
             } else InputPanel(
@@ -834,6 +839,7 @@ internal fun TerminalScreen(
                 model = model,
                 controls = controls,
                 info = info,
+                claudePicker = claudePicker,
                 isClaude = isClaude,
                 working = working,
                 directTyping = directTyping,
@@ -949,10 +955,12 @@ internal fun TerminalTopBar(
     backgroundTask: String? = null,
     gauge: AgentGauge? = null,
     onUsage: () -> Unit = {},
+    paneCount: Int = 1,
     menu: @Composable () -> Unit = {},
 ) {
     if (chat) {
-        ChatHeader(title, session, onBack, onOverview, onPalette, onMore, modifier, workingColor, backgroundTask, gauge, onUsage, menu)
+        ChatHeader(title, session, program, onBack, onOverview, onPalette, onMore, modifier, workingColor,
+            backgroundTask, gauge, onUsage, paneCount, menu)
         return
     }
     Row(
@@ -970,16 +978,22 @@ internal fun TerminalTopBar(
         Row(
             Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(12.dp)).background(Rex.bg)
                 .clickable(role = Role.Button, onClickLabel = titleLabel, onClick = onOverview)
-                .semantics { if (workingColor != null) stateDescription = "Working" }
+                .semantics {
+                    if (paneCount > 1) {
+                        stateDescription = if (workingColor != null) "Working, $paneCount panes" else "$paneCount panes"
+                    } else if (workingColor != null) {
+                        stateDescription = "Working"
+                    }
+                }
                 .padding(horizontal = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ProgramIcon(program, size = 28.dp)
+            TopBarProgramIcon(program, paneCount)
             Column(Modifier.weight(1f)) {
                 TitleText(
                     title, color = Rex.text, fontWeight = FontWeight.SemiBold,
-                    fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, workingColor = workingColor,
+                    fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TitleText(
@@ -1000,6 +1014,36 @@ internal fun TerminalTopBar(
             menu()
         }
     }
+}
+
+/** The backing cards peek into the row's existing spacing without moving the title. */
+@Composable
+internal fun TopBarProgramIcon(program: String, paneCount: Int) {
+    val size = 28.dp
+    val layers = stackLayers(paneCount)
+    if (layers == 0) {
+        ProgramIcon(program, size = size)
+    } else {
+        val shape = RoundedCornerShape(size * 0.27f)
+        Box(Modifier.size(size)) {
+            for (layer in layers downTo 1) {
+                val offset = 3.dp * layer
+                Box(
+                    Modifier.offset(x = offset, y = -offset).size(size)
+                        .background(Rex.surfaceHigh.copy(alpha = 0.7f), shape)
+                        .border(1.dp, Rex.divider.copy(alpha = 0.6f), shape),
+                )
+            }
+            ProgramIcon(program, size = size)
+        }
+    }
+}
+
+/** A tab with multiple panes shows up to two backing cards. */
+internal fun stackLayers(paneCount: Int): Int = when {
+    paneCount <= 1 -> 0
+    paneCount == 2 -> 1
+    else -> 2
 }
 
 internal suspend fun renameTab(context: Context, conn: HostConnection, sessionId: String, windowId: String, label: String) {
@@ -1165,6 +1209,7 @@ internal fun InputPanel(
     shell: Boolean = false,
     composerFocus: FocusRequester? = null,
     onTyped: () -> Unit = {},
+    claudePicker: ClaudePickerState = rememberClaudePicker(model, blockId, info, isClaude),
 ) {
     var draft by remember(blockId) {
         val saved = blockId?.let { model.drafts[it] }.orEmpty()
@@ -1182,19 +1227,14 @@ internal fun InputPanel(
     val menuOpen by remember(info) {
         derivedStateOf { info.value.prompt?.let { it.kind == ScreenPrompt.Kind.MENU && !it.awaitsText() } == true }
     }
-    // Claude's mode and effort as last known for this block, kept while a dialog hides its footer.
+    // Keep Claude’s last permission mode while a dialog hides its footer.
     var lastMode by remember(blockId) { mutableStateOf(blockId?.let { model.modes[it] }) }
-    var lastEffort by remember(blockId) { mutableStateOf(blockId?.let { model.efforts[it] }) }
     LaunchedEffect(blockId, info) {
         snapshotFlow { info.value }.collect { i ->
             if (i.prompt != null) return@collect
             i.claudeMode?.let { m ->
                 lastMode = m
                 if (blockId != null) model.modes[blockId] = m
-            }
-            i.claudeEffort?.let { e ->
-                lastEffort = e
-                if (blockId != null) model.efforts[blockId] = e
             }
         }
     }
@@ -1203,10 +1243,7 @@ internal fun InputPanel(
     fun send(text: String): Boolean {
         if (!ready || (text.isNotEmpty() && menuOpen)) return false
         controls.submit(text)
-        effortSetBy(text)?.let { level ->
-            lastEffort = level
-            if (blockId != null) model.efforts[blockId] = level
-        }
+        if (isClaude) claudePicker.sent(text)
         return true
     }
     // A command that ends the conversation, or Claude itself, waiting for the user to confirm it, and
@@ -1265,7 +1302,7 @@ internal fun InputPanel(
             val covered = info.value.prompt != null
             ClaudeBar(
                 mode = stripValue(info.value.claudeMode, lastMode, covered),
-                effort = stripValue(info.value.claudeEffort, lastEffort, covered),
+                effort = claudePicker.effort,
                 onCycleMode = { if (sendEnabled) controls.cycleMode() },
                 onEffort = { send("/effort $it") },
                 onCommand = ::command,

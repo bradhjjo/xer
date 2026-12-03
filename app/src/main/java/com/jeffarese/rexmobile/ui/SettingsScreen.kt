@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -194,7 +195,7 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
     }
 
     transition.AnimatedContent(
-        modifier = Modifier.fillMaxSize().background(Rex.bg),
+        modifier = Modifier.fillMaxSize().background(Rex.bg).imePadding(),
         transitionSpec = {
             if (targetState != null) {
                 (slideInHorizontally(tween(Motion.PUSH_MS)) { it / 3 } + fadeIn(tween(Motion.ENTER_MS))) togetherWith fadeOut(Motion.fade())
@@ -1080,7 +1081,6 @@ private val NOTICES = listOf(
     "D2Coding" to "Copyright 2015 NAVER Corporation. SIL Open Font License 1.1, below.",
     "Jetendard" to "Copyright 2026 Jung Woong Park, from JetBrains Mono, Nerd Fonts and Pretendard. SIL Open Font License 1.1, below.",
     "JetBrains Mono, as JetBrainsMono Nerd Font Mono" to "SIL Open Font License 1.1, below. Nerd Fonts' patching is MIT licensed.",
-    "Instrument Serif" to "Copyright 2022 The Instrument Serif Project Authors. SIL Open Font License 1.1, below.",
     "Noto Sans Symbols, Symbols 2 and Math" to "SIL Open Font License 1.1. Copyright The Noto Project Authors.",
     "libghostty-vt, from Ghostty" to "MIT License, below, with what is built into it.",
     "Termux terminal-emulator and terminal-view" to "Apache License 2.0. Its view, gestures, soft keyboard input and text selection, changed to draw a Rex server's terminal through libghostty-vt.",
@@ -1099,7 +1099,7 @@ private fun LicensesPage(onBack: () -> Unit) {
     val texts = remember {
         listOf(
             "licenses/ENGINE-LICENSES.txt", "licenses/GLYPH-LICENSES.txt", "licenses/FONT-LICENSE-OFL.txt",
-            "licenses/D2CODING-OFL.txt", "licenses/JETENDARD-OFL.txt", "licenses/INSTRUMENT-SERIF-OFL.txt",
+            "licenses/D2CODING-OFL.txt", "licenses/JETENDARD-OFL.txt",
         ).mapNotNull { name ->
             runCatching { context.assets.open(name).bufferedReader().use { it.readText() } }.getOrNull()?.let(::reflow)
         }

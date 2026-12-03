@@ -33,6 +33,8 @@ data class ScreenInfo(
     val claudeTaskTurnActive: Boolean? = null,
     /** Positive count of background shells from the live footer, not from scrollback. */
     val claudeBackgroundShells: Int? = null,
+    /** Claude Code’s model display name, when visible on screen. */
+    val claudeModel: String? = null,
 )
 
 /**
@@ -458,6 +460,7 @@ object ScreenReader {
             prompt = readPreviewQuestion(lines, rows, style) ?: readMenu(rows, style) ?: yesNoLine?.let(::readYesNo),
             claudeMode = footer.firstNotNullOfOrNull(::modeOf),
             claudeEffort = effortOf(rows.map { it.text }, bottom, footer),
+            claudeModel = modelOf(rows.map { it.text }, footer),
             interruptible = spinner != null || bottom.any { it.contains("esc to interrupt", ignoreCase = true) },
             claudeInput = box?.let { inputOf(rows, it, style) },
             claudeSuggestion = box?.let { suggestionOf(rows, it, style) },
@@ -1058,6 +1061,20 @@ object ScreenReader {
             ?: bottom.asReversed().firstNotNullOfOrNull { WITH_EFFORT.find(it)?.groupValues?.get(1) }
             ?: footer.firstNotNullOfOrNull { AT_EFFORT.find(it)?.groupValues?.get(1) }
             ?: all.asReversed().firstNotNullOfOrNull { WITH_EFFORT.find(it)?.groupValues?.get(1) }
+
+    private const val MODEL_NAME = """(?:Claude\s+)?((?:Opus|Sonnet|Haiku|Fable)(?:\s+\d+(?:\.\d+)*)?)"""
+    private val MODEL_CONFIRMATION = Regex("""^\s*(?:[⎿╰└│]\s*)?Set model to\s+`?$MODEL_NAME\b""", RegexOption.IGNORE_CASE)
+    private val MODEL_STATUS = Regex("""(?:^\s*(?:[│┃]\s*)?(?:Model:\s*)?|[·|│]\s*)$MODEL_NAME(?:\s*\([^)]*context\))?@(?:$LEVELS|auto)\b""", RegexOption.IGNORE_CASE)
+    private val MODEL_LABEL = Regex("""^\s*(?:[│┃⎿]\s*)?Model:\s*$MODEL_NAME\b""", RegexOption.IGNORE_CASE)
+    private val MODEL_BANNER = Regex("""^\s*(?:[│┃║▐▝▜█▀▛▟▌▄▘]+\s*)?$MODEL_NAME\s*(?:\([^)]*context\)|·\s*Claude\b|with (?:$LEVELS) effort\b)""", RegexOption.IGNORE_CASE)
+
+    /** Prefer recent model confirmations to the footer or an older welcome banner. */
+    private fun modelOf(rows: List<String>, footer: List<String>): String? =
+        rows.asReversed().firstNotNullOfOrNull { MODEL_CONFIRMATION.find(it)?.groupValues?.get(1) }
+            ?: footer.firstNotNullOfOrNull { MODEL_STATUS.find(it)?.groupValues?.get(1) }
+            ?: rows.asReversed().firstNotNullOfOrNull {
+                (MODEL_LABEL.find(it) ?: MODEL_BANNER.find(it))?.groupValues?.get(1)
+            }
 
     // ---- Claude Code's input box ----
 

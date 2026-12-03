@@ -13,7 +13,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.takeOrElse
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
@@ -22,6 +21,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
+import com.jeffarese.rexmobile.model.BlockMeta
+import com.jeffarese.rexmobile.rex.ProgramStatus
 
 private const val BRAILLE_CELL = "braille-cell"
 private val brailleRuns = Regex("[\u2800-\u28ff]+")
@@ -36,30 +37,29 @@ internal fun TitleText(
     fontWeight: FontWeight? = null,
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Clip,
-    workingColor: Color? = null,
 ) {
     val inlineTitle = remember(text) { inlineBrailleTitle(text) }
-    val mode = if (workingColor == null) TitleInk.Base else {
-        val context = LocalContext.current
-        titleInk(working = true, animationsOff = remember(context) { animationsOff(context) })
-    }
-    val shimmer = if (mode == TitleInk.AnimatedAccent) remember { TitleShimmer() } else null
-    val titleModifier = shimmer?.modifier(modifier, workingColor!!) ?: modifier
-    val titleColor = if (mode == TitleInk.StaticAccent) workingColor!! else color
-    val onLayout = remember(shimmer) { shimmer?.let { it::onTextLayout } }
     if (inlineTitle == null) {
-        Text(text, titleModifier, color = titleColor, fontSize = fontSize, fontWeight = fontWeight,
-            maxLines = maxLines, overflow = overflow, onTextLayout = onLayout)
+        Text(text, modifier, color = color, fontSize = fontSize, fontWeight = fontWeight,
+            maxLines = maxLines, overflow = overflow)
         return
     }
     val ambientColor = LocalContentColor.current
     val styleColor = LocalTextStyle.current.color
-    val ink = titleColor.takeOrElse { styleColor.takeOrElse { ambientColor } }
+    val ink = color.takeOrElse { styleColor.takeOrElse { ambientColor } }
     val cells = remember(ink) {
         mapOf(BRAILLE_CELL to InlineTextContent(braillePlaceholder) { BrailleCell(it.single(), ink) })
     }
-    Text(inlineTitle, titleModifier, color = titleColor, fontSize = fontSize, fontWeight = fontWeight,
-        maxLines = maxLines, overflow = overflow, inlineContent = cells, onTextLayout = onLayout ?: {})
+    Text(inlineTitle, modifier, color = color, fontSize = fontSize, fontWeight = fontWeight,
+        maxLines = maxLines, overflow = overflow, inlineContent = cells)
+}
+
+/** The working record supplies the colour even when a different pane leads a split tab's title. */
+@Composable
+internal fun workingTitleColor(meta: BlockMeta?, work: ProgramStatus? = meta?.statuses?.firstOrNull { it.state == "working" }): Color? {
+    work ?: return null
+    val app = work.effectiveApp ?: work.app ?: programOf(meta)
+    return if (app.startsWith("claude", ignoreCase = true)) Color(217, 119, 87) else Rex.working
 }
 
 // Use the surrounding text's metrics and preserve each original character as its alternate text.

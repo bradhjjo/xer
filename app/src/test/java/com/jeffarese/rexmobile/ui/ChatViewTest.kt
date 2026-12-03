@@ -261,7 +261,7 @@ class ChatViewTest {
     }
 
     @Test
-    fun chatTitleUsesTheSameWorkingAccentAsTerminalWithAnimationsOff() {
+    fun terminalAndChatTitlesKeepBaseInkAndWorkingSemanticsWithAnimationsOff() {
         val resolver = ApplicationProvider.getApplicationContext<RexMobileApp>().contentResolver
         val key = Settings.Global.ANIMATOR_DURATION_SCALE
         val original = Settings.Global.getString(resolver, key)
@@ -280,16 +280,50 @@ class ChatViewTest {
                     .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
                 return layouts.single().layoutInput.style.color
             }
-            assertEquals(accent, titleColor())
+            fun assertWorking() {
+                rule.onNodeWithText("Session title")
+                    .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Working"))
+            }
+            assertEquals(Rex.palette.text, titleColor())
+            assertWorking()
             rule.runOnIdle { chat = true }
-            assertEquals(accent, titleColor())
-            rule.onNodeWithText("Session title")
-                .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Working"))
+            assertEquals(ChatLook.text, titleColor())
+            assertWorking()
             rule.runOnIdle { workingColor = null }
             assertEquals(ChatLook.text, titleColor())
         } finally {
             Settings.Global.putString(resolver, key, original)
         }
+    }
+
+    @Test
+    fun portraitChatHeaderShowsTheStackOnlyForMultiplePanes() = checkMultiPaneChatHeader(compact = false)
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w832dp-h384dp-land-xxhdpi")
+    fun landscapeChatHeaderShowsTheStackOnlyForMultiplePanes() = checkMultiPaneChatHeader(compact = true)
+
+    private fun checkMultiPaneChatHeader(compact: Boolean) {
+        var paneCount by mutableStateOf(1)
+        var opened = 0
+        rule.setContent { RexTheme {
+            TerminalTopBar("Session title", "Desk", "claude", {}, { opened++ }, null, {},
+                chat = true, paneCount = paneCount)
+        } }
+        val title = rule.onNodeWithText("Session title", useUnmergedTree = true)
+        val session = rule.onNodeWithText("Desk", useUnmergedTree = true)
+        val before = title.getUnclippedBoundsInRoot()
+        val paneHint = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "3 panes")
+        rule.onNode(paneHint).assertDoesNotExist()
+        rule.runOnIdle { paneCount = 3 }
+        val after = title.getUnclippedBoundsInRoot()
+        assertTrue(after.left > before.left)
+        if (compact) assertTrue(session.getUnclippedBoundsInRoot().left > after.right)
+        else assertTrue(session.getUnclippedBoundsInRoot().top >= after.bottom)
+        rule.onNode(hasText("Session title") and paneHint).performClick()
+        assertEquals(1, opened)
+        rule.runOnIdle { paneCount = 1 }
+        assertEquals(before, title.getUnclippedBoundsInRoot())
     }
 
     @Test
@@ -309,7 +343,7 @@ class ChatViewTest {
                             ChatItem("reply", role = "assistant", text = "Transcript message"),
                         )), LazyListState(), false, {}, null,
                             Modifier.fillMaxSize().padding(top = chatHeaderHeight()), composerUnderlay = true)
-                        ChatHeader("Permission safety", "Demo", {}, {}, null, {}, Modifier, null) {}
+                        ChatHeader("Permission safety", "Demo", "claude", {}, {}, null, {}, Modifier, null) {}
                     }
                     ChatComposer(pane, enabled = true, working = false,
                         stopEnabled = false, onStop = {})
@@ -471,6 +505,36 @@ class ChatViewTest {
         rule.onNodeWithText("2 tools").assertDoesNotExist()
         rule.onNodeWithText("Read 1 file, ran 1 command").performClick()
         rule.onNodeWithText("2 tools").assertIsDisplayed()
+    }
+
+    @Test
+    fun answeredQuestionsBreakUpGroupedToolsWithoutReplacingPendingOrDeclinedRows() {
+        val pending = ChatItem("question", role = "tool", tool = ChatTool(
+            "AskUserQuestion", inputDetail = """{"questions":[{"question":"Pick a colour?"}]}""", status = "running",
+        ))
+        val before = ChatItem("read", role = "tool", tool = ChatTool("Read", "palette.txt", status = "completed"))
+        val after = ChatItem("edit", role = "tool", tool = ChatTool("Edit", "theme.kt", status = "completed"))
+        var state by mutableStateOf(ChatFeedState(ChatFeedStatus.Live, items = listOf(before, pending, after)))
+        val scroll = LazyListState()
+        rule.setContent { RexTheme { ChatView(state, scroll, false, {}, null, Modifier.fillMaxSize()) } }
+        rule.onNodeWithText("Running").assertIsDisplayed()
+        rule.onNodeWithText("Questions").assertDoesNotExist()
+
+        rule.runOnIdle {
+            val answered = pending.tool!!.copy(status = "completed",
+                outputDetail = """User has answered your questions: "Pick a colour?"="Blue" user notes: Use it for text.""")
+            state = state.copy(items = listOf(before, pending.copy(tool = answered), after))
+        }
+        val labels = listOf("palette.txt", "Questions", "Pick a colour?", "Blue", "Use it for text.", "theme.kt")
+        val tops = labels.map { rule.onNodeWithText(it, substring = true).assertIsDisplayed().getUnclippedBoundsInRoot().top }
+        assertTrue(tops.zipWithNext().all { (a, b) -> a < b })
+        rule.onNodeWithText("Running").assertDoesNotExist()
+
+        rule.runOnIdle {
+            state = state.copy(items = listOf(pending.copy(tool = pending.tool!!.copy(status = "denied"))))
+        }
+        rule.onNodeWithText("AskUserQuestion · denied").assertIsDisplayed()
+        rule.onNodeWithText("Questions").assertDoesNotExist()
     }
 
     @Test

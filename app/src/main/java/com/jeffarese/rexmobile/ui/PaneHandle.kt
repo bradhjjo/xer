@@ -32,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -128,8 +129,10 @@ internal fun PaneMap(
             }
         }
         Canvas(
-            Modifier.size(width = 72.dp, height = 46.dp).clip(RoundedCornerShape(8.dp)).background(Rex.surfaceHigh)
-                .padding(4.dp).semantics { contentDescription = "Pane map" },
+            Modifier.size(width = 50.dp, height = 32.dp)
+                .alpha(0.5f)
+                .clip(RoundedCornerShape(6.dp)).background(Rex.surfaceHigh)
+                .semantics { contentDescription = "Pane map" }.padding(3.dp),
         ) {
             val gap = 1.dp.toPx()
             panes.forEach { (id, rect) ->
@@ -138,7 +141,7 @@ internal fun PaneMap(
                     color = colors.getValue(id),
                     topLeft = Offset(x.toFloat() * size.width + gap / 2, y.toFloat() * size.height + gap / 2),
                     size = Size((w.toFloat() * size.width - gap).coerceAtLeast(0f), (h.toFloat() * size.height - gap).coerceAtLeast(0f)),
-                    cornerRadius = CornerRadius(3.dp.toPx()),
+                    cornerRadius = CornerRadius(2.dp.toPx()),
                 )
             }
         }

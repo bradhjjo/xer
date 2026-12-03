@@ -16,13 +16,16 @@ internal fun ChatBottom(
     awaitingApproval: Boolean,
     working: Boolean,
     screen: ScreenInfo,
+    picker: ClaudePickerState?,
+    pickerEnabled: Boolean,
 ) {
     // Keep the covered terminal's rows stable: resizing it would redraw the live menu we answer.
     Box(if (awaitingApproval) Modifier.background(ChatLook.panel) else Modifier) {
         Box(if (awaitingApproval) Modifier.alpha(0f).clearAndSetSemantics { } else Modifier) {
             ChatComposer(pane, enabled && !awaitingApproval, working,
                 input.stopEnabled(screen, working), input::stop, input,
-                suggestion = screen.claudeSuggestion.takeIf { !working })
+                suggestion = screen.claudeSuggestion.takeIf { !working },
+                picker = picker, pickerEnabled = pickerEnabled)
         }
     }
 }

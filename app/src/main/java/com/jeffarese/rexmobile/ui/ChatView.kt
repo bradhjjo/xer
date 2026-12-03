@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -110,6 +111,7 @@ import com.jeffarese.rexmobile.chat.ChatImage
 import com.jeffarese.rexmobile.chat.ChatImageSource
 import com.jeffarese.rexmobile.chat.ChatItem
 import com.jeffarese.rexmobile.chat.ChatTool
+import com.jeffarese.rexmobile.chat.answeredQuestions
 import com.jeffarese.rexmobile.chat.latestTurnDone
 import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.tts.ReadAloudController
@@ -123,6 +125,8 @@ import com.jeffarese.rexmobile.rex.StreamState
 import com.jeffarese.rexmobile.rex.TerminalUploadFile
 import com.jeffarese.rexmobile.model.HostConnection
 import com.jeffarese.rexmobile.model.ConnStatus
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.IOException
@@ -300,7 +304,7 @@ private fun ChatWorking(verb: String?, modifier: Modifier = Modifier, background
                 if (dot.r > 0.02f) drawCircle(ChatLook.working, radius = dot.r * unit, center = center + Offset(dot.x * unit, dot.y * unit))
             }
         }
-        ShimmerLabel(verb ?: "Working…", ChatLook.workingVerb, ChatLook.working, ChatLook.workingShimmer,
+        ShimmerLabel(verb ?: "Working…", ChatLook.workingLine, ChatLook.working, ChatLook.workingShimmer,
             if (backgroundTask == null) Modifier else Modifier.weight(1f, fill = false))
         if (backgroundTask != null) {
             Text("·", style = ChatLook.workingLine.copy(color = ChatLook.muted))
@@ -539,12 +543,22 @@ private fun ChatTranscript(
     val items = state.items
     val done = remember(items) { latestTurnDone(items) }
     val footerDone = if (working || awaitingApproval) null else done
+    val questions = remember(items) {
+        buildMap {
+            for (item in items) {
+                if (item.role == "tool") item.tool?.let(::answeredQuestions)?.let { put(item.id, it) }
+            }
+        }
+    }
     val rows = remember(items) {
         buildList<MutableList<ChatItem>> {
             for (item in items) {
                 val last = lastOrNull()
-                if (item.role == "tool" && item.tool != null && last?.first()?.let { it.role == "tool" && it.tool != null } == true) last.add(item)
-                else add(mutableListOf(item))
+                if (item.role == "tool" && item.tool != null && item.id !in questions &&
+                    last?.first()?.let { it.role == "tool" && it.tool != null && it.id !in questions } == true
+                ) {
+                    last.add(item)
+                } else add(mutableListOf(item))
             }
         }
     }
@@ -578,9 +592,14 @@ private fun ChatTranscript(
                 val previous = rows.getOrNull(position - 1)?.last()
                 val modifier = Modifier.padding(top = if (previous == null) 0.dp else entryGap(previous, row.first()))
                     .animateItem(Motion.fade(), Motion.size(), Motion.fade())
-                if (row.first().role == "tool" && row.first().tool != null) ChatToolRow(row.mapNotNull { it.tool }, modifier)
-                else ChatEntry(row.first(), !cramped && row.first().id in turnEnds, modifier, images,
-                    speech?.takeIf { it.answer.id == row.first().id }, speak) { openImage = it }
+                val first = row.first()
+                val answers = questions[first.id]
+                when {
+                    answers != null -> ChatQuestionsCard(answers, modifier)
+                    first.role == "tool" && first.tool != null -> ChatToolRow(row.mapNotNull { it.tool }, modifier)
+                    else -> ChatEntry(first, !cramped && first.id in turnEnds, modifier, images,
+                        speech?.takeIf { it.answer.id == first.id }, speak) { openImage = it }
+                }
             }
         }
         if (!atLatest) Box(
@@ -790,13 +809,16 @@ internal fun ChatComposer(
     input: ChatPaneInput? = null,
     /** Claude Code's suggested next prompt, shown grey in the empty field with a › that types it in. */
     suggestion: String? = null,
+    picker: ClaudePickerState? = null,
+    pickerEnabled: Boolean = false,
 ) {
     val context = LocalContext.current
     val attachments = rememberChatAttachmentDraft(pane)
     val scope = rememberCoroutineScope()
     val liveInput by rememberUpdatedState(input)
     val liveEnabled by rememberUpdatedState(enabled)
-    val editable = enabled && !attachments.uploading && !attachments.picking
+    var sendingCommand by remember(pane) { mutableStateOf(false) }
+    val editable = enabled && !attachments.uploading && !attachments.picking && !sendingCommand
     val compact = chatLandscape()
     val circleSize = if (compact) 30.dp else 36.dp
     val pillShape = RoundedCornerShape(28.dp)
@@ -826,12 +848,35 @@ internal fun ChatComposer(
         }
     }
     val send: () -> Unit = {
-        if (editable && input != null) {
+        if (editable && !sendingCommand && input != null) {
             attachments.job = scope.launch {
                 attachments.send(pane, check = input::sendProblem) { files, text, onPaste ->
                     input.send(files.map { it.upload(context.contentResolver) }, text, onPaste) {
                         liveEnabled && liveInput?.samePane(input) == true
                     }
+                    if (files.isEmpty()) picker?.sent(text)
+                }
+            }
+        }
+    }
+    val sendCommand: (String) -> Unit = { command ->
+        if (input != null && editable && pickerEnabled && !sendingCommand) {
+            sendingCommand = true
+            pane.error = null
+            scope.launch {
+                try {
+                    input.send(emptyList(), command, onPaste = {}) {
+                        liveEnabled && liveInput?.samePane(input) == true
+                    }
+                    picker?.sent(command)
+                } catch (e: TimeoutCancellationException) {
+                    pane.error = "The command timed out."
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    pane.error = e.message ?: "Couldn’t send the command."
+                } finally {
+                    sendingCommand = false
                 }
             }
         }
@@ -851,61 +896,75 @@ internal fun ChatComposer(
             pane.error = null
         }
         AttachmentChips(attachments, enabled)
-        Row(
+        val field: @Composable (Modifier) -> Unit = { modifier ->
+            Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+                val suggested = suggestion?.takeIf { pane.draft.isEmpty() && attachments.files.isEmpty() }
+                if (suggested != null) {
+                    Box(Modifier.padding(start = 8.dp).align(Alignment.CenterVertically).size(if (compact) 24.dp else 28.dp)
+                        .background(ChatLook.working.copy(alpha = 0.16f), CircleShape)
+                        .roundClickable("Use suggestion: $suggested", editable) { pane.draft = suggested; pane.error = null },
+                        contentAlignment = Alignment.Center) {
+                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "Use suggestion: $suggested", tint = ChatLook.working,
+                            modifier = Modifier.size(if (compact) 18.dp else 20.dp))
+                    }
+                }
+                BasicTextField(
+                    value = pane.draft,
+                    onValueChange = { if (!attachments.uploading) { pane.draft = it; pane.error = null } },
+                    enabled = enabled, readOnly = attachments.uploading, maxLines = if (compact) 1 else 5,
+                    textStyle = ChatLook.body.copy(fontSize = fieldSize, lineHeight = fieldLine),
+                    cursorBrush = SolidColor(ChatLook.text),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
+                    modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+                    decorationBox = { field ->
+                        Box {
+                            if (pane.draft.isEmpty()) Text(suggested ?: if (working) "Queue a message" else "Reply or hold to talk",
+                                style = ChatLook.body.copy(fontSize = fieldSize,
+                                lineHeight = fieldLine, color = ChatLook.composerHint), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            field()
+                        }
+                    },
+                )
+            }
+        }
+        Column(
             Modifier.fillMaxWidth().heightIn(min = if (compact) 36.dp else 56.dp)
                 .clip(pillShape).background(ChatLook.composer.copy(alpha = 0.96f)).border(1.dp, ChatLook.composerEdge, pillShape)
                 .padding(horizontal = 10.dp, vertical = if (compact) 1.dp else 10.dp),
-            verticalAlignment = Alignment.Bottom,
+            verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 8.dp, Alignment.CenterVertically),
         ) {
-            AttachmentMenu(pane, attachments) { open ->
-                ComposerCircle(Icons.Outlined.Add, "Add attachments", ChatLook.composerButton, ChatLook.plusIcon,
-                    editable, circleSize, onClick = open)
-            }
-            val suggested = suggestion?.takeIf { pane.draft.isEmpty() && attachments.files.isEmpty() }
-            if (suggested != null) {
-                Box(Modifier.padding(start = 8.dp).align(Alignment.CenterVertically).size(if (compact) 24.dp else 28.dp)
-                    .background(ChatLook.working.copy(alpha = 0.16f), CircleShape)
-                    .roundClickable("Use suggestion: $suggested", editable) { pane.draft = suggested; pane.error = null },
-                    contentAlignment = Alignment.Center) {
-                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "Use suggestion: $suggested", tint = ChatLook.working,
-                        modifier = Modifier.size(if (compact) 18.dp else 20.dp))
+            if (picker != null && !compact) field(Modifier.fillMaxWidth().heightIn(min = 26.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                AttachmentMenu(pane, attachments) { open ->
+                    ComposerCircle(Icons.Outlined.Add, "Add attachments", ChatLook.composerButton, ChatLook.plusIcon,
+                        editable, circleSize, onClick = open)
                 }
-            }
-            BasicTextField(
-                value = pane.draft,
-                onValueChange = { if (!attachments.uploading) { pane.draft = it; pane.error = null } },
-                enabled = enabled, readOnly = attachments.uploading, maxLines = if (compact) 1 else 5,
-                textStyle = ChatLook.body.copy(fontSize = fieldSize, lineHeight = fieldLine),
-                cursorBrush = SolidColor(ChatLook.text),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
-                modifier = Modifier.weight(1f).align(Alignment.CenterVertically).padding(horizontal = 12.dp),
-                decorationBox = { field ->
-                    Box {
-                        if (pane.draft.isEmpty()) Text(suggested ?: if (working) "Queue a message" else "Reply or hold to talk",
-                            style = ChatLook.body.copy(fontSize = fieldSize,
-                            lineHeight = fieldLine, color = ChatLook.composerHint), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        field()
+                if (picker != null) {
+                    val pillSpace = if (compact) Modifier.widthIn(max = 148.dp) else Modifier.weight(1f)
+                    Box(pillSpace.padding(start = 8.dp, end = 8.dp)) {
+                        ModelPicker(picker, editable && pickerEnabled, sendCommand, compact)
                     }
-                },
-            )
-            if (compact) pane.error?.let {
-                Text(it, Modifier.weight(1f, fill = false).align(Alignment.CenterVertically).padding(end = 8.dp),
-                    color = ChatLook.error, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            ComposerCircle(Icons.Outlined.Mic, "Talk", ChatLook.composerButton, ChatLook.micIcon, editable, circleSize) {
-                runCatching {
-                    voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                        .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
-                }.onFailure { pane.error = "No voice input on this phone." }
-            }
-            Box(Modifier.width(12.dp))
-            if (working && pane.draft.isBlank() && attachments.files.isEmpty()) {
-                ComposerCircle(OutlinedStop, "Stop", Color(0xff313131), Color(0xfff0efeb),
-                    editable && stopEnabled, circleSize, dimWhenDisabled = true, onClick = onStop)
-            } else {
-                val canSend = editable && (pane.draft.isNotBlank() || attachments.files.isNotEmpty())
-                ComposerCircle(Icons.Outlined.ArrowUpward, "Send chat message",
-                    if (canSend) ChatLook.text else ChatLook.send, ChatLook.sendArrow, canSend, circleSize, onClick = send)
+                }
+                if (picker == null || compact) field(Modifier.weight(1f))
+                if (compact) pane.error?.let {
+                    Text(it, Modifier.weight(1f, fill = false).align(Alignment.CenterVertically).padding(end = 8.dp),
+                        color = ChatLook.error, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                ComposerCircle(Icons.Outlined.Mic, "Talk", ChatLook.composerButton, ChatLook.micIcon, editable, circleSize) {
+                    runCatching {
+                        voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
+                    }.onFailure { pane.error = "No voice input on this phone." }
+                }
+                Box(Modifier.width(12.dp))
+                if (working && pane.draft.isBlank() && attachments.files.isEmpty()) {
+                    ComposerCircle(OutlinedStop, "Stop", Color(0xff313131), Color(0xfff0efeb),
+                        editable && stopEnabled, circleSize, dimWhenDisabled = true, onClick = onStop)
+                } else {
+                    val canSend = editable && (pane.draft.isNotBlank() || attachments.files.isNotEmpty())
+                    ComposerCircle(Icons.Outlined.ArrowUpward, "Send chat message",
+                        if (canSend) ChatLook.text else ChatLook.send, ChatLook.sendArrow, canSend, circleSize, onClick = send)
+                }
             }
         }
     }

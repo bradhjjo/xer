@@ -133,6 +133,7 @@ class AppModel(
      * the Claude strip shows it while the screen doesn't. Main thread only.
      */
     val efforts = HashMap<String, String>()
+    val models = HashMap<String, String>()
 
     /** Claude's permission mode per block as last read from its footer, shown while a dialog hides it. Main thread only. */
     val modes = HashMap<String, String>()

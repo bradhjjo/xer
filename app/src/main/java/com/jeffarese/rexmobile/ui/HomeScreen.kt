@@ -772,7 +772,7 @@ private fun AgentCard(
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         TitleText(title, color = Rex.text, fontSize = 16.sp, fontWeight = FontWeight.Medium,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis, workingColor = workingTitleColor(e.meta))
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
                         AnimatedContent(
                             taskLine, contentKey = { it != null }, transitionSpec = { Motion.crossFade() }, label = "agent task",
                         ) { line ->
@@ -1339,14 +1339,13 @@ private fun WindowRow(w: WindowView, metas: Map<String, BlockMeta>, live: Boolea
     // A split tab can have work and a result in different panes. Don't claim work on an offline host.
     var unseen = false
     var work: ProgramStatus? = null
-    var workingPane: BlockMeta? = null
     var result: ProgramStatus? = null
     for (block in w.blocks) {
         val pane = metas[block.blockId] ?: continue
         unseen = unseen || pane.unseen
         for (s in pane.statuses) {
             when (s.state) {
-                "working" -> { work = s; workingPane = pane }
+                "working" -> work = s
                 "error" -> result = s
                 "done" -> if (result == null) result = s
             }
@@ -1383,7 +1382,7 @@ private fun WindowRow(w: WindowView, metas: Map<String, BlockMeta>, live: Boolea
             ) { name ->
                 TitleText(
                     name, color = if (meta?.exited == true) Rex.textDim else Rex.text, fontSize = 16.sp, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis, workingColor = workingTitleColor(workingPane, working),
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             if (path != null) {

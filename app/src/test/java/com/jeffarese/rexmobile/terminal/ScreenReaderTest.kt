@@ -631,6 +631,23 @@ class ScreenReaderTest {
     }
 
     @Test
+    fun modelFromClaudeBannerStatusAndConfirmation() {
+        assertEquals("Opus 5.5", read(listOf("  Opus 5.5 · Claude Max"), 0).claudeModel)
+        assertEquals("Sonnet 4.6", read(listOf("│ Sonnet 4.6 (1M context) │"), 0).claudeModel)
+        assertEquals("Haiku 4.5", fixture("claude-ask-two-review").claudeModel)
+        assertEquals("Haiku 5.5", fixture("claude-working").claudeModel)
+        assertEquals("Fable 5.2", read(listOf("  Alex │ Fable 5.2@auto │ 51k"), 0).claudeModel)
+        assertEquals("Sonnet 5.5", read(listOf("  Model: Claude Sonnet 5.5"), 0).claudeModel)
+        assertEquals("Sonnet 5.5", read(listOf(
+            "Opus 5.5 · Claude Max",
+            "❯ /model sonnet",
+            "  ⎿ Set model to Sonnet 5.5 (1M context)",
+            "────", "❯", "────",
+        ), 4).claudeModel)
+        assertNull(read(listOf("❯ Tell me about Opus 5.5"), 0).claudeModel)
+    }
+
+    @Test
     fun effortFromBadgeSpinnerAndStatusLine() {
         assertEquals("high", fixture("claude-effort-high").claudeEffort)
         assertEquals("low", fixture("claude-effort-low").claudeEffort)

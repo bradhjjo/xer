@@ -53,9 +53,6 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.Font
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
@@ -98,9 +95,6 @@ internal object ChatLook {
     val body = TextStyle(fontSize = 14.5.sp, lineHeight = 21.6.sp, color = text)
     /** The Claude app draws its working verb and turn-done line a little larger than the transcript. */
     val workingLine = TextStyle(fontSize = 15.4.sp, lineHeight = 23.sp, color = working)
-    /** The working verb ("Vibing…") in Instrument Serif Italic; same line height. */
-    val workingVerb = TextStyle(fontFamily = FontFamily(Font(com.jeffarese.rexmobile.R.font.instrument_serif_italic, FontWeight.Normal, FontStyle.Italic)),
-        fontStyle = FontStyle.Italic, fontSize = 14.25.sp, lineHeight = 23.sp, color = working)
     /** Tool rows ("Ran 2 commands ›") are set about a tenth smaller than the transcript, as in the Claude app. */
     val toolLine = TextStyle(fontSize = 13.sp, lineHeight = 19.4.sp, color = text)
     val turnDoneLine = TextStyle(fontSize = 15.6.sp, lineHeight = 23.2.sp, color = turnDone)

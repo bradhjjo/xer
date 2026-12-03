@@ -13,6 +13,18 @@ class TerminalInputTest {
     private fun bytes(vararg b: Int) = ByteArray(b.size) { b[it].toByte() }
 
     @Test
+    fun modelCommandRecognizesPickerAliases() {
+        assertEquals("Sonnet", modelSetBy("/model sonnet"))
+        assertEquals("Opus", modelSetBy("  /model   opus  "))
+        assertEquals("Fable", modelSetBy("/model fable"))
+        assertEquals("Haiku", modelSetBy("/model haiku"))
+        assertNull(modelSetBy("/model"))
+        assertNull(modelSetBy("/model sonnet extra"))
+        assertNull(modelSetBy("/model default"))
+        assertNull(modelSetBy("use /model sonnet"))
+    }
+
+    @Test
     fun ctrlMakesControlCharacters() {
         assertArrayEquals(bytes(3), typedBytes("c", ctrl = true))
         assertArrayEquals(bytes(3), typedBytes("C", ctrl = true))

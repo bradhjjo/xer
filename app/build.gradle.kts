@@ -39,8 +39,8 @@ android {
         applicationId = "io.github.bradhjjo.xer"
         minSdk = 26
         targetSdk = 36
-        versionCode = 79
-        versionName = "0.4.30.1"
+        versionCode = 80
+        versionName = "0.4.31"
         buildConfigField("String", "DEFAULT_HOSTS", "\"${defaultHosts.replace("\"", "")}\"")
         // Only release builds update themselves: others are signed with another key, so couldn't.
         buildConfigField("String", "UPDATE_REPO", "\"\"")
@@ -149,7 +149,6 @@ val copyLicenses = tasks.register<Copy>("copyLicenses") {
     from("FONT-LICENSE-OFL.txt")
     from("D2CODING-OFL.txt")
     from("JETENDARD-OFL.txt")
-    from("INSTRUMENT-SERIF-OFL.txt")
     from(rootProject.file("terminal/native/ENGINE-LICENSES.txt"))
     from(rootProject.file("art/glyphs/GLYPH-LICENSES.txt"))
     into(licenseAssets.map { it.dir("licenses") })

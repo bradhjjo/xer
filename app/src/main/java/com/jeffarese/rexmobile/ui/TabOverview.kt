@@ -416,8 +416,7 @@ private fun OverviewCard(
         ) {
             ProgramIcon(programOf(meta), 22.dp)
             TitleText(title, Modifier.weight(1f, fill = false), color = if (active) Rex.text else Rex.textDim,
-                fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                workingColor = workingColor)
+                fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

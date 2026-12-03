@@ -6,6 +6,7 @@ import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
+import android.view.inputmethod.InputMethodManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.PredictiveBackHandler
@@ -41,10 +42,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
 import android.graphics.Color as AndroidColor
 import com.jeffarese.rexmobile.model.Appearance
 import com.jeffarese.rexmobile.model.Notifier
+import com.jeffarese.rexmobile.terminal.view.TerminalView
 import com.jeffarese.rexmobile.ui.AlertBanner
 import com.jeffarese.rexmobile.ui.CrashScreen
 import com.jeffarese.rexmobile.ui.HomeScreen
@@ -206,16 +210,32 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+                val focus = LocalFocusManager.current
+                val keyboard = LocalSoftwareKeyboardController.current
+                fun clearInputFor(destination: Screen) {
+                    if (destination is Screen.Terminal) return
+                    // The outgoing screen stays composed during the slide. Close its input session now.
+                    (currentFocus as? TerminalView)?.let { terminal ->
+                        getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(terminal.windowToken, 0)
+                        terminal.clearFocus()
+                    }
+                    keyboard?.hide()
+                    focus.clearFocus(force = true)
+                }
                 fun push(s: Screen) {
                     // A double tap would push the same screen twice, so the first Back seemed to do nothing; a tap
                     // landing while the last move is still on its way (or sliding in) is as unmeant.
                     if (s == stack.last() || nav.isRunning || nav.currentState != stack.last()) return
+                    clearInputFor(s)
                     back = false
                     stack = stack + s
                 }
                 fun pop() {
                     back = true
-                    if (stack.size > 1) stack = stack.dropLast(1)
+                    if (stack.size > 1) {
+                        clearInputFor(stack[stack.size - 2])
+                        stack = stack.dropLast(1)
+                    }
                 }
                 // Back as Android 14 and later show it: a swipe peeks at the screen under this one. A press of
                 // a back button, or Back from a test, comes with no progress and goes back at once.
@@ -278,6 +298,7 @@ class MainActivity : ComponentActivity() {
                             Screen.Usage -> com.jeffarese.rexmobile.ui.UsagePage(model, onBack = ::pop)
                             // Finishing or skipping lands on Home, whether it opened at launch or from Settings.
                             Screen.Welcome -> OnboardingScreen(model, onDone = {
+                                clearInputFor(Screen.Home)
                                 firstRun.markDone()
                                 back = true
                                 stack = listOf(Screen.Home)

@@ -71,6 +71,21 @@ private val EFFORT_COMMAND = Regex("""^/effort\s+(\S+)\s*$""")
 /** The level a message such as "/effort high" sets, if it is one. */
 fun effortSetBy(message: String): String? = EFFORT_COMMAND.matchEntire(message.trim())?.groupValues?.get(1)?.takeIf { it in EFFORT_LEVELS }
 
+internal val CLAUDE_MODELS = linkedMapOf(
+    "Opus" to "For complex work and everyday tasks",
+    "Sonnet" to "Efficient for everyday coding tasks",
+    "Fable" to "For your toughest challenges",
+    "Haiku" to "Fastest for quick answers",
+)
+
+private val MODEL_COMMAND = Regex("""^/model\s+(\S+)\s*$""")
+
+/** The model family selected by a supported /model alias. */
+internal fun modelSetBy(message: String): String? {
+    val alias = MODEL_COMMAND.matchEntire(message.trim())?.groupValues?.get(1)
+    return CLAUDE_MODELS.keys.firstOrNull { it.equals(alias, ignoreCase = true) }
+}
+
 /** A Claude Code command, and whether it is usually given arguments (so tapping it fills the box instead of sending). */
 data class SlashCommand(val name: String, val takesArgs: Boolean = false, val description: String = "")
 
