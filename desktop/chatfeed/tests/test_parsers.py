@@ -171,6 +171,20 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(parser.items['0']['tool']['input'], 'a b')
         self.assertEqual(len(parser.detailed), DETAIL_ROWS)
 
+    def test_claude_items_carry_the_model_and_effort_that_answered(self):
+        parser = Parser("claude")
+        answer, tool = parser.feed(lines(dict(type="assistant", uuid="a", effort="medium", message={
+            "model": "claude-opus-5-5", "content": [
+                {"type": "text", "text": "Hi"},
+                {"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": "ls"}},
+            ]})))
+        self.assertEqual((answer["model"], answer["effort"]), ("claude-opus-5-5", "medium"))
+        self.assertEqual((tool["model"], tool["effort"]), ("claude-opus-5-5", "medium"))
+        error, = parser.feed(lines(dict(type="assistant", uuid="e", isApiErrorMessage=True, message={
+            "model": "<synthetic>", "content": [{"type": "text", "text": "Failed"}]})))
+        self.assertNotIn("model", error)
+        self.assertNotIn("effort", error)
+
     def test_claude_turn_timings_update_the_original_user_and_do_not_leak(self):
         parser = Parser("claude")
         user = dict(type="user", uuid="u", turnPromptId="prompt", message={"content": "Hello"})

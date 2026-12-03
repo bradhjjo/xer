@@ -39,8 +39,8 @@ android {
         applicationId = "io.github.bradhjjo.xer"
         minSdk = 26
         targetSdk = 36
-        versionCode = 83
-        versionName = "0.4.32.1"
+        versionCode = 84
+        versionName = "0.4.33"
         buildConfigField("String", "DEFAULT_HOSTS", "\"${defaultHosts.replace("\"", "")}\"")
         // Only release builds update themselves: others are signed with another key, so couldn't.
         buildConfigField("String", "UPDATE_REPO", "\"\"")

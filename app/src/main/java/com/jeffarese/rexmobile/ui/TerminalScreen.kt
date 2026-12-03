@@ -819,7 +819,7 @@ internal fun TerminalScreen(
             }
         }
 
-        val claudePicker = rememberClaudePicker(model, blockId, info, chat?.agent?.let { it == "claude" } ?: isClaude)
+        val claudePicker = rememberClaudePicker(model, blockId, info, chat?.agent?.let { it == "claude" } ?: isClaude, chat?.items)
         AnimatedContent(chatShown, transitionSpec = { Motion.crossFade() }, label = "pane input") { showChat ->
             if (showChat && chatPane != null) {
                 when (chat?.status) {

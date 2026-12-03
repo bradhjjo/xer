@@ -58,16 +58,20 @@ class ChatReducerTest {
         fun user(extra: String = "") = (ChatSseEvent("item",
             """{"id":"u","role":"user","ts":"2026-01-01T00:00:00Z"$extra}""").decode() as ChatEvent.Item).item
         val answer = ChatItem("a", role = "assistant", ts = "2026-01-01T00:00:39Z")
-        assertEquals("39s", latestTurnDone(listOf(user(), answer)))
-        assertEquals("1m 12s · thought for 6s",
-            latestTurnDone(listOf(user(""","durationMs":72500,"thinkingDurationMs":6000"""), answer)))
-        assertEquals("39s · thought for 6s",
-            latestTurnDone(listOf(user(""","thinkingDurationMs":6000"""), answer)))
+        val utc = java.time.ZoneOffset.UTC
+        assertEquals("Worked 39s. 12:00 AM", latestTurnDone(listOf(user(), answer), utc))
+        assertEquals("Worked 1m 12s · thought for 6s. 12:00 AM",
+            latestTurnDone(listOf(user(""","durationMs":72500,"thinkingDurationMs":6000"""), answer), utc))
+        assertEquals("Worked 39s · thought for 6s. 12:00 AM",
+            latestTurnDone(listOf(user(""","thinkingDurationMs":6000"""), answer), utc))
+        assertEquals("Worked 1m 12s", latestTurnDone(listOf(user(""","durationMs":72500"""), answer.copy(ts = "invalid")), utc))
+        assertEquals("Worked 2s. 1:21 PM", latestTurnDone(listOf(user(), answer.copy(ts = "2026-01-01T13:21:02Z")).let {
+            listOf(it[0].copy(ts = "2026-01-01T13:21:00Z"), it[1]) }, utc))
         assertNull(latestTurnDone(listOf(user(), answer.copy(ts = "invalid"))))
         assertNull(latestTurnDone(listOf(user(), answer, user().copy(id = "next"))))
         assertNull(latestTurnDone(listOf(user().copy(turn = "current"), answer.copy(turn = "previous"))))
         val midTurn = ChatItem("m", turn = "t", role = "user", ts = "2026-01-01T00:00:30Z")
-        assertEquals("39s", latestTurnDone(listOf(user().copy(turn = "t"), midTurn, answer.copy(turn = "t"))))
+        assertEquals("Worked 39s. 12:00 AM", latestTurnDone(listOf(user().copy(turn = "t"), midTurn, answer.copy(turn = "t")), utc))
     }
 
     @Test fun `session notices stop the elapsed footer but legacy and unknown notices still decode`() {
@@ -79,8 +83,8 @@ class ChatReducerTest {
         val unknown = notice("New notice", ""","noticeKind":"future_kind"""")
         assertNull(latestTurnDone(listOf(user, cleared)))
         assertNull(latestTurnDone(listOf(user, interrupted)))
-        assertEquals("5s", latestTurnDone(listOf(user, unknown)))
-        assertEquals("2s", latestTurnDone(listOf(user, cleared, user.copy(id = "next", durationMs = 2000))))
+        assertEquals("Worked 5s", latestTurnDone(listOf(user, unknown)))
+        assertEquals("Worked 2s", latestTurnDone(listOf(user, cleared, user.copy(id = "next", durationMs = 2000))))
         val state = ChatTimeline().reduce(listOf(ChatEvent.Hello("claude", 1), ChatEvent.Item(user), ChatEvent.Item(cleared)))
         assertEquals(listOf("u", "n"), state.state.items.map { it.id })
         assertEquals("1:2", state.cursor)
@@ -91,9 +95,9 @@ class ChatReducerTest {
             "u", role = "user", ts = "2026-01-01T00:00:00Z", durationMs = 39000, thinkingDurationMs = thinking,
         )
         val answer = ChatItem("a", role = "assistant", ts = "2026-01-01T00:00:39Z")
-        assertEquals("39s", latestTurnDone(listOf(user(426), answer)))
-        assertEquals("39s · thought for 1s", latestTurnDone(listOf(user(1499), answer)))
-        assertEquals("39s · thought for 6s", latestTurnDone(listOf(user(6000), answer)))
+        assertEquals("Worked 39s. 12:00 AM", latestTurnDone(listOf(user(426), answer), java.time.ZoneOffset.UTC))
+        assertEquals("Worked 39s · thought for 1s. 12:00 AM", latestTurnDone(listOf(user(1499), answer), java.time.ZoneOffset.UTC))
+        assertEquals("Worked 39s · thought for 6s. 12:00 AM", latestTurnDone(listOf(user(6000), answer), java.time.ZoneOffset.UTC))
     }
 
     @Test fun `replacements keep position without changing earlier snapshots`() {

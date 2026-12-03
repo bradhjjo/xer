@@ -31,6 +31,9 @@ data class ChatItem(
     /** A confirmed queued prompt was shown before this already-streamed row. */
     val before: String? = null,
     val images: List<ChatImage> = emptyList(),
+    /** The API model id and effort that produced a Claude answer or tool call, such as "claude-opus-5-5". */
+    val model: String? = null,
+    val effort: String? = null,
 )
 
 @Serializable

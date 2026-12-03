@@ -88,6 +88,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
@@ -832,9 +833,13 @@ internal fun ChatComposer(
     val pillShape = RoundedCornerShape(28.dp)
     val bottomInset = when {
         compact -> 2.dp
-        WindowInsets.ime.getBottom(LocalDensity.current) > 0 -> 12.dp
-        else -> 40.dp
+        else -> 12.dp
     }
+    val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    var fieldFocused by remember(pane) { mutableStateOf(false) }
+    // Like the Claude app, one row until the field is in use; then the model picker gets its own row.
+    val twoRows = picker != null && !compact &&
+        ((fieldFocused && keyboard) || pane.draft.isNotEmpty() || attachments.files.isNotEmpty())
     val fieldSize = if (compact) 14.sp else 17.sp
     val fieldLine = if (compact) 17.sp else 22.sp
     // One Escape per Stop tap: the button stays dimmed until the interrupted turn ends or the guard
@@ -923,7 +928,7 @@ internal fun ChatComposer(
                     textStyle = ChatLook.body.copy(fontSize = fieldSize, lineHeight = fieldLine),
                     cursorBrush = SolidColor(ChatLook.text),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
-                    modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+                    modifier = Modifier.weight(1f).padding(horizontal = 12.dp).onFocusChanged { fieldFocused = it.isFocused },
                     decorationBox = { field ->
                         Box {
                             if (pane.draft.isEmpty()) Text(suggested ?: if (working) "Queue a message" else "Reply or hold to talk",
@@ -941,23 +946,18 @@ internal fun ChatComposer(
                 .padding(horizontal = 10.dp, vertical = if (compact) 1.dp else 10.dp),
             verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 8.dp, Alignment.CenterVertically),
         ) {
-            if (picker != null && !compact) field(Modifier.fillMaxWidth().heightIn(min = 26.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            val plus: @Composable () -> Unit = {
                 AttachmentMenu(pane, attachments) { open ->
                     ComposerCircle(Icons.Outlined.Add, "Add attachments", ChatLook.composerButton, ChatLook.plusIcon,
                         editable, circleSize, onClick = open)
                 }
-                if (picker != null) {
-                    val pillSpace = if (compact) Modifier.widthIn(max = 148.dp) else Modifier.weight(1f)
-                    Box(pillSpace.padding(start = 8.dp, end = 8.dp)) {
-                        ModelPicker(picker, editable && pickerEnabled, sendCommand, compact)
-                    }
+            }
+            val modelPill: @Composable (Modifier) -> Unit = { space ->
+                if (picker != null) Box(space.padding(start = 8.dp, end = 8.dp)) {
+                    ModelPicker(picker, editable && pickerEnabled, sendCommand, compact)
                 }
-                if (picker == null || compact) field(Modifier.weight(1f))
-                if (compact) pane.error?.let {
-                    Text(it, Modifier.weight(1f, fill = false).align(Alignment.CenterVertically).padding(end = 8.dp),
-                        color = ChatLook.error, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+            }
+            val actions: @Composable () -> Unit = {
                 ComposerCircle(Icons.Outlined.Mic, "Talk", ChatLook.composerButton, ChatLook.micIcon, editable, circleSize) {
                     runCatching {
                         voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
@@ -973,6 +973,26 @@ internal fun ChatComposer(
                     ComposerCircle(Icons.Outlined.ArrowUpward, "Send chat message",
                         if (canSend) ChatLook.text else ChatLook.send, ChatLook.sendArrow, canSend, circleSize, onClick = send)
                 }
+            }
+            // The field keeps its place in the first row, so it keeps focus when the second row opens.
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (!twoRows) {
+                    plus()
+                    if (compact) modelPill(Modifier.widthIn(max = 148.dp))
+                }
+                field(if (twoRows) Modifier.weight(1f).heightIn(min = 26.dp) else Modifier.weight(1f))
+                if (!twoRows) {
+                    if (compact) pane.error?.let {
+                        Text(it, Modifier.weight(1f, fill = false).align(Alignment.CenterVertically).padding(end = 8.dp),
+                            color = ChatLook.error, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    actions()
+                }
+            }
+            if (twoRows) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                plus()
+                modelPill(Modifier.weight(1f))
+                actions()
             }
         }
     }

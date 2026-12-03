@@ -116,6 +116,10 @@ agent records the timings. For Claude Code these come from `system/turn_duration
 assistant records' `thinkingDurationMs`. Both fields are optional: old clients ignore them, and new
 clients can use item timestamps for elapsed time when a feed omits it.
 
+Claude assistant and tool items may carry `model` (the API model id, such as `claude-opus-5-5`) and
+`effort` (such as `medium`) from the record that produced them, so a client can show the session's
+model and effort when Claude Code's status line is cut off. Both are optional; old clients ignore them.
+
 Session notices are ordinary `role: "notice"` items with plain `text` and an optional `noticeKind`:
 `context_cleared`, `context_compacted`, or `turn_interrupted`. Older clients can display their text
 without knowing the kind. New clients accept notices without a kind and treat unknown kinds as

@@ -44,6 +44,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jeffarese.rexmobile.chat.ChatItem
 import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.terminal.ScreenInfo
 
@@ -58,6 +59,8 @@ internal class ClaudePickerState(private val app: AppModel, private val blockId:
 
     private var observedModel: String? = null
     private var observedEffort: String? = null
+    private var answeredModel: String? = null
+    private var answeredEffort: String? = null
 
     fun observe(screen: ScreenInfo) {
         if (screen.prompt != null) return
@@ -67,6 +70,19 @@ internal class ClaudePickerState(private val app: AppModel, private val blockId:
         }
         screen.claudeEffort?.takeIf { it != observedEffort }?.let {
             observedEffort = it
+            rememberEffort(it)
+        }
+    }
+
+    /** The model and effort of the session's latest answer, for when the status line is cut off. */
+    fun observeFeed(items: List<ChatItem>) {
+        val latest = items.lastOrNull { it.model != null || it.effort != null } ?: return
+        latest.model?.let(::claudeModelName)?.takeIf { it != answeredModel }?.let {
+            answeredModel = it
+            rememberModel(it)
+        }
+        latest.effort?.takeIf { it in EFFORT_LEVELS && it != answeredEffort }?.let {
+            answeredEffort = it
             rememberEffort(it)
         }
     }
@@ -93,13 +109,23 @@ internal class ClaudePickerState(private val app: AppModel, private val blockId:
 
 @Composable
 internal fun rememberClaudePicker(
-    app: AppModel, blockId: String?, info: State<ScreenInfo>, isClaude: Boolean,
+    app: AppModel, blockId: String?, info: State<ScreenInfo>, isClaude: Boolean, feed: List<ChatItem>? = null,
 ): ClaudePickerState {
     val picker = remember(app, blockId) { ClaudePickerState(app, blockId) }
     LaunchedEffect(picker, info, isClaude) {
         if (isClaude) snapshotFlow { info.value }.collect(picker::observe)
     }
+    LaunchedEffect(picker, feed, isClaude) {
+        if (isClaude && feed != null) picker.observeFeed(feed)
+    }
     return picker
+}
+
+private val CLAUDE_MODEL_ID = Regex("""claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(?:\[[^]]*])?""")
+
+/** "Opus 5.5" for an API model id such as "claude-opus-5-5", or null for one it doesn't know. */
+internal fun claudeModelName(id: String): String? = CLAUDE_MODEL_ID.matchEntire(id)?.destructured?.let { (family, major, minor) ->
+    family.replaceFirstChar { it.uppercaseChar() } + " " + major + minor.takeIf { it.isNotEmpty() }?.let { ".$it" }.orEmpty()
 }
 
 private fun effortLabel(level: String): String =

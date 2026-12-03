@@ -39,7 +39,7 @@ internal fun chatLandscape(): Boolean =
 
 @Composable
 internal fun chatHeaderHeight() = with(LocalDensity.current) {
-    if (chatLandscape()) maxOf(40.dp, 21.sp.toDp()) else maxOf(70.dp, 22.sp.toDp() + 20.sp.toDp() + 12.dp)
+    if (chatLandscape()) maxOf(40.dp, 21.sp.toDp()) else maxOf(64.dp, 22.sp.toDp() + 20.sp.toDp() + 12.dp)
 }
 
 @Composable
@@ -62,7 +62,7 @@ internal fun ChatHeader(
     Row(
         modifier.fillMaxWidth().height(chatHeaderHeight()).background(ChatLook.outside)
             .then(if (onPalette == null) Modifier else Modifier.pullForPalette(onOpen = onPalette))
-            .padding(start = 16.dp, end = 16.dp, top = if (compact) 0.dp else 8.dp),
+            .padding(start = 16.dp, end = 16.dp, top = if (compact) 0.dp else 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ChatHeaderButton(Icons.AutoMirrored.Outlined.ArrowBack, "Back", CircleShape, onBack)

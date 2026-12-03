@@ -272,6 +272,14 @@ class Transcript:
         if record.get("isMeta") is True:
             return
 
+        settings = {}
+        model = message.get("model")
+        if isinstance(model, str) and model.startswith("claude-"):
+            settings["model"] = model
+        effort = record.get("effort")
+        if isinstance(effort, str) and effort:
+            settings["effort"] = effort
+
         thinking = record.get("thinkingDurationMs")
         user = self.items.get(self.turn_user)
         if user and isinstance(record_id, str) and type(thinking) is int and thinking >= 0:
@@ -301,13 +309,13 @@ class Transcript:
                 item = self.item(tool_id, record, "tool", tool=tool)
                 if previous:
                     item["turn"], item["ts"] = previous["turn"], previous["ts"]
-                yield item
+                yield {**item, **settings}
             elif block.get("type") == "text" and isinstance(record_id, str):
                 text = block.get("text")
                 if isinstance(text, str) and text:
                     role = "notice" if record.get("isApiErrorMessage") is True else "assistant"
                     item_id = f"{record_id}:{index}" if index else record_id
-                    yield self.item(item_id, record, role, text)
+                    yield {**self.item(item_id, record, role, text), **settings}
 
     def mid_turn_prompt(self, record):
         # A message the user sent while Claude was working is handed to it mid-turn and logged as a

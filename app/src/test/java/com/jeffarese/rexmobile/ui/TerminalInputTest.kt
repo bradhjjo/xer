@@ -25,6 +25,16 @@ class TerminalInputTest {
     }
 
     @Test
+    fun claudeModelIdsReadAsPickerNames() {
+        assertEquals("Opus 5.5", claudeModelName("claude-opus-5-5"))
+        assertEquals("Sonnet 4.5", claudeModelName("claude-sonnet-4-5-20250929"))
+        assertEquals("Opus 4", claudeModelName("claude-opus-4-20250514"))
+        assertEquals("Sonnet 5.5", claudeModelName("claude-sonnet-5-5[1m]"))
+        assertNull(claudeModelName("<synthetic>"))
+        assertNull(claudeModelName("claude-3-5-sonnet-20241022"))
+    }
+
+    @Test
     fun ctrlMakesControlCharacters() {
         assertArrayEquals(bytes(3), typedBytes("c", ctrl = true))
         assertArrayEquals(bytes(3), typedBytes("C", ctrl = true))

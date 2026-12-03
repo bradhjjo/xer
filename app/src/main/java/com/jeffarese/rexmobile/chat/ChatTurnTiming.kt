@@ -2,29 +2,38 @@ package com.jeffarese.rexmobile.chat
 
 import java.time.Duration
 import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
+import java.util.Locale
 
-internal fun latestTurnDone(items: List<ChatItem>): String? {
+private val CLOCK = DateTimeFormatter.ofPattern("h:mm a", Locale.US)
+
+/** "Worked 2s. 1:21 PM": how long the latest turn took, and when it ended if the log says. */
+internal fun latestTurnDone(items: List<ChatItem>, zone: ZoneId = ZoneId.systemDefault()): String? {
     var start = items.indexOfLast { it.role == "user" || it.isSessionNotice }
     if (start < 0 || items[start].role != "user") return null
     // A message sent mid-turn shares the turn of the prompt that opened it, which holds the turn's timing.
     val turn = items[start].turn
     if (turn != null) start = items.indexOfFirst { it.role == "user" && it.turn == turn }
     val user = items[start]
-    val elapsed = user.durationMs?.takeIf { it >= 0 } ?: elapsedFromItems(items, start) ?: return null
+    val began = parseTimestamp(user.ts)
+    val ended = began?.let { turnEnd(items, start, it) }
+    val elapsed = user.durationMs?.takeIf { it >= 0 }
+        ?: ended?.let { Duration.between(began, it).toMillis() } ?: return null
     val thinking = user.thinkingDurationMs?.takeIf { it >= 0 }?.let { (it + 500) / 1000 }
-    return if (thinking == null || thinking == 0L) formatElapsed(elapsed)
-    else "${formatElapsed(elapsed)} · thought for ${thinking}s"
+    val worked = if (thinking == null || thinking == 0L) "Worked ${formatElapsed(elapsed)}"
+    else "Worked ${formatElapsed(elapsed)} · thought for ${thinking}s"
+    return ended?.let { "$worked. ${CLOCK.format(it.atZone(zone))}" } ?: worked
 }
 
-private fun elapsedFromItems(items: List<ChatItem>, start: Int): Long? {
+private fun turnEnd(items: List<ChatItem>, start: Int, began: Instant): Instant? {
     val user = items[start]
-    val began = parseTimestamp(user.ts) ?: return null
     for (index in items.lastIndex downTo start + 1) {
         val item = items[index]
         if (user.turn != null && item.turn != user.turn) continue
         val ended = parseTimestamp(item.ts) ?: continue
-        if (ended >= began) return Duration.between(began, ended).toMillis()
+        if (ended >= began) return ended
     }
     return null
 }

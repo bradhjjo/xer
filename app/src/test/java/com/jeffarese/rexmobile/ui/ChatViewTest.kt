@@ -595,7 +595,7 @@ class ChatViewTest {
                 {}, null, Modifier.fillMaxSize(), screen = screen, awaitingApproval = awaitingApproval)
         } }
         rule.onNodeWithText("Scheming…").assertIsDisplayed()
-        rule.onNodeWithText("39s · thought for 6s").assertDoesNotExist()
+        rule.onNodeWithText("Worked 39s · thought for 6s", substring = true).assertDoesNotExist()
         rule.runOnIdle { screen.value = ScreenInfo(claudeSpinnerVerb = "Lollygagging…") }
         rule.onNodeWithText("Lollygagging…").assertIsDisplayed()
         rule.runOnIdle { screen.value = ScreenInfo() }
@@ -608,9 +608,9 @@ class ChatViewTest {
             awaitingApproval = true
         }
         rule.onNodeWithText("Working…").assertDoesNotExist()
-        rule.onNodeWithText("39s · thought for 6s").assertDoesNotExist()
+        rule.onNodeWithText("Worked 39s · thought for 6s", substring = true).assertDoesNotExist()
         rule.runOnIdle { awaitingApproval = false }
-        rule.onNodeWithText("39s · thought for 6s").assertIsDisplayed()
+        rule.onNodeWithText("Worked 39s · thought for 6s", substring = true).assertIsDisplayed()
     }
 
     @Test
