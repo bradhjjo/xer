@@ -62,15 +62,21 @@ See [PROTOCOL.md](PROTOCOL.md) for the HTTP contract.
 
 ## Subscription usage
 
-`GET /v1/usage` reads Claude Code and Codex account limits from
-`orca-ide account list --json`. The sidecar looks for
-`/opt/stably-orca/resources/bin/orca-ide` and then `orca` on PATH. Use
-`--orca PATH` to override the command.
+`GET /v1/usage` asks Anthropic and OpenAI for each signed-in account's 5-hour
+and weekly limits, using that login's own access token. Tokens are sent only
+to their issuer and never appear in the response.
 
-If Orca is unavailable, the sidecar reads Claude's account email from
-`~/.claude.json`, Codex limits from `$CODEX_HOME/sessions/**/*.jsonl`
-(default `~/.codex/sessions`), and OMP limits from `usage_history` in
-`~/.omp/agent/agent.db`. The OMP database is opened read-only.
+- Claude Code: `~/.claude` and every `~/.claude-*/` directory used as
+  `CLAUDE_CONFIG_DIR`, from `.credentials.json` and the matching
+  `.claude.json`. Directories that repeat an email show as one account.
+- ChatGPT: the sign-ins of Codex (`$CODEX_HOME/auth.json`), Pi
+  (`~/.pi/agent/auth.json`), and OMP (`auth_credentials` in
+  `~/.omp/agent/agent.db`, opened read-only), one entry per ChatGPT account.
+
+Expired tokens are not refreshed or sent; the account shows a sign-in error
+until its agent renews the token. When a request fails, the account keeps its
+last answer. If OpenAI can't be reached, Codex limits fall back to
+`$CODEX_HOME/sessions/**/*.jsonl` and OMP limits to its `usage_history`.
 
 Agent bindings use the account identifiers in `~/.claude.json`,
 `$CODEX_HOME/auth.json`, `~/.pi/agent/auth.json`, and OMP's

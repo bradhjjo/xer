@@ -429,7 +429,7 @@ class HttpTest(unittest.TestCase):
 
     def test_usage_http_auth_and_cache(self):
         with patch("chatfeed.server.usage", return_value={"protocol": 1}) as collect, \
-                Server(("127.0.0.1", 0), FixedResolver(), {"owner"}, orca="/fake/orca") as server:
+                Server(("127.0.0.1", 0), FixedResolver(), {"owner"}) as server:
             worker = Thread(target=server.serve_forever, daemon=True)
             worker.start()
             try:
@@ -448,7 +448,7 @@ class HttpTest(unittest.TestCase):
                                 self.assertEqual(json.load(response), {"protocol": 1})
                     if status == 403:
                         collect.assert_not_called()
-                collect.assert_called_once_with(orca="/fake/orca")
+                collect.assert_called_once_with()
             finally:
                 server.shutdown()
                 worker.join()

@@ -1,5 +1,6 @@
 """Read subscription snapshots and resolve the accounts used by local agents."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import datetime
 from hashlib import sha256
@@ -9,9 +10,10 @@ import os
 from pathlib import Path
 import re
 import sqlite3
-import subprocess
 from threading import Lock
 import time
+import urllib.error
+import urllib.request
 
 
 PROVIDERS = (
@@ -26,21 +28,17 @@ AGENTS = (
     ("omp", "OMP", "codex"),
     ("antigravity", "agy", "antigravity"),
 )
-ORCA = Path("/opt/stably-orca/resources/bin/orca-ide")
-CLAUDE_DEFAULT = "claude-system-default"
-CODEX_DEFAULT = "codex-system-default"
+CLAUDE_USAGE = "https://api.anthropic.com/api/oauth/usage"
+CHATGPT_USAGE = "https://chatgpt.com/backend-api/wham/usage"
+CHATGPT_WINDOWS = {18000: "5h", 604800: "7d"}
+FETCH_TIMEOUT = 10
 LOG_TAIL = 4 * 1024 * 1024
 LOG_TIME = re.compile(r"^[IWEF](\d{4} \d\d:\d\d:\d\d\.\d{1,6})\s")
 LOG_EMAIL = re.compile(r"applyAuthResult: email=([^,\s]+), authMethod=")
 LOG_QUOTA = re.compile(r"Individual quota reached.*?Resets in ((?:\d+h)?(?:\d+m)?(?:\d+s)?)\b")
 LOG_CALL = "Calling LLM"
 QUOTA_RETRY_MS = 60_000
-SOURCE_ERRORS = (OSError, ValueError, TypeError, OverflowError, sqlite3.Error, subprocess.SubprocessError)
-ORCA_ERRORS = SOURCE_ERRORS + (KeyError, AttributeError)
-
-
-def run_orca(command, *, timeout):
-    return json.loads(subprocess.check_output(command, timeout=timeout, stderr=subprocess.DEVNULL))
+SOURCE_ERRORS = (OSError, ValueError, TypeError, OverflowError, sqlite3.Error)
 
 
 def mapping(value):
@@ -75,7 +73,7 @@ def display(value):
 
 
 def plan_name(value):
-    """Orca and Codex report plans in lower case ("pro", "plus", "edu"): show them as names."""
+    """Codex reports plans in lower case ("pro", "plus", "edu"): show them as names."""
     value = display(value)
     return value[0].upper() + value[1:] if value and value.islower() else value
 
@@ -108,75 +106,6 @@ def account(ident, stable_id, label=None, *, plan=None, seen=None, windows=(),
         "windows": windows,
         "outUntil": out_until,
     }
-
-
-def orca_entries(result, ident, default_id):
-    data = result.get(ident)
-    limits = result.get("rateLimits")
-    if not isinstance(data, dict) or not isinstance(limits, dict):
-        raise ValueError("Missing Orca provider data")
-    inactive = "inactive" + ident.capitalize() + "Accounts"
-    snapshots = {entry["accountId"]: entry.get("rateLimits")
-                 for entry in (limits.get(inactive) or []) if "accountId" in entry}
-    active_id = data.get("activeAccountId") or default_id
-    if limits.get(ident) is not None:
-        snapshots[active_id] = limits[ident]
-    return data, snapshots
-
-
-def orca_account(ident, stable_id, label, snapshot):
-    snapshot = mapping(snapshot)
-    windows = [
-        window(ident, field(snapshot, name, "usedPercent"), field(snapshot, name, "resetsAt"))
-        for name, ident in (("session", "5h"), ("weekly", "7d"))
-    ]
-    # Upstream error bodies may contain credential material.
-    error = "Usage unavailable for this account." if snapshot.get("error") or snapshot.get("status") == "error" else None
-    return account(ident, stable_id, label, plan=snapshot.get("planType"),
-                   seen=snapshot.get("updatedAt"), windows=windows, error=error,
-                   known=snapshot.get("status") == "ok")
-
-
-def orca_claude(result):
-    data, snapshots = orca_entries(result, "claude", CLAUDE_DEFAULT)
-    entries = [(CLAUDE_DEFAULT, data.get("systemDefaultEmail"))]
-    entries.extend((entry["id"], entry.get("email")) for entry in (data.get("accounts") or [])
-                   if entry.get("id"))
-    bindings, accounts = {}, []
-    for local_id, email in entries:
-        email = display(email)
-        stable_id = email if email and email.casefold() not in bindings else local_id
-        item = orca_account("claude", stable_id, email, snapshots.get(local_id))
-        accounts.append(item)
-        if email:
-            bindings.setdefault(email.casefold(), item)
-    return accounts, bindings
-
-
-def orca_codex(result):
-    data, snapshots = orca_entries(result, "codex", CODEX_DEFAULT)
-    entries = [(entry["id"], entry) for entry in (data.get("accounts") or []) if entry.get("id")]
-    default = mapping(data.get("systemDefault"))
-    if default.get("providerAccountId") or default.get("email") or default.get("hasAuth") or snapshots.get(CODEX_DEFAULT):
-        entries.insert(0, (CODEX_DEFAULT, default))
-    groups = {}
-    for local_id, entry in entries:
-        provider_id = entry.get("providerAccountId")
-        stable_id = provider_id or local_id
-        groups.setdefault(stable_id, []).append((local_id, entry))
-    accounts, bindings = [], {}
-    for stable_id, entries in groups.items():
-        label = next((entry["email"] for _, entry in entries if entry.get("email")), None)
-        candidates = [orca_account("codex", stable_id, label, snapshots.get(local_id))
-                      for local_id, _ in entries]
-        selected = max(candidates, key=lambda item: (
-            bool(item["windows"]), item["seenAt"] or 0, item["status"] != "unknown",
-        ))
-        accounts.append(selected)
-        for _, entry in entries:
-            if entry.get("providerAccountId"):
-                bindings[entry["providerAccountId"]] = selected
-    return accounts, bindings
 
 
 def event_time(value):
@@ -341,40 +270,126 @@ def agy_profile(path, profile, now):
                    seen=seen, out_until=out_until, known=bool(email)), failed
 
 
-def orca_codex_runtime(result, home):
-    """The OpenAI account Codex runs as when Orca starts it.
+def http_json(url, headers):
+    request = urllib.request.Request(url, headers={**headers, "User-Agent": "xer-chatfeed"})
+    with urllib.request.urlopen(request, timeout=FETCH_TIMEOUT) as response:
+        return json.loads(response.read())
 
-    Orca launches Codex panes with a per-account home (codex-accounts/<active id>/home), so
-    ~/.codex/auth.json only holds the system default and says nothing about the running agent.
-    Read that home's credential ID, or failing that the active account's providerAccountId.
+
+def fetch_error(error, agent):
+    # Never pass upstream bodies on: they may echo credential material.
+    if isinstance(error, urllib.error.HTTPError) and error.code in (401, 403):
+        return f"Sign-in expired. Open {agent} with this account to renew it."
+    return "Usage unavailable for this account."
+
+
+def expired(expires, now):
+    return number(expires) and expires <= now
+
+
+def claude_logins(home):
+    """Each Claude Code login: ~/.claude and every ~/.claude-*/ used as CLAUDE_CONFIG_DIR."""
+    homes = [(home / ".claude", home / ".claude.json")]
+    homes += [(path, path / ".claude.json") for path in sorted(home.glob(".claude-*")) if path.is_dir()]
+    logins = []
+    for config, profile in homes:
+        oauth = mapping(read_id(config / ".credentials.json", "claudeAiOauth"))
+        if not display(oauth.get("accessToken")):
+            continue
+        logins.append({"name": config.name, "email": display(read_id(profile, "oauthAccount", "emailAddress")),
+                       "token": oauth["accessToken"], "expires": oauth.get("expiresAt"),
+                       "plan": oauth.get("subscriptionType")})
+    return logins
+
+
+def claude_account(login, fetch, now):
+    stable_id = login["email"] or login["name"]
+    error, windows, known = None, [], False
+    if expired(login["expires"], now):
+        error = "Sign-in expired. Open Claude Code with this account to renew it."
+    else:
+        try:
+            data = mapping(fetch(CLAUDE_USAGE, {"Authorization": "Bearer " + login["token"],
+                                                "anthropic-beta": "oauth-2025-04-20"}))
+            windows = [window(ident, field(data, name, "utilization"),
+                              event_time(field(data, name, "resets_at")))
+                       for name, ident in (("five_hour", "5h"), ("seven_day", "7d"))]
+            known = True
+        except SOURCE_ERRORS as caught:
+            error = fetch_error(caught, "Claude Code")
+    return account("claude", stable_id, login["email"], plan=login["plan"],
+                   seen=now if known else None, windows=windows, error=error, known=known)
+
+
+def chatgpt_logins(codex_home, pi_auth, omp_db):
+    """ChatGPT sign-ins of Codex, Pi and OMP, as (account ID, access token, expiry, email)."""
+    logins = []
+    tokens = mapping(read_id(codex_home / "auth.json", "tokens"))
+    logins.append((tokens.get("account_id"), tokens.get("access_token"), None, None))
+    pi = mapping(read_id(pi_auth, "openai-codex"))
+    logins.append((pi.get("accountId"), pi.get("access"), pi.get("expires"), None))
+    if omp_db.exists():
+        with omp_connection(omp_db) as db:
+            row = db.execute("""
+                SELECT data FROM auth_credentials
+                WHERE provider = 'openai-codex' AND disabled_cause IS NULL
+                ORDER BY rowid DESC LIMIT 1
+            """).fetchone()
+        omp = mapping(json.loads(row[0])) if row else {}
+        logins.append((omp.get("accountId"), omp.get("access"), omp.get("expires"), omp.get("email")))
+    return [entry for entry in logins if display(entry[0]) and display(entry[1])]
+
+
+def chatgpt_account(account_id, logins, fetch, now):
+    label = next((email for _, _, _, email in logins if display(email)), None)
+    error = None
+    for _, token, expires, _ in logins:
+        if expired(expires, now):
+            error = error or "Sign-in expired. Open Codex, Pi or OMP with this account to renew it."
+            continue
+        try:
+            data = mapping(fetch(CHATGPT_USAGE, {"Authorization": "Bearer " + token,
+                                                 "ChatGPT-Account-Id": account_id}))
+        except SOURCE_ERRORS as caught:
+            error = fetch_error(caught, "Codex, Pi or OMP")
+            continue
+        windows = {}
+        for name in ("primary_window", "secondary_window"):
+            entry = mapping(field(data, "rate_limit", name))
+            ident = CHATGPT_WINDOWS.get(entry.get("limit_window_seconds"))
+            if ident:
+                windows[ident] = window(ident, entry.get("used_percent"), entry.get("reset_at"), 1000)
+        return account("codex", account_id, display(data.get("email")) or label,
+                       plan=data.get("plan_type"), seen=now,
+                       windows=[windows.get("5h"), windows.get("7d")], known=True)
+    return account("codex", account_id, label, error=error)
+
+
+def parallel(jobs):
+    if not jobs:
+        return []
+    with ThreadPoolExecutor(max_workers=min(8, len(jobs))) as pool:
+        return list(pool.map(lambda job: job(), jobs))
+
+
+LAST_GOOD = {}
+
+
+def usage(*, home=None, codex_home=None, now=None, fetch=http_json, memo=None):
+    """Build the protocol response using only display fields and credential IDs.
+
+    Claude Code and ChatGPT limits are asked of Anthropic and OpenAI with each login's own
+    access token; tokens go only to their issuer and never into the response. Expired tokens
+    are not refreshed, so the agents keep sole ownership of their credential files.
     """
-    codex = result.get("codex")
-    if not isinstance(codex, dict):
-        return None
-    active = codex.get("activeAccountId")
-    if not isinstance(active, str) or not re.fullmatch(r"[A-Za-z0-9-]+", active):
-        return None
-    try:
-        runtime = display(read_id(home / ".config/orca/codex-accounts" / active / "home/auth.json",
-                                  "tokens", "account_id"))
-        if runtime:
-            return runtime
-    except SOURCE_ERRORS:
-        pass
-    for item in codex.get("accounts") or []:
-        if isinstance(item, dict) and item.get("id") == active:
-            return display(item.get("providerAccountId"))
-    return None
-
-
-def usage(*, home=None, codex_home=None, orca=None, runner=run_orca, now=None):
-    """Build the protocol response using only display fields and credential IDs."""
     home = Path.home() if home is None else Path(home)
-    codex_home_set = bool(codex_home or os.environ.get("CODEX_HOME"))
     codex_home = Path(codex_home or os.environ.get("CODEX_HOME") or home / ".codex")
+    now = int(time.time() * 1000) if now is None else now
+    memo = LAST_GOOD if memo is None else memo
     claude, codex, agy = providers = [provider(*entry) for entry in PROVIDERS]
     errors = {entry["id"]: [] for entry in providers}
     omp_db = home / ".omp/agent/agent.db"
+    pi_auth = home / ".pi/agent/auth.json"
 
     def credential(ident, label, read, *args):
         try:
@@ -387,44 +402,65 @@ def usage(*, home=None, codex_home=None, orca=None, runner=run_orca, now=None):
     claude_email = credential("claude", "Claude Code", read_id, home / ".claude.json",
                               "oauthAccount", "emailAddress")
     codex_id = credential("codex", "Codex", read_id, codex_home / "auth.json", "tokens", "account_id")
-    pi_id = credential("codex", "Pi", read_id, home / ".pi/agent/auth.json", "openai-codex", "accountId")
+    pi_id = credential("codex", "Pi", read_id, pi_auth, "openai-codex", "accountId")
     omp_account_id = credential("codex", "OMP", omp_id, omp_db)
+
     try:
-        command = orca or (str(ORCA) if ORCA.is_file() else "orca")
-        result = runner([command, "account", "list", "--json"], timeout=30)["result"]
-        if not isinstance(result, dict):
-            raise ValueError("Invalid Orca response")
-    except ORCA_ERRORS:
-        result = None
+        claude_list = claude_logins(home)
+    except SOURCE_ERRORS:
+        claude_list = []
+        errors["claude"].append("Could not read Claude Code sign-ins.")
+    try:
+        groups = {}
+        for login in chatgpt_logins(codex_home, pi_auth, omp_db):
+            groups.setdefault(login[0], []).append(login)
+    except SOURCE_ERRORS:
+        groups = {}
+        errors["codex"].append("Could not read ChatGPT sign-ins.")
 
-    if result is not None and not codex_home_set:
-        codex_id = orca_codex_runtime(result, home) or codex_id
+    jobs = [lambda login=login: claude_account(login, fetch, now) for login in claude_list]
+    jobs += [lambda ident=ident, logins=logins: chatgpt_account(ident, logins, fetch, now)
+             for ident, logins in groups.items()]
+    results = parallel(jobs)
 
-    bindings = {}
-    for entry, parse in ((claude, orca_claude), (codex, orca_codex)):
-        ident = entry["id"]
-        try:
-            if result is None:
-                raise ValueError("Orca unavailable")
-            entry["accounts"], bindings[ident] = parse(result)
-            entry["source"] = "orca"
-        except ORCA_ERRORS:
-            errors[ident].append("Could not read Orca usage.")
-            bindings[ident] = {}
+    def remember(item):
+        # A failed request shows the account's last answer, marked by its older seenAt.
+        if item["error"] is None:
+            memo[item["key"]] = item
+            return item
+        return dict(memo[item["key"]]) if item["key"] in memo else item
 
-    if claude["source"] == "none" and claude_email:
+    bindings = {"claude": {}, "codex": {}}
+    for item in map(remember, results[:len(claude_list)]):
+        # ~/.claude-*/ homes may repeat a login: keep one entry per email, preferring one that answered.
+        email = item["label"].casefold()
+        previous = bindings["claude"].get(email)
+        if previous is not None:
+            if previous["error"] is None or item["error"] is not None:
+                continue
+            claude["accounts"].remove(previous)
+        claude["accounts"].append(item)
+        bindings["claude"][email] = item
+    if claude["accounts"]:
+        claude["source"] = "api"
+    elif claude_email:
         item = account("claude", claude_email, claude_email)
         claude["accounts"], bindings["claude"] = [item], {claude_email.casefold(): item}
         claude["source"] = "files"
-    if codex["source"] == "none":
-        codex["accounts"], bindings["codex"], file_errors = file_codex(
-            codex_home, omp_db, codex_id, omp_account_id,
-        )
-        errors["codex"].extend(file_errors)
-        if codex["accounts"]:
-            codex["source"] = "files"
 
-    now = int(time.time() * 1000) if now is None else now
+    if groups:
+        _, fallback, file_errors = file_codex(codex_home, omp_db, codex_id, omp_account_id)
+        for ident, item in zip(groups, map(remember, results[len(claude_list):])):
+            local = fallback.get(ident)
+            if item["error"] is not None and local is not None and local["windows"]:
+                errors["codex"].append("Live usage unavailable; showing the last logged limits.")
+                errors["codex"].extend(file_errors)
+                local["label"] = item["label"] if item["label"] != "System default" else local["label"]
+                item = local
+            codex["accounts"].append(item)
+            bindings["codex"][ident] = item
+        codex["source"] = "api"
+
     bindings["antigravity"] = {}
     for profile in ("main", "sub1", "sub2", "sub3"):
         root = home if profile == "main" else home / ".agy-profiles" / profile

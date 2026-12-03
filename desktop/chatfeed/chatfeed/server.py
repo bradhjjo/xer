@@ -280,7 +280,7 @@ class Pane:
 
 
 class Server(ThreadingHTTPServer):
-    def __init__(self, address, resolver, allowed, insecure=False, *, orca=None):
+    def __init__(self, address, resolver, allowed, insecure=False):
         ip = ipaddress.ip_address(address[0])
         if not ip.is_loopback:
             raise ValueError("Chat feed must listen on a loopback address")
@@ -293,7 +293,7 @@ class Server(ThreadingHTTPServer):
         self.panes = {}
         self.lock = Lock()
         self.image_slots = BoundedSemaphore(4)
-        self.usage_cache = UsageCache(lambda: usage(orca=orca))
+        self.usage_cache = UsageCache(usage)
 
     def pane(self, pane):
         with self.lock:
@@ -416,11 +416,10 @@ def main():
     cli.add_argument("--allow-login", action="append", help="allow this Tailscale login (repeatable)")
     cli.add_argument("--insecure-no-auth", action="store_true", help="skip login checks for local tests")
     cli.add_argument("--rex", default="rex", help="path to Rex (default: rex on PATH)")
-    cli.add_argument("--orca", help="path to Orca (default: installed orca-ide or orca on PATH)")
     args = cli.parse_args()
     try:
         allowed = args.allow_login or ([] if args.insecure_no_auth else [node_login()])
-        with Server(args.listen, Resolver(args.rex), allowed, args.insecure_no_auth, orca=args.orca) as server:
+        with Server(args.listen, Resolver(args.rex), allowed, args.insecure_no_auth) as server:
             server.serve_forever()
     except KeyboardInterrupt:
         return

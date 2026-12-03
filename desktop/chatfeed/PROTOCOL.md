@@ -30,7 +30,7 @@ when a source fails. The server caches the response for 60 seconds. With
 The response object has `protocol` (1), `generatedAt`, `providers`, and `agents`.
 All timestamps are epoch milliseconds. The providers are always listed as
 `claude` (Claude Code), `codex` (Codex), and `antigravity` (Antigravity (agy)),
-in that order. Each has `id`, `title`, `source` (`orca`, `files`, `logs`, or
+in that order. Each has `id`, `title`, `source` (`api`, `files`, `logs`, or
 `none`), `updatedAt` (newest observation or null), `error` (short text or
 null), and `accounts`.
 

@@ -4,12 +4,12 @@ import json
 import os
 from pathlib import Path
 import sqlite3
-import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
+import urllib.error
 
-from chatfeed.usage import UsageCache, plan_name, usage
+from chatfeed.usage import CHATGPT_USAGE as CHATGPT, UsageCache, plan_name, usage
 
 
 def stamp(value):
@@ -42,7 +42,7 @@ class UsageTest(unittest.TestCase):
             "refresh_token": "fixture-refresh", "id_token": "fixture-id",
         }})
         self.write(".pi/agent/auth.json", {"openai-codex": {
-            "accountId": "pi", "accessToken": "fixture-pi-access",
+            "accountId": "pi", "access": "fixture-pi-access", "expires": 5000,
         }})
         path = self.home / ".omp/agent/agent.db"
         path.parent.mkdir(parents=True)
@@ -53,97 +53,96 @@ class UsageTest(unittest.TestCase):
                     limit_id, email, used_fraction, resets_at, recorded_at);
             """)
             db.executemany("INSERT INTO auth_credentials VALUES (?, ?, ?)", [
-                ("openai-codex", None, '{"accountId":"omp","accessToken":"fixture-omp-access"}'),
+                ("openai-codex", None, '{"accountId":"omp","access":"fixture-omp-access",'
+                                       '"email":"omp@example.com"}'),
                 ("openai-codex", "disabled", '{"accountId":"disabled"}'),
             ])
         return path
 
-    def test_orca_deduplication_and_runtime_bindings(self):
+    def claude_login(self, config, token, *, email=None, expires=5000, plan="max"):
+        self.write(config + "/.credentials.json", {"claudeAiOauth": {
+            "accessToken": token, "refreshToken": "fixture-refresh", "expiresAt": expires,
+            "subscriptionType": plan,
+        }})
+        if email:
+            self.write(config + "/.claude.json", {"oauthAccount": {"emailAddress": email}})
+
+    def test_api_accounts_logins_and_bindings(self):
         self.credentials()
+        self.claude_login(".claude", "fixture-claude-main")
+        self.claude_login(".claude-old", "fixture-claude-old", email="sub@example.com", expires=500)
+        self.claude_login(".claude-sub", "fixture-claude-sub", email="sub@example.com", plan="enterprise")
+        calls = []
 
-        def snapshot(seen, percent):
-            return {"updatedAt": seen, "status": "ok", "planType": "Pro",
-                    "session": {"usedPercent": percent, "resetsAt": 5000}}
+        def chatgpt(email, percent):
+            return {"email": email, "plan_type": "plus", "rate_limit": {
+                "primary_window": {"used_percent": percent, "limit_window_seconds": 18000, "reset_at": 5},
+                "secondary_window": {"used_percent": 20, "limit_window_seconds": 604800, "reset_at": 6},
+            }}
 
-        def run(command, *, timeout):
-            self.assertEqual(command, ["/fake/orca", "account", "list", "--json"])
-            self.assertEqual(timeout, 30)
-            return {"result": {
-                "claude": {"systemDefaultEmail": "main@example.com",
-                           "accounts": [{"id": "managed", "email": "claude@example.com"}]},
-                "codex": {"activeAccountId": "managed-pi", "systemDefault": {
-                    "email": "shared@example.com", "providerAccountId": "shared",
-                }, "accounts": [
-                    {"id": "managed-shared", "providerAccountId": "shared"},
-                    {"id": "managed-pi", "providerAccountId": "pi", "email": "pi@example.com"},
-                    {"id": "managed-omp", "providerAccountId": "omp", "email": "omp@example.com"},
-                ]},
-                "rateLimits": {
-                    "claude": snapshot(100, 13.8),
-                    "inactiveClaudeAccounts": [{"accountId": "managed", "rateLimits": {
-                        "updatedAt": 101, "status": "error", "error": "fixture-upstream-secret",
-                    }}],
-                    "codex": snapshot(500, 100),
-                    "inactiveCodexAccounts": [
-                        {"accountId": "codex-system-default", "rateLimits": snapshot(200, 50)},
-                        {"accountId": "managed-shared", "rateLimits": snapshot(300, 60)},
-                        {"accountId": "managed-omp", "rateLimits": snapshot(400, 70)},
-                    ],
-                },
-            }, "accessToken": "fixture-orca-access"}
+        answers = {
+            "fixture-claude-main": {"five_hour": {"utilization": 13.8, "resets_at": "2026-01-01T00:00:00Z"},
+                                    "seven_day": {"utilization": 40, "resets_at": None}},
+            "fixture-claude-sub": {"five_hour": None, "seven_day": None},
+            "fixture-access": chatgpt("shared@example.com", 30),
+            "fixture-pi-access": chatgpt("pi@example.com", 100),
+        }
 
-        data = usage(home=self.home, orca="/fake/orca", runner=run, now=1000)
+        def fetch(url, headers):
+            token = headers["Authorization"].removeprefix("Bearer ")
+            calls.append((url, token, headers.get("ChatGPT-Account-Id")))
+            if token not in answers:
+                raise urllib.error.HTTPError(url, 401, "fixture-upstream-secret", {}, None)
+            return answers[token]
+
+        memo = {}
+        data = usage(home=self.home, fetch=fetch, now=1000, memo=memo)
         claude, codex, agy = data["providers"]
         self.assertEqual([entry["id"] for entry in data["providers"]], ["claude", "codex", "antigravity"])
-        self.assertEqual(claude["source"], "orca")
-        self.assertEqual(claude["updatedAt"], 101)
-        self.assertEqual(claude["accounts"][0]["windows"], [{"id": "5h", "usedPercent": 14, "resetsAt": 5000}])
-        self.assertEqual(claude["accounts"][1]["status"], "error")
-        self.assertTrue(claude["accounts"][1]["error"])
-        self.assertFalse(claude["accounts"][1]["active"])
-        self.assertEqual(len(codex["accounts"]), 3)
+        self.assertEqual([claude["source"], codex["source"]], ["api", "api"])
+        self.assertNotIn("fixture-claude-old", [token for _, token, _ in calls])   # expired: not sent
+        main, sub = claude["accounts"]
+        self.assertEqual((main["label"], main["plan"], main["active"]), ("main@example.com", "Max", True))
+        self.assertEqual(main["windows"], [
+            {"id": "5h", "usedPercent": 14, "resetsAt": stamp("2026-01-01T00:00:00+00:00")},
+            {"id": "7d", "usedPercent": 40, "resetsAt": None},
+        ])
+        self.assertEqual((sub["label"], sub["status"], sub["windows"], sub["active"]),
+                         ("sub@example.com", "ok", [], False))
         shared, pi, omp = codex["accounts"]
-        self.assertEqual(shared["seenAt"], 300)
-        self.assertEqual(shared["windows"][0]["usedPercent"], 60)
-        self.assertEqual(pi["status"], "out")
-        self.assertTrue(all(item["active"] for item in codex["accounts"]))
+        self.assertIn((CHATGPT, "fixture-access", "shared"), calls)
+        self.assertEqual((shared["label"], shared["plan"]), ("shared@example.com", "Plus"))
+        self.assertEqual(shared["windows"], [{"id": "5h", "usedPercent": 30, "resetsAt": 5000},
+                                             {"id": "7d", "usedPercent": 20, "resetsAt": 6000}])
+        self.assertEqual((pi["label"], pi["status"]), ("pi@example.com", "out"))
+        self.assertEqual((omp["label"], omp["status"]), ("omp@example.com", "error"))
+        self.assertIn("Sign-in expired", omp["error"])
         self.assertEqual([a["accountKey"] for a in data["agents"]],
-                         [claude["accounts"][0]["key"], shared["key"], pi["key"], omp["key"], None])
+                         [main["key"], shared["key"], pi["key"], omp["key"], None])
         self.assertEqual(agy["accounts"], [])
         self.assertNotIn("fixture-", json.dumps(data))
 
-    def test_codex_agent_follows_orcas_account_home_not_the_system_default(self):
-        self.credentials()   # ~/.codex/auth.json holds the system default, "shared"
-        env = patch.dict(os.environ)
-        env.start()
-        self.addCleanup(env.stop)
-        os.environ.pop("CODEX_HOME", None)
+        # A later failure shows the last answer rather than nothing.
+        answers.clear()
+        again = usage(home=self.home, fetch=fetch, now=2000, memo=memo)
+        self.assertEqual(again["providers"][0]["accounts"][0]["windows"], main["windows"])
+        self.assertEqual(again["providers"][0]["accounts"][0]["seenAt"], 1000)
 
-        def run(command, *, timeout):
-            return {"result": {"codex": {"activeAccountId": "managed-edu", "accounts": [
-                {"id": "managed-shared", "providerAccountId": "shared", "email": "shared@example.com"},
-                {"id": "managed-edu", "providerAccountId": "edu", "email": "edu@example.com"},
-                {"id": "managed-omp", "providerAccountId": "omp", "email": "omp@example.com"},
-            ]}, "rateLimits": {}}}
+    def test_expired_chatgpt_token_is_not_sent(self):
+        self.credentials()
+        calls = []
 
-        def agents(data):
-            codex = data["providers"][1]
-            keys = {item["key"]: item for item in codex["accounts"]}
-            return {a["program"]: keys[a["accountKey"]]["label"] if a["accountKey"] in keys else None
-                    for a in data["agents"] if a["program"] in ("codex", "omp")}, codex
+        def fetch(url, headers):
+            calls.append(headers["Authorization"])
+            raise urllib.error.URLError("offline")
 
-        # No credential in the account home yet: the active account's provider ID.
-        bound, _ = agents(usage(home=self.home, orca="/fake/orca", runner=run, now=1000))
-        self.assertEqual(bound, {"codex": "edu@example.com", "omp": "omp@example.com"})
+        data = usage(home=self.home, fetch=fetch, now=9000, memo={})
+        self.assertNotIn("Bearer fixture-pi-access", calls)
+        pi = next(item for item in data["providers"][1]["accounts"]
+                  if item["key"] == data["agents"][2]["accountKey"])
+        self.assertIn("Sign-in expired", pi["error"])
 
-        # The account home's credential wins.
-        self.write(".config/orca/codex-accounts/managed-edu/home/auth.json",
-                   {"tokens": {"account_id": "omp", "access_token": "fixture-access"}})
-        bound, codex = agents(usage(home=self.home, orca="/fake/orca", runner=run, now=1000))
-        self.assertEqual(bound, {"codex": "omp@example.com", "omp": "omp@example.com"})
-        self.assertFalse(next(i for i in codex["accounts"] if i["label"] == "shared@example.com")["active"])
-
-    def test_files_after_orca_timeout(self):
+    def test_files_when_the_api_is_unreachable(self):
         db_path = self.credentials("custom-codex")
         self.write("custom-codex/sessions/old.jsonl", {"timestamp": "2026-01-01T00:00:00Z",
                    "payload": {"rate_limits": {"plan_type": "old"}}})
@@ -163,17 +162,16 @@ class UsageTest(unittest.TestCase):
                 ("other", "openai-codex:secondary", "other@example.com", 0.44, 6000, 999),
             ])
 
-        def unavailable(command, *, timeout):
-            raise subprocess.TimeoutExpired(command, timeout, output="fixture-private-output")
+        def unavailable(url, headers):
+            raise urllib.error.URLError("fixture-private-output")
 
         self.enter_codex_home(self.home / "custom-codex")
-        data = usage(home=self.home, runner=unavailable)
+        data = usage(home=self.home, fetch=unavailable, now=1000, memo={})
         claude, codex, _ = data["providers"]
-        self.assertEqual([claude["source"], codex["source"]], ["files", "files"])
-        self.assertTrue(claude["error"])
+        self.assertEqual([claude["source"], codex["source"]], ["files", "api"])
         self.assertTrue(codex["error"])
         self.assertEqual(claude["accounts"][0]["windows"], [])
-        local, omp = codex["accounts"]
+        local, pi, omp = codex["accounts"]
         self.assertEqual(local["plan"], "Plus")
         self.assertEqual(local["windows"], [
             {"id": "5h", "usedPercent": 11, "resetsAt": 5000000},
@@ -183,7 +181,8 @@ class UsageTest(unittest.TestCase):
         self.assertEqual(omp["seenAt"], 900)
         self.assertEqual([item["usedPercent"] for item in omp["windows"]], [23, 30])
         self.assertEqual([agent["accountKey"] for agent in data["agents"]],
-                         [claude["accounts"][0]["key"], local["key"], None, omp["key"], None])
+                         [claude["accounts"][0]["key"], local["key"], pi["key"], omp["key"], None])
+        self.assertEqual(pi["status"], "error")
         self.assertNotIn("fixture-", json.dumps(data))
 
     def test_agy_rollover_quota_expiry_and_missing_profile(self):
@@ -205,7 +204,7 @@ class UsageTest(unittest.TestCase):
             "E0101 01:30:00.000000 Individual quota reached. Resets in 5m3s\n")
         log(".agy-profiles/sub3", "cli.log", "I0101 06:00:00.000000 no email\n")
         now = stamp("2026-01-01T10:00:00")
-        data = usage(home=self.home, runner=lambda *a, **kw: {}, now=now)
+        data = usage(home=self.home, now=now, memo={})
         agy = data["providers"][2]
         self.assertEqual(agy["source"], "logs")
         self.assertEqual([item["profile"] for item in agy["accounts"]], ["main", "sub1", "sub3"])
@@ -245,7 +244,7 @@ class UsageTest(unittest.TestCase):
                     encoding="utf-8",
                 )
                 os.utime(recent, (now / 1000, now / 1000))
-                data = usage(home=self.home, runner=lambda *a, **kw: {}, now=now)
+                data = usage(home=self.home, now=now, memo={})
                 main = data["providers"][2]["accounts"][0]
                 self.assertEqual(main["status"], status)
                 self.assertEqual(main["outUntil"], stamp(reset) if reset else None)
