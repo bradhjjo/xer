@@ -441,8 +441,10 @@ object ScreenReader {
         val end = rows.indexOfLast { !it.blank }
         if (end < 0) return ScreenInfo()
         val box = inputBox(rows, end)
-        // Claude Code keeps its spinner, effort and footer just above or below its input box.
-        val bottom = rows.subList(maxOf(0, end - 11), end + 1).map { it.text }
+        // Claude Code keeps its spinner, effort and footer just above or below its input box. Its
+        // slash command menu takes the footer's place and can run taller than that.
+        val near = box?.last?.takeIf { it < end - 6 } ?: end
+        val bottom = rows.subList(maxOf(0, near - 11), near + 1).map { it.text }
         val spinner = bottom.asReversed().firstNotNullOfOrNull { SPINNER.matchEntire(it) }?.groupValues?.get(1)
         val footer = rows.subList(0, end + 1).filter { !it.blank }.takeLast(3).map { it.text }.asReversed()
         val boxFooter = box?.let { rows.subList(it.last + 1, end + 1) }.orEmpty()
@@ -1067,7 +1069,8 @@ object ScreenReader {
      * the note the "You should know" plugin puts there for "Chat in main session" is.
      */
     private fun inputBox(rows: List<Row>, end: Int): IntRange? {
-        val close = (end downTo maxOf(0, end - 6)).firstOrNull { rows[it].rule } ?: return null
+        val close = (end downTo maxOf(0, end - 6)).firstOrNull { rows[it].rule }
+            ?: slashMenuTop(rows, end)?.let { it - 1 }?.takeIf { it >= 0 && rows[it].rule } ?: return null
         for (i in close - 1 downTo maxOf(0, close - MAX_INPUT_ROWS)) {
             val r = rows[i]
             // Its top rule may carry the session's title, as "──── Fix the build ─".
@@ -1079,6 +1082,22 @@ object ScreenReader {
             if (!r.blank && r.indent < 2 && !r.text.trimStart().startsWith('❯')) return null
         }
         return null
+    }
+
+    private const val MAX_MENU_ROWS = 30
+    private val SLASH_MENU_SELECTED = Regex("""^ {2}❯ /\S.*""")
+    private val SLASH_MENU_TOP = Regex("""^ {2}(?:❯ | {2})(?:/\S|↑ \d+ more).*""")
+
+    /**
+     * The first row of the slash command menu Claude Code draws under its input box while a typed
+     * `/command` is completing, or null if the rows ending at [end] aren't that menu. Every row is
+     * indented, and the highlighted command starts with ❯.
+     */
+    private fun slashMenuTop(rows: List<Row>, end: Int): Int? {
+        var top = end
+        while (top - 1 >= maxOf(0, end - MAX_MENU_ROWS) && !rows[top - 1].blank && rows[top - 1].indent >= 2) top--
+        if (top == 0 || !SLASH_MENU_TOP.matches(rows[top].text)) return null
+        return top.takeIf { (top..end).any { SLASH_MENU_SELECTED.matches(rows[it].text) } }
     }
 
     /**

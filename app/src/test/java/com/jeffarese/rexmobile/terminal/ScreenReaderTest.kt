@@ -561,6 +561,27 @@ class ScreenReaderTest {
     }
 
     @Test
+    fun claudesInputBoxAboveItsSlashCommandMenu() {
+        val rule = "─".repeat(60)
+        // Claude 2.1.335 with "/new" typed: its command menu replaces the footer, taller than one.
+        val menu = listOf(
+            "  ❯ /clear (new)                Start a new session with empty context; loops",
+            "                                carry over, and the old one stays in /resume",
+        ) + List(10) { "    /command$it                   Does thing $it" } + "    ↓ 5 more"
+        val lines = listOf("⏺ Done.", "", rule, "❯ /new", rule) + menu
+        val screen = ScreenReader.read(lines, 3)
+        assertEquals("/new", screen.claudeInput)
+        assertNull(screen.prompt)
+        // The menu scrolled past its first command.
+        val scrolled = listOf("⏺ Done.", "", rule, "❯ /c", rule, "    ↑ 2 more", "  ❯ /compact     Compact", "    /config      Config") +
+            List(8) { "    /c$it         C $it" }
+        assertEquals("/c", ScreenReader.read(scrolled, 3).claudeInput)
+        // Indented reply text under a rule isn't a menu.
+        val reply = listOf(rule, "❯ hi", rule) + List(10) { "    line $it of a reply" }
+        assertNull(ScreenReader.read(reply, 1).claudeInput)
+    }
+
+    @Test
     fun codexInputMustBeFocusedAndFaintToCountAsEmpty() {
         val hint = "Ask Codex to do anything"
         fun input(text: String, cursor: String = "\u001b[2;3H\u001b[?25h", marker: String = "\u001b[1m›\u001b[0m"): String? {

@@ -72,33 +72,33 @@ private val EFFORT_COMMAND = Regex("""^/effort\s+(\S+)\s*$""")
 fun effortSetBy(message: String): String? = EFFORT_COMMAND.matchEntire(message.trim())?.groupValues?.get(1)?.takeIf { it in EFFORT_LEVELS }
 
 /** A Claude Code command, and whether it is usually given arguments (so tapping it fills the box instead of sending). */
-data class SlashCommand(val name: String, val takesArgs: Boolean = false)
+data class SlashCommand(val name: String, val takesArgs: Boolean = false, val description: String = "")
 
 val CLAUDE_COMMANDS = listOf(
-    SlashCommand("effort", takesArgs = true),
-    SlashCommand("model"),
-    SlashCommand("compact"),
-    SlashCommand("clear"),
-    SlashCommand("context"),
-    SlashCommand("resume"),
-    SlashCommand("rewind"),
-    SlashCommand("review"),
-    SlashCommand("init"),
-    SlashCommand("memory"),
-    SlashCommand("usage"),
-    SlashCommand("cost"),
-    SlashCommand("todos"),
-    SlashCommand("export"),
-    SlashCommand("add-dir", takesArgs = true),
-    SlashCommand("agents"),
-    SlashCommand("mcp"),
-    SlashCommand("hooks"),
-    SlashCommand("permissions"),
-    SlashCommand("config"),
-    SlashCommand("status"),
-    SlashCommand("doctor"),
-    SlashCommand("help"),
-    SlashCommand("exit"),
+    SlashCommand("effort", takesArgs = true, description = "Set the model's effort level"),
+    SlashCommand("model", description = "Switch model"),
+    SlashCommand("compact", description = "Free up context by summarizing the conversation so far"),
+    SlashCommand("clear", description = "Start a new session with empty context"),
+    SlashCommand("context", description = "Show what fills the context"),
+    SlashCommand("resume", description = "Resume a previous session"),
+    SlashCommand("rewind", description = "Restore earlier code, conversation, or both"),
+    SlashCommand("review", description = "Review a pull request"),
+    SlashCommand("init", description = "Initialize a new CLAUDE.md file with codebase documentation"),
+    SlashCommand("memory", description = "Edit CLAUDE.md files and memory settings"),
+    SlashCommand("usage", description = "Show session cost, plan usage, and activity stats"),
+    SlashCommand("cost", description = "Show the session's cost"),
+    SlashCommand("todos", description = "List the current todo items"),
+    SlashCommand("export", description = "Export this session to a file or clipboard"),
+    SlashCommand("add-dir", takesArgs = true, description = "Add a working directory"),
+    SlashCommand("agents", description = "Manage subagents"),
+    SlashCommand("mcp", description = "Manage MCP servers"),
+    SlashCommand("hooks", description = "View hook configurations for tool events"),
+    SlashCommand("permissions", description = "Manage allow and deny tool permission rules"),
+    SlashCommand("config", description = "Open settings"),
+    SlashCommand("status", description = "Show version, account, model, MCP servers, and setup warnings"),
+    SlashCommand("doctor", description = "Health-check your setup and fix issues"),
+    SlashCommand("help", description = "Show help and available commands"),
+    SlashCommand("exit", description = "Exit the CLI"),
 )
 
 /** The strip's permission-mode chip, as Settings saves it. */
@@ -126,10 +126,10 @@ fun shortMode(mode: String): String = mode.removeSuffix(" mode")
 /** Every command, as suggestions: the ones that take arguments go in the box to finish. */
 val ALL_COMMANDS: List<Suggestion> = CLAUDE_COMMANDS.map { it.suggestion() }
 
-private fun SlashCommand.suggestion() = Suggestion("/$name", if (takesArgs) "/$name " else "/$name", send = !takesArgs)
+private fun SlashCommand.suggestion() = Suggestion("/$name", if (takesArgs) "/$name " else "/$name", send = !takesArgs, description = description)
 
 /** A suggestion for the message box: [send] it as is, or put it in the box to finish. */
-data class Suggestion(val label: String, val text: String, val send: Boolean)
+data class Suggestion(val label: String, val text: String, val send: Boolean, val description: String = "")
 
 /**
  * Suggestions for what is in the message box, or null when it isn't a command being typed:

@@ -1,0 +1,1 @@
+Slash commands work from the chat: typing "/" lists the matching commands with what they do, and a command sent from the chat no longer gets stuck in the terminal.

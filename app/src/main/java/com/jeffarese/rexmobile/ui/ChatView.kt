@@ -49,6 +49,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -843,6 +845,11 @@ internal fun ChatComposer(
                 modifier = Modifier.padding(bottom = 6.dp).background(ChatLook.panel, RoundedCornerShape(8.dp))
                     .padding(horizontal = 8.dp, vertical = 4.dp))
         }
+        val commands = if (input?.isClaude == true && attachments.files.isEmpty()) slashSuggestions(pane.draft) else null
+        if (commands != null) ChatSlashMenu(commands, compact, editable) { s ->
+            pane.draft = s.text
+            pane.error = null
+        }
         AttachmentChips(attachments, enabled)
         Row(
             Modifier.fillMaxWidth().heightIn(min = if (compact) 36.dp else 56.dp)
@@ -904,6 +911,35 @@ internal fun ChatComposer(
     }
 }
 
+/**
+ * Claude Code's commands matching what's typed after "/", as the Claude app lists them over its
+ * composer: the name in blue mono with its description under it. A tap puts the command in the
+ * field, with a space after one that takes arguments; Send runs it.
+ */
+@Composable
+private fun ChatSlashMenu(commands: List<Suggestion>, compact: Boolean, enabled: Boolean, onPick: (Suggestion) -> Unit) {
+    val shape = RoundedCornerShape(24.dp)
+    Column(
+        Modifier.fillMaxWidth().padding(bottom = 8.dp).heightIn(max = if (compact) 120.dp else 300.dp)
+            .clip(shape).background(ChatLook.composer.copy(alpha = 0.98f)).border(1.dp, ChatLook.composerEdge, shape)
+            .verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
+    ) {
+        commands.forEach { s ->
+            Column(
+                Modifier.fillMaxWidth().clickable(enabled = enabled, onClickLabel = "Use ${s.label}") { onPick(s) }
+                    .padding(horizontal = 20.dp, vertical = if (compact) 6.dp else 10.dp),
+            ) {
+                Text(s.label, color = ChatLook.chipText, fontFamily = RexFonts.monoFamily(), fontSize = if (compact) 14.sp else 16.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (s.description.isNotEmpty() && !compact) {
+                    Text(s.description, color = ChatLook.muted, fontSize = 14.sp, lineHeight = 19.sp,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun ComposerCircle(
     icon: ImageVector, label: String, fill: Color, tint: Color, enabled: Boolean, size: Dp,
@@ -951,6 +987,9 @@ internal class ChatPaneInput(
         conn === other.conn && agent == other.agent && acceptsInput
 
     fun sendProblem(): String? = currentInput().problem
+
+    /** Whether the pane runs Claude Code, whose commands the composer suggests after "/". */
+    val isClaude: Boolean get() = terminal?.let { paneAgent(it.blockId) == "claude" } == true
 
     private data class ReadInput(val text: String? = null, val problem: String? = null)
 
