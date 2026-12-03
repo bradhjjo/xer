@@ -56,6 +56,8 @@ internal fun ChatHeader(
     modifier: Modifier,
     workingColor: Color?,
     backgroundTask: String? = null,
+    gauge: AgentGauge? = null,
+    onUsage: () -> Unit = {},
     menu: @Composable () -> Unit,
 ) {
     val compact = chatLandscape()
@@ -84,6 +86,9 @@ internal fun ChatHeader(
                     ChatSession(session)
                 }
             }
+        }
+        gauge?.let {
+            UsageGaugeButton(it, onUsage, size = if (compact) 36.dp else 44.dp, background = ChatLook.composerButton)
         }
         ChatHeaderButton(Icons.Outlined.ViewAgenda, "Tabs", RoundedCornerShape(topStart = 24.dp,
             bottomStart = 24.dp, topEnd = 8.dp, bottomEnd = 8.dp), onOverview, backgroundTask)

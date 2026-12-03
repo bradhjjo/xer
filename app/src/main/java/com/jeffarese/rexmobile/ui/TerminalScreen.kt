@@ -153,6 +153,7 @@ internal fun TerminalScreen(
     onBack: () -> Unit,
     onOpen: (Target) -> Unit = {},
     onSettings: () -> Unit = {},
+    onUsage: () -> Unit = {},
     registerPaletteShortcut: (((() -> Unit)?) -> Unit)? = null,
     onOverview: () -> Unit = {},
     onHosts: (() -> Unit)? = null,
@@ -729,6 +730,8 @@ internal fun TerminalScreen(
                     modifier = Modifier.align(Alignment.TopEnd).padding(top = TERMINAL_BAR_HEIGHT, end = 12.dp),
                 )
             }
+            KeepUsageFresh(model, routeActive)
+            val gauge = rememberAgentGauge(model, target.hostId, programOf(meta ?: tabMeta))
             TerminalTopBar(
                 title = win?.let { windowTitle(it, tabMeta) } ?: "Terminal",
                 session = sessionLabel?.takeIf { it.isNotBlank() } ?: sid,
@@ -738,6 +741,8 @@ internal fun TerminalScreen(
                         (!chatShown || working || backgroundTaskLabel(live, isClaude, info.value, status) == null)
                 }),
                 backgroundTask = backgroundTaskLabel(live, isClaude, info.value, status).takeIf { chatShown },
+                gauge = gauge,
+                onUsage = onUsage,
                 onBack = onBack,
                 onOverview = {
                     keyboard?.hide()
@@ -880,6 +885,7 @@ internal fun TerminalScreen(
                 openTarget(next)
             },
             onDismiss = { overviewShown = false },
+            onUsage = onUsage,
             onMore = {
                 overviewShown = false
                 menuLinks = terminal?.let(::screenLinks).orEmpty()
@@ -941,10 +947,12 @@ internal fun TerminalTopBar(
     workingColor: Color? = null,
     chat: Boolean = false,
     backgroundTask: String? = null,
+    gauge: AgentGauge? = null,
+    onUsage: () -> Unit = {},
     menu: @Composable () -> Unit = {},
 ) {
     if (chat) {
-        ChatHeader(title, session, onBack, onOverview, onPalette, onMore, modifier, workingColor, backgroundTask, menu)
+        ChatHeader(title, session, onBack, onOverview, onPalette, onMore, modifier, workingColor, backgroundTask, gauge, onUsage, menu)
         return
     }
     Row(
@@ -982,6 +990,7 @@ internal fun TerminalTopBar(
                 }
             }
         }
+        gauge?.let { UsageGaugeButton(it, onUsage) }
         Box {
             IconButton(onClick = onMore, enabled = moreEnabled) {
                 Box(Modifier.size(40.dp).background(Rex.surfaceHigh, CircleShape), contentAlignment = Alignment.Center) {

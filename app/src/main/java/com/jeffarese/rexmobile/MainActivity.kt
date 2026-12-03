@@ -72,6 +72,7 @@ private sealed interface Screen {
     data object Home : Screen
     data object Settings : Screen
     data object Hosts : Screen
+    data object Usage : Screen
     data class Terminal(val target: Target) : Screen
 }
 
@@ -274,6 +275,7 @@ class MainActivity : ComponentActivity() {
                                 onShowWelcome = { push(Screen.Welcome) },
                             )
                             Screen.Hosts -> HostsScreen(model, onBack = ::pop)
+                            Screen.Usage -> com.jeffarese.rexmobile.ui.UsagePage(model, onBack = ::pop)
                             // Finishing or skipping lands on Home, whether it opened at launch or from Settings.
                             Screen.Welcome -> OnboardingScreen(model, onDone = {
                                 firstRun.markDone()
@@ -285,6 +287,7 @@ class MainActivity : ComponentActivity() {
                                 TerminalScreen(
                                     model, s.target, onBack = { if (stack.last() == s) pop() }, onOpen = { push(Screen.Terminal(it)) },
                                     onSettings = { push(Screen.Settings) }, onHosts = { push(Screen.Hosts) },
+                                    onUsage = { push(Screen.Usage) },
                                     registerPaletteShortcut = if (s == screen) ::registerPaletteShortcut else null,
                                     routeActive = s == screen,
                                     inputHistory = paneInputHistory,

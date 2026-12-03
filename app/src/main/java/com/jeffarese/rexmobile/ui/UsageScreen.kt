@@ -73,10 +73,10 @@ private const val MIN = 60_000L
 private const val HOUR = 60 * MIN
 private const val DAY = 24 * HOUR
 
-private val UsageAccount.isError get() = status == "error"
+internal val UsageAccount.isError get() = status == "error"
 
 /** Pool accounts use their reported reset; other accounts use their limiting window. */
-private fun UsageAccount.out(now: Long): Boolean =
+internal fun UsageAccount.out(now: Long): Boolean =
     !isError && if (profile != null || outUntil != null) {
         outUntil?.let { it > now } == true
     } else {
@@ -84,11 +84,11 @@ private fun UsageAccount.out(now: Long): Boolean =
     }
 
 /** Green while there is room, red once a window is all but gone; past its reset, a window shows as empty again. */
-private fun shown(w: UsageWindow, now: Long): Int =
+internal fun shown(w: UsageWindow, now: Long): Int =
     if (w.resetsAt != null && w.resetsAt <= now) 0 else w.usedPercent.coerceIn(0, 100)
 
 /** The window that runs out first, which is the one that stops the account. */
-private fun UsageAccount.binding(now: Long): UsageWindow? =
+internal fun UsageAccount.binding(now: Long): UsageWindow? =
     if (isError) null else windows.maxByOrNull { shown(it, now) }
 
 internal fun formatUntil(ms: Long): String {
@@ -110,7 +110,7 @@ private fun ago(ms: Long): String = when {
     else -> "${ms / DAY}d ago"
 }
 
-private fun gaugeColor(percent: Int) = if (percent >= 90) Rex.error else Rex.done
+internal fun gaugeColor(percent: Int) = if (percent >= 90) Rex.error else Rex.done
 
 /** Account and agent usage across configured hosts, using the Headroom ring layout. */
 @Composable

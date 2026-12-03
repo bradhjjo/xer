@@ -114,6 +114,7 @@ internal fun TabOverview(
     onAddHost: () -> Unit,
     modifier: Modifier = Modifier,
     terminalViewport: TerminalViewport,
+    onUsage: () -> Unit = {},
 ) {
     val hosts by model.hostStates.collectOnMain()
     val screens by model.tabThumbnails.screens.collectOnMain()
@@ -232,6 +233,9 @@ internal fun TabOverview(
                     backLabel = "Dismiss tab overview",
                     titleLabel = "Dismiss tab overview",
                     moreEnabled = interactive,
+                    // The terminal's gauge too, so the title keeps its width.
+                    gauge = rememberAgentGauge(model, current.hostId, programOf(currentMeta)),
+                    onUsage = onUsage,
                 )
                 if (host == null || state == null || sessions.isEmpty()) {
                     Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {

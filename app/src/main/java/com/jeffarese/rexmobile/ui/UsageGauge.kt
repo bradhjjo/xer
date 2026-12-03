@@ -1,0 +1,169 @@
+package com.jeffarese.rexmobile.ui
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.jeffarese.rexmobile.chat.MergedUsage
+import com.jeffarese.rexmobile.chat.UsageAccount
+import com.jeffarese.rexmobile.chat.hasUsageHost
+import com.jeffarese.rexmobile.model.AppModel
+import kotlinx.coroutines.delay
+
+/** What the top bar's gauge shows for one agent's account. */
+internal data class AgentGauge(
+    /** The 7-day window used, outside; for an agy profile, 100 while it is out of quota. */
+    val outer: Int?,
+    /** The 5-hour window used, inside. */
+    val inner: Int?,
+    /** The middle: what is left of the window that runs out first, or the agy profile. */
+    val center: String,
+    /** Red: the account can't run now. */
+    val out: Boolean,
+    /** An agy profile, which reports only whether it has quota. */
+    val pool: Boolean,
+    val description: String,
+)
+
+/** The sidecar's agent id for a pane's program, or null for one it reports no usage for. */
+internal fun usageAgentId(program: String): String? {
+    val p = program.lowercase()
+    return when {
+        p.startsWith("claude") -> "claude"
+        p == "agy" || p == "antigravity" -> "antigravity"
+        p == "oh-my-pi" -> "omp"
+        p in setOf("codex", "pi", "omp") -> p
+        else -> null
+    }
+}
+
+private fun providerOf(agent: String) = when (agent) {
+    "claude" -> "claude"
+    "antigravity" -> "antigravity"
+    else -> "codex"
+}
+
+/**
+ * The gauge for [program] on [hostId]: the account that host says the agent signs in with, or else the
+ * provider's active account. Null when there is nothing to show, so the bar leaves it out.
+ */
+internal fun agentGauge(usage: MergedUsage?, hostId: String, program: String, now: Long): AgentGauge? {
+    usage ?: return null
+    val agent = usageAgentId(program) ?: return null
+    val account = usage.agents.firstOrNull { it.hostId == hostId && it.agent.program == agent }
+        ?.agent?.accountKey?.let(usage::account)
+        ?: usage.providers.firstOrNull { it.id == providerOf(agent) }?.accounts?.firstOrNull { it.active }
+        ?: return null
+    if (account.isError) return null
+    val name = account.label.ifBlank { account.profile ?: "account" }
+    if (account.profile != null || agent == "antigravity") {
+        val out = account.out(now)
+        val profile = account.profile.orEmpty()
+        val short = when {
+            profile == "main" -> "M"
+            profile.startsWith("sub") -> profile.removePrefix("sub").ifEmpty { "S" }
+            else -> profile.take(1).uppercase().ifEmpty { "•" }
+        }
+        val until = account.outUntil?.takeIf { out }?.let { " for ${formatUntil(it - now)}" }.orEmpty()
+        return AgentGauge(if (out) 100 else 0, null, short, out, pool = true,
+            "Usage: ${profile.ifEmpty { name }} ${if (out) "out of quota$until" else "has quota"}")
+    }
+    val five = account.windows.find { it.id == "5h" }?.let { shown(it, now) }
+    val week = account.windows.find { it.id == "7d" }?.let { shown(it, now) }
+    val binding = account.binding(now)?.let { shown(it, now) } ?: return null
+    val left = 100 - binding
+    val windows = listOfNotNull(five?.let { "5 hours $it% used" }, week?.let { "7 days $it% used" }).joinToString(", ")
+    return AgentGauge(week, five, "$left", binding >= 100, pool = false, "Usage: $left% left on $name. $windows")
+}
+
+/** Keeps the usage feed fresh while a terminal shows its gauge: about once a minute, from the sidecar's cache. */
+@Composable
+internal fun KeepUsageFresh(model: AppModel, active: Boolean) {
+    val hosts by model.hostStore.hosts.collectOnMain()
+    LaunchedEffect(hosts, active) {
+        if (!active || !hasUsageHost(hosts)) return@LaunchedEffect
+        while (true) {
+            val state = model.usageFeed.state.value
+            val age = state.lastSuccessAt?.let { System.currentTimeMillis() - it } ?: Long.MAX_VALUE
+            if (!state.loading && age >= USAGE_FRESH_MS) runCatching { model.usageFeed.load(hosts) }
+            delay(USAGE_FRESH_MS)
+        }
+    }
+}
+
+private const val USAGE_FRESH_MS = 60_000L
+
+/** The gauge for [program] on [hostId], or null; it reads the time every 15 seconds so resets show. */
+@Composable
+internal fun rememberAgentGauge(model: AppModel, hostId: String?, program: String): AgentGauge? {
+    val feed by model.usageFeed.state.collectOnMain()
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(15_000)
+            now = System.currentTimeMillis()
+        }
+    }
+    return hostId?.let { agentGauge(feed.usage, it, program, now) }
+}
+
+/** A round button with the week ring outside, the five hours inside, and what is left in the middle. */
+@Composable
+internal fun UsageGaugeButton(gauge: AgentGauge, onClick: () -> Unit, size: Dp = 40.dp, background: Color = Rex.surfaceHigh) {
+    IconButton(onClick = onClick, modifier = Modifier.size(size + 8.dp)) {
+        Box(
+            Modifier.size(size).background(background, CircleShape).semantics { contentDescription = gauge.description },
+            contentAlignment = Alignment.Center,
+        ) {
+            GaugeRings(gauge, Modifier.size(size - 6.dp))
+            Text(
+                gauge.center, color = if (gauge.out) Rex.error else Rex.text,
+                fontSize = if (gauge.center.length > 2) 9.sp else 11.sp, fontFamily = Rex.mono, fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun GaugeRings(gauge: AgentGauge, modifier: Modifier) {
+    val track = Rex.bg.copy(alpha = 0.55f)
+    val o by animateFloatAsState((gauge.outer ?: 0) / 100f, Motion.size(), label = "Week gauge")
+    val i by animateFloatAsState((gauge.inner ?: 0) / 100f, Motion.size(), label = "5h gauge")
+    val outerColor = if (gauge.pool) (if (gauge.out) Rex.error else Rex.done) else gaugeColor(gauge.outer ?: 0)
+    val innerColor = gaugeColor(gauge.inner ?: 0)
+    Canvas(modifier) {
+        val w = 2.5.dp.toPx()
+        fun ring(inset: Float, fraction: Float, color: Color) {
+            val topLeft = Offset(inset + w / 2, inset + w / 2)
+            val s = Size(size.width - 2 * inset - w, size.height - 2 * inset - w)
+            drawArc(track, 0f, 360f, false, topLeft, s, style = Stroke(w))
+            if (fraction > 0f) drawArc(color, -90f, 360f * fraction, false, topLeft, s, style = Stroke(w, cap = StrokeCap.Round))
+        }
+        ring(0f, if (gauge.pool) 1f else o, outerColor)
+        if (!gauge.pool) ring(w + 1.5.dp.toPx(), i, innerColor)
+    }
+}

@@ -1,0 +1,101 @@
+package com.jeffarese.rexmobile.ui
+
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import com.jeffarese.rexmobile.chat.HostUsageAgent
+import com.jeffarese.rexmobile.chat.MergedUsage
+import com.jeffarese.rexmobile.chat.UsageAccount
+import com.jeffarese.rexmobile.chat.UsageAgent
+import com.jeffarese.rexmobile.chat.UsageProvider
+import com.jeffarese.rexmobile.chat.UsageWindow
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w411dp-h914dp-xxhdpi")
+class UsageGaugeTest {
+    @get:Rule val rule = createComposeRule()
+
+    private val now = 1_000_000_000L
+    private val hour = 3_600_000L
+    private val usage = MergedUsage(
+        providers = listOf(
+            UsageProvider("claude", accounts = listOf(
+                UsageAccount("c-work", "work", active = true, status = "ok",
+                    windows = listOf(UsageWindow("5h", 62, now + hour), UsageWindow("7d", 30, now + 48 * hour))),
+                UsageAccount("c-home", "home", status = "ok",
+                    windows = listOf(UsageWindow("5h", 95, now - 1), UsageWindow("7d", 40, now + hour))),
+            )),
+            UsageProvider("codex", accounts = listOf(
+                UsageAccount("x-1", "codex acct", active = true, status = "ok",
+                    windows = listOf(UsageWindow("5h", 100, now + 2 * hour), UsageWindow("7d", 80, now + 72 * hour))),
+            )),
+            UsageProvider("antigravity", accounts = listOf(
+                UsageAccount("a-main", "a", profile = "main", status = "ok", outUntil = now + 3 * hour),
+                UsageAccount("a-sub1", "b", profile = "sub1", active = true, status = "ok"),
+            )),
+        ),
+        agents = listOf(
+            HostUsageAgent("desk", "Desk", UsageAgent("claude", "Claude Code", "c-home")),
+            HostUsageAgent("desk", "Desk", UsageAgent("pi", "Pi", "x-1")),
+            HostUsageAgent("desk", "Desk", UsageAgent("antigravity", "agy", "a-main")),
+        ),
+        multiHost = false,
+    )
+
+    @Test fun eachAgentShowsTheAccountItsHostBindsAndWhatIsLeft() {
+        // Bound to "home": its 5h window already reset, so the week is what binds.
+        val claude = agentGauge(usage, "desk", "claude", now)!!
+        assertEquals(AgentGauge(40, 0, "60", out = false, pool = false, claude.description), claude)
+        // Another host has no binding: the provider's active account.
+        assertEquals("38", agentGauge(usage, "laptop", "claude-code", now)!!.center)
+        val pi = agentGauge(usage, "desk", "pi", now)!!
+        assertEquals("0", pi.center)
+        assertTrue(pi.out)
+        val agy = agentGauge(usage, "desk", "agy", now)!!
+        assertEquals(AgentGauge(100, null, "M", out = true, pool = true, agy.description), agy)
+        assertTrue(agy.description, agy.description.contains("out of quota for 3h"))
+        assertEquals("1", agentGauge(usage, "laptop", "antigravity", now)!!.center)
+    }
+
+    @Test fun shellsUnknownProgramsAndErrorsShowNoGauge() {
+        assertNull(agentGauge(usage, "desk", "zsh", now))
+        assertNull(agentGauge(null, "desk", "claude", now))
+        val broken = usage.copy(agents = emptyList(), providers = listOf(UsageProvider("claude",
+            accounts = listOf(UsageAccount("c", active = true, status = "error")))))
+        assertNull(agentGauge(broken, "desk", "claude", now))
+        assertEquals("omp", usageAgentId("oh-my-pi"))
+    }
+
+    @Test fun theGaugeButtonOpensUsage() {
+        var opened = 0
+        val gauge = agentGauge(usage, "laptop", "claude", now)!!
+        rule.setContent { RexTheme {
+            TerminalTopBar("Build", "main", "claude", onBack = {}, onOverview = {}, onPalette = null, onMore = {},
+                gauge = gauge, onUsage = { opened++ })
+        } }
+        rule.onNodeWithText("38", useUnmergedTree = true).assertExists()
+        rule.onNodeWithContentDescription(gauge.description).performClick()
+        assertEquals(1, opened)
+        rule.onAllNodesWithContentDescription("More").assertCountEquals(1)
+    }
+
+    @Test fun theChatHeaderShowsTheGaugeToo() {
+        var opened = 0
+        val gauge = agentGauge(usage, "desk", "agy", now)!!
+        rule.setContent { RexTheme {
+            TerminalTopBar("Build", "main", "agy", onBack = {}, onOverview = {}, onPalette = null, onMore = {},
+                chat = true, gauge = gauge, onUsage = { opened++ })
+        } }
+        rule.onNodeWithContentDescription(gauge.description).performClick()
+        assertEquals(1, opened)
+    }
+}

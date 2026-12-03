@@ -1,0 +1,1 @@
+A usage gauge next to the top bar's menu shows the current agent's limits; tap it to open Usage.
