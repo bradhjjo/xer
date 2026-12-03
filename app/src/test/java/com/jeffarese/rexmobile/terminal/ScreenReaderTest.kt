@@ -645,6 +645,12 @@ class ScreenReaderTest {
             "────", "❯", "────",
         ), 4).claudeModel)
         assertNull(read(listOf("❯ Tell me about Opus 5.5"), 0).claudeModel)
+        // A status line that puts the effort after a space: "<model> <effort>".
+        assertEquals("Opus 5.5", read(listOf(
+            "────", "❯", "────", "  main · ctx 87k/400k (22%) · 5h 20% (1h) · Opus 5.5 medium · PR #3 open",
+        ), 1).claudeModel)
+        assertEquals("Sonnet 5.5", read(listOf("────", "❯", "────", "  main · Sonnet 5.5 (1M context)"), 1).claudeModel)
+        assertNull(read(listOf("────", "❯", "────", "  main · Opus 5.5 rocks"), 1).claudeModel)
     }
 
     @Test

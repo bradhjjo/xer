@@ -145,7 +145,6 @@ class ChatViewTest {
         rule.runOnIdle { fixture.openPalette() }
         rule.onNodeWithText("Chat view").performClick()
         rule.onNodeWithText("From the live feed").assertIsDisplayed()
-        rule.onNodeWithContentDescription("Tabs").assertIsDisplayed()
         rule.onNodeWithContentDescription("Escape").assertDoesNotExist()
         rule.onNode(hasSetTextAction()).performTextInput("Unsent chat draft")
         rule.runOnIdle {
@@ -155,7 +154,6 @@ class ChatViewTest {
             fixture.openPalette()
         }
         rule.onNodeWithText("Terminal view").performClick()
-        rule.onNodeWithContentDescription("Tabs").assertDoesNotExist()
         rule.onNodeWithContentDescription("Escape").assertIsDisplayed()
         rule.onNodeWithText("From the live feed").assertDoesNotExist()
         rule.runOnIdle {

@@ -742,7 +742,6 @@ internal fun TerminalScreen(
                     live && active && !overviewShown &&
                         (!chatShown || working || backgroundTaskLabel(live, isClaude, info.value, status) == null)
                 }),
-                backgroundTask = backgroundTaskLabel(live, isClaude, info.value, status).takeIf { chatShown },
                 gauge = gauge,
                 onUsage = onUsage,
                 onBack = onBack,
@@ -952,7 +951,6 @@ internal fun TerminalTopBar(
     moreEnabled: Boolean = true,
     workingColor: Color? = null,
     chat: Boolean = false,
-    backgroundTask: String? = null,
     gauge: AgentGauge? = null,
     onUsage: () -> Unit = {},
     paneCount: Int = 1,
@@ -960,7 +958,7 @@ internal fun TerminalTopBar(
 ) {
     if (chat) {
         ChatHeader(title, session, program, onBack, onOverview, onPalette, onMore, modifier, workingColor,
-            backgroundTask, gauge, onUsage, paneCount, menu)
+            gauge, onUsage, paneCount, menu)
         return
     }
     Row(

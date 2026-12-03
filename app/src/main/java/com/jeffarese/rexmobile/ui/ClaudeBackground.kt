@@ -1,18 +1,6 @@
 package com.jeffarese.rexmobile.ui
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.size
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.unit.dp
 import com.jeffarese.rexmobile.rex.ProgramStatus
 import com.jeffarese.rexmobile.terminal.ScreenInfo
 
@@ -39,16 +27,4 @@ internal fun foregroundTurn(live: Boolean, claude: Boolean, screen: ScreenInfo, 
     // Visible foreground activity wins over a delayed Rex record. A visible shell footer
     // without foreground activity, or Rex's explicit background-only message, means idle.
     return screen.claudeTaskTurnActive == true
-}
-
-@Composable
-internal fun BackgroundTaskRing() {
-    val angle = rememberInfiniteTransition(label = "Background task").animateFloat(
-        0f, 360f, infiniteRepeatable(tween(950, easing = LinearEasing)), label = "Ring angle",
-    )
-    Canvas(Modifier.size(16.dp)) {
-        val stroke = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round)
-        drawCircle(ChatLook.muted.copy(alpha = 0.46f), style = stroke)
-        drawArc(backgroundTaskBlue, angle.value, 18f, useCenter = false, style = stroke)
-    }
 }

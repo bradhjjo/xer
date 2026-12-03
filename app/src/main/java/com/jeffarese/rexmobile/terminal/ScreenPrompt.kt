@@ -1068,6 +1068,8 @@ object ScreenReader {
     private const val MODEL_NAME = """(?:Claude\s+)?((?:Opus|Sonnet|Haiku|Fable)(?:\s+\d+(?:\.\d+)*)?)"""
     private val MODEL_CONFIRMATION = Regex("""^\s*(?:[⎿╰└│]\s*)?Set model to\s+`?$MODEL_NAME\b""", RegexOption.IGNORE_CASE)
     private val MODEL_STATUS = Regex("""(?:^\s*(?:[│┃]\s*)?(?:Model:\s*)?|[·|│]\s*)$MODEL_NAME(?:\s*\([^)]*context\))?@(?:$LEVELS|auto)\b""", RegexOption.IGNORE_CASE)
+    /** A status line segment such as "· Opus 5.5 medium", or "· Opus 5.5" ending its line or segment. */
+    private val MODEL_SEGMENT = Regex("""[·|│]\s*$MODEL_NAME(?:\s*\([^)]*context\))?(?=\s+(?:$LEVELS|auto)\b|\s*(?:[·|│]|$))""", RegexOption.IGNORE_CASE)
     private val MODEL_LABEL = Regex("""^\s*(?:[│┃⎿]\s*)?Model:\s*$MODEL_NAME\b""", RegexOption.IGNORE_CASE)
     private val MODEL_BANNER = Regex("""^\s*(?:[│┃║▐▝▜█▀▛▟▌▄▘]+\s*)?$MODEL_NAME\s*(?:\([^)]*context\)|·\s*Claude\b|with (?:$LEVELS) effort\b)""", RegexOption.IGNORE_CASE)
 
@@ -1075,6 +1077,7 @@ object ScreenReader {
     private fun modelOf(rows: List<String>, footer: List<String>): String? =
         rows.asReversed().firstNotNullOfOrNull { MODEL_CONFIRMATION.find(it)?.groupValues?.get(1) }
             ?: footer.firstNotNullOfOrNull { MODEL_STATUS.find(it)?.groupValues?.get(1) }
+            ?: footer.firstNotNullOfOrNull { MODEL_SEGMENT.find(it)?.groupValues?.get(1) }
             ?: rows.asReversed().firstNotNullOfOrNull {
                 (MODEL_LABEL.find(it) ?: MODEL_BANNER.find(it))?.groupValues?.get(1)
             }

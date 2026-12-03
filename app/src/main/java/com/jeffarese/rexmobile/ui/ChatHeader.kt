@@ -12,11 +12,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
@@ -28,7 +26,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -56,7 +53,6 @@ internal fun ChatHeader(
     onMore: () -> Unit,
     modifier: Modifier,
     workingColor: Color?,
-    backgroundTask: String? = null,
     gauge: AgentGauge? = null,
     onUsage: () -> Unit = {},
     paneCount: Int = 1,
@@ -102,11 +98,8 @@ internal fun ChatHeader(
         gauge?.let {
             UsageGaugeButton(it, onUsage, size = if (compact) 36.dp else 44.dp, background = ChatLook.composerButton)
         }
-        ChatHeaderButton(Icons.Outlined.ViewAgenda, "Tabs", RoundedCornerShape(topStart = 24.dp,
-            bottomStart = 24.dp, topEnd = 8.dp, bottomEnd = 8.dp), onOverview, backgroundTask)
-        Box(Modifier.padding(start = 2.dp)) {
-            ChatHeaderButton(Icons.Outlined.MoreVert, "More", RoundedCornerShape(topEnd = 24.dp,
-                bottomEnd = 24.dp, topStart = 8.dp, bottomStart = 8.dp), onMore)
+        Box(Modifier.padding(start = 6.dp)) {
+            ChatHeaderButton(Icons.Outlined.MoreVert, "More", CircleShape, onMore)
             menu()
         }
     }
@@ -125,17 +118,11 @@ private fun ChatSession(session: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun ChatHeaderButton(icon: ImageVector, label: String, shape: Shape, onClick: () -> Unit, backgroundTask: String? = null) {
+private fun ChatHeaderButton(icon: ImageVector, label: String, shape: Shape, onClick: () -> Unit) {
     val size = if (chatLandscape()) 36.dp else 44.dp
     IconButton(onClick = onClick, modifier = Modifier.size(size)) {
         Box(Modifier.size(size).background(ChatLook.composerButton, shape), contentAlignment = Alignment.Center) {
-            if (backgroundTask == null) {
-                Icon(icon, label, tint = ChatLook.text, modifier = Modifier.size(22.dp))
-            } else {
-                Box(Modifier.semantics { contentDescription = label; stateDescription = backgroundTask }) {
-                    BackgroundTaskRing()
-                }
-            }
+            Icon(icon, label, tint = ChatLook.text, modifier = Modifier.size(22.dp))
         }
     }
 }
