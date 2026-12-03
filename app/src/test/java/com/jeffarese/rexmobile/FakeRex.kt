@@ -42,6 +42,7 @@ import java.util.concurrent.atomic.AtomicLong
 class FakeRex(vararg blockIds: String = arrayOf("b1")) : OkHttpClient() {
     class Block(val id: String) {
         @Volatile var title = ""
+        @Volatile var process = "zsh"
         @Volatile var statuses: List<JsonObject> = emptyList()
         /** What terminal.format returns, as escape sequences. */
         @Volatile var screen = ""
@@ -106,7 +107,7 @@ class FakeRex(vararg blockIds: String = arrayOf("b1")) : OkHttpClient() {
             }
             "$TERMINAL_CREATOR.title" -> buildJsonObject { put("title", block!!.title) }
             "$TERMINAL_CREATOR.pwd" -> buildJsonObject { put("pwd", "/tmp") }
-            "$TERMINAL_CREATOR.process" -> buildJsonObject { putJsonObject("foreground") { put("pid", 1); put("name", "zsh") } }
+            "$TERMINAL_CREATOR.process" -> buildJsonObject { putJsonObject("foreground") { put("pid", 1); put("name", block!!.process) } }
             "$TERMINAL_CREATOR.program_status" -> buildJsonObject { putJsonArray("records") { block!!.statuses.forEach { add(it) } } }
             "$TERMINAL_CREATOR.size" -> buildJsonObject { put("columns", columns); put("rows", rows) }
             "$TERMINAL_CREATOR.format" -> format(block!!, args)

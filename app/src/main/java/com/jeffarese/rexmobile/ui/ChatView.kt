@@ -70,6 +70,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
@@ -110,12 +111,17 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.LastBaseline
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -149,10 +155,17 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
+import kotlin.math.roundToInt
 
 internal class PaneChatState {
     var shown by mutableStateOf(false)
     val scroll = LazyListState()
+    val modeBounds = ChatModeBounds()
+
+    fun toggleMode() {
+        if (!shown) scroll.requestScrollToItem(0)
+        shown = !shown
+    }
     var draft by mutableStateOf("")
     val attachments = ChatAttachmentDraft()
     var error by mutableStateOf<String?>(null)
@@ -238,7 +251,14 @@ internal fun ChatView(
     images: ChatImageSource? = null,
     readAloud: ReadAloudController? = null,
     speechOwner: Any? = null,
+    openingElapsed: State<Float>? = null,
 ) {
+    var previousGeneration by remember(scroll) { mutableStateOf(state.generation) }
+    DisposableEffect(scroll, state.generation, state.synced) {
+        if (!state.synced || state.generation != previousGeneration) scroll.requestScrollToItem(0)
+        previousGeneration = state.generation
+        onDispose { }
+    }
     val speech = readAloud?.state?.collectOnMain()?.value?.takeIf { it.answer.owner == speechOwner }
     val speak: ((ChatItem) -> Unit)? = if (readAloud != null && speechOwner != null) {
         { item -> readAloud.toggle(SpeechAnswer(speechOwner, item.id), item.text) }
@@ -274,9 +294,10 @@ internal fun ChatView(
                             ClaudeSpin(claudeThinkingLabel(screen?.value?.claudeSpinnerStatus))
                         } else null
                         when {
-                            state.items.isNotEmpty() ->
+                            state.synced && state.items.isNotEmpty() -> key(state.generation) {
                                 ChatTranscript(state, scroll, working, spin, awaitingApproval, underlay,
-                                    backgroundTask, onTerminal, Modifier.fillMaxSize(), images, speech, speak)
+                                    backgroundTask, onTerminal, Modifier.fillMaxSize(), images, speech, speak, openingElapsed)
+                            }
                             status == ChatFeedStatus.Connecting -> ChatExplanation("Connecting to chat…")
                             working -> Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.TopStart) {
                                 ChatWorking(spin, backgroundTask = backgroundTask, onTerminal = onTerminal)
@@ -383,16 +404,26 @@ internal fun claudeVerbIndex(first: Int, elapsedMs: Long): Int = ((first + elaps
 /** Text whose digits roll up to their new value, as the Claude app's turn timer does. */
 @Composable
 private fun RollingText(text: String, style: TextStyle, modifier: Modifier = Modifier) {
-    Row(modifier.clearAndSetSemantics { this.text = AnnotatedString(text) }) {
+    val metrics = rememberTextMeasurer().measure("0", style, softWrap = false, maxLines = 1)
+    Row(modifier.clearAndSetSemantics { this.text = AnnotatedString(text) }.layout { measurable, constraints ->
+        // AnimatedContent's exiting digit carries its baseline upwards. Align the row to the
+        // stationary text line instead, and confine the rolling slots to that line's height.
+        val height = constraints.constrainHeight(metrics.size.height)
+        val line = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
+        layout(line.width, height, mapOf(
+            FirstBaseline to metrics.firstBaseline.roundToInt(),
+            LastBaseline to metrics.lastBaseline.roundToInt(),
+        )) { line.placeRelative(0, 0) }
+    }) {
         text.forEachIndexed { i, c ->
             key(i) {
-                AnimatedContent(c, transitionSpec = {
+                AnimatedContent(c, modifier = Modifier.fillMaxHeight(), transitionSpec = {
                     if (initialState.isDigit() && targetState.isDigit()) {
                         ((slideInVertically(tween(ROLL_MS)) { it } + fadeIn(tween(ROLL_MS))) togetherWith
                             (slideOutVertically(tween(ROLL_MS)) { -it } + fadeOut(tween(ROLL_MS))))
                             .using(SizeTransform(clip = true))
                     } else EnterTransition.None togetherWith ExitTransition.None
-                }, label = "Roll") { Text(it.toString(), style = style, maxLines = 1) }
+                }, label = "Roll") { Text(it.toString(), style = style, softWrap = false, maxLines = 1) }
             }
         }
     }
@@ -582,7 +613,7 @@ private val COMPOSER_CLEARANCE = 11.dp
 private fun ChatTranscript(
     state: ChatFeedState, scroll: LazyListState, working: Boolean, spin: ClaudeSpin?, awaitingApproval: Boolean,
     underlay: Dp, backgroundTask: String?, onTerminal: () -> Unit, modifier: Modifier,
-    images: ChatImageSource?, speech: SpeechState?, speak: ((ChatItem) -> Unit)?,
+    images: ChatImageSource?, speech: SpeechState?, speak: ((ChatItem) -> Unit)?, openingElapsed: State<Float>?,
 ) {
     val compact = chatLandscape()
     val cramped = compact && WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -617,7 +648,13 @@ private fun ChatTranscript(
             }
         }
     }
+    // Only the rows present when this opening first has a transcript get the entrance.
+    // Index by stable key so an arrival mid-transition never changes any row's delay.
+    val entranceRows = remember(openingElapsed) {
+        if (openingElapsed == null) emptyMap() else rows.asReversed().mapIndexed { index, row -> row.first().id to index }.toMap()
+    }
     val turnEnds = remember(items, working) { chatTurnEnds(items, working) }
+    var laidOut by remember { mutableStateOf(false) }
     Box(modifier) {
         LazyColumn(
             state = scroll, reverseLayout = true, verticalArrangement = Arrangement.Top,
@@ -626,7 +663,7 @@ private fun ChatTranscript(
                 val extended = viewport + underlay.roundToPx()
                 val list = measurable.measure(constraints.copy(minHeight = extended, maxHeight = extended))
                 layout(list.width, viewport) { list.placeRelative(0, 0) }
-            }.testTag("chat-transcript"),
+            }.onGloballyPositioned { laidOut = true }.testTag("chat-transcript"),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = if (compact) 4.dp else 20.dp,
                 bottom = if (compact) 4.dp else COMPOSER_CLEARANCE + underlay),
         ) {
@@ -634,7 +671,8 @@ private fun ChatTranscript(
                 val footer = Modifier.padding(
                     top = if (!compact && !working && backgroundTask != null) 36.dp else 16.dp,
                     bottom = if (compact || backgroundTask == null) 0.dp else if (working) 16.dp else 31.dp,
-                ).animateItem(Motion.fade(), Motion.size(), Motion.fade())
+                ).then(if (laidOut) Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade()) else Modifier)
+                    .chatRowEntrance(openingElapsed, 0)
                 when {
                     working -> ChatWorking(spin, footer, backgroundTask, onTerminal)
                     backgroundTask != null -> BackgroundTaskLabel(backgroundTask, onTerminal, footer)
@@ -645,9 +683,10 @@ private fun ChatTranscript(
                 val position = rows.lastIndex - index
                 val row = rows[position]
                 val previous = rows.getOrNull(position - 1)?.last()
-                val modifier = Modifier.padding(top = if (previous == null) 0.dp else entryGap(previous, row.first()))
-                    .animateItem(Motion.fade(), Motion.size(), Motion.fade())
                 val first = row.first()
+                val modifier = Modifier.padding(top = if (previous == null) 0.dp else entryGap(previous, first))
+                    .then(if (laidOut) Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade()) else Modifier)
+                    .chatRowEntrance(openingElapsed, entranceRows[first.id])
                 val answers = questions[first.id]
                 when {
                     answers != null -> ChatQuestionsCard(answers, modifier)
@@ -1113,6 +1152,15 @@ internal fun chatUnavailable(pane: PaneChatState, host: HostConfig, program: Str
     // The feed is authoritative; a shell or a wrapper can still host a supported agent.
     program.isNotEmpty() && !isClaude && !program.startsWith("codex") && program != "pi" -> "No supported agent detected"
     else -> null
+}
+
+internal fun shouldObserveChatFeed(
+    active: Boolean, pane: PaneChatState?, host: HostConfig, program: String, isClaude: Boolean,
+): Boolean {
+    if (!active || pane == null) return false
+    if (pane.shown) return true
+    // An unknown program is allowed for manual chat, but don't pre-open before pane metadata arrives.
+    return (program.isNotEmpty() || isClaude) && chatUnavailable(pane, host, program, isClaude) == null
 }
 
 private fun RemoteTerminal.chatInputReady() =

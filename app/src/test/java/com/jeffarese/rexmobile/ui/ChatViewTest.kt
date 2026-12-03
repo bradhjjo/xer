@@ -91,6 +91,7 @@ class ChatViewTest {
 
     private class Feed(agent: String) : ChatFeed {
         override val state = MutableStateFlow(ChatFeedState(ChatFeedStatus.Live, agent = agent, items = listOf(
+            ChatItem("older", role = "user", text = "An earlier message"),
             ChatItem("hello", role = "assistant", text = "From the live feed"),
         )))
         var closes = 0
@@ -100,17 +101,23 @@ class ChatViewTest {
     private class TerminalFixture(val model: AppModel, val rex: FakeRex, val feed: Feed) {
         lateinit var terminal: RemoteTerminal
         lateinit var openPalette: () -> Unit
+        var routeActive by mutableStateOf(true)
+        var opens = 0
     }
 
-    private fun withTerminal(screen: String = "", agent: String = "claude", test: (TerminalFixture) -> Unit) {
+    private fun withTerminal(
+        screen: String = "", agent: String = "claude", program: String = agent,
+        chatUrl: String? = "https://chat.example.test", active: Boolean = true,
+        test: (TerminalFixture) -> Unit,
+    ) {
         val rex = FakeRex()
-        rex.block("b1").screen = screen
+        rex.block("b1").apply { this.screen = screen; process = program }
         val model = AppModel(ApplicationProvider.getApplicationContext<RexMobileApp>(), rex)
-        val host = model.hostStore.add("Studio", "studio.test").copy(chatFeedUrl = "https://chat.example.test")
+        val host = model.hostStore.add("Studio", "studio.test").copy(chatFeedUrl = chatUrl)
         model.hostStore.update(host)
-        val fixture = TerminalFixture(model, rex, Feed(agent))
+        val fixture = TerminalFixture(model, rex, Feed(agent)).apply { routeActive = active }
         try {
-            waitUntil { model.connection(host.id)?.config?.chatFeedUrl == host.chatFeedUrl }
+            waitUntil { model.connection(host.id)?.config?.let { it.chatFeedUrl == chatUrl } == true }
             val conn = checkNotNull(model.connection(host.id))
             conn.connect()
             waitUntil { conn.state.value.status == ConnStatus.ONLINE }
@@ -118,12 +125,16 @@ class ChatViewTest {
             rule.setContent { RexTheme {
                 TerminalScreen(model, Target(host.id, "s1", "w1", "b1"), onBack = {},
                     registerPaletteShortcut = { if (it != null) fixture.openPalette = it },
-                    openChatFeed = { _, _ -> fixture.feed })
+                    routeActive = fixture.routeActive,
+                    openChatFeed = { _, _ -> fixture.opens++; fixture.feed })
             } }
-            waitUntil { model.cachedTerminal(conn, "s1", "b1")?.let {
-                it.view != null && it.streamState.value == StreamState.LIVE && !it.syncing.value
-            } == true }
-            fixture.terminal = checkNotNull(model.cachedTerminal(conn, "s1", "b1"))
+            waitUntil { programOf(conn.state.value.blocks["b1"]) == program }
+            if (active) {
+                waitUntil { model.cachedTerminal(conn, "s1", "b1")?.let {
+                    it.view != null && it.streamState.value == StreamState.LIVE && !it.syncing.value
+                } == true }
+                fixture.terminal = checkNotNull(model.cachedTerminal(conn, "s1", "b1"))
+            }
             test(fixture)
         } finally {
             model.connections.value.forEach { it.disconnect() }
@@ -164,13 +175,152 @@ class ChatViewTest {
             assertSame(viewport, remote.view)
             assertSame(attachment, remote.beforeFrameReplacement)
             assertEquals(connections, fixture.rex.datas.size)
-            assertEquals(1, fixture.feed.closes)
+            assertEquals(1, fixture.opens)
+            assertEquals(0, fixture.feed.closes)
         }
         rule.onNodeWithContentDescription("More").performClick()
         rule.onNodeWithText("Chat view").performClick()
         rule.onNodeWithText("From the live feed").assertIsDisplayed()
         rule.onNodeWithText("Unsent chat draft").assertIsDisplayed()
         rule.onNodeWithContentDescription("Escape").assertDoesNotExist()
+    }
+
+    @Test
+    fun warmTranscriptOpensWithoutReopeningFeedAndStaggersLatestRowFirst() = withTerminal { fixture ->
+        rule.onNodeWithTag("chat-transcript").assertDoesNotExist()
+        rule.runOnIdle { assertEquals(1, fixture.opens) }
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithContentDescription("Chat view").performClick()
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeBy(192)
+        rule.onNodeWithText("Connecting to chat…").assertDoesNotExist()
+        fun rowGap() = rule.onNodeWithText("From the live feed").getUnclippedBoundsInRoot().top -
+            rule.onNodeWithText("An earlier message").getUnclippedBoundsInRoot().top
+        val enteringGap = rowGap()
+        rule.mainClock.advanceTimeBy(Motion.CHAT_OPEN_MS.toLong())
+        assertTrue("The older row should be further down during the stagger", enteringGap < rowGap())
+        rule.runOnIdle {
+            assertEquals(1, fixture.opens)
+            assertEquals(0, fixture.feed.closes)
+        }
+    }
+
+    @Test
+    fun unsupportedTerminalPaneDoesNotOpenFeed() = withTerminal(program = "zsh") { fixture ->
+        rule.onNodeWithContentDescription("Chat view").assertIsNotEnabled()
+        rule.runOnIdle { assertEquals(0, fixture.opens) }
+    }
+
+    @Test
+    fun terminalPaneWithoutChatUrlDoesNotOpenFeed() = withTerminal(chatUrl = null) { fixture ->
+        rule.onNodeWithContentDescription("Chat view").assertIsNotEnabled()
+        rule.runOnIdle { assertEquals(0, fixture.opens) }
+    }
+
+    @Test
+    fun terminalPaneOpensFeedOnlyWhileActive() = withTerminal(active = false) { fixture ->
+        rule.runOnIdle {
+            assertEquals(0, fixture.opens)
+            fixture.routeActive = true
+        }
+        rule.runOnIdle {
+            assertEquals(1, fixture.opens)
+            fixture.routeActive = false
+        }
+        rule.runOnIdle { assertEquals(1, fixture.feed.closes) }
+    }
+
+    @Test
+    fun modeButtonTogglesChatAndTerminalOnlyWhenAvailable() {
+        var chat by mutableStateOf(false)
+        var showCommand by mutableStateOf(false)
+        var unavailable by mutableStateOf<String?>("No supported agent detected")
+        rule.setContent { RexTheme {
+            TerminalTopBar("Session title", "Desk", "claude", {}, {}, null, {}, chat = chat,
+                chatToggle = if (showCommand) chatViewCommand(chat, unavailable) { chat = !chat } else null)
+        } }
+        rule.onNodeWithContentDescription("Chat view").assertDoesNotExist()
+        rule.runOnIdle { showCommand = true }
+        rule.onNodeWithContentDescription("Chat view").assertIsNotEnabled()
+        rule.runOnIdle { unavailable = null }
+        rule.onNodeWithContentDescription("Chat view").assertIsEnabled().performClick()
+        rule.onNodeWithContentDescription("Terminal view").assertIsEnabled().performClick()
+        rule.onNodeWithContentDescription("Chat view").assertIsEnabled()
+    }
+
+    @Test
+    fun initialHistoryStaysHiddenUntilSyncedAndReconnectKeepsItVisible() {
+        fun line(seq: Long) = ChatEvent.Item(ChatItem("id$seq", role = "user", text = "Message $seq", seq = seq))
+        val loading = ChatTimeline().reduce(listOf(ChatEvent.Hello("pi", 1)) + (1L..79L).map(::line))
+        var state by mutableStateOf(loading.state)
+        val scroll = LazyListState(firstVisibleItemIndex = 10)
+        rule.setContent { RexTheme {
+            ChatView(state, scroll, false, {}, null, Modifier.fillMaxSize())
+        } }
+        rule.onNodeWithText("Connecting to chat…").assertIsDisplayed()
+        rule.onNodeWithTag("chat-transcript").assertDoesNotExist()
+        val ready = loading.reduce(listOf(line(80), ChatEvent.Synced(1, 80)))
+        rule.runOnIdle { state = ready.state }
+        rule.onNodeWithText("Message 80").assertIsDisplayed()
+        rule.runOnIdle { assertEquals(0, scroll.firstVisibleItemIndex) }
+        rule.runOnIdle { state = ready.reduce(ChatEvent.Hello("pi", 1)).state }
+        rule.onNodeWithText("Connecting to chat…").assertDoesNotExist()
+        rule.onNodeWithText("Message 80").assertIsDisplayed()
+        rule.runOnIdle { state = ready.reduce(listOf(ChatEvent.Reset(2), line(1))).state }
+        rule.onNodeWithText("Connecting to chat…").assertIsDisplayed()
+        rule.onNodeWithTag("chat-transcript").assertDoesNotExist()
+    }
+
+    @Test
+    fun rollingThinkingCounterDoesNotMoveTranscript() = checkThinkingCounter(backgroundTask = null)
+
+    @Test
+    fun rollingThinkingCounterStaysOnBackgroundTaskLine() = checkThinkingCounter(backgroundTask = "1 running task")
+
+    private fun checkThinkingCounter(backgroundTask: String?) {
+        val screen = mutableStateOf(ScreenInfo(claudeSpinnerStatus = "(7s · thinking)"))
+        val scroll = LazyListState()
+        val state = ChatFeedState(ChatFeedStatus.Live, agent = "claude", items = (1..60).map {
+            ChatItem("prompt$it", role = "user", text = "Prompt $it")
+        })
+        rule.setContent { RexTheme {
+            ChatView(state, scroll, working = true, onTerminal = {}, onHostSettings = null,
+                modifier = Modifier.fillMaxSize(), screen = screen, backgroundTask = backgroundTask)
+        } }
+        fun bounds(text: String) = rule.onNodeWithText(text).getUnclippedBoundsInRoot()
+        fun geometry() = rule.runOnIdle {
+            val footer = scroll.layoutInfo.visibleItemsInfo.single { it.key == 0 }
+            listOf(footer.size, scroll.firstVisibleItemIndex, scroll.firstVisibleItemScrollOffset)
+        } to bounds("Prompt 60").top
+        val before = geometry()
+        val beforeTop = bounds("7s · thinking…").top
+        fun checkTaskLine(label: String) {
+            if (backgroundTask == null) return
+            val thinking = bounds(label)
+            val dot = bounds("·")
+            val task = bounds(backgroundTask)
+            assertEquals("Thinking and separator use the same text style", dot.top, thinking.top)
+            // The task label uses a slightly smaller font, but shares the same baseline.
+            assertTrue("Thinking $thinking and task $task should share a line", (task.top - thinking.top) in (-2).dp..2.dp)
+        }
+
+        checkTaskLine("7s · thinking…")
+        rule.mainClock.autoAdvance = false
+        rule.runOnIdle { screen.value = ScreenInfo(claudeSpinnerStatus = "(8s · thinking)") }
+        // Let the lazy item's semantics update while the roll is still in progress.
+        repeat(4) {
+            rule.mainClock.advanceTimeByFrame()
+            rule.waitForIdle()
+        }
+        repeat(3) {
+            rule.mainClock.advanceTimeBy(48)
+            assertEquals("Footer height and transcript scroll position mid-roll", before, geometry())
+            assertEquals("Stable thinking label top mid-roll", beforeTop, bounds("8s · thinking…").top)
+            checkTaskLine("8s · thinking…")
+        }
+        rule.mainClock.advanceTimeBy(300)
+        assertEquals(before, geometry())
+        checkTaskLine("8s · thinking…")
     }
 
     @Test

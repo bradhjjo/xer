@@ -246,13 +246,6 @@ internal fun TerminalScreen(
     val settings = model.settings
     val chatPane = blockId?.let { remember(model, conn.id, it) { paneChat(model, conn.id, it) } }
     val chatShown = chatPane?.shown == true
-    val chat = blockId?.let { observeChatFeed(conn.config, it, openChatFeed ?: model.chatFeeds::open, active && chatShown) }
-    val speechOwner = remember(conn.id, sid, win?.windowId, blockId, chat?.generation) { Any() }
-    val speechEnabled = active && chatShown && chat != null &&
-        chat.status != ChatFeedStatus.NotConfigured && chat.status !is ChatFeedStatus.Unsupported
-    DisposableEffect(model, speechOwner, speechEnabled) {
-        onDispose { if (speechEnabled) model.readAloud.stop(speechOwner) }
-    }
     val phoneMode by settings.phoneMode.flow.collectOnMain()
     var directTyping by rememberSaveable { mutableStateOf(false) }
     var paletteShown by remember { mutableStateOf(false) }
@@ -514,13 +507,23 @@ internal fun TerminalScreen(
     val agentPane = programOf(meta).startsWith("claude") || meta?.statuses?.isNotEmpty() == true
     // The chat's decisions live outside this composable: it is at the size where one more local
     // makes the compiler hand ART code its verifier rejects.
+    val chat = blockId?.let {
+        observeChatFeed(conn.config, it, openChatFeed ?: model.chatFeeds::open,
+            shouldObserveChatFeed(active, chatPane, conn.config, programOf(meta), isClaude))
+    }
+    val speechOwner = remember(conn.id, sid, win?.windowId, blockId, chat?.generation) { Any() }
+    val speechEnabled = active && chatShown && chat != null &&
+        chat.status != ChatFeedStatus.NotConfigured && chat.status !is ChatFeedStatus.Unsupported
+    DisposableEffect(model, speechOwner, speechEnabled) {
+        onDispose { if (speechEnabled) model.readAloud.stop(speechOwner) }
+    }
     if (chatShown) SideEffect { noteChatSupport(chatPane, chat?.status, conn.config, programOf(meta)) }
     val switchChat = {
         if (chatPane != null) {
             focus.clearFocus()
             keyboard?.hide()
             modifiers.clear()
-            chatPane.shown = !chatPane.shown
+            chatPane.toggleMode()
         }
     }
     val chatToggle = chatPane?.let {
@@ -636,14 +639,10 @@ internal fun TerminalScreen(
                     modifier = Modifier.align(Alignment.TopCenter).padding(top = TERMINAL_BAR_HEIGHT),
                 )
             }
-            // Fade an opaque chat over the live viewport, not between two viewport owners.
-            key(chatPane) {
-                androidx.compose.animation.AnimatedVisibility(
-                    // Over the pane handle too: the chat runs down to its composer, as one panel.
-                    chatShown && chat != null, Modifier.fillMaxSize().padding(top = chatHeaderHeight()),
-                    enter = fadeIn(Motion.fade()), exit = fadeOut(Motion.fade()),
-                ) {
-                    if (chatPane != null && chat != null) ChatCardLayout(Modifier.fillMaxSize(), transcript = { cardBelow ->
+            // Over the live viewport and pane handle, without changing the viewport owner.
+            if (chatPane != null && chat != null) key(chatPane) {
+                ChatModeLayer(chatShown, chatPane.modeBounds) { openingElapsed ->
+                    ChatCardLayout(Modifier.fillMaxSize(), transcript = { cardBelow ->
                         ChatView(
                             chat, chatPane.scroll, working = if (backgroundTaskLabel(live, isClaude, info.value, status) != null)
                                 working else status?.state == "working" && live,
@@ -655,6 +654,7 @@ internal fun TerminalScreen(
                             composerUnderlay = !cardBelow,
                             images = model.chatFeeds.imagesFor(conn.config, blockId),
                             readAloud = model.readAloud.takeIf { speechEnabled }, speechOwner = speechOwner,
+                            openingElapsed = openingElapsed,
                         )
                     }, card = {
                         if (chat.status != ChatFeedStatus.NotConfigured && chat.status !is ChatFeedStatus.Unsupported) {
@@ -757,6 +757,8 @@ internal fun TerminalScreen(
                 },
                 modifier = Modifier.align(Alignment.TopCenter),
                 chat = chatShown,
+                chatToggle = chatToggle,
+                chatModeBounds = chatPane?.modeBounds,
             ) {
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     chatToggle?.let { command ->
@@ -819,8 +821,10 @@ internal fun TerminalScreen(
             }
         }
 
-        val claudePicker = rememberClaudePicker(model, blockId, info, chat?.agent?.let { it == "claude" } ?: isClaude, chat?.items)
-        AnimatedContent(chatShown, transitionSpec = { Motion.crossFade() }, label = "pane input") { showChat ->
+        val claudePicker = rememberClaudePicker(model, blockId, info,
+            chat?.agent?.takeIf { chatShown }?.let { it == "claude" } ?: isClaude,
+            chat?.items?.takeIf { chatShown })
+        AnimatedContent(chatShown, transitionSpec = chatInputTransition(), label = "pane input") { showChat ->
             if (showChat && chatPane != null) {
                 when (chat?.status) {
                     ChatFeedStatus.NotConfigured, is ChatFeedStatus.Unsupported ->
@@ -954,11 +958,18 @@ internal fun TerminalTopBar(
     gauge: AgentGauge? = null,
     onUsage: () -> Unit = {},
     paneCount: Int = 1,
+    chatToggle: PaletteCommand? = null,
+    chatModeBounds: ChatModeBounds? = null,
     menu: @Composable () -> Unit = {},
 ) {
+    // Keep one icon animation alive when switching from one header to the other.
+    val icon = if (chatToggle != null) chatModeIconProgress(chat) else null
     if (chat) {
         ChatHeader(title, session, program, onBack, onOverview, onPalette, onMore, modifier, workingColor,
-            gauge, onUsage, paneCount, menu)
+            gauge, onUsage, paneCount, modeButton = { size ->
+                if (chatToggle != null && icon != null) ChatModeButton(chatToggle, true, chatModeBounds, icon,
+                    size, size, ChatLook.composerButton, ChatLook.text)
+            }, menu = menu)
         return
     }
     Row(
@@ -1003,6 +1014,8 @@ internal fun TerminalTopBar(
             }
         }
         gauge?.let { UsageGaugeButton(it, onUsage) }
+        if (chatToggle != null && icon != null) ChatModeButton(chatToggle, false, chatModeBounds, icon,
+            48.dp, 40.dp, Rex.surfaceHigh, Rex.text)
         Box {
             IconButton(onClick = onMore, enabled = moreEnabled) {
                 Box(Modifier.size(40.dp).background(Rex.surfaceHigh, CircleShape), contentAlignment = Alignment.Center) {

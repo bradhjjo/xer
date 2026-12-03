@@ -88,6 +88,8 @@ data class ChatFeedState(
     val generation: Long = 0,
     /** In the order each id was first seen; a replaced item keeps its place. */
     val items: List<ChatItem> = emptyList(),
+    /** Initial history for this generation has arrived, even if the connection is now retrying. */
+    val synced: Boolean = status == ChatFeedStatus.Live,
 )
 
 /** The live conversation of one pane. Open it with [ChatFeeds.open] and close it when the chat view leaves. */

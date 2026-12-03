@@ -30,6 +30,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -56,6 +57,7 @@ internal fun ChatHeader(
     gauge: AgentGauge? = null,
     onUsage: () -> Unit = {},
     paneCount: Int = 1,
+    modeButton: @Composable (Dp) -> Unit = {},
     menu: @Composable () -> Unit,
 ) {
     val compact = chatLandscape()
@@ -99,6 +101,7 @@ internal fun ChatHeader(
             gauge?.let {
                 UsageGaugeButton(it, onUsage, size = if (compact) 36.dp else 44.dp, background = ChatLook.composerButton)
             }
+            modeButton(if (compact) 36.dp else 44.dp)
             Box(Modifier.padding(start = 6.dp)) {
                 ChatHeaderButton(Icons.Outlined.MoreVert, "More", CircleShape, onMore)
                 menu()

@@ -46,6 +46,7 @@ internal class ChatTimeline private constructor(
     fun reduce(events: List<ChatEvent>): ChatTimeline {
         if (events.isEmpty()) return this
         var status = state.status
+        var synced = state.synced
         var agent = state.agent
         var generation = state.generation
         var seq = this.seq
@@ -59,6 +60,7 @@ internal class ChatTimeline private constructor(
 
         fun reset(newGeneration: Long) {
             generation = newGeneration
+            synced = false
             seq = 0
             oversized = 0
             items = emptyList()
@@ -132,13 +134,14 @@ internal class ChatTimeline private constructor(
                 if (event.seq > seq) oversized = 0
                 seq = maxOf(seq, event.seq)
                 status = ChatFeedStatus.Live
+                synced = true
             }
             is ChatEvent.Unsupported -> {
                 agent = null
                 status = ChatFeedStatus.Unsupported(event.reason)
             }
         }
-        return ChatTimeline(ChatFeedState(status, agent, generation, editedItems ?: items), seq,
+        return ChatTimeline(ChatFeedState(status, agent, generation, editedItems ?: items, synced), seq,
             editedIndex ?: index, editedDetails ?: details, oversized)
     }
 }

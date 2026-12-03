@@ -121,6 +121,19 @@ class ChatReducerTest {
         assertEquals("4:1", reset.cursor)
     }
 
+    @Test fun `only matching synced publishes initial history readiness and a reset clears it`() {
+        val initial = ChatTimeline()
+        assertFalse(initial.state.synced)
+        val loading = initial.reduce(listOf(ChatEvent.Hello("pi", 4), item("a", 1)))
+        assertFalse(loading.state.synced)
+        assertFalse(loading.reduce(ChatEvent.Synced(3, 1)).state.synced)
+        val synced = loading.reduce(ChatEvent.Synced(4, 1))
+        assertTrue(synced.state.synced)
+        assertTrue(synced.reduce(ChatEvent.Hello("pi", 4)).state.synced)
+        assertFalse(synced.reduce(ChatEvent.Reset(4)).reduce(item("b", 1)).state.synced)
+        assertFalse(synced.reduce(ChatEvent.Hello("pi", 5)).reduce(item("c", 1)).state.synced)
+    }
+
     @Test fun `resume hello retains the cursor and ignores already seen sequence numbers`() {
         val empty = ChatTimeline()
         assertNull(empty.cursor)

@@ -102,13 +102,13 @@ class ChatFeeds internal constructor(
                 readEvents(url) { events ->
                     if (events.any { it is ChatEvent.Hello }) backoff = 1_000L
                     timeline = timeline.reduce(events)
-                    entry.state.value = timeline.state
+                    entry.state.value = timeline.state.visibleHistory()
                 }
                 "The chat feed disconnected"
             } catch (e: IOException) {
                 e.message ?: "The chat feed could not be reached"
             }
-            entry.state.value = timeline.state.copy(status = ChatFeedStatus.Offline(message))
+            entry.state.value = timeline.state.visibleHistory().copy(status = ChatFeedStatus.Offline(message))
             delay(backoff)
             backoff = (backoff * 2).coerceAtMost(15_000L)
         }
@@ -147,6 +147,9 @@ class ChatFeeds internal constructor(
         }
     }
 }
+
+// Keep the cursor and pending history in the reducer, not in the published transcript.
+private fun ChatFeedState.visibleHistory() = if (synced) this else copy(items = emptyList())
 
 private fun paneEndpoint(address: String?, blockId: String?): HttpUrl? {
     if (blockId == null) return null
