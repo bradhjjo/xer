@@ -83,7 +83,11 @@ class UsageTest(unittest.TestCase):
         answers = {
             "fixture-claude-main": {"five_hour": {"utilization": 13.8, "resets_at": "2026-01-01T00:00:00Z"},
                                     "seven_day": {"utilization": 40, "resets_at": None}},
-            "fixture-claude-sub": {"five_hour": None, "seven_day": None},
+            "fixture-claude-sub": {"five_hour": None, "seven_day": None, "spend": {
+                "enabled": True, "percent": 25, "used": {"amount_minor": 400, "currency": "USD", "exponent": 2},
+                "limit": {"amount_minor": 1600, "currency": "USD", "exponent": 2},
+                "cap": {"money": None, "credits": {"amount_minor": 1600, "exponent": 2}},
+            }},
             "fixture-access": chatgpt("shared@example.com", 30),
             "fixture-pi-access": chatgpt("pi@example.com", 100),
         }
@@ -95,8 +99,8 @@ class UsageTest(unittest.TestCase):
                 raise urllib.error.HTTPError(url, 401, "fixture-upstream-secret", {}, None)
             return answers[token]
 
-        memo = {}
-        data = usage(home=self.home, fetch=fetch, now=1000, memo=memo)
+        memo, pause = {}, {}
+        data = usage(home=self.home, fetch=fetch, now=1000, memo=memo, pause=pause)
         claude, codex, agy = data["providers"]
         self.assertEqual([entry["id"] for entry in data["providers"]], ["claude", "codex", "antigravity"])
         self.assertEqual([claude["source"], codex["source"]], ["api", "api"])
@@ -109,6 +113,8 @@ class UsageTest(unittest.TestCase):
         ])
         self.assertEqual((sub["label"], sub["status"], sub["windows"], sub["active"]),
                          ("sub@example.com", "ok", [], False))
+        self.assertEqual(sub["spend"], {"used": 4.0, "limit": 16.0, "unit": "credits", "percent": 25})
+        self.assertIsNone(main["spend"])
         shared, pi, omp = codex["accounts"]
         self.assertIn((CHATGPT, "fixture-access", "shared"), calls)
         self.assertEqual((shared["label"], shared["plan"]), ("shared@example.com", "Plus"))
@@ -122,11 +128,41 @@ class UsageTest(unittest.TestCase):
         self.assertEqual(agy["accounts"], [])
         self.assertNotIn("fixture-", json.dumps(data))
 
+        # Within two minutes Anthropic isn't asked again.
+        calls.clear()
+        usage(home=self.home, fetch=fetch, now=1000 + 60_000, memo=memo, pause=pause)
+        self.assertFalse([token for _, token, _ in calls if token.startswith("fixture-claude")])
+
         # A later failure shows the last answer rather than nothing.
         answers.clear()
-        again = usage(home=self.home, fetch=fetch, now=2000, memo=memo)
+        again = usage(home=self.home, fetch=fetch, now=1000 + 3 * 60_000, memo=memo, pause=pause)
         self.assertEqual(again["providers"][0]["accounts"][0]["windows"], main["windows"])
         self.assertEqual(again["providers"][0]["accounts"][0]["seenAt"], 1000)
+
+    def test_claude_backs_off_after_429(self):
+        self.write(".claude.json", {"oauthAccount": {"emailAddress": "main@example.com"}})
+        self.claude_login(".claude", "fixture-claude-main", expires=10**12)
+        calls = []
+        replies = [urllib.error.HTTPError("u", 429, "limited", {}, None),
+                   {"five_hour": {"utilization": 5, "resets_at": None}}]
+
+        def fetch(url, headers):
+            calls.append(url)
+            reply = replies[0]
+            if isinstance(reply, Exception):
+                replies.pop(0)
+                raise reply
+            return reply
+
+        memo, pause = {}, {}
+        limited = usage(home=self.home, fetch=fetch, now=1000, memo=memo, pause=pause)
+        self.assertEqual(limited["providers"][0]["accounts"][0]["status"], "error")
+        # Ten minutes without asking, even with nothing to show.
+        usage(home=self.home, fetch=fetch, now=1000 + 9 * 60_000, memo=memo, pause=pause)
+        self.assertEqual(len(calls), 1)
+        later = usage(home=self.home, fetch=fetch, now=1000 + 10 * 60_000, memo=memo, pause=pause)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(later["providers"][0]["accounts"][0]["windows"][0]["usedPercent"], 5)
 
     def test_expired_chatgpt_token_is_not_sent(self):
         self.credentials()
@@ -136,7 +172,7 @@ class UsageTest(unittest.TestCase):
             calls.append(headers["Authorization"])
             raise urllib.error.URLError("offline")
 
-        data = usage(home=self.home, fetch=fetch, now=9000, memo={})
+        data = usage(home=self.home, fetch=fetch, now=9000, memo={}, pause={})
         self.assertNotIn("Bearer fixture-pi-access", calls)
         pi = next(item for item in data["providers"][1]["accounts"]
                   if item["key"] == data["agents"][2]["accountKey"])
@@ -166,7 +202,7 @@ class UsageTest(unittest.TestCase):
             raise urllib.error.URLError("fixture-private-output")
 
         self.enter_codex_home(self.home / "custom-codex")
-        data = usage(home=self.home, fetch=unavailable, now=1000, memo={})
+        data = usage(home=self.home, fetch=unavailable, now=1000, memo={}, pause={})
         claude, codex, _ = data["providers"]
         self.assertEqual([claude["source"], codex["source"]], ["files", "api"])
         self.assertTrue(codex["error"])
@@ -204,7 +240,7 @@ class UsageTest(unittest.TestCase):
             "E0101 01:30:00.000000 Individual quota reached. Resets in 5m3s\n")
         log(".agy-profiles/sub3", "cli.log", "I0101 06:00:00.000000 no email\n")
         now = stamp("2026-01-01T10:00:00")
-        data = usage(home=self.home, now=now, memo={})
+        data = usage(home=self.home, now=now, memo={}, pause={})
         agy = data["providers"][2]
         self.assertEqual(agy["source"], "logs")
         self.assertEqual([item["profile"] for item in agy["accounts"]], ["main", "sub1", "sub3"])
@@ -244,7 +280,7 @@ class UsageTest(unittest.TestCase):
                     encoding="utf-8",
                 )
                 os.utime(recent, (now / 1000, now / 1000))
-                data = usage(home=self.home, now=now, memo={})
+                data = usage(home=self.home, now=now, memo={}, pause={})
                 main = data["providers"][2]["accounts"][0]
                 self.assertEqual(main["status"], status)
                 self.assertEqual(main["outUntil"], stamp(reset) if reset else None)
@@ -284,6 +320,17 @@ class UsageTest(unittest.TestCase):
         self.assertEqual([entry["id"] for entry in data["providers"]], ["claude", "codex", "antigravity"])
         self.assertTrue(all(entry["error"] for entry in data["providers"]))
         self.assertEqual(len(data["agents"]), 5)
+
+    def test_claude_spend(self):
+        from chatfeed.usage import claude_spend
+        dollars = {"enabled": True, "percent": None, "used": {"amount_minor": 250, "currency": "USD", "exponent": 2},
+                   "limit": {"amount_minor": 1000, "currency": "USD", "exponent": 2}, "cap": {"money": {}, "credits": None}}
+        self.assertEqual(claude_spend({"spend": dollars}), {"used": 2.5, "limit": 10.0, "unit": "USD", "percent": 25})
+        self.assertEqual(claude_spend({"spend": dollars, "extra_usage": {"spend_limit_reached": True}})["percent"], 100)
+        self.assertIsNone(claude_spend({"spend": {**dollars, "enabled": False}}))
+        self.assertIsNone(claude_spend({"spend": {**dollars, "used": {"amount_minor": "x"}}}))
+        unlimited = claude_spend({"spend": {**dollars, "limit": None}})
+        self.assertEqual((unlimited["limit"], unlimited["percent"]), (None, None))
 
     def test_plan_names(self):
         self.assertEqual([plan_name(p) for p in ("pro", "plus", "edu", "Personal (Plus)", "", None)],

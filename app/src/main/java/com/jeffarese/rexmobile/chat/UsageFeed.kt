@@ -42,6 +42,17 @@ data class UsageWindow(
     val resetsAt: Long? = null,
 )
 
+/** Monthly usage credits a Claude account may spend: Settings › Usage › Credits in the Claude app. */
+@Serializable
+data class UsageSpend(
+    val used: Double = 0.0,
+    /** Null when the spend is unlimited. */
+    val limit: Double? = null,
+    /** "credits", or a currency code such as "USD". */
+    val unit: String = "credits",
+    val percent: Int? = null,
+)
+
 /** One account under a provider, with its observed windows or agy pool state. */
 @Serializable
 data class UsageAccount(
@@ -55,6 +66,7 @@ data class UsageAccount(
     val error: String? = null,
     val windows: List<UsageWindow> = emptyList(),
     val outUntil: Long? = null,
+    val spend: UsageSpend? = null,
 )
 
 /** One provider section (`claude`, `codex`, or `antigravity`) returned by `GET /v1/usage`. */

@@ -46,9 +46,10 @@ null), and `accounts`.
 | `error` | Short text or null |
 | `windows` | Array of objects with `id` (`5h` or `7d`), integer `usedPercent` (0–100), and `resetsAt` (timestamp or null). Empty when unknown or for agy. |
 | `outUntil` | Future agy quota reset time or null |
+| `spend` | Claude Code monthly usage credits when they are on, else null: `used` and `limit` (numbers, `limit` null when unlimited), `unit` (`credits` or a currency code such as `USD`), and integer `percent` (0–100) or null |
 
-An account is `out` when a window reaches 100% or an agy quota reset is in
-the future. Every agent entry has `program`, `name`, and `accountKey`. The
+An account is `out` when a window reaches 100%, its credits are all spent and it
+has no windows, or an agy quota reset is in the future. Every agent entry has `program`, `name`, and `accountKey`. The
 entries are `claude` (Claude Code), `codex` (Codex), `pi` (Pi), `omp` (OMP),
 and `antigravity` (agy), in that order. An unresolved binding has a null
 `accountKey`. Any other key refers to an account in this response. The app

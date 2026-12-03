@@ -1,0 +1,1 @@
+Usage shows a Claude account's monthly usage credits, such as "0 of 16 credits spent", as the Claude app's Settings › Usage does. An account with credits and no 5-hour or weekly limits, such as an enterprise seat, shows its credits in its ring. The desktop sidecar also asks Anthropic for each Claude account's usage less often, so it stays under Anthropic's rate limit.

@@ -32,6 +32,9 @@ CLAUDE_USAGE = "https://api.anthropic.com/api/oauth/usage"
 CHATGPT_USAGE = "https://chatgpt.com/backend-api/wham/usage"
 CHATGPT_WINDOWS = {18000: "5h", 604800: "7d"}
 FETCH_TIMEOUT = 10
+# Anthropic's usage endpoint answers 429 when asked often: ask each login at most this often.
+CLAUDE_EVERY_MS = 2 * 60_000
+CLAUDE_BACKOFF_MS = 10 * 60_000
 LOG_TAIL = 4 * 1024 * 1024
 LOG_TIME = re.compile(r"^[IWEF](\d{4} \d\d:\d\d:\d\d\.\d{1,6})\s")
 LOG_EMAIL = re.compile(r"applyAuthResult: email=([^,\s]+), authMethod=")
@@ -86,9 +89,11 @@ def window(ident, percent, resets_at, scale=1):
 
 
 def account(ident, stable_id, label=None, *, plan=None, seen=None, windows=(),
-            error=None, profile=None, out_until=None, known=False):
+            error=None, profile=None, out_until=None, known=False, spend=None):
     windows = [entry for entry in windows if entry is not None]
-    if out_until is not None or any(entry["usedPercent"] == 100 for entry in windows):
+    # Credits stop an account only when they are all it has, as on a seat with no plan windows.
+    spent = spend is not None and not windows and spend["percent"] == 100
+    if out_until is not None or spent or any(entry["usedPercent"] == 100 for entry in windows):
         status = "out"
     elif error:
         status = "error"
@@ -105,7 +110,37 @@ def account(ident, stable_id, label=None, *, plan=None, seen=None, windows=(),
         "error": error,
         "windows": windows,
         "outUntil": out_until,
+        "spend": spend,
     }
+
+
+def money(value):
+    """An amount given in minor units, such as {"amount_minor": 1600, "exponent": 2}, as a number."""
+    value = mapping(value)
+    amount, exponent = value.get("amount_minor"), value.get("exponent")
+    if not number(amount) or type(exponent) is not int or not 0 <= exponent <= 6:
+        return None
+    return amount / 10 ** exponent
+
+
+def claude_spend(data):
+    """The monthly usage credits an account may spend, when they are on: Settings › Usage › Credits."""
+    spend = mapping(data.get("spend"))
+    if spend.get("enabled") is not True:
+        return None
+    used = money(spend.get("used"))
+    if used is None:
+        return None
+    limit = money(spend.get("limit"))
+    # A cap in credits rather than money is shown as credits, as the Claude app does.
+    unit = "credits" if field(spend, "cap", "credits") is not None else display(field(spend, "used", "currency")) or "credits"
+    percent = spend.get("percent")
+    if not number(percent):
+        percent = used / limit * 100 if limit else None
+    if field(data, "extra_usage", "spend_limit_reached") is True:
+        percent = 100
+    return {"used": used, "limit": limit, "unit": unit,
+            "percent": min(100, max(0, round(percent))) if number(percent) else None}
 
 
 def event_time(value):
@@ -302,9 +337,15 @@ def claude_logins(home):
     return logins
 
 
-def claude_account(login, fetch, now):
+def claude_account(login, fetch, now, memo, pause):
     stable_id = login["email"] or login["name"]
-    error, windows, known = None, [], False
+    key = account("claude", stable_id)["key"]
+    if now < pause.get(key, 0):
+        if key in memo:
+            return dict(memo[key])
+        return account("claude", stable_id, login["email"], plan=login["plan"],
+                       error="Anthropic is limiting usage checks. Trying again in a few minutes.")
+    error, windows, known, spend = None, [], False, None
     if expired(login["expires"], now):
         error = "Sign-in expired. Open Claude Code with this account to renew it."
     else:
@@ -314,11 +355,15 @@ def claude_account(login, fetch, now):
             windows = [window(ident, field(data, name, "utilization"),
                               event_time(field(data, name, "resets_at")))
                        for name, ident in (("five_hour", "5h"), ("seven_day", "7d"))]
+            spend = claude_spend(data)
             known = True
+            pause[key] = now + CLAUDE_EVERY_MS
         except SOURCE_ERRORS as caught:
             error = fetch_error(caught, "Claude Code")
+            if isinstance(caught, urllib.error.HTTPError) and caught.code == 429:
+                pause[key] = now + CLAUDE_BACKOFF_MS
     return account("claude", stable_id, login["email"], plan=login["plan"],
-                   seen=now if known else None, windows=windows, error=error, known=known)
+                   seen=now if known else None, windows=windows, error=error, known=known, spend=spend)
 
 
 def chatgpt_logins(codex_home, pi_auth, omp_db):
@@ -373,9 +418,10 @@ def parallel(jobs):
 
 
 LAST_GOOD = {}
+CLAUDE_PAUSE = {}
 
 
-def usage(*, home=None, codex_home=None, now=None, fetch=http_json, memo=None):
+def usage(*, home=None, codex_home=None, now=None, fetch=http_json, memo=None, pause=None):
     """Build the protocol response using only display fields and credential IDs.
 
     Claude Code and ChatGPT limits are asked of Anthropic and OpenAI with each login's own
@@ -386,6 +432,7 @@ def usage(*, home=None, codex_home=None, now=None, fetch=http_json, memo=None):
     codex_home = Path(codex_home or os.environ.get("CODEX_HOME") or home / ".codex")
     now = int(time.time() * 1000) if now is None else now
     memo = LAST_GOOD if memo is None else memo
+    pause = CLAUDE_PAUSE if pause is None else pause
     claude, codex, agy = providers = [provider(*entry) for entry in PROVIDERS]
     errors = {entry["id"]: [] for entry in providers}
     omp_db = home / ".omp/agent/agent.db"
@@ -418,7 +465,7 @@ def usage(*, home=None, codex_home=None, now=None, fetch=http_json, memo=None):
         groups = {}
         errors["codex"].append("Could not read ChatGPT sign-ins.")
 
-    jobs = [lambda login=login: claude_account(login, fetch, now) for login in claude_list]
+    jobs = [lambda login=login: claude_account(login, fetch, now, memo, pause) for login in claude_list]
     jobs += [lambda ident=ident, logins=logins: chatgpt_account(ident, logins, fetch, now)
              for ident, logins in groups.items()]
     results = parallel(jobs)

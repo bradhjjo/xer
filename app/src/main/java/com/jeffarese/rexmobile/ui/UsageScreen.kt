@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import com.jeffarese.rexmobile.chat.HostUsageAgent
 import com.jeffarese.rexmobile.chat.MergedUsage
 import com.jeffarese.rexmobile.chat.UsageAccount
+import com.jeffarese.rexmobile.chat.UsageSpend
 import com.jeffarese.rexmobile.chat.UsageWindow
 import com.jeffarese.rexmobile.model.AppModel
 import kotlinx.coroutines.delay
@@ -80,8 +81,20 @@ internal fun UsageAccount.out(now: Long): Boolean =
     !isError && if (profile != null || outUntil != null) {
         outUntil?.let { it > now } == true
     } else {
-        binding(now)?.let { shown(it, now) >= 100 } == true
+        binding(now)?.let { shown(it, now) >= 100 } ?: (creditsOnly && spend?.percent?.let { it >= 100 } == true)
     }
+
+/** An account with credits and no plan windows, such as an enterprise seat: its credits are its only limit. */
+internal val UsageAccount.creditsOnly get() = windows.isEmpty() && spend != null
+
+private fun amount(value: Double): String =
+    if (value == Math.floor(value) && value < 1e12) value.toLong().toString() else String.format(java.util.Locale.US, "%.2f", value)
+
+/** "0 of 16 credits spent", as the Claude app puts it; money shows its currency. */
+internal fun UsageSpend.text(): String {
+    val name = if (unit == "credits") "credits" else unit
+    return if (limit == null) "${amount(used)} $name spent" else "${amount(used)} of ${amount(limit)} $name spent"
+}
 
 /** Green while there is room, red once a window is all but gone; past its reset, a window shows as empty again. */
 internal fun shown(w: UsageWindow, now: Long): Int =
@@ -334,8 +347,11 @@ private fun HeadroomContent(usage: MergedUsage, now: Long) {
                     }
                     Text("Pool profile ${account.profile} · used in order main → sub1 → sub2 → sub3", color = Rex.textDim, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp))
                 } else {
-                    WindowRow("5h", account.windows.find { it.id == "5h" }, now)
-                    WindowRow("7d", account.windows.find { it.id == "7d" }, now)
+                    if (!account.creditsOnly) {
+                        WindowRow("5h", account.windows.find { it.id == "5h" }, now)
+                        WindowRow("7d", account.windows.find { it.id == "7d" }, now)
+                    }
+                    account.spend?.let { SpendRow(it) }
                 }
                 val seenText = when {
                     account.active -> "Signed in now"
@@ -398,6 +414,25 @@ private fun WindowRow(label: String, window: UsageWindow?, now: Long) {
                 color = Rex.textFaint, fontSize = 13.sp, modifier = Modifier.padding(start = 34.dp, top = 2.dp),
             )
         }
+    }
+}
+
+/** The account's monthly usage credits, as Settings › Usage › Credits shows them in the Claude app. */
+@Composable
+private fun SpendRow(spend: UsageSpend) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Credits", color = Rex.textDim, fontSize = 15.sp, modifier = Modifier.width(64.dp))
+            Bar(spend.percent, Modifier.weight(1f))
+            Text(
+                spend.percent?.let { "$it%" } ?: "—", color = Rex.text, fontSize = 15.sp, fontFamily = Rex.mono,
+                modifier = Modifier.width(56.dp), textAlign = TextAlign.End,
+            )
+        }
+        Text(
+            "${spend.text()} this month", color = Rex.textFaint, fontSize = 13.sp,
+            modifier = Modifier.padding(start = 64.dp, top = 2.dp),
+        )
     }
 }
 
@@ -481,8 +516,9 @@ private fun RingTile(account: UsageAccount, agents: List<HostUsageAgent>, now: L
     if (account.profile != null) return PoolTile(account, agents, now, modifier, onClick)
     val error = account.isError
     val five = if (error) null else account.windows.find { it.id == "5h" }?.let { shown(it, now) }
-    val week = if (error) null else account.windows.find { it.id == "7d" }?.let { shown(it, now) }
-    val binding = if (error) null else account.binding(now)?.let { shown(it, now) }
+    val credits = if (error || !account.creditsOnly) null else account.spend
+    val week = if (error) null else account.windows.find { it.id == "7d" }?.let { shown(it, now) } ?: credits?.percent
+    val binding = if (error) null else account.binding(now)?.let { shown(it, now) } ?: credits?.percent
     Column(
         modifier.clip(RoundedCornerShape(18.dp)).background(Rex.surface).clickable(onClick = onClick).padding(14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -509,7 +545,7 @@ private fun RingTile(account: UsageAccount, agents: List<HostUsageAgent>, now: L
             Text("Error", color = Rex.error, fontSize = 11.sp, fontFamily = Rex.mono, maxLines = 1, overflow = TextOverflow.Ellipsis)
         } else {
             Text(
-                listOfNotNull(five?.let { "5h $it%" }, week?.let { "7d $it%" }).joinToString(" · ").ifEmpty { "Not seen yet" },
+                credits?.text() ?: listOfNotNull(five?.let { "5h $it%" }, week?.let { "7d $it%" }).joinToString(" · ").ifEmpty { "Not seen yet" },
                 color = Rex.textFaint, fontSize = 11.sp, fontFamily = Rex.mono,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )

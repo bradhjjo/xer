@@ -1,7 +1,10 @@
 package com.jeffarese.rexmobile.chat
 
 import com.jeffarese.rexmobile.model.HostConfig
+import com.jeffarese.rexmobile.ui.creditsOnly
 import com.jeffarese.rexmobile.ui.formatUntil
+import com.jeffarese.rexmobile.ui.out
+import com.jeffarese.rexmobile.ui.text
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -130,6 +133,24 @@ class UsageFeedTest {
         assertEquals(5, parsed.agents.size)
         assertEquals("3f2a9c0d11e4b7a8", parsed.agents[0].accountKey)
         assertNull(parsed.agents[1].accountKey)
+    }
+
+    @Test fun `an enterprise seat's credits are its limit`() {
+        val parsed = parseUsageResponse("""
+            {"protocol": 1, "providers": [{"id": "claude", "accounts": [
+              {"key": "a", "label": "sub@example.com", "status": "ok", "windows": [],
+               "spend": {"used": 4.0, "limit": 16.0, "unit": "credits", "percent": 25}},
+              {"key": "b", "label": "spent@example.com", "status": "out", "windows": [],
+               "spend": {"used": 10.5, "limit": null, "unit": "USD", "percent": 100}}
+            ]}]}
+        """.trimIndent())
+        val (seat, spent) = parsed.providers.single().accounts
+        assertEquals(UsageSpend(4.0, 16.0, "credits", 25), seat.spend)
+        assertEquals("4 of 16 credits spent", seat.spend!!.text())
+        assertEquals("10.50 USD spent", spent.spend!!.text())
+        assertTrue(seat.creditsOnly)
+        assertFalse(seat.out(0))
+        assertTrue(spent.out(0))
     }
 
     @Test fun `missing optional fields do not fail parse`() {
