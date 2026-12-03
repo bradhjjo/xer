@@ -37,7 +37,7 @@ class UsageFeedTest {
                 {
                   "id": "claude",
                   "title": "Claude Code",
-                  "source": "orca",
+                  "source": "api",
                   "updatedAt": 1796185775949,
                   "error": null,
                   "extraProviderField": 42,
@@ -63,7 +63,7 @@ class UsageFeedTest {
                 {
                   "id": "codex",
                   "title": "Codex",
-                  "source": "orca",
+                  "source": "api",
                   "updatedAt": 1796185775900,
                   "error": null,
                   "accounts": []
@@ -108,7 +108,7 @@ class UsageFeedTest {
         val claude = parsed.providers[0]
         assertEquals("claude", claude.id)
         assertEquals("Claude Code", claude.title)
-        assertEquals("orca", claude.source)
+        assertEquals("api", claude.source)
         assertEquals(1796185775949L, claude.updatedAt)
         assertNull(claude.error)
         assertEquals(1, claude.accounts.size)
@@ -248,7 +248,7 @@ class UsageFeedTest {
                 UsageProvider(
                     id = "codex",
                     title = "Codex",
-                    source = "orca",
+                    source = "api",
                     updatedAt = 1_500L,
                     accounts = listOf(
                         UsageAccount(
