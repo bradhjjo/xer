@@ -134,7 +134,10 @@ data class ClaudeSurvey(
     val answers: List<SurveyAnswer>,
     /** A page the survey links to, such as what sharing a transcript means. */
     val link: String? = null,
-)
+) {
+    /** The answer that closes the survey without rating, if it offers one. */
+    val dismiss: SurveyAnswer? get() = answers.firstOrNull { it.label.equals("Dismiss", ignoreCase = true) }
+}
 
 /** An answer to one of Claude Code's surveys, given by typing [key] into Claude's empty input box. */
 data class SurveyAnswer(val key: Char, val label: String)

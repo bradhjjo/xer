@@ -1,0 +1,1 @@
+Sending from the chat closes Claude Code's "How is Claude doing this session?" survey first instead of asking you to answer it, as the Claude app does. A survey without a Dismiss choice still asks for an answer.

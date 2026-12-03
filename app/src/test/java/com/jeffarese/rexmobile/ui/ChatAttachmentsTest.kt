@@ -7,6 +7,8 @@ import com.jeffarese.rexmobile.terminal.ChatPasteStep
 import com.jeffarese.rexmobile.terminal.sendChatSequence
 import com.jeffarese.rexmobile.terminal.ScreenInfo
 import com.jeffarese.rexmobile.terminal.ScreenPrompt
+import com.jeffarese.rexmobile.terminal.ClaudeSurvey
+import com.jeffarese.rexmobile.terminal.SurveyAnswer
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -43,6 +45,18 @@ class ChatAttachmentsTest {
         assertEquals(10, state.files.size)
         state.remove(state.files.first())
         assertNull(state.add(file(0)))
+    }
+
+    /** A survey with Dismiss doesn't hold the chat back, as in the Claude app; one without it still does. */
+    @Test fun onlyAnUndismissableSurveyBlocksSending() {
+        val rating = ClaudeSurvey("How is Claude doing this session?", listOf(
+            SurveyAnswer('1', "Bad"), SurveyAnswer('2', "Fine"), SurveyAnswer('3', "Good"), SurveyAnswer('0', "Dismiss"),
+        ))
+        val transcript = ClaudeSurvey("Can Anthropic look at your session transcript?", listOf(
+            SurveyAnswer('y', "Yes"), SurveyAnswer('n', "No"),
+        ))
+        assertNull(chatSendProblem(false, ScreenInfo(survey = rating, claudeInput = "")))
+        assertNotNull(chatSendProblem(false, ScreenInfo(survey = transcript, claudeInput = "")))
     }
 
     @Test fun promptAndOtherDesktopDraftPreventUpload() = runBlocking {

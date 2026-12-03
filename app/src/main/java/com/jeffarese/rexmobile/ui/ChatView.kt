@@ -126,9 +126,13 @@ import com.jeffarese.rexmobile.rex.TerminalUploadFile
 import com.jeffarese.rexmobile.model.HostConnection
 import com.jeffarese.rexmobile.model.ConnStatus
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 
 internal class PaneChatState {
@@ -144,6 +148,8 @@ internal class PaneChatState {
 
 /** How long a Stop tap keeps further taps quiet after sending Escape, if the turn hasn't ended first. */
 internal const val STOP_GUARD_MS = 3_000L
+/** How long a send waits for Claude to close its survey after the chat dismisses it. */
+private const val SURVEY_DISMISS_MS = 3_000L
 
 private val paneChats = java.util.WeakHashMap<AppModel, MutableMap<Pair<String, String>, PaneChatState>>()
 
@@ -792,7 +798,9 @@ internal fun toolSubject(tool: ChatTool): String {
 }
 
 internal fun chatSendProblem(blocked: Boolean, screen: ScreenInfo, input: String? = screen.claudeInput): String? = when {
-    blocked || screen.prompt != null || screen.survey != null -> "Answer the pending prompt before sending."
+    // A survey the chat can dismiss doesn't hold a message back: send() closes it first, as the Claude app does.
+    blocked || screen.prompt != null || (screen.survey != null && screen.survey.dismiss == null) ->
+        "Answer the pending prompt before sending."
     input == null -> "Can’t verify the agent’s input. Use Terminal view to send."
     input.isNotEmpty() -> "Clear the draft in Terminal view before sending."
     else -> null
@@ -1069,7 +1077,7 @@ internal class ChatPaneInput(
         ) return ReadInput(problem = "The pane isn’t ready.")
         val blocked = now.blocks[remote.blockId]?.status?.state == "blocked"
         val known = remote.screenInfo.value
-        if (blocked || known.prompt != null || known.survey != null) return ReadInput(problem = chatSendProblem(blocked, known))
+        chatSendProblem(blocked, known, "")?.let { return ReadInput(problem = it) }
         val emulator = remote.session.emulator ?: return ReadInput(problem = "The pane isn’t ready.")
         if (needsBracketedPaste && !emulator.isBracketedPasteMode) {
             return ReadInput(problem = "The agent isn’t ready for a multiline paste.")
@@ -1095,10 +1103,21 @@ internal class ChatPaneInput(
             return latest.text
         }
         checked(false)
+        dismissSurvey(remote)
+        checked(false)
         val paths = if (files.isEmpty()) emptyList() else conn.uploadChatFiles(remote.sessionId, files)
         val steps = chatPasteSteps(paths, text, targetAgent)
         val needsBracketedPaste = steps.any { step -> step.mayCollapse || step.text.any { it == '\n' || it == '\t' } }
         remote.sendChat(steps, { checked(it, needsBracketedPaste) }, onPaste)
+    }
+
+    /** Close a survey over Claude's input box with its Dismiss answer and wait for it to go. */
+    private suspend fun dismissSurvey(remote: RemoteTerminal) {
+        val survey = remote.screenInfo.value.survey ?: return
+        val dismiss = survey.dismiss ?: throw IOException("Answer the pending prompt before sending.")
+        withContext(Dispatchers.Main) { remote.answerSurvey(survey, dismiss) }
+        val gone = withTimeoutOrNull(SURVEY_DISMISS_MS) { remote.screenInfo.first { it.survey == null } }
+        if (gone == null) throw IOException("Couldn’t close Claude’s survey. Dismiss it in Terminal view.")
     }
 
     /** Whether Stop can send now: the pane can take an interrupt and no Escape is still settling. */
