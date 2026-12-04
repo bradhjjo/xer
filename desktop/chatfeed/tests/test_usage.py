@@ -6,7 +6,7 @@ from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import urllib.error
 
 from chatfeed.usage import CHATGPT_USAGE as CHATGPT, UsageCache, plan_name, usage
@@ -138,6 +138,90 @@ class UsageTest(unittest.TestCase):
         again = usage(home=self.home, fetch=fetch, now=1000 + 3 * 60_000, memo=memo, pause=pause)
         self.assertEqual(again["providers"][0]["accounts"][0]["windows"], main["windows"])
         self.assertEqual(again["providers"][0]["accounts"][0]["seenAt"], 1000)
+
+    def test_corrupt_pi_login_preserves_codex_account_and_fallback(self):
+        self.write(".codex/auth.json", {"tokens": {
+            "account_id": "codex-account", "access_token": "fixture-access",
+        }})
+        self.write(".codex/sessions/latest.jsonl", {"payload": {"rate_limits": {
+            "primary": {"window_minutes": 300, "used_percent": 12},
+        }}})
+        pi_auth = self.home / ".pi/agent/auth.json"
+        pi_auth.parent.mkdir(parents=True)
+        pi_auth.write_text("{", encoding="utf-8")
+
+        def available(url, headers):
+            return {"rate_limit": {"primary_window": {
+                "limit_window_seconds": 18000, "used_percent": 25,
+            }}}
+
+        def unavailable(url, headers):
+            raise urllib.error.URLError("offline")
+
+        for fetch, percent in ((available, 25), (unavailable, 12)):
+            with self.subTest(percent=percent):
+                data = usage(home=self.home, fetch=fetch, now=1000, memo={}, pause={})
+                codex = data["providers"][1]
+                account, = codex["accounts"]
+                self.assertEqual(account["windows"][0]["usedPercent"], percent)
+                self.assertEqual(data["agents"][1]["accountKey"], account["key"])
+                self.assertIsNone(data["agents"][2]["accountKey"])
+                self.assertIn("Could not read Pi sign-in.", codex["error"])
+
+    def test_corrupt_default_claude_profile_reports_one_error_and_skips_login(self):
+        (self.home / ".claude.json").write_text("{", encoding="utf-8")
+        self.claude_login(".claude", "fixture-claude-main")
+        fetch = Mock()
+
+        data = usage(home=self.home, fetch=fetch, now=1000, memo={}, pause={})
+        claude = data["providers"][0]
+        self.assertEqual(claude["error"], "Could not read Claude Code account ID.")
+        self.assertEqual(claude["accounts"], [])
+        self.assertIsNone(data["agents"][0]["accountKey"])
+        fetch.assert_not_called()
+
+    def test_corrupt_claude_home_preserves_default_login(self):
+        self.write(".claude.json", {"oauthAccount": {"emailAddress": "main@example.com"}})
+        self.claude_login(".claude", "fixture-claude-main")
+        credentials = self.home / ".claude-x/.credentials.json"
+        credentials.parent.mkdir()
+        credentials.write_text("{", encoding="utf-8")
+
+        data = usage(home=self.home, fetch=lambda url, headers: {}, now=1000, memo={}, pause={})
+        claude = data["providers"][0]
+        account, = claude["accounts"]
+        self.assertEqual(claude["source"], "api")
+        self.assertEqual(account["label"], "main@example.com")
+        self.assertEqual(data["agents"][0]["accountKey"], account["key"])
+        self.assertIn("Could not read Claude Code sign-in in .claude-x.", claude["error"])
+
+    def test_cached_account_does_not_keep_active_binding(self):
+        self.write(".claude.json", {"oauthAccount": {"emailAddress": "first@example.com"}})
+        self.claude_login(".claude-first", "fixture-claude-first",
+                          email="first@example.com", expires=10**12)
+        fetch = Mock(side_effect=[
+            {"five_hour": {"utilization": 25}},
+            urllib.error.URLError("offline"),
+        ])
+        memo, pause = {}, {}
+        initial = usage(home=self.home, fetch=fetch, now=1000, memo=memo, pause=pause)
+        account, = initial["providers"][0]["accounts"]
+        key = account["key"]
+        self.assertEqual(initial["agents"][0]["accountKey"], key)
+        self.assertTrue(account["active"])
+        account["windows"][0]["usedPercent"] = 80
+
+        self.write(".claude.json", {"oauthAccount": {"emailAddress": "second@example.com"}})
+        later = usage(home=self.home, fetch=fetch, now=181000, memo=memo, pause=pause)
+        cached, = later["providers"][0]["accounts"]
+        self.assertEqual(fetch.call_count, 2)
+        self.assertIsNone(later["agents"][0]["accountKey"])
+        self.assertEqual((cached["key"], cached["seenAt"]), (key, 1000))
+        self.assertFalse(cached.get("active"))
+        self.assertFalse(memo[key].get("active"))
+        self.assertEqual(cached["windows"][0]["usedPercent"], 25)
+        cached["windows"][0]["usedPercent"] = 90
+        self.assertEqual(memo[key]["windows"][0]["usedPercent"], 25)
 
     def test_claude_backs_off_after_429(self):
         self.write(".claude.json", {"oauthAccount": {"emailAddress": "main@example.com"}})

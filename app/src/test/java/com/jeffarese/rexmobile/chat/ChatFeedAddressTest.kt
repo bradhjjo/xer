@@ -19,6 +19,16 @@ class ChatFeedAddressTest {
         assertThrows(IllegalArgumentException::class.java) { normalizeChatFeedAddress("http://feed.example.com") }
     }
 
+    @Test fun `stored addresses keep the existing lenient policy without adding HTTPS`() {
+        assertEquals("http://u:p@feed.example.com/feed?since=1#chat",
+            parseStoredChatFeedBase(" http://u:p@feed.example.com/feed?since=1#chat/ ")?.toString())
+        assertEquals("https://studio.ts.net/feed",
+            parseStoredChatFeedBase(" https://studio.ts.net/feed/// ")?.toString())
+        for (address in listOf(null, " ", "studio.ts.net:8790", "https:///")) {
+            assertNull(parseStoredChatFeedBase(address))
+        }
+    }
+
     @Test fun `rejects malformed or non-base URLs`() {
         for (address in listOf("studio.ts.net:bad", "https:///", "https://u@studio.ts.net",
             "https://studio.ts.net?since=1", "https://studio.ts.net/#chat", "not an address")) {

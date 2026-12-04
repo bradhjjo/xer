@@ -229,7 +229,7 @@ internal fun rememberChatAttachmentDraft(pane: PaneChatState): ChatAttachmentDra
     val draft = pane.attachments
     LaunchedEffect(draft, pane.shown) {
         if (pane.shown) {
-            val retained = retainedChatCameraFiles()
+            val retained = pane.store?.retainedCameraFiles().orEmpty()
             withContext(Dispatchers.IO) {
                 runCatching { cleanOldCameraFiles(File(context.cacheDir, "chat-camera"), System.currentTimeMillis(), retained) }
             }

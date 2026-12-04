@@ -5,7 +5,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.res.Configuration
 import android.os.Build
-import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -119,7 +118,8 @@ import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.ConnStatus
 import com.jeffarese.rexmobile.model.HostConfig
 import com.jeffarese.rexmobile.model.HostConnection
-import com.jeffarese.rexmobile.model.KeepScreenOn
+import com.jeffarese.rexmobile.model.programOf
+import com.jeffarese.rexmobile.model.runsClaude
 import com.jeffarese.rexmobile.rex.StreamState
 import com.jeffarese.rexmobile.rex.WindowView
 import com.jeffarese.rexmobile.terminal.AnswerDelivery
@@ -138,7 +138,6 @@ import kotlin.math.min
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 private val NO_INFO = MutableStateFlow(ScreenInfo())
@@ -245,7 +244,7 @@ internal fun TerminalScreen(
     }
 
     val settings = model.settings
-    val chatPane = blockId?.let { remember(model, conn.id, it) { paneChat(model, conn.id, it) } }
+    val chatPane = blockId?.let { remember(model, conn.id, it) { model.paneChats.getOrCreate(conn.id, it) } }
     val chatShown = chatPane?.shown == true
     val phoneMode by settings.phoneMode.flow.collectOnMain()
     var directTyping by rememberSaveable { mutableStateOf(false) }
@@ -466,36 +465,19 @@ internal fun TerminalScreen(
     LaunchedEffect(blockId, claudeFooter) { if (claudeFooter) footerSeen = true }
 
     val meta = blockId?.let { state.blocks[it] }
-    val status = meta?.status
-    val claudeProgram = programOf(meta).startsWith("claude")
+    val claudeProgram = meta.runsClaude()
     val isClaude = claudeProgram || claudeFooter || footerSeen
     // Only while connected is the status and screen read current: a dropped connection leaves them as they were.
     val live = state.status == ConnStatus.ONLINE && streamState == StreamState.LIVE
     val sideChatAvailable = !chatShown && ready && live && !syncing && !catchingUp && (claudeProgram || claudeFooter)
     val sideChat = rememberSideChat(viewport, terminal, sideChatAvailable)
-    val working = foregroundTurn(live, isClaude, info.value, status, agentWorking(live, status?.state, interruptible))
+    val working = foregroundTurn(live, isClaude, info.value, meta?.status, agentWorking(live, meta?.status?.state, interruptible))
     // Stop's one-Escape guard ends with the turn, even while the chat view is closed.
     LaunchedEffect(working) { if (!working) chatPane?.stopSentAt = 0L }
-    val keepScreenOn by settings.keepScreenOn.flow.collectOnMain()
-    // A touch or a key restarts the time an agent's work keeps the screen on. Read only by the effect,
-    // so a touch doesn't redraw the screen.
-    val lastTouch = remember { MutableStateFlow(SystemClock.uptimeMillis()) }
-    val touched = { lastTouch.value = SystemClock.uptimeMillis() }
-    viewport.onTyped = touched
-    LaunchedEffect(working, keepScreenOn) {
-        lastTouch.collectLatest { t ->
-            val left = keepScreenOnFor(keepScreenOn, working, SystemClock.uptimeMillis() - t)
-            viewport.keepScreenOn = left > 0
-            if (left in 1 until Long.MAX_VALUE) {
-                delay(left)
-                viewport.keepScreenOn = false
-            }
-        }
-    }
+    val touched = rememberKeepScreenOnTouch(viewport, settings, working)
     // Compose's haptics follow the setting app-wide; the terminal view's own (a long press to select) follow it here.
     val haptics by settings.haptics.flow.collectOnMain()
     LaunchedEffect(haptics) { viewport.terminalView.isHapticFeedbackEnabled = haptics }
-    DisposableEffect(viewport) { onDispose { viewport.keepScreenOn = false } }
     // Keep the composer's stream checks; the cover only blocks input during a switch to another pane.
     val waiting = when {
         blockId == null && (win != null || view != null && lastWindow != null) -> "This tab has no terminal"
@@ -505,7 +487,7 @@ internal fun TerminalScreen(
         !acceptsInput -> "Loading…"
         else -> null
     }
-    val agentPane = programOf(meta).startsWith("claude") || meta?.statuses?.isNotEmpty() == true
+    val agentPane = meta.runsClaude() || meta?.statuses?.isNotEmpty() == true
     // The chat's decisions live outside this composable: it is at the size where one more local
     // makes the compiler hand ART code its verifier rejects.
     val chat = blockId?.let {
@@ -583,6 +565,9 @@ internal fun TerminalScreen(
             // A cutout or a navigation bar at the side, as in landscape, keeps off the terminal's columns and the back button.
             .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal)),
     ) {
+        val placement = promptPlacement(
+            chatShown, chat?.status, live, syncing, ready, acceptsInput, catchingUp, meta?.status?.state,
+        )
         // Terminal
         Box(Modifier.weight(1f).fillMaxWidth()) {
             // In landscape the rows matter more than the handle; the palette still switches panes.
@@ -646,13 +631,13 @@ internal fun TerminalScreen(
                 ChatModeLayer(chatShown, chatPane.modeBounds, fromOverview = paneSwitch.overviewCover?.preview?.chat != null) { openingElapsed ->
                     ChatCardLayout(Modifier.fillMaxSize(), preview = chatPane.preview, transcript = { cardBelow ->
                         ChatView(
-                            chat, chatPane.scroll, working = if (backgroundTaskLabel(live, isClaude, info.value, status) != null)
-                                working else status?.state == "working" && live,
-                            backgroundTask = backgroundTaskLabel(live, isClaude, info.value, status),
+                            chat, chatPane.scroll, working = if (backgroundTaskLabel(live, isClaude, info.value, meta?.status) != null)
+                                working else meta?.status?.state == "working" && live,
+                            backgroundTask = backgroundTaskLabel(live, isClaude, info.value, meta?.status),
                             onTerminal = { if (chatPane.shown) switchChat() }, onHostSettings = onHosts,
                             modifier = Modifier.fillMaxSize(),
                             screen = info,
-                            awaitingApproval = live && status?.state == "blocked",
+                            awaitingApproval = placement.transcriptBlocked,
                             composerUnderlay = !cardBelow,
                             images = model.chatFeeds.imagesFor(conn.config, blockId),
                             readAloud = model.readAloud.takeIf { speechEnabled }, speechOwner = speechOwner,
@@ -660,13 +645,13 @@ internal fun TerminalScreen(
                             preview = chatPane.preview,
                         )
                     }, card = {
-                        if (chat.status != ChatFeedStatus.NotConfigured && chat.status !is ChatFeedStatus.Unsupported) {
+                        if (placement.chatLowerOverlay != null) {
                             BottomOverlay(
                                 info = info,
-                                live = chatShown && live && !syncing && acceptsInput && !catchingUp,
+                                live = placement.chatLowerLive,
                                 blocked = null, scrolledBack = { false }, onJump = {}, onChoose = controls::choose,
                                 modifier = Modifier.background(ChatLook.panel),
-                                promptsOnly = true, chatApprovalsOnly = true,
+                                mode = placement.chatLowerOverlay,
                                 answers = controls.promptAnswers, onReviewInTerminal = switchChat,
                                 claudeApprovals = isClaude || chat.agent == "claude",
                                 chatToolName = chat.takeIf { it.status == ChatFeedStatus.Live }?.items
@@ -683,8 +668,8 @@ internal fun TerminalScreen(
             BottomOverlay(
                 info = info,
                 // Chat uses the current stream even when the covered viewport hasn't drawn yet.
-                live = live && !syncing && (ready || chatShown && acceptsInput && !catchingUp),
-                blocked = status?.takeIf { it.state == "blocked" && !chatShown }?.let { it.msg ?: "Waiting for you" },
+                live = placement.floatingLive,
+                blocked = meta?.status?.takeIf { it.state == "blocked" && !chatShown }?.let { it.msg ?: "Waiting for you" },
                 scrolledBack = { !chatShown && scrolledBack },
                 onJump = viewport::scrollToBottom,
                 onChoose = controls::choose,
@@ -701,12 +686,10 @@ internal fun TerminalScreen(
                     terminal?.answerSurvey(survey, answer)
                     viewport.scrollToBottom()
                 },
-                promptsOnly = chatShown,
+                mode = placement.floatingOverlay,
                 answers = controls.promptAnswers,
                 onReviewInTerminal = switchChat.takeIf { chatShown },
                 chatCanChoose = { (chatPane?.shown == true) == chatShown },
-                approvalsInChatBottom = chatShown && chat?.status != ChatFeedStatus.NotConfigured &&
-                    chat?.status !is ChatFeedStatus.Unsupported,
             )
             commandsOverlay.content?.takeUnless { chatShown }?.let { panel ->
                 Box(Modifier.align(Alignment.BottomCenter).padding(bottom = handleHeight).keepTapsOffTerminal()) { panel() }
@@ -744,7 +727,7 @@ internal fun TerminalScreen(
                 paneCount = blockIds.size,
                 workingColor = workingTitleColor(meta.takeIf {
                     live && active && !overviewShown &&
-                        (!chatShown || working || backgroundTaskLabel(live, isClaude, info.value, status) == null)
+                        (!chatShown || working || backgroundTaskLabel(live, isClaude, info.value, meta?.status) == null)
                 }),
                 gauge = gauge,
                 onUsage = onUsage,
@@ -831,16 +814,14 @@ internal fun TerminalScreen(
         AnimatedContent(chatShown, transitionSpec = chatInputTransition(fromOverview = paneSwitch.overviewCover?.preview?.chat != null),
             label = "pane input") { showChat ->
             if (showChat && chatPane != null) {
-                when (chat?.status) {
-                    ChatFeedStatus.NotConfigured, is ChatFeedStatus.Unsupported ->
-                        Spacer(Modifier.navigationBarsPadding().onSizeChanged { chatPane.preview.composerHeight = it.height })
-                    else -> ChatBottom(chatPane, chatInput, chatShown && active,
-                        awaitingApproval = chatShown && live && !syncing && acceptsInput && !catchingUp &&
-                            info.value.prompt?.claudeQuestion == false,
+                if (placement.hasComposerSlot) {
+                    ChatBottom(chatPane, chatInput, chatShown && active,
+                        composerCovered = placement.composerCovered(info.value.prompt),
                         working = working, screen = info.value,
                         picker = claudePicker.takeIf { chat?.agent?.let { it == "claude" } ?: isClaude },
                         pickerEnabled = waiting == null && !catchingUp && chatInput.canStop(info.value))
-
+                } else {
+                    Spacer(Modifier.navigationBarsPadding().onSizeChanged { chatPane.preview.composerHeight = it.height })
                 }
             } else InputPanel(
                 blockId = blockId,
@@ -1155,20 +1136,6 @@ private fun screenLinks(terminal: RemoteTerminal): List<String> {
 internal fun agentWorking(live: Boolean, state: String?, interruptible: Boolean): Boolean =
     live && (state == "working" || interruptible)
 
-/** How long an agent's work keeps the screen on after the last touch or key: a phone left on a long run still goes dark. */
-internal const val WORKING_AWAKE_MS = 10 * 60_000L
-
-/**
- * How much longer the terminal keeps the screen on, [sinceTouch] ms after the user last touched it or
- * typed: [Long.MAX_VALUE] for as long as it shows, 0 for not at all. While an agent is [working] it is
- * until [WORKING_AWAKE_MS] after that touch; then the system's own timeout applies.
- */
-internal fun keepScreenOnFor(setting: KeepScreenOn, working: Boolean, sinceTouch: Long): Long = when (setting) {
-    KeepScreenOn.ALWAYS -> Long.MAX_VALUE
-    KeepScreenOn.NEVER -> 0
-    KeepScreenOn.WORKING -> if (working) (WORKING_AWAKE_MS - sinceTouch).coerceAtLeast(0) else 0
-}
-
 /**
  * What the Claude strip shows for its mode or effort: the value [read] from the screen, else the
  * [last] known one. While a prompt [covered] Claude's footer the last known one comes first, as the
@@ -1424,9 +1391,7 @@ internal fun BottomOverlay(
     onFyi: (FyiNote, FyiAction) -> Unit = { _, _ -> },
     onReadFyi: () -> Unit = {},
     onSurvey: (ClaudeSurvey, SurveyAnswer) -> Unit = { _, _ -> },
-    promptsOnly: Boolean = false,
-    approvalsInChatBottom: Boolean = false,
-    chatApprovalsOnly: Boolean = false,
+    mode: BottomOverlayMode = BottomOverlayMode.Terminal,
     claudeApprovals: Boolean = false,
     chatToolName: String? = null,
     chatContext: (ScreenPrompt) -> List<String> = { it.context },
@@ -1435,9 +1400,7 @@ internal fun BottomOverlay(
     onReviewInTerminal: (() -> Unit)? = null,
     chatPreview: ChatPreviewState? = null,
 ) {
-    val current = info.value.prompt?.takeUnless {
-        (approvalsInChatBottom && !it.claudeQuestion) || (chatApprovalsOnly && it.claudeQuestion)
-    }
+    val current = info.value.prompt?.takeIf { mode.showsPrompt(it.claudeQuestion) }
     val prompt = current?.takeIf { live }
     val latestLive by rememberUpdatedState(live)
     val latestCanChoose by rememberUpdatedState(chatCanChoose)
@@ -1447,7 +1410,7 @@ internal fun BottomOverlay(
     val haptics = rememberViewHaptics()
     // Claude's note shows when no prompt does. The same note opened or scrolled is the same card; a
     // new one opens again, and new buttons wait a moment, as Claude ignores their digits at first.
-    val fyi = info.value.fyi?.takeIf { !promptsOnly && live && prompt == null }
+    val fyi = info.value.fyi?.takeIf { mode.showsTerminalExtras && live && prompt == null }
     var fyiCollapsed by remember(fyi?.headline) { mutableStateOf(false) }
     val fyiButtons = fyi?.let { it.headline to it.actions }
     var fyiReady by remember(fyiButtons) { mutableStateOf(false) }
@@ -1467,7 +1430,7 @@ internal fun BottomOverlay(
     // Claude's survey shows when no prompt does, over any note, which has no buttons meanwhile. Its
     // answers wait a moment too, and one tapped holds the rest until the survey changes, or for a
     // while if it doesn't.
-    val survey = info.value.survey?.takeIf { !promptsOnly && live && prompt == null }
+    val survey = info.value.survey?.takeIf { mode.showsTerminalExtras && live && prompt == null }
     var surveyReady by remember(survey) { mutableStateOf(false) }
     LaunchedEffect(survey) {
         delay(FYI_ARM_MS)

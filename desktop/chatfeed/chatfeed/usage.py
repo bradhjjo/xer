@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from copy import deepcopy
 from datetime import datetime
 from hashlib import sha256
 from math import isfinite
@@ -187,18 +188,6 @@ def omp_connection(path):
     return closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True))
 
 
-def omp_id(path):
-    if not path.exists():
-        return None
-    with omp_connection(path) as db:
-        row = db.execute("""
-            SELECT data FROM auth_credentials
-            WHERE provider = 'openai-codex' AND disabled_cause IS NULL
-            ORDER BY rowid DESC LIMIT 1
-        """).fetchone()
-    return field(json.loads(row[0]), "accountId") if row else None
-
-
 def omp_snapshot(path, account_id):
     with omp_connection(path) as db:
         rows = db.execute("""
@@ -322,16 +311,33 @@ def expired(expires, now):
     return number(expires) and expires <= now
 
 
-def claude_logins(home):
+def claude_logins(home, errors, *, default_email, default_profile_failed):
     """Each Claude Code login: ~/.claude and every ~/.claude-*/ used as CLAUDE_CONFIG_DIR."""
-    homes = [(home / ".claude", home / ".claude.json")]
-    homes += [(path, path / ".claude.json") for path in sorted(home.glob(".claude-*")) if path.is_dir()]
+    default = home / ".claude"
+    homes = [default]
+    try:
+        homes.extend(sorted(home.glob(".claude-*")))
+    except OSError:
+        errors.append("Could not list Claude Code sign-in directories.")
     logins = []
-    for config, profile in homes:
-        oauth = mapping(read_id(config / ".credentials.json", "claudeAiOauth"))
-        if not display(oauth.get("accessToken")):
+    for config in homes:
+        try:
+            if config != default and not config.is_dir():
+                continue
+            oauth = mapping(read_id(config / ".credentials.json", "claudeAiOauth"))
+            if not display(oauth.get("accessToken")):
+                continue
+            if config == default:
+                # A missing profile still allows the login; an unreadable one does not.
+                if default_profile_failed:
+                    continue
+                email = default_email
+            else:
+                email = display(read_id(config / ".claude.json", "oauthAccount", "emailAddress"))
+        except SOURCE_ERRORS:
+            errors.append(f"Could not read Claude Code sign-in in {config.name}.")
             continue
-        logins.append({"name": config.name, "email": display(read_id(profile, "oauthAccount", "emailAddress")),
+        logins.append({"name": config.name, "email": email,
                        "token": oauth["accessToken"], "expires": oauth.get("expiresAt"),
                        "plan": oauth.get("subscriptionType")})
     return logins
@@ -342,7 +348,7 @@ def claude_account(login, fetch, now, memo, pause):
     key = account("claude", stable_id)["key"]
     if now < pause.get(key, 0):
         if key in memo:
-            return dict(memo[key])
+            return deepcopy(memo[key])
         return account("claude", stable_id, login["email"], plan=login["plan"],
                        error="Anthropic is limiting usage checks. Trying again in a few minutes.")
     error, windows, known, spend = None, [], False, None
@@ -366,23 +372,27 @@ def claude_account(login, fetch, now, memo, pause):
                    seen=now if known else None, windows=windows, error=error, known=known, spend=spend)
 
 
-def chatgpt_logins(codex_home, pi_auth, omp_db):
-    """ChatGPT sign-ins of Codex, Pi and OMP, as (account ID, access token, expiry, email)."""
-    logins = []
-    tokens = mapping(read_id(codex_home / "auth.json", "tokens"))
-    logins.append((tokens.get("account_id"), tokens.get("access_token"), None, None))
-    pi = mapping(read_id(pi_auth, "openai-codex"))
-    logins.append((pi.get("accountId"), pi.get("access"), pi.get("expires"), None))
-    if omp_db.exists():
-        with omp_connection(omp_db) as db:
+def read_codex_login(path):
+    tokens = mapping(read_id(path, "tokens"))
+    return tokens.get("account_id"), tokens.get("access_token"), None, None
+
+
+def read_pi_login(path):
+    pi = mapping(read_id(path, "openai-codex"))
+    return pi.get("accountId"), pi.get("access"), pi.get("expires"), None
+
+
+def read_omp_login(path):
+    row = None
+    if path.exists():
+        with omp_connection(path) as db:
             row = db.execute("""
                 SELECT data FROM auth_credentials
                 WHERE provider = 'openai-codex' AND disabled_cause IS NULL
                 ORDER BY rowid DESC LIMIT 1
             """).fetchone()
-        omp = mapping(json.loads(row[0])) if row else {}
-        logins.append((omp.get("accountId"), omp.get("access"), omp.get("expires"), omp.get("email")))
-    return [entry for entry in logins if display(entry[0]) and display(entry[1])]
+    omp = mapping(json.loads(row[0])) if row else {}
+    return omp.get("accountId"), omp.get("access"), omp.get("expires"), omp.get("email")
 
 
 def chatgpt_account(account_id, logins, fetch, now):
@@ -438,32 +448,32 @@ def usage(*, home=None, codex_home=None, now=None, fetch=http_json, memo=None, p
     omp_db = home / ".omp/agent/agent.db"
     pi_auth = home / ".pi/agent/auth.json"
 
-    def credential(ident, label, read, *args):
+    default_profile_failed = False
+    try:
+        claude_email = display(read_id(home / ".claude.json", "oauthAccount", "emailAddress"))
+    except SOURCE_ERRORS:
+        claude_email = None
+        default_profile_failed = True
+        errors["claude"].append("Could not read Claude Code account ID.")
+    claude_list = claude_logins(home, errors["claude"], default_email=claude_email,
+                                default_profile_failed=default_profile_failed)
+
+    groups = {}
+    ids = {"claude": claude_email.casefold() if claude_email else None, "antigravity": "main"}
+    for program, label, read, path in (
+        ("codex", "Codex", read_codex_login, codex_home / "auth.json"),
+        ("pi", "Pi", read_pi_login, pi_auth),
+        ("omp", "OMP", read_omp_login, omp_db),
+    ):
+        ids[program] = None
         try:
-            value = read(*args)
-            return display(value)
+            login = read(path)
         except SOURCE_ERRORS:
-            errors[ident].append(f"Could not read {label} account ID.")
-            return None
-
-    claude_email = credential("claude", "Claude Code", read_id, home / ".claude.json",
-                              "oauthAccount", "emailAddress")
-    codex_id = credential("codex", "Codex", read_id, codex_home / "auth.json", "tokens", "account_id")
-    pi_id = credential("codex", "Pi", read_id, pi_auth, "openai-codex", "accountId")
-    omp_account_id = credential("codex", "OMP", omp_id, omp_db)
-
-    try:
-        claude_list = claude_logins(home)
-    except SOURCE_ERRORS:
-        claude_list = []
-        errors["claude"].append("Could not read Claude Code sign-ins.")
-    try:
-        groups = {}
-        for login in chatgpt_logins(codex_home, pi_auth, omp_db):
-            groups.setdefault(login[0], []).append(login)
-    except SOURCE_ERRORS:
-        groups = {}
-        errors["codex"].append("Could not read ChatGPT sign-ins.")
+            errors["codex"].append(f"Could not read {label} sign-in.")
+            continue
+        account_id = ids[program] = display(login[0])
+        if account_id and display(login[1]):
+            groups.setdefault(account_id, []).append(login)
 
     jobs = [lambda login=login: claude_account(login, fetch, now, memo, pause) for login in claude_list]
     jobs += [lambda ident=ident, logins=logins: chatgpt_account(ident, logins, fetch, now)
@@ -473,9 +483,9 @@ def usage(*, home=None, codex_home=None, now=None, fetch=http_json, memo=None, p
     def remember(item):
         # A failed request shows the account's last answer, marked by its older seenAt.
         if item["error"] is None:
-            memo[item["key"]] = item
+            memo[item["key"]] = deepcopy(item)
             return item
-        return dict(memo[item["key"]]) if item["key"] in memo else item
+        return deepcopy(memo[item["key"]]) if item["key"] in memo else item
 
     bindings = {"claude": {}, "codex": {}}
     for item in map(remember, results[:len(claude_list)]):
@@ -496,7 +506,7 @@ def usage(*, home=None, codex_home=None, now=None, fetch=http_json, memo=None, p
         claude["source"] = "files"
 
     if groups:
-        _, fallback, file_errors = file_codex(codex_home, omp_db, codex_id, omp_account_id)
+        _, fallback, file_errors = file_codex(codex_home, omp_db, ids["codex"], ids["omp"])
         for ident, item in zip(groups, map(remember, results[len(claude_list):])):
             local = fallback.get(ident)
             if item["error"] is not None and local is not None and local["windows"]:
@@ -527,8 +537,6 @@ def usage(*, home=None, codex_home=None, now=None, fetch=http_json, memo=None, p
             bindings["antigravity"][profile] = item
 
     agents = []
-    ids = {"claude": claude_email.casefold() if claude_email else None,
-           "codex": codex_id, "pi": pi_id, "omp": omp_account_id, "antigravity": "main"}
     for program, name, ident in AGENTS:
         bound = bindings[ident].get(ids[program])
         if bound is not None:

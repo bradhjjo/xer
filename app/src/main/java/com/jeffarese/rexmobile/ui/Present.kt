@@ -14,7 +14,11 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.jeffarese.rexmobile.model.AgentProgram
 import com.jeffarese.rexmobile.model.BlockMeta
+import com.jeffarese.rexmobile.model.SHELLS
+import com.jeffarese.rexmobile.model.agentProgramOf
+import com.jeffarese.rexmobile.model.programOf
 import com.jeffarese.rexmobile.rex.WindowView
 
 // How blocks and windows are named and drawn in lists.
@@ -59,21 +63,6 @@ internal fun percentDecode(s: String): String {
     return bytes.toString(Charsets.UTF_8.name())
 }
 
-/** The program a block runs, for picking its icon. */
-fun programOf(meta: BlockMeta?): String {
-    if (meta == null) return ""
-    val app = meta.app?.lowercase()
-    if (app != null && app.isNotBlank()) return app
-    val argv0 = meta.argv0?.substringAfterLast('/')?.removePrefix("-")?.lowercase()
-    val proc = meta.process?.lowercase().orEmpty()
-    // A wrapper such as a shim often runs with the real program's name in argv0.
-    return if (!argv0.isNullOrBlank() && argv0 != proc && proc !in SHELLS) argv0 else proc
-}
-
-private val SHELLS = setOf(
-    "zsh", "bash", "fish", "sh", "ash", "nu", "nushell", "dash", "ksh", "tcsh", "login", "pwsh", "powershell", "elvish", "xonsh", "cmd",
-)
-
 private val DEFAULT_WINDOW_LABEL = Regex("^Window [0-9a-f]{6,}$")
 
 /** The main line for a block: an agent's task, the terminal title, or the program. */
@@ -97,29 +86,34 @@ fun titleIsProgram(meta: BlockMeta?, title: String) = meta != null && title.equa
 
 private fun looksLikePrompt(title: String) = title.contains('@') && title.contains(':')
 
-fun displayProgram(meta: BlockMeta?): String = when (val p = programOf(meta)) {
-    "claude-code", "claude" -> "Claude"
-    "codex" -> "Codex"
-    "nvim" -> "Neovim"
-    "vim" -> "Vim"
-    "python", "python3" -> "Python"
-    "node" -> "Node"
-    "" -> ""
-    else -> p
+fun displayProgram(meta: BlockMeta?): String {
+    val p = programOf(meta)
+    return when (agentProgramOf(p)) {
+        AgentProgram.CLAUDE -> "Claude"
+        AgentProgram.CODEX -> "Codex"
+        else -> when (p) {
+            "nvim" -> "Neovim"
+            "vim" -> "Vim"
+            "python", "python3" -> "Python"
+            "node" -> "Node"
+            "" -> ""
+            else -> p
+        }
+    }
 }
+
+private val URGENT_STATUS_RANK = com.jeffarese.rexmobile.model.statusRank("error")
 
 /** The block to represent a window in lists: the one that most needs attention, else the focused one. */
 fun representativeBlock(win: WindowView, metas: Map<String, BlockMeta>): String? {
     val ids = win.terminalBlocks.map { it.blockId }
     val urgent = ids.maxByOrNull { id -> metas[id]?.status?.let { com.jeffarese.rexmobile.model.statusRank(it.state) } ?: 0 }
     val urgentRank = urgent?.let { metas[it]?.status?.let { s -> com.jeffarese.rexmobile.model.statusRank(s.state) } } ?: 0
-    return if (urgentRank >= 3) urgent else win.focusedBlockId?.takeIf { it in ids } ?: ids.firstOrNull()
+    return if (urgentRank >= URGENT_STATUS_RANK) urgent else win.focusedBlockId?.takeIf { it in ids } ?: ids.firstOrNull()
 }
 
 /** Other names programs run under, mapped to the Rex glyph for them. */
 private val GLYPH_ALIASES = mapOf(
-    "claude-code" to "claude",
-    "oh-my-pi" to "omp",
     "hermes-agent" to "hermes",
     "homebrew" to "brew",
     "shell" to "terminal",
@@ -170,11 +164,14 @@ private val GLYPH_ALIASES = mapOf(
 )
 
 /** The name of the Rex glyph for [program], as Rex.app picks it: any shell gets its Shell card, others go by name, then alias. */
-internal fun glyphName(program: String): String? = when {
-    program in SHELLS -> "terminal"
-    program.startsWith("claude") -> "claude"
-    program.startsWith("python") -> "python"
-    else -> (GLYPH_ALIASES[program] ?: program).takeIf { it in REX_GLYPHS }
+internal fun glyphName(program: String): String? = when (agentProgramOf(program)) {
+    AgentProgram.CLAUDE -> "claude"
+    AgentProgram.OMP -> "omp"
+    else -> when {
+        program in SHELLS -> "terminal"
+        program.startsWith("python") -> "python"
+        else -> (GLYPH_ALIASES[program] ?: program).takeIf { it in REX_GLYPHS }
+    }
 }
 
 @Composable

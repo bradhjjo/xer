@@ -229,11 +229,16 @@ class ChatAttachmentsTest {
             val recent = File(dir, "Photo-recent.jpg").apply { writeText("new"); setLastModified(cutoff + 1_000) }
             val unrelated = File(dir, "unrelated.jpg").apply { writeText("keep"); setLastModified(cutoff - 1_000) }
             val retained = File(dir, "Photo-attached.jpg").apply { writeText("keep"); setLastModified(cutoff - 1_000) }
-            cleanOldCameraFiles(dir, now, setOf(retained))
+            val pending = File(dir, "Photo-pending.jpg").apply { writeText("keep"); setLastModified(cutoff - 1_000) }
+            val panes = PaneChatStore()
+            panes.getOrCreate("host", "hidden").attachments.add(file(camera = retained))
+            panes.getOrCreate("host", "shown").attachments.pendingCamera = pending
+            cleanOldCameraFiles(dir, now, panes.retainedCameraFiles())
             assertFalse(old.exists())
             assertTrue(recent.exists())
             assertTrue(unrelated.exists())
             assertTrue(retained.exists())
+            assertTrue(pending.exists())
         } finally { dir.deleteRecursively() }
     }
 

@@ -75,7 +75,7 @@ internal data class ChatComposerPreview(
     val enabled: Boolean,
     val working: Boolean,
     val stopEnabled: Boolean,
-    val awaitingApproval: Boolean,
+    val composerCovered: Boolean,
     val suggestion: String?,
     val picker: ClaudePickerState?,
     val pickerEnabled: Boolean,
@@ -175,8 +175,8 @@ private fun OverviewChatSurface(chat: OverviewChat) {
         } else {
             val composer = chat.composer
             Box(Modifier.fillMaxWidth().then(chat.composerHeight?.let { with(density) { Modifier.height(it.toDp()) } } ?: Modifier)
-                .then(if (composer?.awaitingApproval == true) Modifier.background(ChatLook.panel) else Modifier)) {
-                if (composer?.awaitingApproval != true) ChatComposer(
+                .then(if (composer?.composerCovered == true) Modifier.background(ChatLook.panel) else Modifier)) {
+                if (composer?.composerCovered != true) ChatComposer(
                     pane, composer?.enabled ?: true, composer?.working ?: chat.inputs.working,
                     composer?.stopEnabled ?: false, {}, suggestion = composer?.suggestion,
                     picker = composer?.picker, pickerEnabled = composer?.pickerEnabled ?: false,

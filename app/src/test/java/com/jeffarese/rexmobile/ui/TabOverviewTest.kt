@@ -230,7 +230,7 @@ class TabOverviewTest {
             val cover = checkNotNull(openedPreview)
             assertNull(cover.screen)
             assertEquals("Other page chat", cover.chat?.state?.items?.single()?.text)
-            assertTrue(paneChat(model, current.hostId, "b5").shown)
+            assertTrue(model.paneChats.find(current.hostId, "b5")?.shown == true)
         }
     }
 
@@ -646,7 +646,7 @@ class TabOverviewTest {
     private fun show(phoneMode: Boolean = false, chatFeeds: Map<String, PreviewFeed> = emptyMap()) {
         if (chatFeeds.isNotEmpty()) rex.block("b2").statuses = listOf(FakeRex.status("claude", "working"))
         connectHosts(chatUrl = "https://chat.example.test".takeIf { chatFeeds.isNotEmpty() })
-        chatFeeds.keys.forEach { paneChat(model, current.hostId, it).shown = true }
+        chatFeeds.keys.forEach { model.paneChats.getOrCreate(current.hostId, it).shown = true }
         // Seed the emulator independently of the fake's control screen.
         live = RemoteTerminal(model.connection(current.hostId)!!, "s1", "b1", rex)
         live.session.setRemoteSize(80, 24)

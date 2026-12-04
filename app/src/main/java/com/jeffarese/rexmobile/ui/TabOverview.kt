@@ -98,8 +98,10 @@ import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.BlockMeta
 import com.jeffarese.rexmobile.model.ConnStatus
 import com.jeffarese.rexmobile.model.HostConfig
+import com.jeffarese.rexmobile.model.HostConnection
 import com.jeffarese.rexmobile.model.TabThumbnail
 import com.jeffarese.rexmobile.model.ThumbnailKey
+import com.jeffarese.rexmobile.model.programOf
 import com.jeffarese.rexmobile.rex.WindowView
 import com.jeffarese.rexmobile.terminal.RemoteTerminal
 import com.jeffarese.rexmobile.terminal.TerminalGrid
@@ -138,9 +140,9 @@ internal fun TabOverview(
     val currentBlock = current.blockId ?: currentWindow?.let(::shownBlock)
     val currentMeta = currentState?.blocks?.get(currentBlock)
     val terminalBounds = terminalViewport.overviewBounds()
-    val currentChatPreview = if (currentChat != null && currentBlock != null && paneChatShown(model, current.hostId, currentBlock)) {
-        paneChat(model, current.hostId, currentBlock).overviewChat(currentChat,
-            currentState?.status == ConnStatus.ONLINE && currentMeta?.status?.state == "working", terminalBounds)
+    val currentChatPreview = if (currentChat != null && currentBlock != null) {
+        model.paneChats.find(current.hostId, currentBlock)?.takeIf { it.shown }?.overviewChat(currentChat,
+            overviewChatWorking(currentState?.status == ConnStatus.ONLINE, currentMeta), terminalBounds)
     } else null
     val currentTitle = currentWindow?.let { windowTitle(it, currentMeta) } ?: blockTitle(currentMeta)
     val progress = remember { Animatable(0f) }
@@ -228,7 +230,7 @@ internal fun TabOverview(
                 state?.views?.get(sid)?.windows.orEmpty()
                     .filter { it.terminalBlocks.isNotEmpty() }
                     .mapNotNull { paneFor(sid, it) }
-                    .filterNot { host != null && paneChatShown(model, host.id, it) }
+                    .filterNot { host != null && model.paneChats.find(host.id, it)?.shown == true }
             }.orEmpty()
             val online = state?.status == ConnStatus.ONLINE
             val leaving = exit != null
@@ -298,15 +300,13 @@ internal fun TabOverview(
                                     val workingPane = if (online) window.terminalBlocks.firstNotNullOfOrNull { pane ->
                                         state.blocks[pane.blockId]?.takeIf { it.statuses.any { s -> s.state == "working" } }
                                     } else null
-                                    val chat = if (active && currentChatPreview != null) currentChatPreview
-                                    else if (block != null && paneChatShown(model, host.id, block)) {
-                                        paneChat(model, host.id, block).overviewChat(
-                                            observeChatFeed(host.config, block, openChatFeed ?: model.chatFeeds::open,
-                                                enabled = sid == settledSession && online && !leaving && pageReady),
-                                            working = online && meta?.status?.state == "working",
-                                            fallback = terminalBounds ?: overlayBounds,
-                                        )
-                                    } else null
+                                    val chat = rememberOverviewCardChat(
+                                        model, host, block, active, currentChatPreview, openChatFeed,
+                                        feedEnabled = sid == settledSession && online && !leaving && pageReady,
+                                        online = online,
+                                        meta = meta,
+                                        fallback = { terminalBounds ?: overlayBounds },
+                                    )
                                     val screen = if (chat == null && block != null) screens[ThumbnailKey(host.id, sid, block)] else null
                                     OverviewCard(
                                         windowTitle(window, meta), meta, workingTitleColor(workingPane),
@@ -583,3 +583,28 @@ internal fun OverviewZoomLayer(zoom: OverviewZoom, grid: TerminalGrid, progress:
         }
     }
 }
+
+@Composable
+private fun rememberOverviewCardChat(
+    model: AppModel,
+    host: HostConnection,
+    block: String?,
+    active: Boolean,
+    currentChatPreview: OverviewChat?,
+    openChatFeed: ((HostConfig, String) -> ChatFeed)?,
+    feedEnabled: Boolean,
+    online: Boolean,
+    meta: BlockMeta?,
+    fallback: () -> Rect?,
+): OverviewChat? =
+    if (active && currentChatPreview != null) currentChatPreview
+    else if (block != null) {
+        model.paneChats.find(host.id, block)?.takeIf { it.shown }?.overviewChat(
+            observeChatFeed(host.config, block, openChatFeed ?: model.chatFeeds::open, enabled = feedEnabled),
+            working = overviewChatWorking(online, meta),
+            fallback = fallback(),
+        )
+    } else null
+
+private fun overviewChatWorking(online: Boolean, meta: BlockMeta?): Boolean =
+    online && meta?.status?.state == "working"

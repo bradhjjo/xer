@@ -77,6 +77,7 @@ import com.jeffarese.rexmobile.chat.ChatTool
 import com.jeffarese.rexmobile.chat.decode
 import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.ConnStatus
+import com.jeffarese.rexmobile.model.programOf
 import com.jeffarese.rexmobile.rex.StreamState
 import com.jeffarese.rexmobile.rex.obj
 import com.jeffarese.rexmobile.rex.str
@@ -87,6 +88,7 @@ import com.jeffarese.rexmobile.terminal.ScreenReader
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -210,7 +212,7 @@ class ChatViewTest {
         })
         val zoomAnswer = rule.onNode(hasText("From the live feed") and hasAnyAncestor(hasTestTag("overview-zoom")),
             useUnmergedTree = true)
-        val pane = paneChat(fixture.model, fixture.terminal.host.id, "b1")
+        val pane = checkNotNull(fixture.model.paneChats.find(fixture.terminal.host.id, "b1"))
         val full = rule.runOnIdle { checkNotNull(pane.preview.bounds) }
         fun firstZoomFrame(): androidx.compose.ui.geometry.Rect {
             repeat(5) {
@@ -1209,6 +1211,22 @@ class ChatViewTest {
         rule.onNodeWithContentDescription("Stop").assertIsEnabled().performClick()
         waitUntil { events.size >= 4 }
         assertEquals(escape + escape, events.toList())
+    }
+
+    @Test
+    fun oldStopGuardExpiryDoesNotEnableStopForANewerEscape() {
+        val pane = PaneChatState()
+        val firstSentAt = 1L
+        val latestSentAt = firstSentAt + 100L
+
+        pane.markStopSent(firstSentAt)
+        pane.clearStopGuardIfCurrent(firstSentAt)
+        pane.markStopSent(latestSentAt)
+        pane.clearStopGuardIfCurrent(firstSentAt)
+        assertTrue(pane.stopGuardActive)
+
+        pane.clearStopGuardIfCurrent(latestSentAt)
+        assertFalse(pane.stopGuardActive)
     }
 
     @Test

@@ -94,7 +94,6 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -140,7 +139,8 @@ import com.jeffarese.rexmobile.chat.ChatItem
 import com.jeffarese.rexmobile.chat.ChatTool
 import com.jeffarese.rexmobile.chat.answeredQuestions
 import com.jeffarese.rexmobile.chat.latestTurnDone
-import com.jeffarese.rexmobile.model.AppModel
+import com.jeffarese.rexmobile.model.AgentProgram
+import com.jeffarese.rexmobile.model.agentProgramOf
 import com.jeffarese.rexmobile.tts.ReadAloudController
 import com.jeffarese.rexmobile.tts.SpeechAnswer
 import com.jeffarese.rexmobile.tts.SpeechState
@@ -163,43 +163,10 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import kotlin.math.roundToInt
 
-internal class PaneChatState {
-    var shown by mutableStateOf(false)
-    val scroll = LazyListState()
-    val modeBounds = ChatModeBounds()
-    val preview = ChatPreviewState()
-
-    fun toggleMode() {
-        if (!shown) scroll.requestScrollToItem(0)
-        shown = !shown
-    }
-    var draft by mutableStateOf("")
-    val attachments = ChatAttachmentDraft()
-    var error by mutableStateOf<String?>(null)
-    var unsupportedFor by mutableStateOf<Pair<String?, String>?>(null)
-    /** When Stop last sent Escape here, on [SystemClock.uptimeMillis]; 0 once the guard ends. */
-    var stopSentAt by mutableStateOf(0L)
-}
-
 /** How long a Stop tap keeps further taps quiet after sending Escape, if the turn hasn't ended first. */
 internal const val STOP_GUARD_MS = 3_000L
 /** How long a send waits for Claude to close its survey after the chat dismisses it. */
 private const val SURVEY_DISMISS_MS = 3_000L
-
-private val paneChats = java.util.WeakHashMap<AppModel, MutableMap<Pair<String, String>, PaneChatState>>()
-
-private fun paneChatStates(model: AppModel) = paneChats.getOrPut(model) { mutableStateMapOf() }
-
-internal fun paneChat(model: AppModel, hostId: String, blockId: String): PaneChatState =
-    paneChatStates(model).getOrPut(hostId to blockId) { PaneChatState() }
-
-internal fun paneChatShown(model: AppModel, hostId: String, blockId: String): Boolean =
-    paneChatStates(model)[hostId to blockId]?.shown == true
-
-// Called on main before an IO scan, so a retained attachment in another pane is not an orphan.
-internal fun retainedChatCameraFiles(): Set<java.io.File> = paneChats.values.flatMap { panes ->
-    panes.values.flatMap { pane -> pane.attachments.files.mapNotNull { it.cameraFile } + listOfNotNull(pane.attachments.pendingCamera) }
-}.toSet()
 
 internal fun chatViewCommand(shown: Boolean, unavailable: String?, toggle: () -> Unit) = PaletteCommand(
     "chat-view", if (shown) "Terminal view" else "Chat view", unavailable.takeUnless { shown },
@@ -267,7 +234,6 @@ internal fun ChatView(
     onTerminal: () -> Unit,
     onHostSettings: (() -> Unit)?,
     modifier: Modifier = Modifier,
-    composer: (@Composable () -> Unit)? = null,
     screen: State<ScreenInfo>? = null,
     awaitingApproval: Boolean = false,
     composerUnderlay: Boolean = false,
@@ -303,7 +269,7 @@ internal fun ChatView(
     // can be seen through the bottom fade without changing the slot or the terminal's input layout.
     val hasComposerSlot = state.status != ChatFeedStatus.NotConfigured && state.status !is ChatFeedStatus.Unsupported
     val compact = chatLandscape()
-    val underlay = if (composerUnderlay && composer == null && hasComposerSlot && !compact) 112.dp else 0.dp
+    val underlay = if (composerUnderlay && hasComposerSlot && !compact) 112.dp else 0.dp
     ChatFontScope {
         Box(modifier.background(ChatLook.outside).then(if (readOnly) Modifier else Modifier.keepTapsOffTerminal())) {
             val panelShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
@@ -359,7 +325,6 @@ internal fun ChatView(
                         verticalAlignment = Alignment.CenterVertically) { label() }
                     else TextButton(onClick = { readAloud?.stop(speechOwner) }, modifier = stopModifier) { label() }
                 }
-                if (composer != null) Box(Modifier.align(Alignment.BottomCenter)) { composer() }
             }
         }
     }
@@ -1001,14 +966,14 @@ internal fun ChatComposer(
     // One Escape per Stop tap: the button stays dimmed until the interrupted turn ends or the guard
     // lapses, so a second tap can't pull Claude Code's queued message back into the terminal.
     if (!readOnly) LaunchedEffect(pane.stopSentAt, working) {
+        if (!pane.stopGuardActive) return@LaunchedEffect
         val sentAt = pane.stopSentAt
-        if (sentAt == 0L) return@LaunchedEffect
         if (!working) {
-            pane.stopSentAt = 0L
+            pane.clearStopGuardIfCurrent(sentAt)
             return@LaunchedEffect
         }
         delay((sentAt + STOP_GUARD_MS - SystemClock.uptimeMillis()).coerceAtLeast(0))
-        if (pane.stopSentAt == sentAt) pane.stopSentAt = 0L
+        pane.clearStopGuardIfCurrent(sentAt)
     }
     val voice = if (readOnly) null else rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val heard = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
@@ -1216,7 +1181,10 @@ internal fun chatUnavailable(pane: PaneChatState, host: HostConfig, program: Str
     host.chatFeedUrl.isNullOrBlank() -> "Chat is not configured for this host"
     pane.unsupportedFor == (host.chatFeedUrl to program) -> "No supported agent in this pane"
     // The feed is authoritative; a shell or a wrapper can still host a supported agent.
-    program.isNotEmpty() && !isClaude && !program.startsWith("codex") && program != "pi" -> "No supported agent detected"
+    program.isNotEmpty() && !isClaude -> when (agentProgramOf(program)) {
+        AgentProgram.CODEX, AgentProgram.PI -> null
+        else -> "No supported agent detected"
+    }
     else -> null
 }
 
@@ -1231,6 +1199,11 @@ internal fun shouldObserveChatFeed(
 
 private fun RemoteTerminal.chatInputReady() =
     streamState.value == StreamState.LIVE && !syncing.value && !catchingUp.value && !session.isUpdateHeld
+
+internal fun chatPaneAgent(program: String?): String = when (val agent = agentProgramOf(program)) {
+    AgentProgram.PI, AgentProgram.CODEX -> agent.usageId
+    else -> AgentProgram.CLAUDE.usageId
+}
 
 internal class ChatPaneInput(
     private val terminal: RemoteTerminal?,
@@ -1251,14 +1224,8 @@ internal class ChatPaneInput(
 
     private data class ReadInput(val text: String? = null, val problem: String? = null)
 
-    private fun paneAgent(blockId: String): String {
-        val program = agent ?: conn.state.value.blocks[blockId]?.process?.substringAfterLast('/')
-        return when {
-            program == "pi" -> "pi"
-            program?.startsWith("codex") == true -> "codex"
-            else -> "claude"
-        }
-    }
+    private fun paneAgent(blockId: String): String =
+        chatPaneAgent(agent ?: conn.state.value.blocks[blockId]?.process?.substringAfterLast('/'))
 
     private fun currentInput(allowPasted: Boolean = false, needsBracketedPaste: Boolean = false): ReadInput {
         val remote = terminal ?: return ReadInput(problem = "The pane isn’t ready.")
@@ -1313,7 +1280,7 @@ internal class ChatPaneInput(
 
     /** Whether Stop can send now: the pane can take an interrupt and no Escape is still settling. */
     fun stopEnabled(screen: ScreenInfo, working: Boolean): Boolean =
-        working && pane?.stopSentAt == 0L && canStop(screen)
+        working && pane?.stopGuardActive == false && canStop(screen)
 
     fun canStop(screen: ScreenInfo): Boolean {
         if (!acceptsInput || paneSwitch.inputBlocked || pane?.shown != true ||
@@ -1329,15 +1296,18 @@ internal class ChatPaneInput(
         val remote = terminal ?: return
         val chat = pane ?: return
         // A tap already in flight when the first Escape went out must not send another.
-        if (chat.stopSentAt != 0L) return
+        if (chat.stopGuardActive) return
         if (!canStop(remote.screenInfo.value)) return
-        val emulator = remote.session.emulator ?: return
+        if (!canInterruptCurrentFrame(remote)) return
+        controls.interrupt()
+        chat.markStopSent(SystemClock.uptimeMillis())
+    }
+
+    private fun canInterruptCurrentFrame(remote: RemoteTerminal): Boolean {
+        val emulator = remote.session.emulator ?: return false
         val screen = ScreenReader.read(emulator)
         val state = conn.state.value.blocks[remote.blockId]?.status?.state
-        if (screen.prompt == null && screen.survey == null && agentWorking(true, state, screen.interruptible)) {
-            controls.interrupt()
-            chat.stopSentAt = SystemClock.uptimeMillis()
-        }
+        return screen.prompt == null && screen.survey == null && agentWorking(true, state, screen.interruptible)
     }
 }
 
