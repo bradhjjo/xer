@@ -31,6 +31,7 @@ import com.jeffarese.rexmobile.chat.MergedUsage
 import com.jeffarese.rexmobile.chat.UsageAccount
 import com.jeffarese.rexmobile.chat.hasUsageHost
 import com.jeffarese.rexmobile.model.AppModel
+import com.jeffarese.rexmobile.model.agentProgramOf
 import kotlinx.coroutines.delay
 
 /** What the top bar's gauge shows for one agent's account. */
@@ -49,16 +50,7 @@ internal data class AgentGauge(
 )
 
 /** The sidecar's agent id for a pane's program, or null for one it reports no usage for. */
-internal fun usageAgentId(program: String): String? {
-    val p = program.lowercase()
-    return when {
-        p.startsWith("claude") -> "claude"
-        p == "agy" || p == "antigravity" -> "antigravity"
-        p == "oh-my-pi" -> "omp"
-        p in setOf("codex", "pi", "omp") -> p
-        else -> null
-    }
-}
+internal fun usageAgentId(program: String): String? = agentProgramOf(program)?.usageId
 
 private fun providerOf(agent: String) = when (agent) {
     "claude" -> "claude"

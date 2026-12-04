@@ -139,6 +139,8 @@ import com.jeffarese.rexmobile.chat.ChatItem
 import com.jeffarese.rexmobile.chat.ChatTool
 import com.jeffarese.rexmobile.chat.answeredQuestions
 import com.jeffarese.rexmobile.chat.latestTurnDone
+import com.jeffarese.rexmobile.model.AgentProgram
+import com.jeffarese.rexmobile.model.agentProgramOf
 import com.jeffarese.rexmobile.tts.ReadAloudController
 import com.jeffarese.rexmobile.tts.SpeechAnswer
 import com.jeffarese.rexmobile.tts.SpeechState
@@ -1179,7 +1181,10 @@ internal fun chatUnavailable(pane: PaneChatState, host: HostConfig, program: Str
     host.chatFeedUrl.isNullOrBlank() -> "Chat is not configured for this host"
     pane.unsupportedFor == (host.chatFeedUrl to program) -> "No supported agent in this pane"
     // The feed is authoritative; a shell or a wrapper can still host a supported agent.
-    program.isNotEmpty() && !isClaude && !program.startsWith("codex") && program != "pi" -> "No supported agent detected"
+    program.isNotEmpty() && !isClaude -> when (agentProgramOf(program)) {
+        AgentProgram.CODEX, AgentProgram.PI -> null
+        else -> "No supported agent detected"
+    }
     else -> null
 }
 
@@ -1194,6 +1199,11 @@ internal fun shouldObserveChatFeed(
 
 private fun RemoteTerminal.chatInputReady() =
     streamState.value == StreamState.LIVE && !syncing.value && !catchingUp.value && !session.isUpdateHeld
+
+internal fun chatPaneAgent(program: String?): String = when (val agent = agentProgramOf(program)) {
+    AgentProgram.PI, AgentProgram.CODEX -> agent.usageId
+    else -> AgentProgram.CLAUDE.usageId
+}
 
 internal class ChatPaneInput(
     private val terminal: RemoteTerminal?,
@@ -1214,14 +1224,8 @@ internal class ChatPaneInput(
 
     private data class ReadInput(val text: String? = null, val problem: String? = null)
 
-    private fun paneAgent(blockId: String): String {
-        val program = agent ?: conn.state.value.blocks[blockId]?.process?.substringAfterLast('/')
-        return when {
-            program == "pi" -> "pi"
-            program?.startsWith("codex") == true -> "codex"
-            else -> "claude"
-        }
-    }
+    private fun paneAgent(blockId: String): String =
+        chatPaneAgent(agent ?: conn.state.value.blocks[blockId]?.process?.substringAfterLast('/'))
 
     private fun currentInput(allowPasted: Boolean = false, needsBracketedPaste: Boolean = false): ReadInput {
         val remote = terminal ?: return ReadInput(problem = "The pane isn’t ready.")

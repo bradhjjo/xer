@@ -14,7 +14,6 @@ import com.jeffarese.rexmobile.ui.PaneChatStore
 import com.jeffarese.rexmobile.ui.Rex
 import com.jeffarese.rexmobile.ui.Target
 import com.jeffarese.rexmobile.ui.paletteOf
-import com.jeffarese.rexmobile.ui.programOf
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -454,7 +453,7 @@ class AppModel(
     private fun notifyAway(alert: Alert) {
         val host = connection(alert.hostId)
         val label = host?.config?.label
-        val claude = alert.kind == Alert.Kind.BLOCKED && programOf(host?.state?.value?.blocks?.get(alert.blockId)).startsWith("claude")
+        val claude = alert.kind == Alert.Kind.BLOCKED && host?.state?.value?.blocks?.get(alert.blockId).runsClaude()
         synchronized(promptReads) {
             promptReads.remove(alert.blockId)?.cancel()
             if (host == null || !claude) return notifier.post(alert, label)
