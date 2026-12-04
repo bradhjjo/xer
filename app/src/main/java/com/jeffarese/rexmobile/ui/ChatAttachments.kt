@@ -6,6 +6,7 @@ import android.os.Build
 import android.provider.OpenableColumns
 import android.text.format.Formatter
 import android.util.Size
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -17,16 +18,24 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material3.DropdownMenu
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -37,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,11 +54,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import androidx.core.content.FileProvider
 import com.jeffarese.rexmobile.rex.TerminalUploadFile
 import kotlinx.coroutines.CancellationException
@@ -287,11 +306,9 @@ internal fun AttachmentMenu(pane: PaneChatState, draft: ChatAttachmentDraft, but
     }
     Box {
         button()
-        DropdownMenu(expanded = draft.menu, onDismissRequest = { draft.menu = false }, containerColor = ChatLook.composer) {
-            DropdownMenuItem(text = { Text("Photos", color = ChatLook.text) }, onClick = {
-                launchPicker { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
-            })
-            DropdownMenuItem(text = { Text("Camera", color = ChatLook.text) }, onClick = {
+        if (draft.menu) AttachmentPopup(
+            onDismiss = { draft.menu = false },
+            onCamera = {
                 launchPicker {
                     var created: File? = null
                     var launched = false
@@ -313,12 +330,66 @@ internal fun AttachmentMenu(pane: PaneChatState, draft: ChatAttachmentDraft, but
                         }
                     }
                 }
-            })
-            DropdownMenuItem(text = { Text("Files", color = ChatLook.text) }, onClick = {
-                launchPicker { documents.launch(arrayOf("*/*")) }
-            })
+            },
+            onPhotos = {
+                launchPicker { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+            },
+            onFiles = { launchPicker { documents.launch(arrayOf("*/*")) } },
+        )
+    }
+}
+
+@Composable
+private fun AttachmentPopup(onDismiss: () -> Unit, onCamera: () -> Unit, onPhotos: () -> Unit, onFiles: () -> Unit) {
+    // The activity handles Back when Android isn't routing it to the IME.
+    BackHandler(onBack = onDismiss)
+    val density = LocalDensity.current
+    val ime = WindowInsets.ime.getBottom(density)
+    val navigationBar = WindowInsets.navigationBars.getBottom(density)
+    val gap = with(density) { 4.dp.roundToPx() }
+    val properties = remember { PopupProperties(focusable = false, dismissOnBackPress = false, clippingEnabled = ime == 0) }
+    val position = remember {
+        object : PopupPositionProvider {
+            private var origin: IntOffset? = null
+
+            override fun calculatePosition(
+                anchorBounds: IntRect,
+                windowSize: IntSize,
+                layoutDirection: LayoutDirection,
+                popupContentSize: IntSize,
+            ): IntOffset {
+                origin?.let { return it }
+                val start = if (layoutDirection == LayoutDirection.Ltr) anchorBounds.left
+                    else anchorBounds.right - popupContentSize.width
+                // Open over the IME when there's room, otherwise above the plus. Keep the first
+                // placement even if Android dismisses the IME before sending Back to the activity.
+                val overlapsIme = ime > 0 && popupContentSize.height <= anchorBounds.height + ime - navigationBar
+                val top = if (overlapsIme) anchorBounds.top
+                    else (anchorBounds.top - popupContentSize.height - gap).coerceAtLeast(0)
+                val lastStart = (windowSize.width - popupContentSize.width).coerceAtLeast(0)
+                return IntOffset(start.coerceIn(0, lastStart), top).also { origin = it }
+            }
         }
     }
+    Popup(popupPositionProvider = position, onDismissRequest = onDismiss, properties = properties) {
+        val shape = RoundedCornerShape(20.dp)
+        Column(Modifier.width(212.dp).clip(shape).background(ChatLook.composer)
+            .border(1.dp, ChatLook.composerEdge, shape).padding(vertical = 6.dp)
+            .verticalScroll(rememberScrollState())) {
+            AttachmentMenuItem("Camera", Icons.Outlined.PhotoCamera, onCamera)
+            AttachmentMenuItem("Photos", Icons.Outlined.Image, onPhotos)
+            AttachmentMenuItem("Files", Icons.Outlined.UploadFile, onFiles)
+        }
+    }
+}
+
+@Composable
+private fun AttachmentMenuItem(label: String, icon: ImageVector, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(label, style = ChatLook.body.copy(fontSize = 16.sp)) },
+        leadingIcon = { Icon(icon, null, Modifier.size(20.dp), tint = ChatLook.text) },
+        onClick = onClick,
+    )
 }
 
 private fun cameraUri(context: android.content.Context, file: File): Uri =

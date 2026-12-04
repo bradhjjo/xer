@@ -1,0 +1,1 @@
+Tapping + in chat keeps the keyboard open, like the Claude app: a rounded Camera / Photos / Files menu with icons opens over the keyboard, and the composer and conversation stay where they are.

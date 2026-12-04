@@ -58,8 +58,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
@@ -109,10 +107,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -986,54 +980,19 @@ internal fun ChatComposer(
         compact -> 2.dp
         else -> 12.dp
     }
-    val ime = WindowInsets.ime
-    val density = LocalDensity.current
-    val keyboard = ime.getBottom(density) > 0
+    val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     var fieldFocused by remember(pane) { mutableStateOf(false) }
     // Like the Claude app, one row until the field is in use; then the model picker gets its own row.
-    val composerRowsExpanded = (fieldFocused && keyboard) || pane.draft.isNotEmpty() ||
-        attachments.files.isNotEmpty() || picker?.sheetOpen == true
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
-    val paneShown = pane.shown
-    var openingAttachmentMenu by remember(pane, paneShown) { mutableStateOf(false) }
-    var attachmentMenuRowsExpanded by remember(pane) { mutableStateOf(false) }
-    val composerFocus = remember(pane) { FocusRequester() }
-    var parkFocus by remember(pane) { mutableStateOf(false) }
-    val twoRows = picker != null && !compact &&
-        if (!readOnly && (openingAttachmentMenu || attachments.menu)) attachmentMenuRowsExpanded else composerRowsExpanded
-    // Anchor after IME padding settles, but don't strand the button if the inset never clears.
-    LaunchedEffect(pane, paneShown, openingAttachmentMenu) {
-        if (!openingAttachmentMenu) return@LaunchedEffect
-        withTimeoutOrNull(350L) {
-            snapshotFlow { ime.getBottom(density) == 0 }.first { it }
-        }
-        if (pane.shown == paneShown) attachments.menu = true
-        openingAttachmentMenu = false
-    }
-    val openAttachmentMenu: () -> Unit = {
-        if (!openingAttachmentMenu && !attachments.menu) {
-            attachmentMenuRowsExpanded = twoRows
-            if (fieldFocused || keyboard) focusManager.clearFocus()
-            // Keep a non-text focus target across popup dismissal and system picker return.
-            parkFocus = true
-            composerFocus.requestFocus()
-            if (keyboard) {
-                keyboardController?.hide()
-                openingAttachmentMenu = true
-            } else {
-                attachments.menu = true
-            }
-        }
-    }
+    val twoRows = picker != null && !compact && ((fieldFocused && keyboard) ||
+        pane.draft.isNotEmpty() || attachments.files.isNotEmpty() || picker.sheetOpen)
     // Keep the activity-result launchers registered when the plus moves between rows.
     val plus = remember(pane, attachments, readOnly) {
-        movableContentOf { enabled: Boolean, size: Dp, open: () -> Unit ->
+        movableContentOf { enabled: Boolean, size: Dp ->
             if (readOnly) ComposerCircle(Icons.Outlined.Add, "Add attachments", ChatLook.composerButton,
                 ChatLook.plusIcon, enabled, size, onClick = null)
             else AttachmentMenu(pane, attachments) {
                 ComposerCircle(Icons.Outlined.Add, "Add attachments", ChatLook.composerButton,
-                    ChatLook.plusIcon, enabled, size, onClick = open)
+                    ChatLook.plusIcon, enabled, size, onClick = { attachments.menu = true })
             }
         }
     }
@@ -1136,10 +1095,7 @@ internal fun ChatComposer(
                         textStyle = ChatLook.body.copy(fontSize = fieldSize, lineHeight = fieldLine),
                         cursorBrush = SolidColor(ChatLook.text),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
-                        modifier = fieldModifier.onFocusChanged {
-                            fieldFocused = it.isFocused
-                            if (it.isFocused) parkFocus = false
-                        },
+                        modifier = fieldModifier.onFocusChanged { fieldFocused = it.isFocused },
                         decorationBox = { field ->
                             Box {
                                 if (pane.draft.isEmpty()) Text(suggested ?: if (working) "Queue a message" else "Reply or hold to talk",
@@ -1154,9 +1110,7 @@ internal fun ChatComposer(
             Column(
                 Modifier.fillMaxWidth().heightIn(min = if (compact) 36.dp else 56.dp)
                     .clip(pillShape).background(ChatLook.composer.copy(alpha = 0.96f)).border(1.dp, ChatLook.composerEdge, pillShape)
-                    .padding(horizontal = 10.dp, vertical = if (compact) 1.dp else 10.dp)
-                    .then(if (readOnly) Modifier else Modifier.focusRequester(composerFocus)
-                        .focusProperties { canFocus = parkFocus }.focusTarget()),
+                    .padding(horizontal = 10.dp, vertical = if (compact) 1.dp else 10.dp),
                 verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 8.dp, Alignment.CenterVertically),
             ) {
                 val modelPill: @Composable (Modifier) -> Unit = { space ->
@@ -1183,7 +1137,7 @@ internal fun ChatComposer(
                 // The field keeps its place in the first row, so it keeps focus when the second row opens.
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     if (!twoRows) {
-                        plus(editable, circleSize, openAttachmentMenu)
+                        plus(editable, circleSize)
                         if (compact) modelPill(Modifier.widthIn(max = 148.dp))
                     }
                     field(if (twoRows) Modifier.weight(1f).heightIn(min = 26.dp) else Modifier.weight(1f))
@@ -1196,7 +1150,7 @@ internal fun ChatComposer(
                     }
                 }
                 if (twoRows) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    plus(editable, circleSize, openAttachmentMenu)
+                    plus(editable, circleSize)
                     modelPill(Modifier.weight(1f))
                     actions()
                 }
