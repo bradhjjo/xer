@@ -212,7 +212,7 @@ class UsageFeedTest {
                 id = "h1",
                 label = "Studio",
                 url = "https://studio.example",
-                chatFeedUrl = "http://127.0.0.1:${server.localPort}/feed",
+                chatFeedUrl = "http://127.0.0.1:${server.localPort}/feed///",
             )
             val worker = executor.submit {
                 server.accept().use { socket ->

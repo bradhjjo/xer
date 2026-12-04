@@ -168,6 +168,18 @@ class UsageTest(unittest.TestCase):
                 self.assertIsNone(data["agents"][2]["accountKey"])
                 self.assertIn("Could not read Pi sign-in.", codex["error"])
 
+    def test_corrupt_default_claude_profile_reports_one_error_and_skips_login(self):
+        (self.home / ".claude.json").write_text("{", encoding="utf-8")
+        self.claude_login(".claude", "fixture-claude-main")
+        fetch = Mock()
+
+        data = usage(home=self.home, fetch=fetch, now=1000, memo={}, pause={})
+        claude = data["providers"][0]
+        self.assertEqual(claude["error"], "Could not read Claude Code account ID.")
+        self.assertEqual(claude["accounts"], [])
+        self.assertIsNone(data["agents"][0]["accountKey"])
+        fetch.assert_not_called()
+
     def test_corrupt_claude_home_preserves_default_login(self):
         self.write(".claude.json", {"oauthAccount": {"emailAddress": "main@example.com"}})
         self.claude_login(".claude", "fixture-claude-main")
