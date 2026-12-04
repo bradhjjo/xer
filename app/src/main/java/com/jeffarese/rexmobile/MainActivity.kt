@@ -62,7 +62,7 @@ import com.jeffarese.rexmobile.ui.PaneInputHistory
 import com.jeffarese.rexmobile.ui.Rex
 import com.jeffarese.rexmobile.ui.RexTheme
 import com.jeffarese.rexmobile.ui.SettingsScreen
-import com.jeffarese.rexmobile.ui.Target
+import com.jeffarese.rexmobile.model.Target
 import com.jeffarese.rexmobile.ui.TerminalScreen
 import com.jeffarese.rexmobile.ui.onboarding.FirstRun
 import com.jeffarese.rexmobile.ui.onboarding.OnboardingScreen

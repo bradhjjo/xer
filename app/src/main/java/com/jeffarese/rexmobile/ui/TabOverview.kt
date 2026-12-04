@@ -100,6 +100,7 @@ import com.jeffarese.rexmobile.model.ConnStatus
 import com.jeffarese.rexmobile.model.HostConfig
 import com.jeffarese.rexmobile.model.HostConnection
 import com.jeffarese.rexmobile.model.TabThumbnail
+import com.jeffarese.rexmobile.model.Target
 import com.jeffarese.rexmobile.model.ThumbnailKey
 import com.jeffarese.rexmobile.model.programOf
 import com.jeffarese.rexmobile.rex.WindowView

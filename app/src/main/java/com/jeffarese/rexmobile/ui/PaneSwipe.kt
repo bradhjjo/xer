@@ -37,6 +37,7 @@ import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.BlockMeta
 import com.jeffarese.rexmobile.model.HostConnection
 import com.jeffarese.rexmobile.model.TabThumbnail
+import com.jeffarese.rexmobile.model.Target
 import com.jeffarese.rexmobile.model.ThumbnailKey
 import com.jeffarese.rexmobile.model.programOf
 import com.jeffarese.rexmobile.terminal.RemoteTerminal

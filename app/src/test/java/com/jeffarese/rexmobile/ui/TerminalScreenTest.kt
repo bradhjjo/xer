@@ -39,6 +39,7 @@ import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.BlockMeta
 import com.jeffarese.rexmobile.model.ConnStatus
 import com.jeffarese.rexmobile.model.HostState
+import com.jeffarese.rexmobile.model.Target
 import com.jeffarese.rexmobile.model.ThumbnailKey
 import com.jeffarese.rexmobile.rex.BlockInfo
 import com.jeffarese.rexmobile.rex.Layer

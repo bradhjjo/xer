@@ -46,6 +46,7 @@ import com.jeffarese.rexmobile.chat.ChatItem
 import com.jeffarese.rexmobile.chat.ChatTool
 import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.ConnStatus
+import com.jeffarese.rexmobile.model.Target
 import com.jeffarese.rexmobile.model.ThumbnailKey
 import com.jeffarese.rexmobile.rex.AttachedSession
 import com.jeffarese.rexmobile.rex.TERMINAL_CREATOR

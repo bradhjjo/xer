@@ -14,7 +14,7 @@ import com.jeffarese.rexmobile.model.HostState
 import com.jeffarese.rexmobile.model.Notifier
 import com.jeffarese.rexmobile.ui.REX_CARDS
 import com.jeffarese.rexmobile.ui.REX_GLYPHS
-import com.jeffarese.rexmobile.ui.Target
+import com.jeffarese.rexmobile.model.Target
 import com.jeffarese.rexmobile.ui.glyphName
 import com.jeffarese.rexmobile.model.programOf
 import com.jeffarese.rexmobile.ui.representativeBlock
