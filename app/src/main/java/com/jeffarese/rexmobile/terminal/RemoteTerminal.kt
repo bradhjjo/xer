@@ -55,7 +55,6 @@ import kotlinx.serialization.json.putJsonObject
 import okhttp3.OkHttpClient
 import java.io.ByteArrayOutputStream
 import kotlin.math.abs
-import kotlin.math.max
 import kotlin.math.sign
 
 data class RemoteSize(val columns: Int, val rows: Int)
@@ -163,7 +162,7 @@ class RemoteTerminal(
             shown = value?.isWindowShown == true
             if (value != null) {
                 viewed = true
-                value.setWheelSink(wheelSink)
+                value.setWheelSink(wheel.wheelSink)
                 value.setWatcher(watcher)
                 colors()?.let { applyThemeGlobally(it) }
                 // Output held back while nothing showed it.
@@ -539,7 +538,7 @@ class RemoteTerminal(
         beforeFrameReplacement?.invoke()
         freshAt = SystemClock.uptimeMillis()
         lastLoad = null
-        wheelPacer.clear()
+        wheel.clear()
         phase = Phase.WAITING
         hasReadableFrame = false
         streamSize = null
@@ -1013,6 +1012,16 @@ class RemoteTerminal(
         System.arraycopy(colors, 0, com.jeffarese.rexmobile.terminal.emulator.TerminalColors.COLOR_SCHEME.mDefaultColors, 0, colors.size)
     }
 
+    private val wheel = RemoteWheel(
+        scope = scope,
+        main = main,
+        displayAcceptsInput = { displayAcceptsInput?.invoke() != false },
+        claudeMode = { _screenInfo.value.claudeMode != null },
+        emulatorRows = { session.emulator?.mRows },
+        wheelEventPayload = { payload -> eventPayload("wheel", payload) },
+        sendWheelEvent = { call -> host.call("block.event", call) },
+    )
+
     // ---- Input ----
 
     private val input: InputQueue = InputQueue(object : InputQueue.Link {
@@ -1046,7 +1055,7 @@ class RemoteTerminal(
         }
 
         override suspend fun awaitOthers() {
-            lastWheelCall?.join()
+            wheel.awaitLastCall()
         }
 
         override suspend fun canonical(): Boolean? {
@@ -1074,7 +1083,7 @@ class RemoteTerminal(
 
     /** Type raw bytes, such as a key's escape sequence. */
     fun typeBytes(bytes: ByteArray) {
-        stopWheel()
+        wheel.stopWheel()
         input.offer(InputQueue.Item.Bytes(bytes))
     }
 
@@ -1082,14 +1091,14 @@ class RemoteTerminal(
 
     /** Paste text the way the program expects pastes, such as with bracketed paste. */
     fun paste(text: String) {
-        stopWheel()
+        wheel.stopWheel()
         input.offer(InputQueue.Item.Paste(text))
     }
 
     internal suspend fun sendChat(
         steps: List<ChatPasteStep>, read: (Boolean) -> String?, onPaste: (Boolean) -> Unit,
     ) {
-        stopWheel()
+        wheel.stopWheel()
         val settled = CompletableDeferred<Unit>()
         val markerFloor = {
             session.emulator?.let(ScreenReader::claudeComposerMarkerFloor)
@@ -1110,101 +1119,20 @@ class RemoteTerminal(
      * the form they asked for.
      */
     fun sendKey(key: RemoteKey) {
-        stopWheel()
+        wheel.stopWheel()
         input.offer(InputQueue.Item.Key(key))
     }
 
     // ---- Wheel ----
 
-    // Scrolling a program that reads the mouse, such as Claude Code in fullscreen mode. Main thread.
-    private val wheelPacer = WheelPacer()
-    private var wheelColumn = 0
-    private var wheelRow = 0
-    private var wheelLoop: Job? = null
-    /** The last wheel event sent; once it is answered, so are the ones before it, as block.event runs in order. */
-    @Volatile private var lastWheelCall: Job? = null
-    /** The direction of the last wheel event sent, 1 down or -1 up; 0 before any. */
-    private var lastWheelDirection = 0
-    private val scrollLag = ScrollLag()
-    private val _scrollLagged = MutableStateFlow(false)
     /** Wheel scrolling here has waited long on the network (see [ScrollLag]). Stays true once seen. */
-    val scrollLagged: StateFlow<Boolean> = _scrollLagged
-
-    private val wheelSink = object : TerminalView.WheelSink {
-        override fun scrollLines(lines: Int, column: Int, row: Int) = scrollWheel(lines, column, row)
-        override fun stopScrolling(): Boolean = stopWheel()
-    }
+    val scrollLagged: StateFlow<Boolean> = wheel.scrollLagged
 
     /**
      * Scroll the program by [lines], positive towards the end, as wheel events over cell [column],
      * [row] (from 0), sent in batches that it scrolls by about that much. See [WheelPacer].
      */
-    fun scrollWheel(lines: Int, column: Int, row: Int) {
-        if (lines == 0 || displayAcceptsInput?.invoke() == false) return
-        wheelColumn = column
-        wheelRow = row
-        wheelPacer.claude = _screenInfo.value.claudeMode != null
-        // A screen or so of lines can wait to be sent; beyond that the finger is far ahead anyway.
-        wheelPacer.add(lines, max(20, session.emulator?.mRows ?: 24))
-        if (wheelLoop?.isActive != true) wheelLoop = scope.launch { pumpWheel() }
-    }
-
-    /** Drop wheel lines not sent yet. True if a scroll was still under way. */
-    private fun stopWheel(): Boolean {
-        if (Looper.myLooper() != Looper.getMainLooper()) {
-            main.post { stopWheel() }
-            return false
-        }
-        val active = wheelPacer.active(SystemClock.uptimeMillis())
-        wheelPacer.clear()
-        return active
-    }
-
-    private suspend fun pumpWheel() {
-        while (true) {
-            val now = SystemClock.uptimeMillis()
-            val last = lastWheelCall
-            val busy = last?.isActive == true
-            val events = wheelPacer.next(now, busy)
-            if (events != 0) {
-                sendWheel(events)
-                continue
-            }
-            if (busy) {
-                last!!.join()
-                continue
-            }
-            val wait = wheelPacer.waitMs(now)
-            if (wait < 0) return
-            delay(max(1L, wait))
-        }
-    }
-
-    /**
-     * Send [events] wheel events, negative to scroll up, as block.event calls without waiting for
-     * each answer: they run in order, so they reach the program as quickly as they were sent,
-     * where awaited writes would bunch them up behind each round trip.
-     */
-    private fun sendWheel(events: Int) {
-        val payload = buildJsonObject {
-            put("x", wheelColumn)
-            put("y", wheelRow)
-            put("delta_y", if (events < 0) -1 else 1)
-            put("delta_mode", "line")
-        }
-        val call = eventPayload("wheel", payload)
-        lastWheelDirection = events.sign
-        val sentAt = SystemClock.uptimeMillis()
-        val count = abs(events)
-        repeat(count) { i ->
-            // Undispatched, so each request is queued on the connection before the next one.
-            lastWheelCall = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                val answered = runCatching { host.call("block.event", call) }.isSuccess
-                // The batch's last answer says how long the batch took there and back.
-                if (answered && i == count - 1 && scrollLag.add(SystemClock.uptimeMillis() - sentAt)) _scrollLagged.value = true
-            }
-        }
-    }
+    fun scrollWheel(lines: Int, column: Int, row: Int) = wheel.scrollWheel(lines, column, row)
 
     /**
      * Answer the prompt on screen with one of its options, with the keys [ScreenPrompt.menuKeys]
@@ -1232,7 +1160,7 @@ class RemoteTerminal(
         // Check at the tap, and again when the queue and connection are ready. The highlight
         // can move while queued, so build the key sequence from that second live read.
         if (refreshPromptInfo()?.prompt?.let(::prepare) == null || !inputPump.isActive || answerInFlight?.isCompleted == false) return null
-        stopWheel()
+        wheel.stopWheel()
         return input.offerAnswer(
             read = { withContext(Dispatchers.Main.immediate) { readAnswerFrame(prompt.kind) } },
             prepare = ::prepare,
@@ -1364,7 +1292,7 @@ class RemoteTerminal(
         repeat(FYI_MAX_STEPS) {
             val note = _screenInfo.value.fyi?.takeIf { it.sameNote(start) } ?: return
             // The user's own scrolling wins.
-            if (wheelPacer.active(SystemClock.uptimeMillis())) return
+            if (wheel.isActive()) return
             val unseen = note.rows.indexOfFirst { it == null }
             if (unseen < 0) return scrollFyiToEnd(note, fullscreen = true)
             // Bring the first row not read yet into the window, a couple of rows below its top in
@@ -1398,12 +1326,11 @@ class RemoteTerminal(
      * Claude ignores the first event after a change of direction, so that gets one more.
      */
     private suspend fun wheelFyi(lines: Int, row: Int) {
-        wheelColumn = FYI_WHEEL_COLUMN
-        wheelRow = row
+        wheel.setTarget(FYI_WHEEL_COLUMN, row)
         val direction = lines.sign
-        repeat(abs(lines) + if (direction != lastWheelDirection) 1 else 0) {
-            sendWheel(direction)
-            lastWheelCall?.join()
+        repeat(abs(lines) + if (direction != wheel.lastDirection) 1 else 0) {
+            wheel.sendWheel(direction)
+            wheel.awaitLastCall()
             delay(FYI_WHEEL_GAP_MS)
         }
     }
