@@ -283,6 +283,7 @@ Without it, both are signed with the debug key, so they still install.
 | `app/src/main/java/.../terminal` | The remote terminal: streams, snapshots, input, reading prompts off the screen |
 | `app/src/main/java/.../ui` | Compose screens: Home and the board, the terminal, Settings, onboarding |
 | `terminal/` | The terminal view, from Termux, over libghostty-vt: the JNI bridge, the native library, and Android's keys as Ghostty's |
+| [docs/architecture.md](docs/architecture.md) | How the code fits together and where each decision lives |
 | `docs/perf`, `docs/demo` | The benchmark harness and [results](docs/perf/results.md); how the demo video, stills and Play's videos were made |
 | `docs/play`, `fastlane/` | How xer goes to Google Play, and its store listing |
 | `scripts/` | Building libghostty, benchmarks, publishing releases |
