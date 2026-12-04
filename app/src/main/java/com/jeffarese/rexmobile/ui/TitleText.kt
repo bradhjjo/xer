@@ -22,6 +22,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
 import com.jeffarese.rexmobile.model.BlockMeta
+import com.jeffarese.rexmobile.model.programOf
 import com.jeffarese.rexmobile.rex.ProgramStatus
 
 private const val BRAILLE_CELL = "braille-cell"

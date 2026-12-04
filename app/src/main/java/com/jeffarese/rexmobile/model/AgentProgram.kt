@@ -1,7 +1,5 @@
 package com.jeffarese.rexmobile.model
 
-import com.jeffarese.rexmobile.ui.programOf
-
 internal enum class AgentProgram(val usageId: String) {
     CLAUDE("claude"),
     CODEX("codex"),
