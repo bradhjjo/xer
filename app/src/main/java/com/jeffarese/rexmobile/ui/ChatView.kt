@@ -746,14 +746,16 @@ private fun ChatEntry(
     speech: SpeechState?, speak: ((ChatItem) -> Unit)?, readOnly: Boolean, showReadAloud: Boolean, onImage: (ChatImage) -> Unit,
 ) {
     when (item.role) {
-        // A bubble from 86dp in to the right edge, whatever its length.
+        // The bubble wraps its content at the end of the row, with a 70dp start inset.
         "user" -> Column(
-            modifier.fillMaxWidth().padding(start = 70.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier.fillMaxWidth().padding(start = 70.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalAlignment = Alignment.End,
         ) {
             if (item.images.isNotEmpty()) ChatImageAttachments(item.images, images, if (readOnly) null else onImage)
             val text = userText(item)
             if (text.isNotBlank() || item.images.isEmpty()) {
-                ChatMarkdown(text, Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                ChatMarkdown(text, Modifier.testTag("chat-user-bubble").clip(RoundedCornerShape(16.dp))
                     .background(ChatLook.bubble).padding(horizontal = 12.dp, vertical = 12.5.dp), readOnly = readOnly)
             }
         }
