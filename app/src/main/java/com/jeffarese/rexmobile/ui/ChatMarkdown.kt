@@ -63,6 +63,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jeffarese.rexmobile.chat.ColumnAlignment
+import com.jeffarese.rexmobile.chat.MarkdownBlock
+import com.jeffarese.rexmobile.chat.markdownBlocks
 
 /*
  * The chat draws an agent's Markdown the way the Claude app draws a Claude Code session, measured from

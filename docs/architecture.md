@@ -134,8 +134,6 @@ The app uses the terminal Gradle module for the view, emulator, and snapshot API
 
 - `model/AppModel.kt` imports `ui.Palette`, `ui.PaneChatStore`, `ui.Rex`, `ui.Target` and `ui.paletteOf`.
 - `terminal/RemoteTerminal.kt` imports `model.HostConnection` and `model.ConnStatus`.
-- `chat/ChatFeedAddress.kt` imports `ui.onboarding.isPrivateHost`.
-- `tts/ReadAloudText.kt` imports `ui.MarkdownBlock` and `ui.markdownBlocks`.
 
 The model owns the terminal cache. The terminal uses the host connection for data tickets,
 control requests, and host status.

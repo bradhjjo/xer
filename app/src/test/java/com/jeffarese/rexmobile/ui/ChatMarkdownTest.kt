@@ -4,6 +4,10 @@ import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import com.jeffarese.rexmobile.chat.ColumnAlignment
+import com.jeffarese.rexmobile.chat.MarkdownBlock
+import com.jeffarese.rexmobile.chat.markdownBlocks
+import com.jeffarese.rexmobile.chat.safeMarkdownUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
