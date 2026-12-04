@@ -1,0 +1,1 @@
+- Chat: your prompts sit at the right edge in a bubble that fits the text, like the Claude app, instead of a wide box with the text on the left.
