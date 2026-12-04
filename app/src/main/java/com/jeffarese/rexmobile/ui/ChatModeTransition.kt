@@ -102,14 +102,13 @@ internal fun ChatModeButton(
     IconButton(
         onClick = command.run,
         enabled = enabled,
-        // Draw before IconButton's own clip so the orbit can extend past the circle.
-        modifier = Modifier.size(buttonSize).then(orbit).semantics {
+        modifier = Modifier.size(buttonSize).semantics {
             contentDescription = command.title
             if (enabled && workingColor != null) stateDescription = "Working"
         },
     ) {
         Box(
-            Modifier.size(circleSize).background(background, CircleShape).onGloballyPositioned {
+            Modifier.size(circleSize).background(background, CircleShape).then(orbit).onGloballyPositioned {
                 bounds?.record(chat, Rect(it.localToRoot(Offset.Zero), Size(it.size.width.toFloat(), it.size.height.toFloat())))
             },
             contentAlignment = Alignment.Center,
@@ -157,9 +156,10 @@ private fun workingOrbit(workingColor: Color?, circleSize: Dp): Modifier {
         }
     }
     return Modifier.drawWithCache {
-        val radius = minOf(circleSize.toPx(), size.minDimension) / 2f + 3.dp.toPx()
+        val haloRadius = 3.5.dp.toPx()
+        // The halo is wider than either dot or half the track stroke.
+        val radius = minOf(circleSize.toPx(), size.minDimension) / 2f - haloRadius
         val track = Stroke(1.5.dp.toPx())
-        val haloRadius = 5.dp.toPx()
         val halo = Brush.radialGradient(
             listOf(color.copy(alpha = 0.65f), color.copy(alpha = 0f)),
             center = Offset.Zero, radius = haloRadius,

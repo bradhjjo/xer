@@ -1,7 +1,13 @@
 package com.jeffarese.rexmobile.ui
 
+import android.app.Activity
+import android.content.Intent
 import android.os.Looper
 import android.provider.Settings
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.view.inspector.WindowInspector
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
@@ -17,15 +23,19 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -49,6 +59,9 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ApplicationProvider
 import com.jeffarese.rexmobile.FakeRex
 import com.jeffarese.rexmobile.RexMobileApp
@@ -602,6 +615,138 @@ class ChatViewTest {
         add.performClick()
         listOf("Photos", "Camera", "Files").forEach { rule.onNodeWithText(it).assertIsDisplayed() }
         rule.runOnIdle { assertEquals("Unsent message", pane.draft) }
+    }
+
+    @Test
+    fun attachmentMenuWaitsForImeAndKeepsTheComposerRowsUntilDismissed() {
+        val pane = PaneChatState()
+        val model = AppModel(ApplicationProvider.getApplicationContext<RexMobileApp>(), FakeRex())
+        try {
+            val picker = ClaudePickerState(model, blockId = null)
+            lateinit var root: View
+            rule.setContent { RexTheme {
+                val view = LocalView.current
+                SideEffect { root = view }
+                ChatComposer(pane, enabled = true, working = false, stopEnabled = false, onStop = {}, picker = picker)
+            } }
+            val field = rule.onNode(hasSetTextAction())
+            val add = rule.onNodeWithContentDescription("Add attachments")
+            val photos = rule.onNodeWithText("Photos")
+            val modelPill = rule.onNodeWithText("Model")
+            modelPill.assertDoesNotExist()
+            field.performClick().assertIsFocused()
+            setComposerIme(root, true)
+            modelPill.assertIsDisplayed()
+            add.performClick()
+            field.assertIsNotFocused()
+            modelPill.assertIsDisplayed()
+            photos.assertDoesNotExist()
+
+            setComposerIme(root, false)
+            photos.assertIsDisplayed()
+            modelPill.assertIsDisplayed()
+            setComposerIme(root, true)
+            photos.assertIsDisplayed()
+            modelPill.assertIsDisplayed()
+            setComposerIme(root, false)
+            photos.assertIsDisplayed()
+            modelPill.assertIsDisplayed()
+
+            dismissAttachmentPopup()
+            photos.assertDoesNotExist()
+            field.assertIsNotFocused()
+            modelPill.assertDoesNotExist()
+
+            field.performClick().assertIsFocused()
+            setComposerIme(root, true)
+            add.performClick()
+            setComposerIme(root, false)
+            photos.assertIsDisplayed()
+            modelPill.assertIsDisplayed()
+            rule.onNodeWithText("Files").performClick()
+            photos.assertDoesNotExist()
+            field.assertIsNotFocused()
+            modelPill.assertDoesNotExist()
+            add.assertIsNotEnabled()
+            rule.runOnIdle {
+                val activity = shadowOf(root.context as Activity)
+                val pickerIntent = activity.nextStartedActivityForResult.intent
+                assertEquals(Intent.ACTION_OPEN_DOCUMENT, pickerIntent.action)
+                activity.receiveResult(pickerIntent, Activity.RESULT_CANCELED, null)
+            }
+            add.assertIsEnabled()
+            field.assertIsNotFocused()
+        } finally {
+            model.scope.cancel()
+        }
+    }
+
+    @Test
+    fun attachmentMenuRecoversWhenImeInsetStaysVisible() {
+        val pane = PaneChatState().apply { shown = true }
+        lateinit var root: View
+        rule.setContent { RexTheme {
+            val view = LocalView.current
+            SideEffect { root = view }
+            ChatComposer(pane, enabled = true, working = false, stopEnabled = false, onStop = {})
+        } }
+        val field = rule.onNode(hasSetTextAction())
+        val add = rule.onNodeWithContentDescription("Add attachments")
+        val photos = rule.onNodeWithText("Photos")
+        field.performClick().assertIsFocused()
+        setComposerIme(root, true)
+        rule.mainClock.autoAdvance = false
+
+        add.performClick()
+        rule.mainClock.advanceTimeBy(200)
+        field.assertIsNotFocused()
+        photos.assertDoesNotExist()
+        rule.mainClock.advanceTimeBy(400)
+        photos.assertIsDisplayed()
+
+        rule.mainClock.autoAdvance = true
+        dismissAttachmentPopup()
+        photos.assertDoesNotExist()
+        rule.mainClock.autoAdvance = false
+        add.performClick()
+        rule.mainClock.advanceTimeBy(600)
+        photos.assertIsDisplayed()
+
+        rule.mainClock.autoAdvance = true
+        dismissAttachmentPopup()
+        photos.assertDoesNotExist()
+        rule.mainClock.autoAdvance = false
+        add.performClick()
+        rule.mainClock.advanceTimeBy(100)
+        rule.runOnIdle { pane.shown = false }
+        rule.mainClock.advanceTimeBy(600)
+        photos.assertDoesNotExist()
+        rule.runOnIdle { pane.shown = true }
+        rule.mainClock.advanceTimeByFrame()
+        add.performClick()
+        rule.mainClock.advanceTimeBy(600)
+        photos.assertIsDisplayed()
+    }
+
+    private fun setComposerIme(root: View, visible: Boolean) = rule.runOnIdle {
+        val type = WindowInsetsCompat.Type.ime()
+        val insets = WindowInsetsCompat.Builder()
+            .setInsets(type, Insets.of(0, 0, 0, if (visible) 300 else 0))
+            .setVisible(type, visible)
+            .build()
+        ViewCompat.dispatchApplyWindowInsets(root, insets)
+    }
+
+    private fun dismissAttachmentPopup() = rule.runOnIdle {
+        val popup = WindowInspector.getGlobalWindowViews().single {
+            (it.layoutParams as? WindowManager.LayoutParams)?.type == WindowManager.LayoutParams.TYPE_APPLICATION_SUB_PANEL
+        }
+        val outside = MotionEvent.obtain(0, 0, MotionEvent.ACTION_OUTSIDE, -1f, -1f, 0)
+        try {
+            popup.dispatchTouchEvent(outside)
+        } finally {
+            outside.recycle()
+        }
     }
 
     @Test

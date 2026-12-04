@@ -38,15 +38,20 @@ class ChatModeButtonTest {
     })
 
     @Test
-    fun terminalHeaderDrawsWorkingOrbitWithoutMovingButton() = checkOrbit(chat = false)
+    fun terminalHeaderDrawsWorkingOrbitWithoutMovingButton() = checkOrbit(chat = false, diameterDp = 40)
 
     @Test
-    fun chatHeaderDrawsWorkingOrbitWithoutMovingButton() = checkOrbit(chat = true)
+    fun chatHeaderDrawsWorkingOrbitWithoutMovingButton() = checkOrbit(chat = true, diameterDp = 44)
 
-    private fun checkOrbit(chat: Boolean) {
+    @Test
+    @Config(qualifiers = "w832dp-h384dp-land-xxhdpi")
+    fun compactChatHeaderDrawsWorkingOrbitWithoutMovingButton() = checkOrbit(chat = true, diameterDp = 36)
+
+    private fun checkOrbit(chat: Boolean, diameterDp: Int) {
         val workingColor = mutableStateOf<Color?>(null)
         val subtitle = mutableStateOf<String?>(null)
         val present = mutableStateOf(true)
+        val modeBounds = ChatModeBounds()
         lateinit var root: View
         rule.mainClock.autoAdvance = false
         rule.setContent {
@@ -58,27 +63,30 @@ class ChatModeButtonTest {
                     onBack = {}, onOverview = {}, onPalette = null, onMore = {},
                     workingColor = workingColor.value, chat = chat,
                     chatToggle = if (present.value) PaletteCommand("mode", "Switch mode", subtitle.value) {} else null,
+                    chatModeBounds = modeBounds,
                 )
             }
         }
         val button = rule.onNodeWithContentDescription("Switch mode")
         val idleBounds = button.fetchSemanticsNode().boundsInRoot
+        val circle = checkNotNull(modeBounds.anchor)
+        val density = root.resources.displayMetrics.density
+        val diameter = diameterDp * density
+        assertEquals(diameter.roundToInt().toFloat(), circle.width)
+        assertEquals(circle.width, circle.height)
+        val margin = (8 * density).roundToInt()
+        val width = idleBounds.width.roundToInt() + 2 * margin
+        val height = idleBounds.height.roundToInt() + 2 * margin
         val working = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Working")
         val idle = SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription)
 
-        fun pixels(): List<Color> {
-            val bounds = button.fetchSemanticsNode().boundsInRoot
-            val margin = (8 * root.resources.displayMetrics.density).roundToInt()
-            val width = bounds.width.roundToInt() + 2 * margin
-            val height = bounds.height.roundToInt() + 2 * margin
-            return rule.runOnIdle {
-                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                // Draw the Compose view at the current test frame; PixelCopy needs a live surface.
-                val canvas = Canvas(bitmap)
-                canvas.translate(margin - bounds.left, margin - bounds.top)
-                root.draw(canvas)
-                List(width * height) { Color(bitmap.getPixel(it % width, it / width)) }.also { bitmap.recycle() }
-            }
+        fun pixels(): List<Color> = rule.runOnIdle {
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            // Draw the Compose view at the current test frame; PixelCopy needs a live surface.
+            val canvas = Canvas(bitmap)
+            canvas.translate(margin - idleBounds.left, margin - idleBounds.top)
+            root.draw(canvas)
+            List(width * height) { Color(bitmap.getPixel(it % width, it / width)) }.also { bitmap.recycle() }
         }
         fun hasRed(pixels: List<Color>) = pixels.any { it.red > 0.8f && it.green < 0.25f && it.blue < 0.25f }
         fun hasCyan(pixels: List<Color>) = pixels.any { it.red < 0.25f && it.green > 0.8f && it.blue > 0.8f }
@@ -88,22 +96,40 @@ class ChatModeButtonTest {
         }
 
         val idlePixels = pixels()
+        fun assertOrbitFits(frame: List<Color>) {
+            val center = circle.center - idleBounds.topLeft
+            val radius = diameter / 2f
+            for (index in frame.indices) {
+                if (frame[index] == idlePixels[index]) continue
+                // A boundary pixel can be partially covered; measure to its nearest point.
+                val dx = (kotlin.math.abs(index % width + 0.5f - margin - center.x) - 0.5f).coerceAtLeast(0f)
+                val dy = (kotlin.math.abs(index / width + 0.5f - margin - center.y) - 0.5f).coerceAtLeast(0f)
+                assertTrue("Working pixel $index falls outside the $diameterDp dp circle", dx * dx + dy * dy <= radius * radius)
+            }
+        }
         button.assert(idle)
         assertTrue(!hasRed(idlePixels) && !hasCyan(idlePixels))
 
         workingColor.value = Color.Red
+        advance(100)
+        assertOrbitFits(pixels())
         advance()
         button.assert(working)
         assertEquals(idleBounds, button.fetchSemanticsNode().boundsInRoot)
+        assertEquals(circle, modeBounds.anchor)
         val redOrbit = pixels()
         assertTrue("The orbit should use the supplied red", hasRed(redOrbit))
+        assertOrbitFits(redOrbit)
         advance(600)
-        assertTrue("The dots should advance around the track", redOrbit != pixels())
+        val advancedOrbit = pixels()
+        assertTrue("The dots should advance around the track", redOrbit != advancedOrbit)
+        assertOrbitFits(advancedOrbit)
 
         durationScale.floatValue = 0f
         advance()
         val staticOrbit = pixels()
         assertTrue(hasRed(staticOrbit))
+        assertOrbitFits(staticOrbit)
         advance(600)
         assertEquals("The dots should stand still with animations disabled", staticOrbit, pixels())
         durationScale.floatValue = 1f
@@ -112,11 +138,14 @@ class ChatModeButtonTest {
         advance()
         val cyanOrbit = pixels()
         assertTrue(hasCyan(cyanOrbit) && !hasRed(cyanOrbit))
+        assertOrbitFits(cyanOrbit)
 
         workingColor.value = null
         advance(100)
         button.assert(idle)
-        assertTrue("The ring should still be fading", idlePixels != pixels())
+        val fadingOrbit = pixels()
+        assertTrue("The ring should still be fading", idlePixels != fadingOrbit)
+        assertOrbitFits(fadingOrbit)
         advance()
         assertEquals(idlePixels, pixels())
         assertEquals(idleBounds, button.fetchSemanticsNode().boundsInRoot)

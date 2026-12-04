@@ -221,7 +221,7 @@ internal fun rememberChatAttachmentDraft(pane: PaneChatState): ChatAttachmentDra
 }
 
 @Composable
-internal fun AttachmentMenu(pane: PaneChatState, draft: ChatAttachmentDraft, button: @Composable (() -> Unit) -> Unit) {
+internal fun AttachmentMenu(pane: PaneChatState, draft: ChatAttachmentDraft, button: @Composable () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val resolver = context.contentResolver
@@ -286,7 +286,7 @@ internal fun AttachmentMenu(pane: PaneChatState, draft: ChatAttachmentDraft, but
         }
     }
     Box {
-        button { draft.menu = true }
+        button()
         DropdownMenu(expanded = draft.menu, onDismissRequest = { draft.menu = false }, containerColor = ChatLook.composer) {
             DropdownMenuItem(text = { Text("Photos", color = ChatLook.text) }, onClick = {
                 launchPicker { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }

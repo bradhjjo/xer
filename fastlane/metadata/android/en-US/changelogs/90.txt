@@ -1,0 +1,1 @@
+The working ring now stays inside the terminal/chat button, so all three top-bar circles look the same size. Tapping + in chat with the keyboard open no longer makes the screen flicker: the keyboard closes first and the attachment menu opens once, in a steady place.
