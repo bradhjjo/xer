@@ -2,7 +2,7 @@
 
 ## Overview
 
-xer is an Android client for the Rex multiplexer.
+xer is an Android client for Rex.
 The app is written in Kotlin and uses Compose for its screens.
 It connects to Rex servers to show agents across hosts and open their terminal panes.
 The Python sidecar in `desktop/chatfeed` provides chat transcripts and Usage.
@@ -168,27 +168,13 @@ fixtures in `app/src/test/resources/screens`, including screen text and terminal
 ## Pitfalls
 
 - `TerminalScreen`'s main composable is close to the size ART's verifier accepts. Adding locals to it can make the app fail verification on device even though it compiles and the tests pass. Move new state into a helper composable instead.
-- `app/src/main/baseline-prof.txt` is generated. Don't edit it by hand; regenerate it with the baseline profile module when methods move.
+- `app/src/main/generated/baselineProfiles/baseline-prof.txt` is generated. Don't edit it by hand; when methods move or are renamed, regenerate it with `scripts/generate-baseline-profile.sh`.
 - The chatfeed tests need pytest, which the system Python may not have: `cd desktop/chatfeed && uv run --with pytest python -m pytest -q`.
 - Live tests that need a real Rex host are skipped in the unit test run.
 
-The generated profile is currently at `app/src/main/generated/baselineProfiles/baseline-prof.txt`.
-`scripts/generate-baseline-profile.sh` regenerates it through the baseline profile module.
-
 ## Large files
 
-These are the five largest files by `wc -l` under `app/src/main`.
-They are binary fonts, so the counts measure newline bytes in the font data.
-
-| File | Lines | Contents |
-|---|---:|---|
-| `app/src/main/res/font/pretendard_variable.ttf` | 49,997 | Variable-weight Pretendard font used by the UI. |
-| `app/src/main/res/font/jetendard_bold.ttf` | 39,763 | Bold face of the Jetendard terminal font. |
-| `app/src/main/res/font/jetendard_regular.ttf` | 37,735 | Regular face of the Jetendard terminal font. |
-| `app/src/main/res/font/jetbrains_mono_bold.ttf` | 31,449 | Bold JetBrains Mono face used in the UI and terminal. |
-| `app/src/main/res/font/jetbrains_mono.ttf` | 31,351 | Regular JetBrains Mono face used in the UI and terminal. |
-
-The five largest Kotlin files under the same path still combine these responsibilities.
+The five largest Kotlin files under `app/src/main` still combine several responsibilities each.
 
 - `ui/TerminalScreen.kt` (1,710 lines) combines terminal view wiring, pane navigation, chat mode,
   and prompt overlays.
