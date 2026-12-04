@@ -311,7 +311,7 @@ def expired(expires, now):
     return number(expires) and expires <= now
 
 
-def claude_logins(home, errors):
+def claude_logins(home, errors, *, default_email, default_profile_failed):
     """Each Claude Code login: ~/.claude and every ~/.claude-*/ used as CLAUDE_CONFIG_DIR."""
     default = home / ".claude"
     homes = [default]
@@ -327,8 +327,13 @@ def claude_logins(home, errors):
             oauth = mapping(read_id(config / ".credentials.json", "claudeAiOauth"))
             if not display(oauth.get("accessToken")):
                 continue
-            profile = (home if config == default else config) / ".claude.json"
-            email = display(read_id(profile, "oauthAccount", "emailAddress"))
+            if config == default:
+                # A missing profile still allows the login; an unreadable one does not.
+                if default_profile_failed:
+                    continue
+                email = default_email
+            else:
+                email = display(read_id(config / ".claude.json", "oauthAccount", "emailAddress"))
         except SOURCE_ERRORS:
             errors.append(f"Could not read Claude Code sign-in in {config.name}.")
             continue
@@ -443,12 +448,15 @@ def usage(*, home=None, codex_home=None, now=None, fetch=http_json, memo=None, p
     omp_db = home / ".omp/agent/agent.db"
     pi_auth = home / ".pi/agent/auth.json"
 
+    default_profile_failed = False
     try:
         claude_email = display(read_id(home / ".claude.json", "oauthAccount", "emailAddress"))
     except SOURCE_ERRORS:
         claude_email = None
+        default_profile_failed = True
         errors["claude"].append("Could not read Claude Code account ID.")
-    claude_list = claude_logins(home, errors["claude"])
+    claude_list = claude_logins(home, errors["claude"], default_email=claude_email,
+                                default_profile_failed=default_profile_failed)
 
     groups = {}
     ids = {"claude": claude_email.casefold() if claude_email else None, "antigravity": "main"}

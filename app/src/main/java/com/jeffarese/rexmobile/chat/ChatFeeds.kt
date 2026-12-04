@@ -13,7 +13,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
@@ -153,7 +152,7 @@ private fun ChatFeedState.visibleHistory() = if (synced) this else copy(items = 
 
 private fun paneEndpoint(address: String?, blockId: String?): HttpUrl? {
     if (blockId == null) return null
-    val base = address?.trim()?.trimEnd('/')?.toHttpUrlOrNull() ?: return null
+    val base = parseStoredChatFeedBase(address) ?: return null
     val encodedId = URLEncoder.encode(blockId, "UTF-8").replace("+", "%20")
     return base.newBuilder().addPathSegments("v1/panes").addEncodedPathSegment(encodedId).build()
 }

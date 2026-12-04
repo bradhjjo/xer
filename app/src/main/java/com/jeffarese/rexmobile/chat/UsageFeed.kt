@@ -19,7 +19,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.intOrNull
 import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
@@ -144,8 +143,7 @@ data class UsageFeedState(
 
 /** Returns the `<address>/v1/usage` URL for [host], or null if it has no valid chat feed address. */
 internal fun usageEndpoint(host: HostConfig, refresh: Boolean = false): HttpUrl? {
-    val normalized = host.chatFeedUrl?.let { runCatching { normalizeChatFeedAddress(it) }.getOrNull() } ?: return null
-    val base = normalized.toHttpUrlOrNull() ?: return null
+    val base = host.chatFeedUrl?.let { runCatching { validatedChatFeedBase(it) }.getOrNull() } ?: return null
     return base.newBuilder()
         .addPathSegments("v1/usage")
         .apply { if (refresh) addQueryParameter("refresh", "1") }
