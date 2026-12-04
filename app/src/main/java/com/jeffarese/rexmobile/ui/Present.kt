@@ -14,7 +14,9 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.jeffarese.rexmobile.model.AgentProgram
 import com.jeffarese.rexmobile.model.BlockMeta
+import com.jeffarese.rexmobile.model.agentProgramOf
 import com.jeffarese.rexmobile.rex.WindowView
 
 // How blocks and windows are named and drawn in lists.
@@ -97,15 +99,20 @@ fun titleIsProgram(meta: BlockMeta?, title: String) = meta != null && title.equa
 
 private fun looksLikePrompt(title: String) = title.contains('@') && title.contains(':')
 
-fun displayProgram(meta: BlockMeta?): String = when (val p = programOf(meta)) {
-    "claude-code", "claude" -> "Claude"
-    "codex" -> "Codex"
-    "nvim" -> "Neovim"
-    "vim" -> "Vim"
-    "python", "python3" -> "Python"
-    "node" -> "Node"
-    "" -> ""
-    else -> p
+fun displayProgram(meta: BlockMeta?): String {
+    val p = programOf(meta)
+    val agent = agentProgramOf(p)
+    // Only these exact names get branded labels; variants and other agents keep their program name.
+    if (agent == AgentProgram.CLAUDE && (p == agent.usageId || p == "claude-code")) return "Claude"
+    if (agent == AgentProgram.CODEX && p == agent.usageId) return "Codex"
+    return when (p) {
+        "nvim" -> "Neovim"
+        "vim" -> "Vim"
+        "python", "python3" -> "Python"
+        "node" -> "Node"
+        "" -> ""
+        else -> p
+    }
 }
 
 /** The block to represent a window in lists: the one that most needs attention, else the focused one. */
@@ -118,8 +125,6 @@ fun representativeBlock(win: WindowView, metas: Map<String, BlockMeta>): String?
 
 /** Other names programs run under, mapped to the Rex glyph for them. */
 private val GLYPH_ALIASES = mapOf(
-    "claude-code" to "claude",
-    "oh-my-pi" to "omp",
     "hermes-agent" to "hermes",
     "homebrew" to "brew",
     "shell" to "terminal",
@@ -170,11 +175,16 @@ private val GLYPH_ALIASES = mapOf(
 )
 
 /** The name of the Rex glyph for [program], as Rex.app picks it: any shell gets its Shell card, others go by name, then alias. */
-internal fun glyphName(program: String): String? = when {
-    program in SHELLS -> "terminal"
-    program.startsWith("claude") -> "claude"
-    program.startsWith("python") -> "python"
-    else -> (GLYPH_ALIASES[program] ?: program).takeIf { it in REX_GLYPHS }
+internal fun glyphName(program: String): String? {
+    val agent = agentProgramOf(program)
+    return when {
+        program in SHELLS -> "terminal"
+        // Only Claude prefixes and OMP aliases get remapped, and glyph names remain case-sensitive.
+        agent == AgentProgram.CLAUDE && program.startsWith(agent.usageId) -> agent.usageId
+        agent == AgentProgram.OMP && program == program.lowercase() -> agent.usageId
+        program.startsWith("python") -> "python"
+        else -> (GLYPH_ALIASES[program] ?: program).takeIf { it in REX_GLYPHS }
+    }
 }
 
 @Composable

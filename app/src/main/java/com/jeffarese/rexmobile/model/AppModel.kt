@@ -444,6 +444,8 @@ class AppModel(
     /** The screen read under way for each pane's Needs you notification. A newer alert for the pane takes its place. */
     private val promptReads = HashMap<String, Job>()
 
+    internal fun readsAwayPrompt(meta: BlockMeta?) = agentProgramOf(programOf(meta)) == AgentProgram.CLAUDE
+
     /**
      * Post [alert] as a notification. When Claude Code needs the user, its screen is read first, so
      * a prompt that one press answers comes with its question and its answers as buttons.
@@ -451,7 +453,7 @@ class AppModel(
     private fun notifyAway(alert: Alert) {
         val host = connection(alert.hostId)
         val label = host?.config?.label
-        val claude = alert.kind == Alert.Kind.BLOCKED && programOf(host?.state?.value?.blocks?.get(alert.blockId)).startsWith("claude")
+        val claude = alert.kind == Alert.Kind.BLOCKED && readsAwayPrompt(host?.state?.value?.blocks?.get(alert.blockId))
         synchronized(promptReads) {
             promptReads.remove(alert.blockId)?.cancel()
             if (host == null || !claude) return notifier.post(alert, label)

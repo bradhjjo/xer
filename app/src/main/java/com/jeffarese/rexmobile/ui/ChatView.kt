@@ -140,7 +140,9 @@ import com.jeffarese.rexmobile.chat.ChatItem
 import com.jeffarese.rexmobile.chat.ChatTool
 import com.jeffarese.rexmobile.chat.answeredQuestions
 import com.jeffarese.rexmobile.chat.latestTurnDone
+import com.jeffarese.rexmobile.model.AgentProgram
 import com.jeffarese.rexmobile.model.AppModel
+import com.jeffarese.rexmobile.model.agentProgramOf
 import com.jeffarese.rexmobile.tts.ReadAloudController
 import com.jeffarese.rexmobile.tts.SpeechAnswer
 import com.jeffarese.rexmobile.tts.SpeechState
@@ -1232,6 +1234,16 @@ internal fun shouldObserveChatFeed(
 private fun RemoteTerminal.chatInputReady() =
     streamState.value == StreamState.LIVE && !syncing.value && !catchingUp.value && !session.isUpdateHeld
 
+internal fun chatPaneAgent(program: String?): String {
+    val agent = agentProgramOf(program)
+    return when {
+        // Chat is case-sensitive: only exact pi and lowercase codex prefixes select their readers.
+        agent == AgentProgram.PI && program == agent.usageId -> agent.usageId
+        agent == AgentProgram.CODEX && program?.startsWith(agent.usageId) == true -> agent.usageId
+        else -> AgentProgram.CLAUDE.usageId // The composer defaults to Claude's input handling.
+    }
+}
+
 internal class ChatPaneInput(
     private val terminal: RemoteTerminal?,
     private val conn: HostConnection,
@@ -1251,14 +1263,8 @@ internal class ChatPaneInput(
 
     private data class ReadInput(val text: String? = null, val problem: String? = null)
 
-    private fun paneAgent(blockId: String): String {
-        val program = agent ?: conn.state.value.blocks[blockId]?.process?.substringAfterLast('/')
-        return when {
-            program == "pi" -> "pi"
-            program?.startsWith("codex") == true -> "codex"
-            else -> "claude"
-        }
-    }
+    private fun paneAgent(blockId: String): String =
+        chatPaneAgent(agent ?: conn.state.value.blocks[blockId]?.process?.substringAfterLast('/'))
 
     private fun currentInput(allowPasted: Boolean = false, needsBracketedPaste: Boolean = false): ReadInput {
         val remote = terminal ?: return ReadInput(problem = "The pane isn’t ready.")
