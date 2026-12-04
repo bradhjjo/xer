@@ -138,8 +138,8 @@ internal fun TabOverview(
     val currentBlock = current.blockId ?: currentWindow?.let(::shownBlock)
     val currentMeta = currentState?.blocks?.get(currentBlock)
     val terminalBounds = terminalViewport.overviewBounds()
-    val currentChatPreview = if (currentChat != null && currentBlock != null && paneChatShown(model, current.hostId, currentBlock)) {
-        paneChat(model, current.hostId, currentBlock).overviewChat(currentChat,
+    val currentChatPreview = if (currentChat != null && currentBlock != null) {
+        model.paneChats.find(current.hostId, currentBlock)?.takeIf { it.shown }?.overviewChat(currentChat,
             currentState?.status == ConnStatus.ONLINE && currentMeta?.status?.state == "working", terminalBounds)
     } else null
     val currentTitle = currentWindow?.let { windowTitle(it, currentMeta) } ?: blockTitle(currentMeta)
@@ -228,7 +228,7 @@ internal fun TabOverview(
                 state?.views?.get(sid)?.windows.orEmpty()
                     .filter { it.terminalBlocks.isNotEmpty() }
                     .mapNotNull { paneFor(sid, it) }
-                    .filterNot { host != null && paneChatShown(model, host.id, it) }
+                    .filterNot { host != null && model.paneChats.find(host.id, it)?.shown == true }
             }.orEmpty()
             val online = state?.status == ConnStatus.ONLINE
             val leaving = exit != null
@@ -299,8 +299,8 @@ internal fun TabOverview(
                                         state.blocks[pane.blockId]?.takeIf { it.statuses.any { s -> s.state == "working" } }
                                     } else null
                                     val chat = if (active && currentChatPreview != null) currentChatPreview
-                                    else if (block != null && paneChatShown(model, host.id, block)) {
-                                        paneChat(model, host.id, block).overviewChat(
+                                    else if (block != null) {
+                                        model.paneChats.find(host.id, block)?.takeIf { it.shown }?.overviewChat(
                                             observeChatFeed(host.config, block, openChatFeed ?: model.chatFeeds::open,
                                                 enabled = sid == settledSession && online && !leaving && pageReady),
                                             working = online && meta?.status?.state == "working",
