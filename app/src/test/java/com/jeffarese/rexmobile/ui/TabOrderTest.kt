@@ -36,4 +36,14 @@ class TabOrderTest {
         val windows = listOf(window("w-working", "working"), window("w-idle", "idle"))
         assertEquals(tabOrder(windows[1], metas, live = false), tabOrder(windows[0], metas, live = false))
     }
+
+    @Test
+    fun offlineTabsWithWorkAndAResultStillSortAsFinished() {
+        val metas = mapOf("mixed" to meta("working", "done"), "working" to meta("working"), "done" to meta("done"))
+        val windows = listOf(
+            window("w-mixed-pane", "mixed"), window("w-split", "working", "done"), window("w-idle", "idle"),
+        )
+        val order = windows.sortedBy { tabOrder(it, metas, live = false) }.map { it.windowId }
+        assertEquals(listOf("w-idle", "w-mixed-pane", "w-split"), order)
+    }
 }
