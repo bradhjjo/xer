@@ -156,10 +156,12 @@ Each of these questions has one answer in the code. Ask it there; don't re-deriv
 ## Screen reading
 
 `ScreenReader` parses terminal rows, cursor position, and cell styles into `ScreenInfo`.
-It reads prompts and Claude's input and FYI panels.
+It reads menus, questions, Claude's input box and its surveys.
 `ClaudeFooter` reads Claude's permission mode, model, and effort from the footer.
-FYI parsing lives in `ScreenReader`, and `terminal/ScreenPrompt.kt` defines the resulting
-models, including `ScreenInfo`, `ScreenPrompt`, and `FyiNote`.
+`ClaudeFyi` reads Claude's "You should know" panels.
+`terminal/ScreenRows.kt` holds the row type and wrapping helpers these parsers share.
+`terminal/ScreenPrompt.kt` defines the resulting models, including `ScreenInfo`, `ScreenPrompt`,
+and `FyiNote`.
 `ScreenReaderTest` and `FyiReaderTest` exercise these readers and their results against
 fixtures in `app/src/test/resources/screens`, including screen text and terminal output.
 
@@ -182,5 +184,5 @@ The five largest Kotlin files under `app/src/main` still combine several respons
   and session management.
 - `ui/ChatView.kt` (1,342 lines) combines feed observation, transcript rows, tool summaries,
   and the composer.
-- `ui/SettingsScreen.kt` (1,191 lines) combines settings controls, layout editors, theme selection,
-  read-aloud settings, and report pages.
+- `terminal/ScreenReader.kt` (818 lines) combines menu, question, preview, input box,
+  and survey parsing.
