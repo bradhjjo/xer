@@ -1,0 +1,2 @@
+- Under the hood: the terminal, chat and Usage code is reorganized so each decision lives in one place. The app behaves the same.
+- Usage: one unreadable sign-in no longer hides the other accounts, and each source reports its own error.
