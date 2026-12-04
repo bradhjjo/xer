@@ -10,6 +10,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import com.jeffarese.rexmobile.chat.safeMarkdownUrl
 
 /** Annotation tag on inline code, so the chip behind it can be drawn from the text layout. */
 internal const val CHIP = "chip"

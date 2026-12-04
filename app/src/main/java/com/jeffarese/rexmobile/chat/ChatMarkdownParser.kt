@@ -1,4 +1,4 @@
-package com.jeffarese.rexmobile.ui
+package com.jeffarese.rexmobile.chat
 
 import java.net.URI
 

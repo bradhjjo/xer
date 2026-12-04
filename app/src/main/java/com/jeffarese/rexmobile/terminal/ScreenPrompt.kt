@@ -58,7 +58,7 @@ data class FyiNote(
     /** How wide a row of the panel's text is at most, which tells a wrapped line from one that ended. */
     val width: Int,
 ) {
-    private val parts by lazy { ScreenReader.fyiParts(rows, width) }
+    private val parts by lazy { ClaudeFyi.fyiParts(rows, width) }
 
     /** "You should know" or "Heads up"; null for a note without one, such as "Dismissed.", or one not seen yet. */
     val tag: String? get() = parts.tag

@@ -1,6 +1,6 @@
 package com.jeffarese.rexmobile.chat
 
-import com.jeffarese.rexmobile.ui.onboarding.isPrivateHost
+import com.jeffarese.rexmobile.model.isPrivateHost
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URI
