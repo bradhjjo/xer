@@ -71,6 +71,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.ConnStatus
 import com.jeffarese.rexmobile.model.HostConnection
+import com.jeffarese.rexmobile.model.Target
 import kotlin.math.abs
 import kotlinx.coroutines.launch
 

@@ -25,6 +25,7 @@ import com.jeffarese.rexmobile.FakeRex
 import com.jeffarese.rexmobile.FakeRex.Companion.status
 import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.HostConnection
+import com.jeffarese.rexmobile.model.Target
 import com.jeffarese.rexmobile.rex.TERMINAL_CREATOR
 import com.jeffarese.rexmobile.rex.obj
 import com.jeffarese.rexmobile.rex.str

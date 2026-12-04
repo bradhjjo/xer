@@ -76,6 +76,7 @@ import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.ConnStatus
 import com.jeffarese.rexmobile.model.HostConfig
 import com.jeffarese.rexmobile.model.HostConnection
+import com.jeffarese.rexmobile.model.Target
 import com.jeffarese.rexmobile.model.programOf
 import com.jeffarese.rexmobile.model.runsClaude
 import com.jeffarese.rexmobile.rex.StreamState
