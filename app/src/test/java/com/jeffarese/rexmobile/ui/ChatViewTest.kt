@@ -196,21 +196,39 @@ class ChatViewTest {
         })
         val zoomAnswer = rule.onNode(hasText("From the live feed") and hasAnyAncestor(hasTestTag("overview-zoom")),
             useUnmergedTree = true)
+        val pane = paneChat(fixture.model, fixture.terminal.host.id, "b1")
+        val full = rule.runOnIdle { checkNotNull(pane.preview.bounds) }
+        fun firstZoomFrame(): androidx.compose.ui.geometry.Rect {
+            repeat(5) {
+                rule.mainClock.advanceTimeByFrame()
+                rule.onAllNodes(hasTestTag("overview-zoom"), useUnmergedTree = true).fetchSemanticsNodes()
+                    .singleOrNull()?.let { return it.boundsInWindow }
+            }
+            error("Zoom was not laid out")
+        }
         rule.mainClock.autoAdvance = false
         openOverview.performClick()
-        rule.mainClock.advanceTimeBy(96)
+        val firstFrame = firstZoomFrame()
+        assertEquals(full.top, firstFrame.top, 1f)
+        assertEquals(full.bottom, firstFrame.bottom, 1f)
+        rule.mainClock.advanceTimeBy(80)
         zoomAnswer.assertIsDisplayed()
         rule.mainClock.advanceTimeBy(250)
+        val card = rule.onNodeWithTag("overview-card-preview", useUnmergedTree = true).fetchSemanticsNode().boundsInWindow
         rule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true) and hasClickAction()).performClick()
-        rule.mainClock.advanceTimeBy(96)
+        val returnFrame = firstZoomFrame()
+        assertEquals(card.top, returnFrame.top, 1f)
+        assertEquals(card.bottom, returnFrame.bottom, 1f)
+        rule.mainClock.advanceTimeBy(80)
         zoomAnswer.assertIsDisplayed()
         rule.mainClock.advanceTimeBy(250)
         rule.onNodeWithTag("overview-grid").assertDoesNotExist()
         rule.onNodeWithTag("chat-transcript").assertIsDisplayed()
         rule.onNodeWithText("From the live feed").assertIsDisplayed()
         rule.runOnIdle {
-            assertEquals(2, fixture.opens)
-            assertEquals(1, fixture.feed.closes)
+            // The current card uses the already-open live feed, not a second subscription.
+            assertEquals(1, fixture.opens)
+            assertEquals(0, fixture.feed.closes)
         }
     }
 

@@ -91,6 +91,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -104,7 +105,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -117,14 +117,15 @@ import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.LastBaseline
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.constrainHeight
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -164,6 +165,7 @@ internal class PaneChatState {
     var shown by mutableStateOf(false)
     val scroll = LazyListState()
     val modeBounds = ChatModeBounds()
+    val preview = ChatPreviewState()
 
     fun toggleMode() {
         if (!shown) scroll.requestScrollToItem(0)
@@ -208,9 +210,10 @@ internal fun observeChatFeed(
     blockId: String,
     open: (HostConfig, String) -> ChatFeed,
     enabled: Boolean,
+    initial: ChatFeedState? = null,
 ): ChatFeedState {
     var feed by remember(host, blockId) { mutableStateOf<ChatFeed?>(null) }
-    var snapshot by remember(host, blockId) { mutableStateOf(ChatFeedState()) }
+    var snapshot by remember(host, blockId) { mutableStateOf(initial ?: ChatFeedState()) }
     DisposableEffect(host, blockId, enabled) {
         val opened = if (enabled && !host.chatFeedUrl.isNullOrBlank()) open(host, blockId) else null
         feed = opened
@@ -218,7 +221,13 @@ internal fun observeChatFeed(
     }
     LaunchedEffect(feed) {
         val opened = feed ?: return@LaunchedEffect
-        opened.state.collect { snapshot = it }
+        // A selected overview card already has the initial history. Don't flash a connecting list
+        // or reset its scroll before the new subscription finishes its first sync.
+        var waitingForInitialSync = initial?.synced == true
+        opened.state.collect {
+            if (it.synced || it.status is ChatFeedStatus.Unsupported || it.status == ChatFeedStatus.NotConfigured) waitingForInitialSync = false
+            if (!waitingForInitialSync) snapshot = it
+        }
     }
     return if (host.chatFeedUrl.isNullOrBlank()) ChatFeedState(ChatFeedStatus.NotConfigured) else snapshot
 }
@@ -229,9 +238,14 @@ internal fun ChatCardLayout(
     modifier: Modifier,
     transcript: @Composable (cardBelow: Boolean) -> Unit,
     card: @Composable () -> Unit,
+    readOnly: Boolean = false,
+    preview: ChatPreviewState? = null,
 ) {
-    SubcomposeLayout(modifier.keepTapsOffTerminal()) { constraints ->
-        val lower = subcompose("card") { Box { card() } }.single()
+    val bounds = if (preview == null) Modifier else Modifier.onGloballyPositioned { preview.body = it.boundsInWindow() }
+    SubcomposeLayout(modifier.then(bounds).then(if (readOnly) Modifier else Modifier.keepTapsOffTerminal())) { constraints ->
+        val lower = subcompose("card") {
+            Box(if (preview == null) Modifier else Modifier.onSizeChanged { preview.cardHeight = it.height }) { card() }
+        }.single()
             .measure(constraints.copy(minHeight = 0))
         val transcriptHeight = constraints.maxHeight - lower.height
         val upper = subcompose("transcript") { transcript(lower.height != 0) }.single()
@@ -260,14 +274,26 @@ internal fun ChatView(
     readAloud: ReadAloudController? = null,
     speechOwner: Any? = null,
     openingElapsed: State<Float>? = null,
+    readOnly: Boolean = false,
+    showReadAloud: Boolean = readAloud != null && speechOwner != null,
+    preview: ChatPreviewState? = null,
+    previewInputs: ChatPreviewInputs? = null,
+    workingPaint: ChatWorkingPaint? = null,
 ) {
     var previousGeneration by remember(scroll) { mutableStateOf(state.generation) }
-    DisposableEffect(scroll, state.generation, state.synced) {
+    if (!readOnly) DisposableEffect(scroll, state.generation, state.synced) {
         if (!state.synced || state.generation != previousGeneration) scroll.requestScrollToItem(0)
         previousGeneration = state.generation
         onDispose { }
     }
-    val speech = readAloud?.state?.collectOnMain()?.value?.takeIf { it.answer.owner == speechOwner }
+    val speech = previewInputs?.speech ?: readAloud?.state?.collectOnMain()?.value?.takeIf { it.answer.owner == speechOwner }
+    val spin = previewInputs?.spin ?: if (working && state.agent == "claude") {
+        ClaudeSpin(claudeThinkingLabel(screen?.value?.claudeSpinnerStatus))
+    } else null
+    if (preview != null) {
+        val inputs = ChatPreviewInputs(working, backgroundTask, awaitingApproval, spin, showReadAloud, speech, images)
+        SideEffect { preview.transcript = inputs }
+    }
     val speak: ((ChatItem) -> Unit)? = if (readAloud != null && speechOwner != null) {
         { item -> readAloud.toggle(SpeechAnswer(speechOwner, item.id), item.text) }
     } else null
@@ -277,7 +303,7 @@ internal fun ChatView(
     val compact = chatLandscape()
     val underlay = if (composerUnderlay && composer == null && hasComposerSlot && !compact) 112.dp else 0.dp
     ChatFontScope {
-        Box(modifier.background(ChatLook.outside).keepTapsOffTerminal()) {
+        Box(modifier.background(ChatLook.outside).then(if (readOnly) Modifier else Modifier.keepTapsOffTerminal())) {
             val panelShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
             Box(
                 // Clipped while drawing, not as a layer: a clipping layer also clips touches to its outline.
@@ -293,24 +319,23 @@ internal fun ChatView(
                     },
             ) {
                 when (val status = state.status) {
-                    ChatFeedStatus.NotConfigured -> ChatExplanation("Chat isn’t configured for this host.", "Host settings", onHostSettings)
+                    ChatFeedStatus.NotConfigured -> ChatExplanation("Chat isn’t configured for this host.", "Host settings", onHostSettings.takeUnless { readOnly })
                     is ChatFeedStatus.Unsupported -> ChatExplanation(
-                        status.reason.ifBlank { "No supported agent in this pane." }, "Terminal view", onTerminal,
+                        status.reason.ifBlank { "No supported agent in this pane." }, "Terminal view", onTerminal.takeUnless { readOnly },
                     )
                     else -> {
-                        val spin = if (working && state.agent == "claude") {
-                            ClaudeSpin(claudeThinkingLabel(screen?.value?.claudeSpinnerStatus))
-                        } else null
                         when {
                             state.synced && state.items.isNotEmpty() -> key(state.generation) {
                                 ChatTranscript(state, scroll, working, spin, awaitingApproval, underlay,
-                                    backgroundTask, onTerminal, Modifier.fillMaxSize(), images, speech, speak, openingElapsed)
+                                    backgroundTask, onTerminal, Modifier.fillMaxSize(), images, speech, speak, openingElapsed,
+                                    readOnly, showReadAloud, preview, workingPaint)
                             }
                             status == ChatFeedStatus.Connecting -> ChatExplanation("Connecting to chat…")
                             working -> Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.TopStart) {
-                                ChatWorking(spin, backgroundTask = backgroundTask, onTerminal = onTerminal)
+                                ChatWorking(spin, backgroundTask = backgroundTask, onTerminal = onTerminal,
+                                    animated = !readOnly, preview = preview, workingPaint = workingPaint)
                             }
-                            backgroundTask != null -> BackgroundTaskLabel(backgroundTask, onTerminal, Modifier.padding(16.dp))
+                            backgroundTask != null -> BackgroundTaskLabel(backgroundTask, onTerminal, Modifier.padding(16.dp), readOnly)
                         }
                         if (status is ChatFeedStatus.Offline) Text(
                             status.message.takeIf { it.isNotBlank() }?.let { "Chat offline · $it" } ?: "Chat offline",
@@ -323,11 +348,14 @@ internal fun ChatView(
                 Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(10.dp)
                     .background(Brush.verticalGradient(listOf(ChatLook.panel, ChatLook.panel.copy(alpha = 0f)))))
                 if (speech?.active == true) {
-                    TextButton(onClick = { readAloud.stop(speechOwner) },
-                        modifier = Modifier.align(Alignment.TopEnd).background(ChatLook.panel, RoundedCornerShape(16.dp))) {
-                        Icon(Icons.Outlined.Stop, "Stop read aloud", modifier = Modifier.size(18.dp))
+                    val stopModifier = Modifier.align(Alignment.TopEnd).background(ChatLook.panel, RoundedCornerShape(16.dp))
+                    val label: @Composable () -> Unit = {
+                        Icon(Icons.Outlined.Stop, if (readOnly) null else "Stop read aloud", modifier = Modifier.size(18.dp))
                         Text(speech.label, modifier = Modifier.padding(start = 6.dp), fontSize = 12.sp)
                     }
+                    if (readOnly) Row(stopModifier.heightIn(min = 48.dp).padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically) { label() }
+                    else TextButton(onClick = { readAloud?.stop(speechOwner) }, modifier = stopModifier) { label() }
                 }
                 if (composer != null) Box(Modifier.align(Alignment.BottomCenter)) { composer() }
             }
@@ -370,10 +398,13 @@ internal fun claudeThinkingLabel(status: String?): String? {
 private fun ChatWorking(
     spin: ClaudeSpin?, modifier: Modifier = Modifier, backgroundTask: String? = null,
     onTerminal: () -> Unit = {}, animated: Boolean = true,
+    preview: ChatPreviewState? = null, workingPaint: ChatWorkingPaint? = null,
 ) {
-    val verb = if (spin != null) rememberClaudeVerb() else "Working…"
+    val verb = if (spin != null && animated) rememberClaudeVerb() else workingPaint?.verb ?: "Working…"
     val thinking = spin?.thinking
-    val dots = if (animated) rememberSpinnerDots(line = thinking != null) else remember { mutableStateOf(spinnerDots(false, 0)) }
+    val dots = if (animated) rememberSpinnerDots(line = thinking != null) else workingPaint?.dots
+        ?: remember(thinking != null) { mutableStateOf(spinnerDots(thinking != null, 0)) }
+    if (preview != null) SideEffect { preview.workingPaint = ChatWorkingPaint(verb, dots) }
     val above = with(LocalDensity.current) { SPINNER_ABOVE_BASELINE.roundToPx() }
     Row(modifier) {
         Canvas(Modifier.size(width = 28.dp, height = 22.dp).alignBy { it.measuredHeight / 2 + above }) {
@@ -388,7 +419,7 @@ private fun ChatWorking(
         else Text(if (spin != null) verb else "Working…", label, style = ChatLook.workingLine, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (backgroundTask != null) {
             Text("·", Modifier.alignByBaseline(), style = ChatLook.workingLine.copy(color = ChatLook.muted))
-            BackgroundTaskLabel(backgroundTask, onTerminal, Modifier.alignByBaseline())
+            BackgroundTaskLabel(backgroundTask, onTerminal, Modifier.alignByBaseline(), readOnly = !animated)
         }
     }
 }
@@ -571,8 +602,8 @@ private fun foldDots(from: List<SpinnerDot>, to: List<SpinnerDot>, p: Float): Li
 }
 
 @Composable
-private fun BackgroundTaskLabel(label: String, onTerminal: () -> Unit, modifier: Modifier = Modifier) {
-    Text(label, modifier.clickable(role = Role.Button, onClickLabel = "Terminal view", onClick = onTerminal),
+private fun BackgroundTaskLabel(label: String, onTerminal: () -> Unit, modifier: Modifier = Modifier, readOnly: Boolean = false) {
+    Text(label, modifier.then(if (readOnly) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = "Terminal view", onClick = onTerminal)),
         style = ChatLook.workingLine.copy(fontSize = 14.6.sp, color = backgroundTaskBlue),
         maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
@@ -625,6 +656,7 @@ private fun ChatTranscript(
     state: ChatFeedState, scroll: LazyListState, working: Boolean, spin: ClaudeSpin?, awaitingApproval: Boolean,
     underlay: Dp, backgroundTask: String?, onTerminal: () -> Unit, modifier: Modifier,
     images: ChatImageSource?, speech: SpeechState?, speak: ((ChatItem) -> Unit)?, openingElapsed: State<Float>?,
+    readOnly: Boolean, showReadAloud: Boolean, preview: ChatPreviewState?, workingPaint: ChatWorkingPaint?,
 ) {
     val compact = chatLandscape()
     val cramped = compact && WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -633,7 +665,7 @@ private fun ChatTranscript(
     val atLatest by remember(scroll) { derivedStateOf { !scroll.canScrollBackward } }
     // Reverse layout anchors a growing last message; stable keys anchor the reader when history moves.
     // Before remeasurement, reclaim index 0 only if the user is already following the live edge.
-    DisposableEffect(scroll, state.items.lastOrNull()?.id, working, backgroundTask) {
+    if (!readOnly) DisposableEffect(scroll, state.items.lastOrNull()?.id, working, backgroundTask) {
         if (atLatest) scroll.requestScrollToItem(0)
         onDispose { }
     }
@@ -657,7 +689,7 @@ private fun ChatTranscript(
     var laidOut by remember { mutableStateOf(false) }
     Box(modifier) {
         LazyColumn(
-            state = scroll, reverseLayout = true, verticalArrangement = Arrangement.Top,
+            state = scroll, reverseLayout = true, verticalArrangement = Arrangement.Top, userScrollEnabled = !readOnly,
             modifier = Modifier.fillMaxSize().layout { measurable, constraints ->
                 val viewport = constraints.maxHeight
                 val extended = viewport + underlay.roundToPx()
@@ -671,11 +703,12 @@ private fun ChatTranscript(
                 val footer = Modifier.padding(
                     top = if (!compact && !working && backgroundTask != null) 36.dp else 16.dp,
                     bottom = if (compact || backgroundTask == null) 0.dp else if (working) 16.dp else 31.dp,
-                ).then(if (laidOut) Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade()) else Modifier)
+                ).then(if (laidOut && !readOnly) Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade()) else Modifier)
                     .chatRowEntrance(openingElapsed, 0)
                 when {
-                    working -> ChatWorking(spin, footer, backgroundTask, onTerminal)
-                    backgroundTask != null -> BackgroundTaskLabel(backgroundTask, onTerminal, footer)
+                    working -> ChatWorking(spin, footer, backgroundTask, onTerminal,
+                        animated = !readOnly, preview = preview, workingPaint = workingPaint)
+                    backgroundTask != null -> BackgroundTaskLabel(backgroundTask, onTerminal, footer, readOnly)
                     footerDone != null -> ChatDone(footerDone, footer)
                 }
             }
@@ -685,14 +718,14 @@ private fun ChatTranscript(
                 val previous = rows.getOrNull(position - 1)?.last()
                 val first = row.first()
                 val modifier = Modifier.padding(top = if (previous == null) 0.dp else entryGap(previous, first))
-                    .then(if (laidOut) Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade()) else Modifier)
+                    .then(if (laidOut && !readOnly) Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade()) else Modifier)
                     .chatRowEntrance(openingElapsed, entranceRows[first.id])
                 val answers = questions[first.id]
                 when {
                     answers != null -> ChatQuestionsCard(answers, modifier)
-                    first.role == "tool" && first.tool != null -> ChatToolRow(row.mapNotNull { it.tool }, modifier)
+                    first.role == "tool" && first.tool != null -> ChatToolRow(row.mapNotNull { it.tool }, modifier, readOnly)
                     else -> ChatEntry(first, !cramped && first.id in turnEnds, modifier, images,
-                        speech?.takeIf { it.answer.id == first.id }, speak) { openImage = it }
+                        speech?.takeIf { it.answer.id == first.id }, speak, readOnly, showReadAloud) { openImage = it }
                 }
             }
         }
@@ -701,52 +734,10 @@ private fun ChatTranscript(
                 .padding(end = if (cramped) 16.dp else 0.dp, bottom = if (cramped) 2.dp else 12.dp)
                 .size(if (cramped) 30.dp else 40.dp)
                 .background(ChatLook.composer, CircleShape).border(1.dp, ChatLook.chipEdge, CircleShape)
-                .roundClickable("Jump to latest") { scope.launch { scroll.scrollToItem(0) } },
+                .then(if (readOnly) Modifier else Modifier.roundClickable("Jump to latest") { scope.launch { scroll.scrollToItem(0) } }),
             contentAlignment = Alignment.Center,
         ) { Icon(Icons.Outlined.ArrowDownward, "Jump to latest", tint = ChatLook.text, modifier = Modifier.size(20.dp)) }
         openImage?.let { image -> ChatImageViewer(images, image) { openImage = null } }
-    }
-}
-
-/** Compose from the bottom, stopping at the first row that fills the viewport. No scroll state. */
-@Composable
-internal fun ChatThumbnailTranscript(state: ChatFeedState, working: Boolean, modifier: Modifier = Modifier) {
-    val rows = remember(state.items, state.synced) {
-        // Bound the grouping work too; only the recent end of the transcript can appear here.
-        if (state.synced) groupChatRows(state.items.takeLast(64)) else emptyList()
-    }
-    ChatFontScope {
-        Box(modifier.background(ChatLook.panel)) {
-            if (!state.synced && state.status == ChatFeedStatus.Connecting) ChatExplanation("Connecting to chat…")
-            SubcomposeLayout(Modifier.fillMaxSize().clipToBounds().padding(horizontal = 16.dp, vertical = 12.dp)) { constraints ->
-                val rowConstraints = constraints.copy(minWidth = 0, minHeight = 0, maxHeight = Constraints.Infinity)
-                var bottom = constraints.maxHeight
-                val visible = buildList {
-                    if (working) {
-                        val footer = subcompose(0) { ChatWorking(null, Modifier.padding(top = 16.dp), animated = false) }
-                            .single().measure(rowConstraints)
-                        bottom -= footer.height
-                        add(footer to bottom)
-                    }
-                    for (index in rows.indices.reversed()) {
-                        if (bottom <= 0) break
-                        val row = rows[index]
-                        val first = row.first()
-                        val previous = rows.getOrNull(index - 1)?.last()
-                        val entry = subcompose(first.id) {
-                            val gap = Modifier.padding(top = if (previous == null) 0.dp else entryGap(previous, first))
-                            if (first.role == "tool" && first.tool != null) ChatToolRow(row.mapNotNull { it.tool }, gap, readOnly = true)
-                            else ChatEntry(first, false, gap, null, null, null, readOnly = true) {}
-                        }.single().measure(rowConstraints)
-                        bottom -= entry.height
-                        add(entry to bottom)
-                    }
-                }
-                layout(constraints.maxWidth, constraints.maxHeight) {
-                    for ((entry, y) in visible.asReversed()) entry.placeRelative(0, y)
-                }
-            }
-        }
     }
 }
 
@@ -765,10 +756,10 @@ private fun groupChatRows(items: List<ChatItem>, ungrouped: Set<String> = emptyS
  * divider, don't count.
  */
 internal fun chatTurnEnds(items: List<ChatItem>, working: Boolean): Set<String> = buildSet {
-    items.forEachIndexed { i, item ->
-        if (item.role != "assistant") return@forEachIndexed
-        val next = items.subList(i + 1, items.size).firstOrNull { it.role in TURN_ROLES }
-        if (next?.role == "user" || next == null && !working) add(item.id)
+    var nextRole: String? = null
+    for (item in items.asReversed()) {
+        if (item.role == "assistant" && (nextRole == "user" || nextRole == null && !working)) add(item.id)
+        if (item.role in TURN_ROLES) nextRole = item.role
     }
 }
 
@@ -785,15 +776,15 @@ private fun entryGap(previous: ChatItem, item: ChatItem) = when {
 @Composable
 private fun ChatEntry(
     item: ChatItem, turnEnd: Boolean, modifier: Modifier, images: ChatImageSource?,
-    speech: SpeechState?, speak: ((ChatItem) -> Unit)?, readOnly: Boolean = false, onImage: (ChatImage) -> Unit,
+    speech: SpeechState?, speak: ((ChatItem) -> Unit)?, readOnly: Boolean, showReadAloud: Boolean, onImage: (ChatImage) -> Unit,
 ) {
     when (item.role) {
         // A bubble from 86dp in to the right edge, whatever its length.
         "user" -> Column(
             modifier.fillMaxWidth().padding(start = 70.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (!readOnly && item.images.isNotEmpty()) ChatImageAttachments(item.images, images, onImage)
-            val text = if (readOnly && item.images.isNotEmpty()) item.text.ifBlank { "Image attachment" } else userText(item)
+            if (item.images.isNotEmpty()) ChatImageAttachments(item.images, images, if (readOnly) null else onImage)
+            val text = userText(item)
             if (text.isNotBlank() || item.images.isEmpty()) {
                 ChatMarkdown(text, Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
                     .background(ChatLook.bubble).padding(horizontal = 12.dp, vertical = 12.5.dp), readOnly = readOnly)
@@ -801,7 +792,7 @@ private fun ChatEntry(
         }
         "assistant" -> Column(modifier.fillMaxWidth()) {
             ChatMarkdown(item.text, Modifier.fillMaxWidth(), readOnly = readOnly)
-            if (turnEnd) ChatActions(item.text, speech, speak?.let { { it(item) } })
+            if (turnEnd) ChatActions(item.text, speech, speak?.let { { it(item) } }, readOnly, showReadAloud)
         }
         "notice" -> ChatNotice(item, modifier)
         else -> Text(item.text, modifier, style = ChatLook.body.copy(color = ChatLook.muted))
@@ -815,11 +806,12 @@ internal fun userText(item: ChatItem): String =
     if (item.images.isEmpty()) item.text else item.text.replace(IMAGE_PLACEHOLDER, "").trim()
 
 @Composable
-private fun ChatActions(text: String, speech: SpeechState?, speak: (() -> Unit)?) {
+private fun ChatActions(text: String, speech: SpeechState?, speak: (() -> Unit)?, readOnly: Boolean, showReadAloud: Boolean) {
     val context = LocalContext.current
-    Row(Modifier.padding(top = 1.dp).offset(x = (-7.2).dp), verticalAlignment = Alignment.CenterVertically) {
-        ChatAction(Icons.Outlined.ContentCopy, "Copy") { copyText(context, text) }
-        if (speak != null) {
+    Row(Modifier.padding(top = 1.dp).offset(x = (-7.2).dp).testTag("chat-turn-actions"),
+        verticalAlignment = Alignment.CenterVertically) {
+        ChatAction(Icons.Outlined.ContentCopy, "Copy", if (readOnly) null else { { copyText(context, text) } })
+        if (showReadAloud) {
             if (speech?.active == true) ChatAction(Icons.Outlined.Stop, "Stop read aloud", speak)
             else ChatAction(OutlinedPlay, "Read aloud", speak)
         }
@@ -828,9 +820,9 @@ private fun ChatActions(text: String, speech: SpeechState?, speak: (() -> Unit)?
 }
 
 @Composable
-private fun ChatAction(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Box(Modifier.size(32.dp).roundClickable(label, onClick = onClick), contentAlignment = Alignment.Center) {
-        Icon(icon, label, tint = ChatLook.icon, modifier = Modifier.size(16.dp))
+private fun ChatAction(icon: ImageVector, label: String, onClick: (() -> Unit)?) {
+    Box(Modifier.size(32.dp).then(if (onClick == null) Modifier else Modifier.roundClickable(label, onClick = onClick)), contentAlignment = Alignment.Center) {
+        Icon(icon, if (onClick == null) null else label, tint = ChatLook.icon, modifier = Modifier.size(16.dp))
     }
 }
 
@@ -866,7 +858,7 @@ private fun ChatToolRow(tools: List<ChatTool>, modifier: Modifier, readOnly: Boo
                 Modifier.weight(1f, fill = false), style = ChatLook.toolLine, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
-        if (!readOnly) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = ChatLook.muted,
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = ChatLook.muted,
             modifier = Modifier.padding(start = 6.dp).size(22.dp))
     }
     if (open?.value == true) ChatToolSheet(tools) { open.value = false }
@@ -967,9 +959,13 @@ internal fun ChatComposer(
     suggestion: String? = null,
     picker: ClaudePickerState? = null,
     pickerEnabled: Boolean = false,
+    readOnly: Boolean = false,
+    isClaude: Boolean = input?.isClaude == true,
+    previewBottomInset: Dp = 0.dp,
+    modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val attachments = rememberChatAttachmentDraft(pane)
+    val attachments = if (readOnly) pane.attachments else rememberChatAttachmentDraft(pane)
     val scope = rememberCoroutineScope()
     val liveInput by rememberUpdatedState(input)
     val liveEnabled by rememberUpdatedState(enabled)
@@ -991,7 +987,7 @@ internal fun ChatComposer(
     val fieldLine = if (compact) 17.sp else 22.sp
     // One Escape per Stop tap: the button stays dimmed until the interrupted turn ends or the guard
     // lapses, so a second tap can't pull Claude Code's queued message back into the terminal.
-    LaunchedEffect(pane.stopSentAt, working) {
+    if (!readOnly) LaunchedEffect(pane.stopSentAt, working) {
         val sentAt = pane.stopSentAt
         if (sentAt == 0L) return@LaunchedEffect
         if (!working) {
@@ -1001,7 +997,7 @@ internal fun ChatComposer(
         delay((sentAt + STOP_GUARD_MS - SystemClock.uptimeMillis()).coerceAtLeast(0))
         if (pane.stopSentAt == sentAt) pane.stopSentAt = 0L
     }
-    val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+    val voice = if (readOnly) null else rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val heard = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
         if (!heard.isNullOrBlank() && !attachments.uploading) {
             pane.draft = if (pane.draft.isBlank()) heard else pane.draft.trimEnd() + " " + heard
@@ -1042,41 +1038,51 @@ internal fun ChatComposer(
         }
     }
     ChatFontScope {
-        Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(
+        Column(modifier.fillMaxWidth().background(Brush.verticalGradient(
             0f to ChatLook.panel.copy(alpha = 0.12f), 0.8f to ChatLook.panel,
-        )).imePadding().navigationBarsPadding()
+        )).then(if (readOnly) Modifier.padding(bottom = previewBottomInset) else Modifier.imePadding().navigationBarsPadding()
+            .onSizeChanged { pane.preview.composerContentHeight = it.height })
             .padding(start = 16.dp, end = 16.dp, top = if (compact) 0.dp else 4.dp, bottom = bottomInset)) {
             if (!compact) pane.error?.let {
                 Text(it, color = ChatLook.error, fontSize = 13.sp,
                     modifier = Modifier.padding(bottom = 6.dp).background(ChatLook.panel, RoundedCornerShape(8.dp))
                         .padding(horizontal = 8.dp, vertical = 4.dp))
             }
-            val commands = if (input?.isClaude == true && attachments.files.isEmpty()) slashSuggestions(pane.draft) else null
-            if (commands != null) ChatSlashMenu(commands, compact, editable) { s ->
+            val commands = if (isClaude && attachments.files.isEmpty()) slashSuggestions(pane.draft) else null
+            if (commands != null) ChatSlashMenu(commands, compact, editable, readOnly) { s ->
                 pane.draft = s.text
                 pane.error = null
             }
-            AttachmentChips(attachments, enabled)
+            AttachmentChips(attachments, enabled, readOnly = readOnly)
             val field: @Composable (Modifier) -> Unit = { modifier ->
                 Row(modifier, verticalAlignment = Alignment.CenterVertically) {
                     val suggested = suggestion?.takeIf { pane.draft.isEmpty() && attachments.files.isEmpty() }
                     if (suggested != null) {
                         Box(Modifier.padding(start = 8.dp).align(Alignment.CenterVertically).size(if (compact) 24.dp else 28.dp)
                             .background(ChatLook.working.copy(alpha = 0.16f), CircleShape)
-                            .roundClickable("Use suggestion: $suggested", editable) { pane.draft = suggested; pane.error = null },
+                            .then(if (readOnly) Modifier else Modifier.roundClickable("Use suggestion: $suggested", editable) {
+                                pane.draft = suggested; pane.error = null
+                            }),
                             contentAlignment = Alignment.Center) {
-                            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "Use suggestion: $suggested", tint = ChatLook.working,
+                            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, if (readOnly) null else "Use suggestion: $suggested", tint = ChatLook.working,
                                 modifier = Modifier.size(if (compact) 18.dp else 20.dp))
                         }
                     }
-                    BasicTextField(
+                    val fieldModifier = Modifier.weight(1f).padding(horizontal = 12.dp)
+                    if (readOnly) Text(
+                        pane.draft.ifEmpty { suggested ?: if (working) "Queue a message" else "Reply or hold to talk" },
+                        modifier = fieldModifier,
+                        style = ChatLook.body.copy(fontSize = fieldSize, lineHeight = fieldLine,
+                            color = if (pane.draft.isEmpty()) ChatLook.composerHint else ChatLook.text),
+                        maxLines = if (compact || pane.draft.isEmpty()) 1 else 5, overflow = TextOverflow.Ellipsis,
+                    ) else BasicTextField(
                         value = pane.draft,
                         onValueChange = { if (!attachments.uploading) { pane.draft = it; pane.error = null } },
                         enabled = enabled, readOnly = attachments.uploading, maxLines = if (compact) 1 else 5,
                         textStyle = ChatLook.body.copy(fontSize = fieldSize, lineHeight = fieldLine),
                         cursorBrush = SolidColor(ChatLook.text),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
-                        modifier = Modifier.weight(1f).padding(horizontal = 12.dp).onFocusChanged { fieldFocused = it.isFocused },
+                        modifier = fieldModifier.onFocusChanged { fieldFocused = it.isFocused },
                         decorationBox = { field ->
                             Box {
                                 if (pane.draft.isEmpty()) Text(suggested ?: if (working) "Queue a message" else "Reply or hold to talk",
@@ -1095,31 +1101,32 @@ internal fun ChatComposer(
                 verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 8.dp, Alignment.CenterVertically),
             ) {
                 val plus: @Composable () -> Unit = {
-                    AttachmentMenu(pane, attachments) { open ->
+                    if (readOnly) ComposerCircle(Icons.Outlined.Add, "Add attachments", ChatLook.composerButton,
+                        ChatLook.plusIcon, editable, circleSize, onClick = null)
+                    else AttachmentMenu(pane, attachments) { open ->
                         ComposerCircle(Icons.Outlined.Add, "Add attachments", ChatLook.composerButton, ChatLook.plusIcon,
                             editable, circleSize, onClick = open)
                     }
                 }
                 val modelPill: @Composable (Modifier) -> Unit = { space ->
                     if (picker != null) Box(space.padding(start = 8.dp, end = 8.dp)) {
-                        ModelPicker(picker, editable && pickerEnabled, sendCommand, compact)
+                        ModelPicker(picker, editable && pickerEnabled, sendCommand, compact, readOnly)
                     }
                 }
                 val actions: @Composable () -> Unit = {
-                    ComposerCircle(Icons.Outlined.Mic, "Talk", ChatLook.composerButton, ChatLook.micIcon, editable, circleSize) {
-                        runCatching {
-                            voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    ComposerCircle(Icons.Outlined.Mic, "Talk", ChatLook.composerButton, ChatLook.micIcon, editable, circleSize,
+                        onClick = voice?.let { { runCatching {
+                            it.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
-                        }.onFailure { pane.error = "No voice input on this phone." }
-                    }
+                        }.onFailure { pane.error = "No voice input on this phone." } } })
                     Box(Modifier.width(12.dp))
                     if (working && pane.draft.isBlank() && attachments.files.isEmpty()) {
                         ComposerCircle(OutlinedStop, "Stop", Color(0xff313131), Color(0xfff0efeb),
-                            editable && stopEnabled, circleSize, dimWhenDisabled = true, onClick = onStop)
+                            editable && stopEnabled, circleSize, dimWhenDisabled = true, onClick = onStop.takeUnless { readOnly })
                     } else {
                         val canSend = editable && (pane.draft.isNotBlank() || attachments.files.isNotEmpty())
                         ComposerCircle(Icons.Outlined.ArrowUpward, "Send chat message",
-                            if (canSend) ChatLook.text else ChatLook.send, ChatLook.sendArrow, canSend, circleSize, onClick = send)
+                            if (canSend) ChatLook.text else ChatLook.send, ChatLook.sendArrow, canSend, circleSize, onClick = send.takeUnless { readOnly })
                     }
                 }
                 // The field keeps its place in the first row, so it keeps focus when the second row opens.
@@ -1153,17 +1160,17 @@ internal fun ChatComposer(
  * field, with a space after one that takes arguments; Send runs it.
  */
 @Composable
-private fun ChatSlashMenu(commands: List<Suggestion>, compact: Boolean, enabled: Boolean, onPick: (Suggestion) -> Unit) {
+private fun ChatSlashMenu(commands: List<Suggestion>, compact: Boolean, enabled: Boolean, readOnly: Boolean, onPick: (Suggestion) -> Unit) {
     val shape = RoundedCornerShape(24.dp)
     Column(
         Modifier.fillMaxWidth().padding(bottom = 8.dp).heightIn(max = if (compact) 120.dp else 300.dp)
             .clip(shape).background(ChatLook.composer.copy(alpha = 0.98f)).border(1.dp, ChatLook.composerEdge, shape)
-            .verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
+            .verticalScroll(rememberScrollState(), enabled = !readOnly).padding(vertical = 8.dp),
     ) {
         commands.forEach { s ->
             Column(
-                Modifier.fillMaxWidth().clickable(enabled = enabled, onClickLabel = "Use ${s.label}") { onPick(s) }
-                    .padding(horizontal = 20.dp, vertical = if (compact) 6.dp else 10.dp),
+                Modifier.fillMaxWidth().then(if (readOnly) Modifier else Modifier.clickable(enabled = enabled,
+                    onClickLabel = "Use ${s.label}") { onPick(s) }).padding(horizontal = 20.dp, vertical = if (compact) 6.dp else 10.dp),
             ) {
                 Text(s.label, color = ChatLook.chipText, fontFamily = RexFonts.monoFamily(), fontSize = if (compact) 14.sp else 16.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1179,12 +1186,13 @@ private fun ChatSlashMenu(commands: List<Suggestion>, compact: Boolean, enabled:
 @Composable
 private fun ComposerCircle(
     icon: ImageVector, label: String, fill: Color, tint: Color, enabled: Boolean, size: Dp,
-    dimWhenDisabled: Boolean = false, onClick: () -> Unit,
+    dimWhenDisabled: Boolean = false, onClick: (() -> Unit)?,
 ) {
     val circleAlpha = if (dimWhenDisabled && !enabled) 0.4f else 1f
-    Box(Modifier.size(size).alpha(circleAlpha).background(fill, CircleShape).roundClickable(label, enabled, onClick),
+    Box(Modifier.size(size).alpha(circleAlpha).background(fill, CircleShape)
+        .then(if (onClick == null) Modifier else Modifier.roundClickable(label, enabled, onClick)),
         contentAlignment = Alignment.Center) {
-        Icon(icon, label, tint = tint, modifier = Modifier.size(24.dp))
+        Icon(icon, if (onClick == null) null else label, tint = tint, modifier = Modifier.size(24.dp))
     }
 }
 

@@ -96,6 +96,7 @@ import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.HorizontalAlignmentLine
 import androidx.compose.ui.layout.VerticalAlignmentLine
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -509,7 +510,8 @@ internal fun TerminalScreen(
     // makes the compiler hand ART code its verifier rejects.
     val chat = blockId?.let {
         observeChatFeed(conn.config, it, openChatFeed ?: model.chatFeeds::open,
-            shouldObserveChatFeed(active, chatPane, conn.config, programOf(meta), isClaude))
+            shouldObserveChatFeed(active, chatPane, conn.config, programOf(meta), isClaude),
+            initial = paneSwitch.overviewCover?.preview?.takeIf { preview -> preview.id == it }?.chat?.state)
     }
     val speechOwner = remember(conn.id, sid, win?.windowId, blockId, chat?.generation) { Any() }
     val speechEnabled = active && chatShown && chat != null &&
@@ -641,8 +643,8 @@ internal fun TerminalScreen(
             }
             // Over the live viewport and pane handle, without changing the viewport owner.
             if (chatPane != null && chat != null) key(chatPane) {
-                ChatModeLayer(chatShown, chatPane.modeBounds) { openingElapsed ->
-                    ChatCardLayout(Modifier.fillMaxSize(), transcript = { cardBelow ->
+                ChatModeLayer(chatShown, chatPane.modeBounds, fromOverview = paneSwitch.overviewCover?.preview?.chat != null) { openingElapsed ->
+                    ChatCardLayout(Modifier.fillMaxSize(), preview = chatPane.preview, transcript = { cardBelow ->
                         ChatView(
                             chat, chatPane.scroll, working = if (backgroundTaskLabel(live, isClaude, info.value, status) != null)
                                 working else status?.state == "working" && live,
@@ -655,6 +657,7 @@ internal fun TerminalScreen(
                             images = model.chatFeeds.imagesFor(conn.config, blockId),
                             readAloud = model.readAloud.takeIf { speechEnabled }, speechOwner = speechOwner,
                             openingElapsed = openingElapsed,
+                            preview = chatPane.preview,
                         )
                     }, card = {
                         if (chat.status != ChatFeedStatus.NotConfigured && chat.status !is ChatFeedStatus.Unsupported) {
@@ -671,6 +674,7 @@ internal fun TerminalScreen(
                                 chatContext = { p -> p.context.ifEmpty { p.recoveredContext } },
                                 chatCanChoose = { p -> chatPane.shown && terminal?.streamState?.value == StreamState.LIVE &&
                                     terminal.screenInfo.value.prompt == p },
+                                chatPreview = chatPane.preview,
                             )
                         }
                     })
@@ -824,11 +828,12 @@ internal fun TerminalScreen(
         val claudePicker = rememberClaudePicker(model, blockId, info,
             chat?.agent?.takeIf { chatShown }?.let { it == "claude" } ?: isClaude,
             chat?.items?.takeIf { chatShown })
-        AnimatedContent(chatShown, transitionSpec = chatInputTransition(), label = "pane input") { showChat ->
+        AnimatedContent(chatShown, transitionSpec = chatInputTransition(fromOverview = paneSwitch.overviewCover?.preview?.chat != null),
+            label = "pane input") { showChat ->
             if (showChat && chatPane != null) {
                 when (chat?.status) {
                     ChatFeedStatus.NotConfigured, is ChatFeedStatus.Unsupported ->
-                        Spacer(Modifier.navigationBarsPadding())
+                        Spacer(Modifier.navigationBarsPadding().onSizeChanged { chatPane.preview.composerHeight = it.height })
                     else -> ChatBottom(chatPane, chatInput, chatShown && active,
                         awaitingApproval = chatShown && live && !syncing && acceptsInput && !catchingUp &&
                             info.value.prompt?.claudeQuestion == false,
@@ -866,6 +871,7 @@ internal fun TerminalScreen(
         if (rootFeedback == null) ManagementSnackbarHost(feedback)
     }
 
+    ChatOverviewCover(paneSwitch.overviewCover?.preview?.chat)
     if (terminal != null) SideChatSheet(sideChat, terminal, sideChatAvailable)
 
     LaunchedEffect(paletteShown) { if (paletteShown) touched() }
@@ -970,7 +976,7 @@ internal fun TerminalTopBar(
         ChatHeader(title, session, program, onBack, onOverview, onPalette, onMore, modifier, workingColor,
             gauge, onUsage, paneCount, modeButton = { size ->
                 if (chatToggle != null && icon != null) ChatModeButton(chatToggle, true, chatModeBounds, icon,
-                    size, size, ChatLook.composerButton, ChatLook.text)
+                    size, size, ChatLook.composerButton, ChatLook.text, workingColor)
             }, menu = menu)
         return
     }
@@ -1017,7 +1023,7 @@ internal fun TerminalTopBar(
         }
         gauge?.let { UsageGaugeButton(it, onUsage) }
         if (chatToggle != null && icon != null) ChatModeButton(chatToggle, false, chatModeBounds, icon,
-            48.dp, 40.dp, Rex.surfaceHigh, Rex.text)
+            48.dp, 40.dp, Rex.surfaceHigh, Rex.text, workingColor)
         Box {
             IconButton(onClick = onMore, enabled = moreEnabled) {
                 Box(Modifier.size(40.dp).background(Rex.surfaceHigh, CircleShape), contentAlignment = Alignment.Center) {
@@ -1427,6 +1433,7 @@ internal fun BottomOverlay(
     chatCanChoose: (ScreenPrompt) -> Boolean = { true },
     answers: PromptAnswers = rememberPromptAnswers(info),
     onReviewInTerminal: (() -> Unit)? = null,
+    chatPreview: ChatPreviewState? = null,
 ) {
     val current = info.value.prompt?.takeUnless {
         (approvalsInChatBottom && !it.claudeQuestion) || (chatApprovalsOnly && it.claudeQuestion)
@@ -1516,6 +1523,13 @@ internal fun BottomOverlay(
     val shown = prompt?.takeIf { p -> (onReviewInTerminal != null && !p.claudeQuestion) || !answers.blocks(p) }
     val lastShown = remember { arrayOfNulls<ScreenPrompt>(1) }
     if (shown != null) lastShown[0] = shown
+    if (chatPreview != null) SideEffect {
+        chatPreview.approval = shown?.takeUnless { collapsed }?.let { p ->
+            val display = p.copy(context = chatContextNow ?: p.context)
+            ChatApprovalPreview(if (claudeApprovals) chatApproval(display, chatToolName) else null,
+                unreadableChatApproval(display))
+        }
+    }
 
     Column(
         modifier.fillMaxWidth().then(if (onReviewInTerminal != null) Modifier.keepTapsOffTerminal() else Modifier),

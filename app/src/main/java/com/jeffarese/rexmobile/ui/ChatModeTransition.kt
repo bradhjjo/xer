@@ -2,11 +2,16 @@ package com.jeffarese.rexmobile.ui
 
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.updateTransition
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -23,13 +28,19 @@ import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -37,17 +48,25 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.lerp
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.first
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 internal class ChatModeBounds {
     private var terminalButton by mutableStateOf<Rect?>(null)
@@ -76,12 +95,18 @@ internal fun ChatModeButton(
     circleSize: Dp,
     background: Color,
     tint: Color,
+    workingColor: Color?,
 ) {
     val enabled = command.subtitle == null
+    val orbit = if (enabled) workingOrbit(workingColor, circleSize) else Modifier
     IconButton(
         onClick = command.run,
         enabled = enabled,
-        modifier = Modifier.size(buttonSize).semantics { contentDescription = command.title },
+        // Draw before IconButton's own clip so the orbit can extend past the circle.
+        modifier = Modifier.size(buttonSize).then(orbit).semantics {
+            contentDescription = command.title
+            if (enabled && workingColor != null) stateDescription = "Working"
+        },
     ) {
         Box(
             Modifier.size(circleSize).background(background, CircleShape).onGloballyPositioned {
@@ -102,12 +127,71 @@ internal fun ChatModeButton(
     }
 }
 
+@Composable
+private fun workingOrbit(workingColor: Color?, circleSize: Dp): Modifier {
+    val working = workingColor != null
+    var lastColor by remember { mutableStateOf<Color?>(null) }
+    if (workingColor != null) SideEffect { lastColor = workingColor }
+    val color = workingColor ?: lastColor ?: return Modifier
+    val opacity = remember { Animatable(0f) }
+    var turn by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(working) { opacity.animateTo(if (working) 1f else 0f, tween(400)) }
+    LaunchedEffect(working) {
+        if (!working) return@LaunchedEffect // Freeze the dots during the fade-out.
+        val motionScale = coroutineContext[MotionDurationScale]
+        var previousFrame = 0L
+        while (true) {
+            val scale = motionScale?.scaleFactor ?: 1f
+            if (scale == 0f) {
+                turn = 0f
+                snapshotFlow { motionScale?.scaleFactor }.first { it != 0f }
+                previousFrame = 0L
+            } else {
+                withInfiniteAnimationFrameNanos { frame ->
+                    if (previousFrame != 0L) {
+                        turn = (turn + (frame - previousFrame) / (2_400_000_000f * scale)) % 1f
+                    }
+                    previousFrame = frame
+                }
+            }
+        }
+    }
+    return Modifier.drawWithCache {
+        val radius = minOf(circleSize.toPx(), size.minDimension) / 2f + 3.dp.toPx()
+        val track = Stroke(1.5.dp.toPx())
+        val haloRadius = 5.dp.toPx()
+        val halo = Brush.radialGradient(
+            listOf(color.copy(alpha = 0.65f), color.copy(alpha = 0f)),
+            center = Offset.Zero, radius = haloRadius,
+        )
+        onDrawBehind {
+            val alpha = opacity.value
+            if (alpha == 0f) return@onDrawBehind
+            val angle = 2.0 * PI * turn
+            val offset = Offset(cos(angle).toFloat(), sin(angle).toFloat()) * radius
+            val lead = center + offset
+            drawCircle(color, radius, alpha = 0.22f * alpha, style = track)
+            drawCircle(color, 2.dp.toPx(), center - offset, alpha = 0.55f * alpha)
+            translate(lead.x, lead.y) {
+                drawCircle(halo, haloRadius, Offset.Zero, alpha = alpha)
+            }
+            drawCircle(color, 2.5.dp.toPx(), lead, alpha = alpha)
+        }
+    }
+}
+
 private val ChatSlide = 18.dp
 
 /** The terminal is never resized or replaced by the morph; the clip only affects chat drawing. */
 @Composable
-internal fun ChatModeLayer(shown: Boolean, bounds: ChatModeBounds, content: @Composable (State<Float>?) -> Unit) {
-    val transition = updateTransition(shown, label = "Terminal ↔ chat")
+internal fun ChatModeLayer(
+    shown: Boolean, bounds: ChatModeBounds, fromOverview: Boolean = false,
+    content: @Composable (State<Float>?) -> Unit,
+) {
+    // An overview zoom already performed the entrance; don't replay the mode morph on hand-off.
+    val state = remember { MutableTransitionState(shown && fromOverview) }
+    state.targetState = shown
+    val transition = rememberTransition(state, label = "Terminal ↔ chat")
     val morph = transition.animateFloat(transitionSpec = { Motion.chatMorph(targetState) }, label = "Chat container") {
         if (it) 1f else 0f
     }
@@ -155,7 +239,8 @@ internal fun Modifier.chatRowEntrance(elapsed: State<Float>?, index: Int?): Modi
     }
 
 @Composable
-internal fun chatInputTransition(): AnimatedContentTransitionScope<Boolean>.() -> ContentTransform {
+internal fun chatInputTransition(fromOverview: Boolean = false): AnimatedContentTransitionScope<Boolean>.() -> ContentTransform {
+    if (fromOverview) return { ContentTransform(EnterTransition.None, ExitTransition.None, sizeTransform = null) }
     val offset = with(LocalDensity.current) { ChatSlide.roundToPx() }
     return {
         val fade = Motion.crossFade()

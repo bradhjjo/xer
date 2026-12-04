@@ -303,7 +303,8 @@ internal fun PaneSwipe(
     var incoming by remember(key, handoff) {
         mutableStateOf(when {
             active && refresh?.frame != null -> PaneSurface(neutral.background, frame = refresh.frame)
-            overview != null -> PaneSurface(Color(overview.preview.background), preview = overview.preview)
+            // Chat carries its own window-coordinate cover, outside the terminal viewport.
+            overview != null -> PaneSurface(Color(overview.preview.background), preview = overview.preview.takeIf { it.chat == null })
             !active -> frozen ?: blockId?.let { preview(it).let { p -> PaneSurface(Color(p.background), preview = p) } } ?: neutral
             explicit != null -> PaneSurface(Color(explicit.background), preview = explicit)
             old?.frozen != null && old.window == windowId && old.block == blockId -> old.frozen

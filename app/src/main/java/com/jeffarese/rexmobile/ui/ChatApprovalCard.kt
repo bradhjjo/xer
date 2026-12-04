@@ -134,6 +134,7 @@ internal fun ChatApprovalCard(
     enabled: Boolean = true,
     onReviewInTerminal: () -> Unit,
     onCollapse: () -> Unit,
+    readOnly: Boolean = false,
 ) {
     val overflow = remember(approval) { mutableStateOf(false) }
     val reviewOnly = approval == null || overflow.value
@@ -145,10 +146,10 @@ internal fun ChatApprovalCard(
     val tile = Color(0xff2b2b2b)
     Column(
         modifier.fillMaxWidth().padding(horizontal = 16.dp)
-            .maxHeightFraction(0.60f).clip(shape)
+            .then(if (readOnly) Modifier else Modifier.maxHeightFraction(0.60f)).clip(shape)
             .background(Color(0xff212121)).border(1.dp, Color(0xff545454), shape)
             .semantics { paneTitle = card.title }
-            .verticalScroll(rememberScrollState()).padding(16.dp),
+            .verticalScroll(rememberScrollState(), enabled = !readOnly).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Row(
@@ -161,7 +162,9 @@ internal fun ChatApprovalCard(
             }
             Text(card.title, color = ChatLook.text, fontWeight = FontWeight.Bold, fontSize = 16.sp,
                 modifier = Modifier.weight(1f), onTextLayout = checkLayout)
-            IconButton(onClick = onCollapse) { Icon(Icons.Outlined.ExpandMore, "Hide the answers", tint = ChatLook.text) }
+            if (readOnly) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                Icon(Icons.Outlined.ExpandMore, null, tint = ChatLook.text)
+            } else IconButton(onClick = onCollapse) { Icon(Icons.Outlined.ExpandMore, "Hide the answers", tint = ChatLook.text) }
         }
         val subject = listOfNotNull(card.subject, card.additionalContext).joinToString("\n")
         if (!reviewOnly) {
@@ -175,7 +178,7 @@ internal fun ChatApprovalCard(
             if (reviewOnly) {
                 Box(
                     Modifier.fillMaxWidth().heightIn(min = 38.dp).clip(RoundedCornerShape(18.dp))
-                        .background(Color.White).clickable(role = Role.Button, onClick = onReviewInTerminal)
+                        .background(Color.White).then(if (readOnly) Modifier else Modifier.clickable(role = Role.Button, onClick = onReviewInTerminal))
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -188,11 +191,11 @@ internal fun ChatApprovalCard(
                 Box(
                     Modifier.fillMaxWidth().heightIn(min = 38.dp).clip(RoundedCornerShape(18.dp))
                         .then(if (primary) Modifier.background(Color.White) else Modifier.border(1.dp, Color(0xff414141), RoundedCornerShape(18.dp)))
-                        .clickable(enabled = enabled, role = Role.Button) {
+                        .then(if (readOnly) Modifier else Modifier.clickable(enabled = enabled, role = Role.Button) {
                             if (reviewOnly) {
                                 if (option.isDenial() && fallback.actions.any { it.option == option }) onChoose(option)
                             } else if (!overflow.value) onChoose(option)
-                        }.padding(horizontal = 12.dp, vertical = 8.dp),
+                        }).padding(horizontal = 12.dp, vertical = 8.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     val color = if (primary) Color.Black else Color.White

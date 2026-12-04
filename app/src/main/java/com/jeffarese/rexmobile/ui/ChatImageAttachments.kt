@@ -40,7 +40,7 @@ import com.jeffarese.rexmobile.chat.ChatImageSource
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ChatImageAttachments(
-    images: List<ChatImage>, source: ChatImageSource?, onOpen: (ChatImage) -> Unit,
+    images: List<ChatImage>, source: ChatImageSource?, onOpen: ((ChatImage) -> Unit)?,
 ) {
     FlowRow(
         Modifier.fillMaxWidth(),
@@ -51,7 +51,7 @@ internal fun ChatImageAttachments(
             val image = images[index]
             Box(
                 Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)).background(ChatLook.chip)
-                    .clickable(role = Role.Button, onClickLabel = "Open image") { onOpen(image) },
+                    .then(if (onOpen == null) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = "Open image") { onOpen(image) }),
                 contentAlignment = Alignment.Center,
             ) {
                 AttachmentImage(source, image, original = false, label = "Image attachment ${index + 1}")

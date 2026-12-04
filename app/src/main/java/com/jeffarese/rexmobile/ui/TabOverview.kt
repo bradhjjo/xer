@@ -59,6 +59,9 @@ import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -67,6 +70,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -133,8 +137,10 @@ internal fun TabOverview(
     val currentWindow = currentState?.views?.get(current.sessionId)?.windows?.firstOrNull { it.windowId == current.windowId }
     val currentBlock = current.blockId ?: currentWindow?.let(::shownBlock)
     val currentMeta = currentState?.blocks?.get(currentBlock)
-    val currentChatPreview = if (currentBlock != null && paneChatShown(model, current.hostId, currentBlock)) {
-        OverviewChat(currentChat ?: ChatFeedState(), currentState?.status == ConnStatus.ONLINE && currentMeta?.status?.state == "working")
+    val terminalBounds = terminalViewport.overviewBounds()
+    val currentChatPreview = if (currentChat != null && currentBlock != null && paneChatShown(model, current.hostId, currentBlock)) {
+        paneChat(model, current.hostId, currentBlock).overviewChat(currentChat,
+            currentState?.status == ConnStatus.ONLINE && currentMeta?.status?.state == "working", terminalBounds)
     } else null
     val currentTitle = currentWindow?.let { windowTitle(it, currentMeta) } ?: blockTitle(currentMeta)
     val progress = remember { Animatable(0f) }
@@ -158,7 +164,7 @@ internal fun TabOverview(
             val preview = if (selecting) leaving.bounds else {
                 currentPreview?.takeIf { currentOnPage && it.isAttached }?.boundsInWindow()
             }
-            val full = (viewport ?: root).translate(-root.topLeft)
+            val full = (chat?.bounds ?: viewport ?: root).translate(-root.topLeft)
             zoom = OverviewZoom(
                 full = full,
                 card = preview?.takeUnless { it.isEmpty }?.translate(-root.topLeft),
@@ -167,6 +173,7 @@ internal fun TabOverview(
                 preview = if (selecting) leaving.preview else null,
                 selecting = selecting,
                 chat = chat,
+                activeCard = !selecting || leaving.target == current,
             )
         }
         progress.animateTo(if (leaving == null) 1f else 0f, tween(280, easing = FastOutSlowInEasing))
@@ -175,7 +182,10 @@ internal fun TabOverview(
             entered = true
         } else {
             val target = leaving.target
-            if (target == null) dismiss() else open(target, leaving.preview)
+            if (target == null) dismiss() else open(target, leaving.preview?.let { preview ->
+                if (preview.chat == null) preview
+                else preview.copy(chat = preview.chat.copy(bounds = zoom?.full?.translate(root.topLeft)))
+            })
         }
     }
     BackHandler(onBack = requestDismiss)
@@ -186,10 +196,17 @@ internal fun TabOverview(
             .pointerInput(Unit) { detectTapGestures { onEmptyTap() } },
         contentAlignment = AbsoluteAlignment.TopLeft,
     ) {
-        Box(Modifier.matchParentSize().graphicsLayer {
-            // Cover the underlying terminal while its snapshot or the selected card is in flight.
-            alpha = if (selecting || zoom?.snapshot != null || zoom?.chat != null) 1f else progress.value
-        }.background(Rex.bg))
+        Box(Modifier.matchParentSize().drawBehind {
+            val flight = zoom
+            val fraction = progress.value
+            if (flight?.chat != null && flight.activeCard) {
+                // Chat zoom excludes the header. Leave the live header visible at the full endpoint.
+                drawRect(Rex.bg, alpha = fraction)
+                drawRect(Rex.bg, flight.full.topLeft, flight.full.size)
+            } else {
+                drawRect(Rex.bg, alpha = if (selecting || flight?.snapshot != null || flight?.chat != null) 1f else fraction)
+            }
+        })
         key(host?.id) {
             val sessions = state?.sessions.orEmpty()
             val initialPage = sessions.indexOfFirst { host?.id == current.hostId && it.sessionId == current.sessionId }
@@ -281,11 +298,13 @@ internal fun TabOverview(
                                     val workingPane = if (online) window.terminalBlocks.firstNotNullOfOrNull { pane ->
                                         state.blocks[pane.blockId]?.takeIf { it.statuses.any { s -> s.state == "working" } }
                                     } else null
-                                    val chat = if (block != null && paneChatShown(model, host.id, block)) {
-                                        OverviewChat(
+                                    val chat = if (active && currentChatPreview != null) currentChatPreview
+                                    else if (block != null && paneChatShown(model, host.id, block)) {
+                                        paneChat(model, host.id, block).overviewChat(
                                             observeChatFeed(host.config, block, openChatFeed ?: model.chatFeeds::open,
                                                 enabled = sid == settledSession && online && !leaving && pageReady),
                                             working = online && meta?.status?.state == "working",
+                                            fallback = terminalBounds ?: overlayBounds,
                                         )
                                     } else null
                                     val screen = if (chat == null && block != null) screens[ThumbnailKey(host.id, sid, block)] else null
@@ -293,7 +312,10 @@ internal fun TabOverview(
                                         windowTitle(window, meta), meta, workingTitleColor(workingPane),
                                         screen.takeUnless { active && selecting }, chat, cardGrid, active, interactive,
                                         onPreviewPositioned = { if (active) currentPreview = it },
-                                        hidePreview = zoom?.selecting == true && exit?.target == target,
+                                        hidePreview = zoom?.let {
+                                            if (it.selecting) exit?.target == target
+                                            else it.chat != null && it.card != null && active
+                                        } == true,
                                         onClick = { bounds ->
                                             if (exit == null) {
                                                 val preview = when {
@@ -453,32 +475,7 @@ private data class OverviewExit(
     val selecting get() = preview != null || chat != null
 }
 
-internal data class OverviewChat(val state: ChatFeedState, val working: Boolean)
-
-@Composable
-internal fun OverviewChatCanvas(chat: OverviewChat, modifier: Modifier = Modifier) {
-    // Measure text as on a phone, not at the miniature card's width. Keep the live edge at the bottom.
-    Layout(
-        modifier = modifier.fillMaxSize().background(ChatLook.panel).testTag("overview-chat-thumbnail"),
-        content = { ChatThumbnailTranscript(chat.state, chat.working, Modifier.fillMaxSize()) },
-    ) { measurables, constraints ->
-        val width = 400.dp.roundToPx()
-        val height = 640.dp.roundToPx()
-        val child = measurables.single().measure(Constraints.fixed(width, height))
-        val scale = minOf(constraints.maxWidth.toFloat() / width, constraints.maxHeight.toFloat() / height)
-        layout(constraints.maxWidth, constraints.maxHeight) {
-            val x = ((constraints.maxWidth - width * scale) / 2).roundToInt()
-            val y = (constraints.maxHeight - height * scale).roundToInt()
-            child.placeWithLayer(x, y) {
-                transformOrigin = TransformOrigin(0f, 0f)
-                scaleX = scale
-                scaleY = scale
-            }
-        }
-    }
-}
-
-private data class OverviewZoom(
+internal data class OverviewZoom(
     val full: Rect,
     val card: Rect?,
     val snapshot: ImageBitmap?,
@@ -486,6 +483,7 @@ private data class OverviewZoom(
     val preview: PanePreview?,
     val selecting: Boolean,
     val chat: OverviewChat?,
+    val activeCard: Boolean = false,
 )
 
 private fun View.overviewBounds(): Rect? {
@@ -508,7 +506,7 @@ internal fun overviewZoomScale(source: Size, frame: Size): Float =
     maxOf(frame.width / source.width, frame.height / source.height)
 
 @Composable
-private fun OverviewZoomLayer(zoom: OverviewZoom, grid: TerminalGrid, progress: () -> Float) {
+internal fun OverviewZoomLayer(zoom: OverviewZoom, grid: TerminalGrid, progress: () -> Float) {
     val base = if (zoom.selecting) zoom.card ?: zoom.full else zoom.full
     val small = zoom.card ?: Rect(
         zoom.full.center - Offset(zoom.full.width, zoom.full.height) * 0.35f,
@@ -531,7 +529,20 @@ private fun OverviewZoomLayer(zoom: OverviewZoom, grid: TerminalGrid, progress: 
             alpha = if (!zoom.selecting && zoom.card == null) 1f - progress() else 1f
         }.background(Rex.surface),
         content = {
-            if (zoom.chat != null) OverviewChatCanvas(zoom.chat) else {
+            if (zoom.chat != null) Box {
+                OverviewChatCanvas(zoom.chat)
+                if (zoom.activeCard && zoom.card != null) Box(Modifier.matchParentSize().drawWithCache {
+                    onDrawBehind {
+                        val fraction = progress()
+                        if (fraction > 0f) {
+                            val width = 2.dp.toPx() * fraction
+                            val radius = (20.dp.toPx() * fraction - width / 2).coerceAtLeast(0f)
+                            drawRoundRect(Color.White, Offset(width / 2, width / 2), Size(size.width - width, size.height - width),
+                                CornerRadius(radius), alpha = fraction, style = Stroke(width))
+                        }
+                    }
+                })
+            } else {
                 Box {
                     zoom.snapshot?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
                     zoom.thumbnail?.let { TabThumbnailCanvas(it, Modifier.fillMaxSize(), grid, fitToCard = true) }

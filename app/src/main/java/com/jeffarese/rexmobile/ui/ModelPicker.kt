@@ -143,10 +143,11 @@ internal fun ModelPicker(
     enabled: Boolean,
     onCommand: (String) -> Unit,
     compact: Boolean,
+    readOnly: Boolean = false,
 ) {
     var open by picker::sheetOpen
     var effortPage by remember { mutableStateOf(false) }
-    LaunchedEffect(enabled) { if (!enabled) open = false }
+    if (!readOnly) LaunchedEffect(enabled) { if (!enabled) open = false }
     // As in the Claude app, the effort is muted after the model's name.
     val label = buildAnnotatedString {
         append(picker.model ?: if (picker.effort == null) "Model" else "")
@@ -159,13 +160,13 @@ internal fun ModelPicker(
         label,
         modifier = Modifier.alpha(if (enabled) 1f else 0.4f)
             .clip(RoundedCornerShape(50)).background(ChatLook.composerButton)
-            .clickable(enabled = enabled, role = Role.Button, onClickLabel = "Select model") {
+            .then(if (readOnly) Modifier else Modifier.clickable(enabled = enabled, role = Role.Button, onClickLabel = "Select model") {
                 effortPage = false
                 open = true
-            }.padding(horizontal = 12.dp, vertical = if (compact) 4.dp else 8.dp),
+            }).padding(horizontal = 12.dp, vertical = if (compact) 4.dp else 8.dp),
         color = ChatLook.text, fontSize = if (compact) 12.sp else 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
     )
-    if (open && enabled) {
+    if (!readOnly && open && enabled) {
         ModalBottomSheet(
             onDismissRequest = { open = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),

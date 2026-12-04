@@ -321,7 +321,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawChip(
 internal fun ChatCodeBlock(language: String, text: String, modifier: Modifier = Modifier, raw: Boolean = false) {
     val context = LocalContext.current
     val readOnly = LocalReadOnlyMarkdown.current
-    var wide by remember(raw) { mutableStateOf(raw && !readOnly) }
+    var wide by remember(raw) { mutableStateOf(raw) }
     val highlighted = remember(text, raw) { if (raw) AnnotatedString(text) else highlightCode(text) }
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(ChatLook.codeBody)) {
         Row(
@@ -330,22 +330,20 @@ internal fun ChatCodeBlock(language: String, text: String, modifier: Modifier = 
         ) {
             Text(language.ifBlank { "Text" }.replaceFirstChar { it.uppercase() }, Modifier.weight(1f),
                 color = ChatLook.icon, fontSize = 14.sp)
-            if (!readOnly) {
-                CodeHeaderIcon(Icons.Outlined.ContentCopy, "Copy code") { copyText(context, text) }
-                CodeHeaderIcon(Icons.Outlined.OpenInFull, if (wide) "Wrap lines" else "Show long lines") { wide = !wide }
-            }
+            CodeHeaderIcon(Icons.Outlined.ContentCopy, "Copy code", if (readOnly) null else { { copyText(context, text) } })
+            CodeHeaderIcon(Icons.Outlined.OpenInFull, if (wide) "Wrap lines" else "Show long lines", if (readOnly) null else { { wide = !wide } })
         }
         val body = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 15.dp)
-        if (wide) Text(highlighted, Modifier.horizontalScroll(rememberScrollState()).then(body), style = ChatLook.code, softWrap = false)
+        if (wide) Text(highlighted, Modifier.horizontalScroll(rememberScrollState(), enabled = !readOnly).then(body), style = ChatLook.code, softWrap = false)
         else Text(highlighted, body, style = ChatLook.code)
     }
 }
 
 @Composable
-private fun CodeHeaderIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
-    Box(Modifier.size(35.dp).roundClickable(label, onClick = onClick),
+private fun CodeHeaderIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: (() -> Unit)?) {
+    Box(Modifier.size(35.dp).then(if (onClick == null) Modifier else Modifier.roundClickable(label, onClick = onClick)),
         contentAlignment = Alignment.Center) {
-        Icon(icon, label, tint = ChatLook.icon, modifier = Modifier.size(15.dp))
+        Icon(icon, label.takeIf { onClick != null }, tint = ChatLook.icon, modifier = Modifier.size(15.dp))
     }
 }
 

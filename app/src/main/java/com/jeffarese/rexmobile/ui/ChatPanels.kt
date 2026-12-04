@@ -3,7 +3,9 @@ package com.jeffarese.rexmobile.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import com.jeffarese.rexmobile.terminal.ScreenInfo
@@ -19,13 +21,15 @@ internal fun ChatBottom(
     picker: ClaudePickerState?,
     pickerEnabled: Boolean,
 ) {
+    val preview = ChatComposerPreview(enabled && !awaitingApproval, working, input.stopEnabled(screen, working),
+        awaitingApproval, screen.claudeSuggestion.takeIf { !working }, picker, pickerEnabled, input.isClaude)
+    SideEffect { pane.preview.composer = preview }
     // Keep the covered terminal's rows stable: resizing it would redraw the live menu we answer.
-    Box(if (awaitingApproval) Modifier.background(ChatLook.panel) else Modifier) {
+    Box(Modifier.onSizeChanged { pane.preview.composerHeight = it.height }
+        .then(if (awaitingApproval) Modifier.background(ChatLook.panel) else Modifier)) {
         Box(if (awaitingApproval) Modifier.alpha(0f).clearAndSetSemantics { } else Modifier) {
-            ChatComposer(pane, enabled && !awaitingApproval, working,
-                input.stopEnabled(screen, working), input::stop, input,
-                suggestion = screen.claudeSuggestion.takeIf { !working },
-                picker = picker, pickerEnabled = pickerEnabled)
+            ChatComposer(pane, preview.enabled, working, preview.stopEnabled, input::stop, input,
+                suggestion = preview.suggestion, picker = picker, pickerEnabled = pickerEnabled)
         }
     }
 }

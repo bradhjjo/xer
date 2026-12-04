@@ -328,10 +328,12 @@ private fun cameraUri(context: android.content.Context, file: File): Uri =
 internal fun AttachmentChips(
     draft: ChatAttachmentDraft,
     enabled: Boolean,
+    readOnly: Boolean = false,
     loadThumbnail: suspend (ContentResolver, Uri) -> ImageBitmap? = ::attachmentThumbnail,
 ) {
     if (draft.files.isEmpty()) return
-    LazyRow(Modifier.fillMaxWidth().padding(bottom = 5.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    LazyRow(Modifier.fillMaxWidth().padding(bottom = 5.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
+        userScrollEnabled = !readOnly) {
         items(draft.files, key = ChatAttachment::chipKey) { attachment ->
             val context = LocalContext.current
             val thumbnail by produceState<ImageBitmap?>(null, attachment) {
@@ -346,9 +348,9 @@ internal fun AttachmentChips(
                     Text(attachment.name, color = ChatLook.text, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(Formatter.formatFileSize(context, attachment.size), color = ChatLook.composerHint, fontSize = 11.sp)
                 }
-                Box(Modifier.size(32.dp).clickable(enabled = enabled && !draft.uploading && !draft.picking,
-                    onClickLabel = "Remove ${attachment.name}") { draft.remove(attachment) }, contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.Close, "Remove ${attachment.name}", Modifier.size(16.dp), tint = ChatLook.text)
+                Box(Modifier.size(32.dp).then(if (readOnly) Modifier else Modifier.clickable(enabled = enabled && !draft.uploading && !draft.picking,
+                    onClickLabel = "Remove ${attachment.name}") { draft.remove(attachment) }), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.Close, if (readOnly) null else "Remove ${attachment.name}", Modifier.size(16.dp), tint = ChatLook.text)
                 }
             }
         }

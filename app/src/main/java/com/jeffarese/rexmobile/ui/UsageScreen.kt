@@ -57,6 +57,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -214,7 +215,7 @@ fun UsagePage(model: AppModel, onBack: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun HeadroomContent(usage: MergedUsage, now: Long) {
+internal fun HeadroomContent(usage: MergedUsage, now: Long) {
     var detail by remember { mutableStateOf<Pair<String, UsageAccount>?>(null) }
     val left = { a: UsageAccount -> a.binding(now)?.let { 100 - shown(it, now) } }
 
@@ -287,7 +288,7 @@ private fun HeadroomContent(usage: MergedUsage, now: Long) {
         accounts.chunked(2).forEach { pair ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 pair.forEach { account ->
-                    RingTile(account, usage.agentsOf(account), now, Modifier.weight(1f)) {
+                    RingTile(provider.id, account, usage.agentsOf(account), now, Modifier.weight(1f)) {
                         detail = provider.id to account
                     }
                 }
@@ -512,8 +513,33 @@ private fun AgentTable(usage: MergedUsage, now: Long, onAccount: (UsageAccount) 
 }
 
 @Composable
-private fun RingTile(account: UsageAccount, agents: List<HostUsageAgent>, now: Long, modifier: Modifier, onClick: () -> Unit) {
-    if (account.profile != null) return PoolTile(account, agents, now, modifier, onClick)
+private fun UsageTileHeader(providerId: String, account: UsageAccount, agents: List<HostUsageAgent>) {
+    val programs = if (providerId == "claude") listOf("claude") else
+        agents.map { it.agent.program }.distinct().ifEmpty { listOf(providerId) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                programs.forEach { program ->
+                    ProgramIcon(program, size = 18.dp, modifier = Modifier.testTag("usage-tile-icon:$program"))
+                }
+            }
+            Spacer(Modifier.width(5.dp))
+            Text(
+                account.profile ?: account.plan.orEmpty(), color = Rex.textDim, fontSize = 12.sp,
+                fontFamily = if (account.profile != null) Rex.mono else null,
+                modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (account.active) {
+            Spacer(Modifier.width(4.dp))
+            Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(Rex.unseen))
+        }
+    }
+}
+
+@Composable
+private fun RingTile(providerId: String, account: UsageAccount, agents: List<HostUsageAgent>, now: Long, modifier: Modifier, onClick: () -> Unit) {
+    if (account.profile != null) return PoolTile(providerId, account, agents, now, modifier, onClick)
     val error = account.isError
     val five = if (error) null else account.windows.find { it.id == "5h" }?.let { shown(it, now) }
     val credits = if (error || !account.creditsOnly) null else account.spend
@@ -523,13 +549,7 @@ private fun RingTile(account: UsageAccount, agents: List<HostUsageAgent>, now: L
         modifier.clip(RoundedCornerShape(18.dp)).background(Rex.surface).clickable(onClick = onClick).padding(14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                account.plan.orEmpty(), color = Rex.textDim, fontSize = 12.sp, modifier = Modifier.weight(1f),
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-            if (account.active) Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(Rex.unseen))
-        }
+        UsageTileHeader(providerId, account, agents)
         Box(Modifier.padding(vertical = 8.dp).size(96.dp), contentAlignment = Alignment.Center) {
             Rings(week, five)
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -549,11 +569,6 @@ private fun RingTile(account: UsageAccount, agents: List<HostUsageAgent>, now: L
                 color = Rex.textFaint, fontSize = 11.sp, fontFamily = Rex.mono,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-        }
-        val tileAgents = agents.distinctBy { it.agent.program }
-        if (tileAgents.isNotEmpty()) {
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { tileAgents.forEach { ProgramIcon(it.agent.program, size = 20.dp) } }
         }
     }
 }
@@ -581,17 +596,14 @@ private fun Rings(outer: Int?, inner: Int?, statusColor: Color? = null) {
 
 /** An agy profile: a full ring, green while it has quota and red until it comes back, as agy reports no percentage. */
 @Composable
-private fun PoolTile(account: UsageAccount, agents: List<HostUsageAgent>, now: Long, modifier: Modifier, onClick: () -> Unit) {
+private fun PoolTile(providerId: String, account: UsageAccount, agents: List<HostUsageAgent>, now: Long, modifier: Modifier, onClick: () -> Unit) {
     val error = account.isError
     val out = account.out(now)
     Column(
         modifier.clip(RoundedCornerShape(18.dp)).background(Rex.surface).clickable(onClick = onClick).padding(14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(account.profile.orEmpty(), color = Rex.textDim, fontSize = 12.sp, fontFamily = Rex.mono, modifier = Modifier.weight(1f))
-            if (account.active) Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(Rex.unseen))
-        }
+        UsageTileHeader(providerId, account, agents)
         Box(Modifier.padding(vertical = 8.dp).size(96.dp), contentAlignment = Alignment.Center) {
             if (error) {
                 Rings(null, null)
@@ -619,10 +631,5 @@ private fun PoolTile(account: UsageAccount, agents: List<HostUsageAgent>, now: L
             color = if (error) Rex.error else Rex.textFaint, fontSize = 11.sp, fontFamily = Rex.mono,
             maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
-        val tileAgents = agents.distinctBy { it.agent.program }
-        if (tileAgents.isNotEmpty()) {
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { tileAgents.forEach { ProgramIcon(it.agent.program, size = 20.dp) } }
-        }
     }
 }
