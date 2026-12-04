@@ -966,14 +966,14 @@ internal fun ChatComposer(
     // One Escape per Stop tap: the button stays dimmed until the interrupted turn ends or the guard
     // lapses, so a second tap can't pull Claude Code's queued message back into the terminal.
     if (!readOnly) LaunchedEffect(pane.stopSentAt, working) {
+        if (!pane.stopGuardActive) return@LaunchedEffect
         val sentAt = pane.stopSentAt
-        if (sentAt == 0L) return@LaunchedEffect
         if (!working) {
-            pane.stopSentAt = 0L
+            pane.clearStopGuardIfCurrent(sentAt)
             return@LaunchedEffect
         }
         delay((sentAt + STOP_GUARD_MS - SystemClock.uptimeMillis()).coerceAtLeast(0))
-        if (pane.stopSentAt == sentAt) pane.stopSentAt = 0L
+        pane.clearStopGuardIfCurrent(sentAt)
     }
     val voice = if (readOnly) null else rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val heard = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
@@ -1280,7 +1280,7 @@ internal class ChatPaneInput(
 
     /** Whether Stop can send now: the pane can take an interrupt and no Escape is still settling. */
     fun stopEnabled(screen: ScreenInfo, working: Boolean): Boolean =
-        working && pane?.stopSentAt == 0L && canStop(screen)
+        working && pane?.stopGuardActive == false && canStop(screen)
 
     fun canStop(screen: ScreenInfo): Boolean {
         if (!acceptsInput || paneSwitch.inputBlocked || pane?.shown != true ||
@@ -1296,15 +1296,18 @@ internal class ChatPaneInput(
         val remote = terminal ?: return
         val chat = pane ?: return
         // A tap already in flight when the first Escape went out must not send another.
-        if (chat.stopSentAt != 0L) return
+        if (chat.stopGuardActive) return
         if (!canStop(remote.screenInfo.value)) return
-        val emulator = remote.session.emulator ?: return
+        if (!canInterruptCurrentFrame(remote)) return
+        controls.interrupt()
+        chat.markStopSent(SystemClock.uptimeMillis())
+    }
+
+    private fun canInterruptCurrentFrame(remote: RemoteTerminal): Boolean {
+        val emulator = remote.session.emulator ?: return false
         val screen = ScreenReader.read(emulator)
         val state = conn.state.value.blocks[remote.blockId]?.status?.state
-        if (screen.prompt == null && screen.survey == null && agentWorking(true, state, screen.interruptible)) {
-            controls.interrupt()
-            chat.stopSentAt = SystemClock.uptimeMillis()
-        }
+        return screen.prompt == null && screen.survey == null && agentWorking(true, state, screen.interruptible)
     }
 }
 
