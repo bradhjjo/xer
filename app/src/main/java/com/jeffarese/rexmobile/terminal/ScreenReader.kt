@@ -81,14 +81,14 @@ object ScreenReader {
      * its top, so they are only read while it is still there.
      */
     private fun fyiAbove(emulator: TerminalEmulator, visible: List<String>): FyiNote? {
-        val rows = visible.map(::Row)
+        val rows = visible.map(::ScreenRow)
         val box = inputBox(rows, rows.indexOfLast { !it.blank }) ?: return null
         if (panelBottom(rows, box.first, emulator.mColumns)?.second == null) return null
         val screen = emulator.screen
         val extra = minOf(screen.activeTranscriptRows, MAX_NOTE_ROWS)
         if (extra == 0) return null
         val lines = List(extra) { k -> screen.getSelectedText(0, k - extra, emulator.mColumns - 1, k - extra).trimEnd() } + visible
-        val all = lines.map(::Row)
+        val all = lines.map(::ScreenRow)
         return fyiOf(lines, all, box.first + extra, emulator.mColumns, trustFrom = extra) { row, index -> styleAt(emulator, row - extra, index) }
             ?.let { it.copy(screenRow = it.screenRow - extra) }
     }
@@ -100,7 +100,7 @@ object ScreenReader {
      * @param style the style of the cell that holds character [index] of row [row], when known.
      */
     private fun read(lines: List<String>, cursorRow: Int, cursorLine: String?, columns: Int, style: ((row: Int, index: Int) -> Long)?): ScreenInfo {
-        val rows = lines.map(::Row)
+        val rows = lines.map(::ScreenRow)
         val end = rows.indexOfLast { !it.blank }
         if (end < 0) return ScreenInfo()
         val box = inputBox(rows, end)
@@ -163,7 +163,7 @@ object ScreenReader {
         if (emulator.isCursorEnabled) claudeComposerMarkerFloor(visibleLines(emulator), emulator.cursorRow) else null
 
     internal fun claudeComposerMarkerFloor(lines: List<String>, cursorRow: Int): java.math.BigInteger? {
-        val rows = lines.map(::Row)
+        val rows = lines.map(::ScreenRow)
         val box = inputBox(rows, rows.indexOfLast { !it.blank }) ?: return null
         if (cursorRow <= box.first || cursorRow >= box.last) return null
         // Ignore wrap/indent whitespace so a marker split across composer rows still counts.
@@ -191,12 +191,12 @@ object ScreenReader {
         "to exit", "to go back", "to amend", "to toggle", "to submit", "↑/↓", "↑↓",
     )
 
-    private class Item(val number: Int?, val selected: Boolean, val textCol: Int, text: String, first: Row, firstRow: Int) {
+    private class Item(val number: Int?, val selected: Boolean, val textCol: Int, text: String, first: ScreenRow, firstRow: Int) {
         val checked: Boolean?
         val labelCol: Int
         val label = StringBuilder()
         var detail: StringBuilder? = null
-        var lastLine: Row = first
+        var lastLine: ScreenRow = first
         /** The screen row of [lastLine]. */
         var lastRow: Int = firstRow
 
@@ -210,7 +210,7 @@ object ScreenReader {
         fun toOption() = PromptOption(number, label.toString(), detail?.toString(), selected, checked)
     }
 
-    private fun readMenu(rows: List<Row>, style: ((row: Int, index: Int) -> Long)?): ScreenPrompt? {
+    private fun readMenu(rows: List<ScreenRow>, style: ((row: Int, index: Int) -> Long)?): ScreenPrompt? {
         val lastIdx = rows.indexOfLast { OPTION.matches(it.text) }
         if (lastIdx < 0) return null
         val last = OPTION.find(rows[lastIdx].text)!!
@@ -339,7 +339,7 @@ object ScreenReader {
     private const val MAX_PARAGRAPHS = 12
 
     /** One of Claude's questions from its paragraphs, nearest first: in order, each joined where it wrapped, a line apart. */
-    private fun wholeQuestion(rows: List<Row>, paragraphs: List<IntRange>, width: Int): String? =
+    private fun wholeQuestion(rows: List<ScreenRow>, paragraphs: List<IntRange>, width: Int): String? =
         paragraphs.asReversed().joinToString("\n") { paragraphText(rows, it, width) }.ifBlank { null }
 
     // ---- Claude Code's AskUserQuestion ----
@@ -352,7 +352,7 @@ object ScreenReader {
     private const val MAX_TABS_UP = 30
 
     /** The row of the tabs over the question whose options start at [first], under the rule Claude draws over the question. */
-    private fun tabsAbove(rows: List<Row>, first: Int): Int? {
+    private fun tabsAbove(rows: List<ScreenRow>, first: Int): Int? {
         for (i in first - 1 downTo maxOf(0, first - MAX_TABS_UP)) {
             if (rows[i].rule) return null
             if (tabParts(rows[i].text) != null) return i
@@ -401,9 +401,9 @@ object ScreenReader {
     }
 
     /** The review on the Submit tab, in rows [from] until [until]: "● " and a question, then "→ " and its answer. */
-    private fun reviewIn(rows: List<Row>, from: Int, until: Int, width: Int): List<ReviewedAnswer> {
+    private fun reviewIn(rows: List<ScreenRow>, from: Int, until: Int, width: Int): List<ReviewedAnswer> {
         val out = mutableListOf<Pair<StringBuilder, StringBuilder?>>()
-        var prev: Row? = null
+        var prev: ScreenRow? = null
         for (k in from until until) {
             val r = rows[k]
             val t = r.text.trim()
@@ -443,7 +443,7 @@ object ScreenReader {
      * goes with the option whose number is on the nearest line, the one above on a tie. While "Chat
      * about this" is highlighted, the option highlighted last keeps its marker, as its preview stays.
      */
-    private fun readPreviewQuestion(lines: List<String>, rows: List<Row>, style: ((row: Int, index: Int) -> Long)?): ScreenPrompt? {
+    private fun readPreviewQuestion(lines: List<String>, rows: List<ScreenRow>, style: ((row: Int, index: Int) -> Long)?): ScreenPrompt? {
         val top = lines.indexOfLast { PREVIEW_TOP.containsMatchIn(it) }
         if (top < 0) return null
         val col = PREVIEW_TOP.find(lines[top])!!.groups[2]!!.range.first
@@ -537,36 +537,13 @@ object ScreenReader {
         )
     }
 
-    /**
-     * The colour and the dim and italic effects of a cell's style: what sets a description apart
-     * from a label, where bold or underline may only mark a word inside one.
-     */
-    private fun look(style: Long): Long =
-        TextStyle.decodeForeColor(style).toLong() shl 32 or
-            (TextStyle.decodeEffect(style) and (TextStyle.CHARACTER_ATTRIBUTE_DIM or TextStyle.CHARACTER_ATTRIBUTE_ITALIC)).toLong()
-
-    private fun markedTextCol(r: Row) = MARKED.find(r.text)?.groups?.get(2)?.range?.first ?: -1
-
-    /** True if [next] carries on [prev]'s text, because prev had no room left for next's first word. */
-    private fun wraps(prev: Row, next: Row, width: Int): Boolean {
-        val room = (prev.limit ?: width) - prev.text.length
-        return next.text.trimStart().substringBefore(' ').length + 1 > room
-    }
-
-    /** Joins a wrapped line, without a space where a word too long for the line was broken. */
-    private fun join(sb: StringBuilder, prev: Row, next: Row, width: Int) {
-        val text = next.text.trim()
-        val full = prev.text.length >= (prev.limit ?: width)
-        val broken = full && sb.toString().substringAfterLast(' ').length + text.substringBefore(' ').length > (prev.limit ?: width) - next.indent
-        if (!broken) sb.append(' ')
-        sb.append(text)
-    }
+    private fun markedTextCol(r: ScreenRow) = MARKED.find(r.text)?.groups?.get(2)?.range?.first ?: -1
 
     /**
      * Up to [max] paragraphs above row [first], nearest first, as row ranges. They stop at a rule, or
      * at more than two blank rows in a row.
      */
-    private fun paragraphsAbove(rows: List<Row>, first: Int, max: Int = 4): List<IntRange> {
+    private fun paragraphsAbove(rows: List<ScreenRow>, first: Int, max: Int = 4): List<IntRange> {
         val out = mutableListOf<IntRange>()
         var i = first - 1
         while (out.size < max) {
@@ -581,7 +558,7 @@ object ScreenReader {
     }
 
     /** A paragraph's rows as one line, joined where they wrapped. */
-    private fun paragraphText(rows: List<Row>, range: IntRange, width: Int): String {
+    private fun paragraphText(rows: List<ScreenRow>, range: IntRange, width: Int): String {
         val sb = StringBuilder(rows[range.first].text.trim())
         for (k in range.first + 1..range.last) join(sb, rows[k - 1], rows[k], width)
         return sb.toString()
@@ -592,7 +569,7 @@ object ScreenReader {
      * that has no question mark, as the folder-trust dialog's "Security guide" link, it is the nearest
      * sentence a few paragraphs up that ends in one.
      */
-    private fun questionIn(rows: List<Row>, above: List<IntRange>, width: Int): String? {
+    private fun questionIn(rows: List<ScreenRow>, above: List<IntRange>, width: Int): String? {
         val nearest = above.firstOrNull() ?: return null
         val direct = (maxOf(nearest.first, nearest.last - 2)..nearest.last).joinToString(" ") { rows[it].text.trim() }
         if ('?' in direct) return direct
@@ -613,7 +590,7 @@ object ScreenReader {
      * [MAX_CONTEXT] lines in all. The tip and Claude's description of a command are left out. Empty
      * for a dialog without dashed rules above its question, such as AskUserQuestion's.
      */
-    private fun contextAbove(rows: List<Row>, question: Int, width: Int): Pair<List<String>, Boolean>? {
+    private fun contextAbove(rows: List<ScreenRow>, question: Int, width: Int): Pair<List<String>, Boolean>? {
         var i = question - 1
         while (i >= 0 && rows[i].blank) i--
         if (i < 0 || !rows[i].dashed) return null
@@ -636,7 +613,7 @@ object ScreenReader {
     private const val MAX_CONTEXT = 6
 
     /** The lines of [range] with each wrapped line joined back together, blank rows left out. */
-    private fun logicalLines(rows: List<Row>, range: IntRange, width: Int): List<String> {
+    private fun logicalLines(rows: List<ScreenRow>, range: IntRange, width: Int): List<String> {
         val out = mutableListOf<StringBuilder>()
         var open = false
         for (k in range) {
@@ -657,12 +634,12 @@ object ScreenReader {
     private val QUESTION_OVERFLOW = Regex("""^↑ [1-9][0-9]* more lines?$""")
 
     /** True if [tail], what is below a menu, holds nothing but key hints such as "Esc to cancel", wrapped or not. */
-    private fun onlyHints(tail: List<Row>, width: Int, allowQuestionOverflow: Boolean = false): Boolean {
+    private fun onlyHints(tail: List<ScreenRow>, width: Int, allowQuestionOverflow: Boolean = false): Boolean {
         // Claude can draw this status before or after the key hints in a short question menu.
         // Never exempt it from the tail check for a permission prompt or another numbered menu.
         val overflow = if (allowQuestionOverflow) tail.singleOrNull { QUESTION_OVERFLOW.matches(it.text.trim()) } else null
         if (tail.count { !it.blank && !it.rule && it !== overflow } > 4) return false
-        var prev: Row? = null
+        var prev: ScreenRow? = null
         for (r in tail) {
             if (r === overflow || r.blank || r.rule) {
                 prev = null
@@ -715,7 +692,7 @@ object ScreenReader {
      * The first row inside starts with ❯ and the rest of a long message is indented after it, as
      * the note the "You should know" plugin puts there for "Chat in main session" is.
      */
-    private fun inputBox(rows: List<Row>, end: Int): IntRange? {
+    private fun inputBox(rows: List<ScreenRow>, end: Int): IntRange? {
         val close = (end downTo maxOf(0, end - 6)).firstOrNull { rows[it].rule }
             ?: slashMenuTop(rows, end)?.let { it - 1 }?.takeIf { it >= 0 && rows[it].rule } ?: return null
         for (i in close - 1 downTo maxOf(0, close - MAX_INPUT_ROWS)) {
@@ -740,7 +717,7 @@ object ScreenReader {
      * `/command` is completing, or null if the rows ending at [end] aren't that menu. Every row is
      * indented, and the highlighted command starts with ❯.
      */
-    private fun slashMenuTop(rows: List<Row>, end: Int): Int? {
+    private fun slashMenuTop(rows: List<ScreenRow>, end: Int): Int? {
         var top = end
         while (top - 1 >= maxOf(0, end - MAX_MENU_ROWS) && !rows[top - 1].blank && rows[top - 1].indent >= 2) top--
         if (top == 0 || !SLASH_MENU_TOP.matches(rows[top].text)) return null
@@ -752,7 +729,7 @@ object ScreenReader {
      * that closes it. Claude dims the suggestion it shows in an empty box, so dimmed characters
      * don't count; without styles, every character does.
      */
-    private fun inputOf(rows: List<Row>, box: IntRange, style: ((row: Int, index: Int) -> Long)?): String {
+    private fun inputOf(rows: List<ScreenRow>, box: IntRange, style: ((row: Int, index: Int) -> Long)?): String {
         val first = box.first + 1
         val close = box.last
         val prompt = rows[first].text.indexOf('❯')
@@ -770,7 +747,7 @@ object ScreenReader {
      * The dimmed text in Claude Code's input box when nothing is typed: its suggested next prompt. Not its
      * usage hints, such as `Try "edit <filepath> to..."`, which aren't something to send.
      */
-    private fun suggestionOf(rows: List<Row>, box: IntRange, style: ((row: Int, index: Int) -> Long)?): String? {
+    private fun suggestionOf(rows: List<ScreenRow>, box: IntRange, style: ((row: Int, index: Int) -> Long)?): String? {
         if (style == null) return null
         val first = box.first + 1
         val prompt = rows[first].text.indexOf('❯')
@@ -818,7 +795,7 @@ object ScreenReader {
      * @param trustFrom the first of [lines] that shows the panel as it is now, unless it is scrolled to its top.
      */
     private fun fyiOf(
-        lines: List<String>, rows: List<Row>, box: Int, columns: Int, trustFrom: Int = 0, style: ((row: Int, index: Int) -> Long)?,
+        lines: List<String>, rows: List<ScreenRow>, box: Int, columns: Int, trustFrom: Int = 0, style: ((row: Int, index: Int) -> Long)?,
     ): FyiNote? {
         val (last, cue) = panelBottom(rows, box, columns) ?: return null
         val bottom = if (cue != null) last - 1 else last
@@ -848,8 +825,8 @@ object ScreenReader {
      * lines end a column or two short of the screen's edge, past any of the panel's rows: at phone
      * width, they may start further left than they end short of it.
      */
-    private fun panelBottom(rows: List<Row>, box: Int, columns: Int): Pair<Int, MatchResult?>? {
-        val notPanel = { r: Row -> r.blank || r.rightAligned || r.text.length > columns - NOTE_MARGIN || ClaudeFooter.isEffortBadge(r.text) }
+    private fun panelBottom(rows: List<ScreenRow>, box: Int, columns: Int): Pair<Int, MatchResult?>? {
+        val notPanel = { r: ScreenRow -> r.blank || r.rightAligned || r.text.length > columns - NOTE_MARGIN || ClaudeFooter.isEffortBadge(r.text) }
         var bottom = box - 1
         while (bottom >= 0 && notPanel(rows[bottom])) bottom--
         if (bottom < 0) return null
@@ -935,7 +912,7 @@ object ScreenReader {
             while (rows[k]!!.actions.isEmpty() && k + 1 < end) {
                 val next = rows[k + 1] ?: break
                 if (next.text.isBlank() || next.bold == true || next.sketch == true || !next.text.startsWith("  ")) break
-                join(sb, Row(rows[k]!!.text), Row(next.text), width)
+                join(sb, ScreenRow(rows[k]!!.text), ScreenRow(next.text), width)
                 k++
             }
             for (i in head..k) rows[i]!!.actions.forEach { actionRows[it] = i }
@@ -983,7 +960,7 @@ object ScreenReader {
                 }
                 else -> {
                     val p = paragraph
-                    if (p != null && prev != null && wraps(Row(prev.text), Row(r.text), width)) join(p, Row(prev.text), Row(r.text), width)
+                    if (p != null && prev != null && wraps(ScreenRow(prev.text), ScreenRow(r.text), width)) join(p, ScreenRow(prev.text), ScreenRow(r.text), width)
                     else {
                         close()
                         paragraph = StringBuilder(r.text.trim())
@@ -1006,7 +983,7 @@ object ScreenReader {
         val text = rows[i]!!.text
         val next = rows.getOrNull(i + 1)
         val startsCard = rows.getOrNull(i - 1)?.text?.isBlank() == true
-        return startsCard && next != null && next.text.isNotBlank() && !wraps(Row(text), Row(next.text), width) &&
+        return startsCard && next != null && next.text.isNotBlank() && !wraps(ScreenRow(text), ScreenRow(next.text), width) &&
             text.trimEnd().last() !in ".,;:!?)\"'…"
     }
 
@@ -1031,7 +1008,7 @@ object ScreenReader {
      *
      * @param under the row the survey sits over: the panel's first, or the rule over the input box.
      */
-    private fun surveyOf(rows: List<Row>, under: Int, style: ((row: Int, index: Int) -> Long)?): ClaudeSurvey? {
+    private fun surveyOf(rows: List<ScreenRow>, under: Int, style: ((row: Int, index: Int) -> Long)?): ClaudeSurvey? {
         var last = under - 1
         while (last >= 0 && rows[last].let { it.blank || it.indent >= HINT_INDENT || ClaudeFooter.isEffortBadge(it.text) }) last--
         if (last < 1) return null
@@ -1058,46 +1035,5 @@ object ScreenReader {
         if (keys.size < 2 || keys.first() != 2) return null
         val answers = keys.mapIndexed { n, at -> SurveyAnswer(line[at], line.substring(at + 3, keys.getOrNull(n + 1) ?: line.length).trim()) }
         return answers.takeIf { a -> a.none { it.label.isEmpty() } && a.distinctBy { it.key }.size == a.size }
-    }
-
-    // ---- Lines ----
-
-    private const val VERTICAL = "│┃║╎╏┆┇┊┋"
-    private const val RULE = "─━═╌╍┄┅┈┉-–—╭╮╯╰┌┐└┘├┤┬┴┼╔╗╚╝▔▁ "
-    private const val DASHED = "╌╍┄┅┈┉ "
-
-    /** A screen line with any box border and no-break spaces turned into spaces. */
-    private class Row(raw: String) {
-        val text: String
-        /** The column of the line's right-hand border, if it had one. */
-        val limit: Int?
-
-        init {
-            val chars = raw.replace(' ', ' ').toCharArray()
-            val first = chars.indexOfFirst { it != ' ' }
-            var right: Int? = null
-            if (first >= 0 && chars[first] in VERTICAL) {
-                chars[first] = ' '
-                val last = chars.indexOfLast { it != ' ' }
-                if (last > first && chars[last] in VERTICAL) {
-                    chars[last] = ' '
-                    right = last - 1
-                }
-            }
-            text = String(chars).trimEnd()
-            limit = right
-        }
-
-        val blank = text.isEmpty()
-        val indent = text.indexOfFirst { it != ' ' }
-        val rule = text.trim().let { t -> t.length >= 3 && t.all { it in RULE } }
-        /** A rule with a title in it, such as Claude Code's input box with the session's name: "──── Fix the build ─". */
-        val titledRule = !rule && text.trim().let { t ->
-            t.length >= 6 && t.first() in RULE && t.last() in RULE && t.count { it in RULE } * 2 >= t.length
-        }
-        /** Text pushed to the right: more space before it than text, as Claude's hints over its input box. */
-        val rightAligned = !blank && indent >= 8 && indent * 2 >= text.length
-        /** A dashed rule, such as the ones Claude Code draws around a command or a file's text. */
-        val dashed = rule && text.trim().all { it in DASHED }
     }
 }
