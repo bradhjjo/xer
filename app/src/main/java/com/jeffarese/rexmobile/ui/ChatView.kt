@@ -1218,7 +1218,10 @@ internal fun chatUnavailable(pane: PaneChatState, host: HostConfig, program: Str
     host.chatFeedUrl.isNullOrBlank() -> "Chat is not configured for this host"
     pane.unsupportedFor == (host.chatFeedUrl to program) -> "No supported agent in this pane"
     // The feed is authoritative; a shell or a wrapper can still host a supported agent.
-    program.isNotEmpty() && !isClaude && !program.startsWith("codex") && program != "pi" -> "No supported agent detected"
+    program.isNotEmpty() && !isClaude -> when (agentProgramOf(program)) {
+        AgentProgram.CODEX, AgentProgram.PI -> null
+        else -> "No supported agent detected"
+    }
     else -> null
 }
 
@@ -1234,8 +1237,10 @@ internal fun shouldObserveChatFeed(
 private fun RemoteTerminal.chatInputReady() =
     streamState.value == StreamState.LIVE && !syncing.value && !catchingUp.value && !session.isUpdateHeld
 
-internal fun chatPaneAgent(program: String?): String =
-    (agentProgramOf(program) ?: AgentProgram.CLAUDE).usageId
+internal fun chatPaneAgent(program: String?): String = when (val agent = agentProgramOf(program)) {
+    AgentProgram.PI, AgentProgram.CODEX -> agent.usageId
+    else -> AgentProgram.CLAUDE.usageId
+}
 
 internal class ChatPaneInput(
     private val terminal: RemoteTerminal?,

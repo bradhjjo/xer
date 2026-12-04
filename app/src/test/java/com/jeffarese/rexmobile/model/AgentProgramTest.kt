@@ -1,6 +1,8 @@
 package com.jeffarese.rexmobile.model
 
+import com.jeffarese.rexmobile.ui.PaneChatState
 import com.jeffarese.rexmobile.ui.chatPaneAgent
+import com.jeffarese.rexmobile.ui.chatUnavailable
 import com.jeffarese.rexmobile.ui.displayProgram
 import com.jeffarese.rexmobile.ui.glyphName
 import com.jeffarese.rexmobile.ui.usageAgentId
@@ -28,11 +30,11 @@ class AgentProgramTest {
         Case("Codex", "Codex", null, "codex", chat = "codex"),
         Case("pi", "pi", "pi", "pi", chat = "pi"),
         Case("PI", "pi", null, "pi", chat = "pi"),
-        Case("omp", "omp", "omp", "omp", chat = "omp"),
-        Case("oh-my-pi", "oh-my-pi", "omp", "omp", chat = "omp"),
-        Case("Oh-My-Pi", "oh-my-pi", "omp", "omp", chat = "omp"),
-        Case("agy", "agy", null, "antigravity", chat = "antigravity"),
-        Case("antigravity", "antigravity", "antigravity", "antigravity", chat = "antigravity"),
+        Case("omp", "omp", "omp", "omp"),
+        Case("oh-my-pi", "oh-my-pi", "omp", "omp"),
+        Case("Oh-My-Pi", "oh-my-pi", "omp", "omp"),
+        Case("agy", "agy", null, "antigravity"),
+        Case("antigravity", "antigravity", "antigravity", "antigravity"),
         Case("hermes", "hermes", "hermes", null),
         Case("hermes-agent", "hermes-agent", "hermes", null),
         Case("nvim", "Neovim", "neovim", null),
@@ -57,6 +59,21 @@ class AgentProgramTest {
             for (name in names) assertEquals(name, agent, agentProgramOf(name))
         }
         for (name in listOf("hermes", "", " claude", null)) assertEquals(name, null, agentProgramOf(name))
+    }
+
+    @Test
+    fun chatAvailabilityStillRequiresFeedSupportOrAChatAgent() {
+        val host = HostConfig(label = "Studio", url = "https://studio.test", chatFeedUrl = "https://chat.test")
+        val pane = PaneChatState()
+        for (program in listOf("codex", "codex-cli", "pi", "")) {
+            assertEquals(program, null, chatUnavailable(pane, host, program, isClaude = false))
+        }
+        for (program in listOf("omp", "oh-my-pi", "agy", "antigravity", "zsh")) {
+            assertEquals(program, "No supported agent detected", chatUnavailable(pane, host, program, isClaude = false))
+        }
+        assertEquals(null, chatUnavailable(pane, host, "claude", isClaude = true))
+        pane.unsupportedFor = host.chatFeedUrl to "codex"
+        assertEquals("No supported agent in this pane", chatUnavailable(pane, host, "codex", isClaude = false))
     }
 
     @Test
