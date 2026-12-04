@@ -30,7 +30,6 @@ import androidx.compose.ui.unit.sp
 import com.jeffarese.rexmobile.chat.MergedUsage
 import com.jeffarese.rexmobile.chat.UsageAccount
 import com.jeffarese.rexmobile.chat.hasUsageHost
-import com.jeffarese.rexmobile.model.AgentProgram
 import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.agentProgramOf
 import kotlinx.coroutines.delay
@@ -51,11 +50,7 @@ internal data class AgentGauge(
 )
 
 /** The sidecar's agent id for a pane's program, or null for one it reports no usage for. */
-internal fun usageAgentId(program: String): String? {
-    val agent = agentProgramOf(program) ?: return null
-    // Unlike chat input, usage is reported only for the exact Codex program name.
-    return agent.usageId.takeUnless { agent == AgentProgram.CODEX && program.lowercase() != it }
-}
+internal fun usageAgentId(program: String): String? = agentProgramOf(program)?.usageId
 
 private fun providerOf(agent: String) = when (agent) {
     "claude" -> "claude"

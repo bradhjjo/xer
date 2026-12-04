@@ -1,5 +1,7 @@
 package com.jeffarese.rexmobile.model
 
+import com.jeffarese.rexmobile.ui.programOf
+
 internal enum class AgentProgram(val usageId: String) {
     CLAUDE("claude"),
     CODEX("codex"),
@@ -20,3 +22,5 @@ internal fun agentProgramOf(program: String?): AgentProgram? {
         else -> null
     }
 }
+
+internal fun BlockMeta?.runsClaude(): Boolean = agentProgramOf(programOf(this)) == AgentProgram.CLAUDE

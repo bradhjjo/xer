@@ -1234,15 +1234,8 @@ internal fun shouldObserveChatFeed(
 private fun RemoteTerminal.chatInputReady() =
     streamState.value == StreamState.LIVE && !syncing.value && !catchingUp.value && !session.isUpdateHeld
 
-internal fun chatPaneAgent(program: String?): String {
-    val agent = agentProgramOf(program)
-    return when {
-        // Chat is case-sensitive: only exact pi and lowercase codex prefixes select their readers.
-        agent == AgentProgram.PI && program == agent.usageId -> agent.usageId
-        agent == AgentProgram.CODEX && program?.startsWith(agent.usageId) == true -> agent.usageId
-        else -> AgentProgram.CLAUDE.usageId // The composer defaults to Claude's input handling.
-    }
-}
+internal fun chatPaneAgent(program: String?): String =
+    (agentProgramOf(program) ?: AgentProgram.CLAUDE).usageId
 
 internal class ChatPaneInput(
     private val terminal: RemoteTerminal?,

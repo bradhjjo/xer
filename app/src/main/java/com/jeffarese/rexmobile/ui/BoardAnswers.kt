@@ -42,17 +42,13 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
-import com.jeffarese.rexmobile.model.AgentProgram
 import com.jeffarese.rexmobile.model.AppModel
-import com.jeffarese.rexmobile.model.BlockMeta
 import com.jeffarese.rexmobile.model.Notifier
 import com.jeffarese.rexmobile.model.PanePrompt
 import com.jeffarese.rexmobile.model.PanePrompts
-import com.jeffarese.rexmobile.model.agentProgramOf
+import com.jeffarese.rexmobile.model.runsClaude
 import com.jeffarese.rexmobile.rex.ProgramStatus
 import com.jeffarese.rexmobile.terminal.PromptOption
-
-internal fun readsBoardPrompt(meta: BlockMeta?) = agentProgramOf(programOf(meta)) == AgentProgram.CLAUDE
 
 /**
  * Claude's prompts on the board's Needs you cards, so a card answers as its notification does: a card
@@ -100,7 +96,7 @@ internal class BoardPrompts {
     fun ReadScreens(model: AppModel, board: List<BoardEntry>, online: Set<String>) {
         val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
         val onScreen = lifecycle.isAtLeast(Lifecycle.State.STARTED)
-        board.filter { readsBoardPrompt(it.meta) }.forEach { e ->
+        board.filter { it.meta.runsClaude() }.forEach { e ->
             key(e.key) {
                 val status = e.meta.status
                 val reading = onScreen && e.hostId in online

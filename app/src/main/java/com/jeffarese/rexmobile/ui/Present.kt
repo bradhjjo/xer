@@ -101,17 +101,17 @@ private fun looksLikePrompt(title: String) = title.contains('@') && title.contai
 
 fun displayProgram(meta: BlockMeta?): String {
     val p = programOf(meta)
-    val agent = agentProgramOf(p)
-    // Only these exact names get branded labels; variants and other agents keep their program name.
-    if (agent == AgentProgram.CLAUDE && (p == agent.usageId || p == "claude-code")) return "Claude"
-    if (agent == AgentProgram.CODEX && p == agent.usageId) return "Codex"
-    return when (p) {
-        "nvim" -> "Neovim"
-        "vim" -> "Vim"
-        "python", "python3" -> "Python"
-        "node" -> "Node"
-        "" -> ""
-        else -> p
+    return when (agentProgramOf(p)) {
+        AgentProgram.CLAUDE -> "Claude"
+        AgentProgram.CODEX -> "Codex"
+        else -> when (p) {
+            "nvim" -> "Neovim"
+            "vim" -> "Vim"
+            "python", "python3" -> "Python"
+            "node" -> "Node"
+            "" -> ""
+            else -> p
+        }
     }
 }
 
@@ -175,13 +175,11 @@ private val GLYPH_ALIASES = mapOf(
 )
 
 /** The name of the Rex glyph for [program], as Rex.app picks it: any shell gets its Shell card, others go by name, then alias. */
-internal fun glyphName(program: String): String? {
-    val agent = agentProgramOf(program)
-    return when {
+internal fun glyphName(program: String): String? = when (agentProgramOf(program)) {
+    AgentProgram.CLAUDE -> "claude"
+    AgentProgram.OMP -> "omp"
+    else -> when {
         program in SHELLS -> "terminal"
-        // Only Claude prefixes and OMP aliases get remapped, and glyph names remain case-sensitive.
-        agent == AgentProgram.CLAUDE && program.startsWith(agent.usageId) -> agent.usageId
-        agent == AgentProgram.OMP && program == program.lowercase() -> agent.usageId
         program.startsWith("python") -> "python"
         else -> (GLYPH_ALIASES[program] ?: program).takeIf { it in REX_GLYPHS }
     }
