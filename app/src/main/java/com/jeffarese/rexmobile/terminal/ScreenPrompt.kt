@@ -464,9 +464,9 @@ object ScreenReader {
         val fyi = box?.let { fyiOf(lines, rows, it.first, columns, style = style) }
         return ScreenInfo(
             prompt = readPreviewQuestion(lines, rows, style) ?: readMenu(rows, style) ?: yesNoLine?.let(::readYesNo),
-            claudeMode = footer.firstNotNullOfOrNull(::modeOf),
-            claudeEffort = effortOf(rows.map { it.text }, bottom, footer),
-            claudeModel = modelOf(rows.map { it.text }, footer),
+            claudeMode = footer.firstNotNullOfOrNull(ClaudeFooter::modeOf),
+            claudeEffort = ClaudeFooter.effortOf(rows.map { it.text }, bottom, footer),
+            claudeModel = ClaudeFooter.modelOf(rows.map { it.text }, footer),
             interruptible = spinner != null || bottom.any { it.contains("esc to interrupt", ignoreCase = true) },
             claudeInput = box?.let { inputOf(rows, it, style) },
             claudeSuggestion = box?.let { suggestionOf(rows, it, style) },
@@ -1039,12 +1039,6 @@ object ScreenReader {
 
     // ---- Claude Code's footer ----
 
-    private val MODE = Regex("""^\s*[⏵⏸⏩▶►⇥]+\s*([a-z][a-z ]{1,30}?) on\b""")
-    private val MODE_HINT = Regex("""^\s*([a-z][a-z ]{1,30}?) on \(shift\+tab to cycle\)""")
-    private val EFFORT_BADGE = Regex("""[○◐◑◒◓●◉◔◕]\s+([a-z]+)\s+·\s+/effort""")
-    private const val LEVELS = "low|medium|high|xhigh|max"
-    private val WITH_EFFORT = Regex("""\bwith ($LEVELS) effort\b""")
-    private val AT_EFFORT = Regex("""@($LEVELS)\b""")
     private val CLAUDE_SHELL_COUNT = Regex("""(?:^| · )(\d+) shells?(?: · |$)""")
     private val CLAUDE_INTERRUPT_HINT = Regex("""(?:^| · )esc to interrupt(?: · |$)""", RegexOption.IGNORE_CASE)
     private val CLAUDE_TURN_DONE = Regex("""^\s*✻ \p{L}+ for .+ · done .*$""")
@@ -1055,36 +1049,6 @@ object ScreenReader {
      * two spaces after a different glyph, and stays when the turn is over.
      */
     private val SPINNER = Regex("""^\s*[·✢✳✶✻✽*] (\p{L}[\p{L}'’-]*…)(?:\s(.*))?$""")
-
-    private fun modeOf(line: String): String? =
-        (MODE.find(line) ?: MODE_HINT.find(line))?.groupValues?.get(1)
-
-    /**
-     * The badge Claude Code shows briefly after a change wins, then the spinner's "thinking with high
-     * effort", then a status line's "Model@high", then the banner at the top.
-     */
-    private fun effortOf(all: List<String>, bottom: List<String>, footer: List<String>): String? =
-        bottom.asReversed().firstNotNullOfOrNull { EFFORT_BADGE.find(it)?.groupValues?.get(1) }
-            ?: bottom.asReversed().firstNotNullOfOrNull { WITH_EFFORT.find(it)?.groupValues?.get(1) }
-            ?: footer.firstNotNullOfOrNull { AT_EFFORT.find(it)?.groupValues?.get(1) }
-            ?: all.asReversed().firstNotNullOfOrNull { WITH_EFFORT.find(it)?.groupValues?.get(1) }
-
-    private const val MODEL_NAME = """(?:Claude\s+)?((?:Opus|Sonnet|Haiku|Fable)(?:\s+\d+(?:\.\d+)*)?)"""
-    private val MODEL_CONFIRMATION = Regex("""^\s*(?:[⎿╰└│]\s*)?Set model to\s+`?$MODEL_NAME\b""", RegexOption.IGNORE_CASE)
-    private val MODEL_STATUS = Regex("""(?:^\s*(?:[│┃]\s*)?(?:Model:\s*)?|[·|│]\s*)$MODEL_NAME(?:\s*\([^)]*context\))?@(?:$LEVELS|auto)\b""", RegexOption.IGNORE_CASE)
-    /** A status line segment such as "· Opus 5.5 medium", or "· Opus 5.5" ending its line or segment. */
-    private val MODEL_SEGMENT = Regex("""[·|│]\s*$MODEL_NAME(?:\s*\([^)]*context\))?(?=\s+(?:$LEVELS|auto)\b|\s*(?:[·|│]|$))""", RegexOption.IGNORE_CASE)
-    private val MODEL_LABEL = Regex("""^\s*(?:[│┃⎿]\s*)?Model:\s*$MODEL_NAME\b""", RegexOption.IGNORE_CASE)
-    private val MODEL_BANNER = Regex("""^\s*(?:[│┃║▐▝▜█▀▛▟▌▄▘]+\s*)?$MODEL_NAME\s*(?:\([^)]*context\)|·\s*Claude\b|with (?:$LEVELS) effort\b)""", RegexOption.IGNORE_CASE)
-
-    /** Prefer recent model confirmations to the footer or an older welcome banner. */
-    private fun modelOf(rows: List<String>, footer: List<String>): String? =
-        rows.asReversed().firstNotNullOfOrNull { MODEL_CONFIRMATION.find(it)?.groupValues?.get(1) }
-            ?: footer.firstNotNullOfOrNull { MODEL_STATUS.find(it)?.groupValues?.get(1) }
-            ?: footer.firstNotNullOfOrNull { MODEL_SEGMENT.find(it)?.groupValues?.get(1) }
-            ?: rows.asReversed().firstNotNullOfOrNull {
-                (MODEL_LABEL.find(it) ?: MODEL_BANNER.find(it))?.groupValues?.get(1)
-            }
 
     // ---- Claude Code's input box ----
 
@@ -1229,7 +1193,7 @@ object ScreenReader {
      * width, they may start further left than they end short of it.
      */
     private fun panelBottom(rows: List<Row>, box: Int, columns: Int): Pair<Int, MatchResult?>? {
-        val notPanel = { r: Row -> r.blank || r.rightAligned || r.text.length > columns - NOTE_MARGIN || EFFORT_BADGE.containsMatchIn(r.text) }
+        val notPanel = { r: Row -> r.blank || r.rightAligned || r.text.length > columns - NOTE_MARGIN || ClaudeFooter.isEffortBadge(r.text) }
         var bottom = box - 1
         while (bottom >= 0 && notPanel(rows[bottom])) bottom--
         if (bottom < 0) return null
@@ -1413,7 +1377,7 @@ object ScreenReader {
      */
     private fun surveyOf(rows: List<Row>, under: Int, style: ((row: Int, index: Int) -> Long)?): ClaudeSurvey? {
         var last = under - 1
-        while (last >= 0 && rows[last].let { it.blank || it.indent >= HINT_INDENT || EFFORT_BADGE.containsMatchIn(it.text) }) last--
+        while (last >= 0 && rows[last].let { it.blank || it.indent >= HINT_INDENT || ClaudeFooter.isEffortBadge(it.text) }) last--
         if (last < 1) return null
         val answers = answersOf(rows[last].text, last, style) ?: return null
         var first = last - 1
