@@ -39,7 +39,7 @@ internal data class AgentGauge(
     val outer: Int?,
     /** The 5-hour window used, inside. */
     val inner: Int?,
-    /** The middle: what is left of the window that runs out first, or the agy profile. */
+    /** The middle: used percent of the window that runs out first, or the agy profile. */
     val center: String,
     /** Red: the account can't run now. */
     val out: Boolean,
@@ -94,9 +94,8 @@ internal fun agentGauge(usage: MergedUsage?, hostId: String, program: String, no
     val five = account.windows.find { it.id == "5h" }?.let { shown(it, now) }
     val week = account.windows.find { it.id == "7d" }?.let { shown(it, now) }
     val binding = account.binding(now)?.let { shown(it, now) } ?: return null
-    val left = 100 - binding
     val windows = listOfNotNull(five?.let { "5 hours $it% used" }, week?.let { "7 days $it% used" }).joinToString(", ")
-    return AgentGauge(week, five, "$left", binding >= 100, pool = false, "Usage: $left% left on $name. $windows")
+    return AgentGauge(week, five, "$binding", binding >= 100, pool = false, "Usage: $binding% used on $name. $windows")
 }
 
 /** Keeps the usage feed fresh while a terminal shows its gauge: about once a minute, from the sidecar's cache. */
@@ -130,7 +129,7 @@ internal fun rememberAgentGauge(model: AppModel, hostId: String?, program: Strin
     return hostId?.let { agentGauge(feed.usage, it, program, now) }
 }
 
-/** A round button with the week ring outside, the five hours inside, and what is left in the middle. */
+/** A round button with the week ring outside, the five hours inside, and used percent in the middle. */
 @Composable
 internal fun UsageGaugeButton(gauge: AgentGauge, onClick: () -> Unit, size: Dp = 40.dp, background: Color = Rex.surfaceHigh) {
     IconButton(onClick = onClick, modifier = Modifier.size(size + 8.dp)) {

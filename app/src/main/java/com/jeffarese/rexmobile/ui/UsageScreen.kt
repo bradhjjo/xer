@@ -217,7 +217,6 @@ fun UsagePage(model: AppModel, onBack: () -> Unit) {
 @Composable
 internal fun HeadroomContent(usage: MergedUsage, now: Long) {
     var detail by remember { mutableStateOf<Pair<String, UsageAccount>?>(null) }
-    val left = { a: UsageAccount -> a.binding(now)?.let { 100 - shown(it, now) } }
 
     usage.providers.forEach { provider ->
         val accounts = provider.accounts
@@ -268,8 +267,8 @@ internal fun HeadroomContent(usage: MergedUsage, now: Long) {
         } else if (!pool) {
             val activeAccounts = accounts.filter { it.active }
             val best = activeAccounts.ifEmpty { accounts }
-                .mapNotNull { account -> left(account)?.let { account to it } }
-                .maxByOrNull { (_, remaining) -> remaining }
+                .mapNotNull { account -> account.binding(now)?.let { account to shown(it, now) } }
+                .minByOrNull { (_, used) -> used }
             if (best != null && accounts.size > 1) {
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Rex.done.copy(alpha = 0.12f)).padding(horizontal = 14.dp, vertical = 10.dp),
@@ -278,7 +277,7 @@ internal fun HeadroomContent(usage: MergedUsage, now: Long) {
                     Text(if (activeAccounts.isEmpty()) "Most room (inactive)" else "Most room", color = Rex.done, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        "${best.first.label} · ${best.second}% left", color = Rex.text, fontSize = 13.sp,
+                        "${best.first.label} · ${best.second}% used", color = Rex.text, fontSize = 13.sp,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                     )
                 }
@@ -554,10 +553,10 @@ private fun RingTile(providerId: String, account: UsageAccount, agents: List<Hos
             Rings(week, five)
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    binding?.let { "${100 - it}%" } ?: "—",
+                    binding?.let { "$it%" } ?: "—",
                     color = if (binding != null && binding >= 100) Rex.error else Rex.text, fontSize = 20.sp, fontFamily = Rex.mono, fontWeight = FontWeight.SemiBold,
                 )
-                Text("left", color = Rex.textFaint, fontSize = 11.sp, modifier = Modifier.alpha(if (binding != null) 1f else 0f))
+                Text("used", color = Rex.textFaint, fontSize = 11.sp, modifier = Modifier.alpha(if (binding != null) 1f else 0f))
             }
         }
         Text(account.label.ifBlank { "Account" }, color = Rex.text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

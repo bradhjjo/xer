@@ -1,6 +1,7 @@
 package com.jeffarese.rexmobile.ui
 
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -51,14 +52,14 @@ class UsageGaugeTest {
         multiHost = false,
     )
 
-    @Test fun eachAgentShowsTheAccountItsHostBindsAndWhatIsLeft() {
+    @Test fun eachAgentShowsTheAccountItsHostBindsAndWhatIsUsed() {
         // Bound to "home": its 5h window already reset, so the week is what binds.
         val claude = agentGauge(usage, "desk", "claude", now)!!
-        assertEquals(AgentGauge(40, 0, "60", out = false, pool = false, claude.description), claude)
+        assertEquals(AgentGauge(40, 0, "40", out = false, pool = false, claude.description), claude)
         // Another host has no binding: the provider's active account.
-        assertEquals("38", agentGauge(usage, "laptop", "claude-code", now)!!.center)
+        assertEquals("62", agentGauge(usage, "laptop", "claude-code", now)!!.center)
         val pi = agentGauge(usage, "desk", "pi", now)!!
-        assertEquals("0", pi.center)
+        assertEquals("100", pi.center)
         assertTrue(pi.out)
         val agy = agentGauge(usage, "desk", "agy", now)!!
         assertEquals(AgentGauge(100, null, "M", out = true, pool = true, agy.description), agy)
@@ -82,10 +83,18 @@ class UsageGaugeTest {
             TerminalTopBar("Build", "main", "claude", onBack = {}, onOverview = {}, onPalette = null, onMore = {},
                 gauge = gauge, onUsage = { opened++ })
         } }
-        rule.onNodeWithText("38", useUnmergedTree = true).assertExists()
+        rule.onNodeWithText("62", useUnmergedTree = true).assertExists()
         rule.onNodeWithContentDescription(gauge.description).performClick()
         assertEquals(1, opened)
         rule.onAllNodesWithContentDescription("More").assertCountEquals(1)
+    }
+
+    @Test fun theGaugeDisplaysUsedPercentAndDescribesItsWindows() {
+        val gauge = agentGauge(usage, "desk", "claude", now)!!
+        rule.setContent { RexTheme { UsageGaugeButton(gauge, onClick = {}) } }
+        rule.onNodeWithText("40", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithContentDescription("Usage: 40% used on home. 5 hours 0% used, 7 days 40% used")
+            .assertIsDisplayed()
     }
 
     @Test fun theChatHeaderShowsTheGaugeToo() {

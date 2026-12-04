@@ -11,6 +11,7 @@ import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import com.jeffarese.rexmobile.chat.HostUsageAgent
@@ -55,6 +56,10 @@ class UsageScreenTest {
             },
             multiHost = true,
         )
+        showUsage(usage)
+    }
+
+    private fun showUsage(usage: MergedUsage) {
         rule.setContent {
             RexTheme {
                 Column(Modifier.verticalScroll(rememberScrollState())) { HeadroomContent(usage, now = 0L) }
@@ -85,6 +90,29 @@ class UsageScreenTest {
         assertHeaderIcon("Plus", summary, "omp")
         rule.onNode(iconInTile(summary, "codex"), useUnmergedTree = true).assertDoesNotExist()
         assertEndsAtSummary(summary)
+    }
+
+    @Test fun usageTileShowsTheBindingWindowPercentUsed() {
+        showUsage()
+        val inTile = hasAnyAncestor(tile("5h 10% · 7d 25%"))
+        rule.onNode(hasText("25%") and inTile, useUnmergedTree = true).assertIsDisplayed()
+        rule.onNode(hasText("used") and inTile, useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test fun mostRoomShowsTheLeastUsedActiveAccountsBindingPercent() {
+        showUsage(MergedUsage(
+            providers = listOf(UsageProvider("claude", "Claude", accounts = listOf(
+                UsageAccount("busy", "Busy", active = true,
+                    windows = listOf(UsageWindow("5h", 10), UsageWindow("7d", 84))),
+                UsageAccount("work", "Work", active = true,
+                    windows = listOf(UsageWindow("5h", 44), UsageWindow("7d", 20))),
+                UsageAccount("idle", "Idle", windows = listOf(UsageWindow("7d", 5))),
+            ))),
+            agents = emptyList(),
+            multiHost = false,
+        ))
+        rule.onNodeWithText("Most room").assertIsDisplayed()
+        rule.onNodeWithText("Work · 44% used").assertIsDisplayed()
     }
 
     // Identify the card by its summary, since plan and profile names also appear elsewhere.

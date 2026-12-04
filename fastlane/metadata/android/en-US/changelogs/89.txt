@@ -1,0 +1,1 @@
+Usage now shows how much is used, as the Claude app does: each tile reads "N% used" (matching its rings), the Most room banner shows the least-used account's "% used", and the top-bar gauge shows the used percent.
