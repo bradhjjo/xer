@@ -43,6 +43,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.jeffarese.rexmobile.model.BlockMeta
+import com.jeffarese.rexmobile.model.programOf
 import kotlinx.coroutines.delay
 
 internal val PANE_HANDLE_HEIGHT = 36.dp

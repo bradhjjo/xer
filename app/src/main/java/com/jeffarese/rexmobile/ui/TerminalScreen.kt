@@ -120,6 +120,8 @@ import com.jeffarese.rexmobile.model.ConnStatus
 import com.jeffarese.rexmobile.model.HostConfig
 import com.jeffarese.rexmobile.model.HostConnection
 import com.jeffarese.rexmobile.model.KeepScreenOn
+import com.jeffarese.rexmobile.model.programOf
+import com.jeffarese.rexmobile.model.runsClaude
 import com.jeffarese.rexmobile.rex.StreamState
 import com.jeffarese.rexmobile.rex.WindowView
 import com.jeffarese.rexmobile.terminal.AnswerDelivery
@@ -466,7 +468,7 @@ internal fun TerminalScreen(
     LaunchedEffect(blockId, claudeFooter) { if (claudeFooter) footerSeen = true }
 
     val meta = blockId?.let { state.blocks[it] }
-    val claudeProgram = programOf(meta).startsWith("claude")
+    val claudeProgram = meta.runsClaude()
     val isClaude = claudeProgram || claudeFooter || footerSeen
     // Only while connected is the status and screen read current: a dropped connection leaves them as they were.
     val live = state.status == ConnStatus.ONLINE && streamState == StreamState.LIVE
@@ -504,7 +506,7 @@ internal fun TerminalScreen(
         !acceptsInput -> "Loading…"
         else -> null
     }
-    val agentPane = programOf(meta).startsWith("claude") || meta?.statuses?.isNotEmpty() == true
+    val agentPane = meta.runsClaude() || meta?.statuses?.isNotEmpty() == true
     // The chat's decisions live outside this composable: it is at the size where one more local
     // makes the compiler hand ART code its verifier rejects.
     val chat = blockId?.let {

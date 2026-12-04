@@ -77,6 +77,7 @@ import com.jeffarese.rexmobile.chat.ChatTool
 import com.jeffarese.rexmobile.chat.decode
 import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.ConnStatus
+import com.jeffarese.rexmobile.model.programOf
 import com.jeffarese.rexmobile.rex.StreamState
 import com.jeffarese.rexmobile.rex.obj
 import com.jeffarese.rexmobile.rex.str

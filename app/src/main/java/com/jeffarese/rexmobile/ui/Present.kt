@@ -16,7 +16,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.jeffarese.rexmobile.model.AgentProgram
 import com.jeffarese.rexmobile.model.BlockMeta
+import com.jeffarese.rexmobile.model.SHELLS
 import com.jeffarese.rexmobile.model.agentProgramOf
+import com.jeffarese.rexmobile.model.programOf
 import com.jeffarese.rexmobile.rex.WindowView
 
 // How blocks and windows are named and drawn in lists.
@@ -60,21 +62,6 @@ internal fun percentDecode(s: String): String {
     // Bytes that aren't valid UTF-8 become U+FFFD; decoding never throws.
     return bytes.toString(Charsets.UTF_8.name())
 }
-
-/** The program a block runs, for picking its icon. */
-fun programOf(meta: BlockMeta?): String {
-    if (meta == null) return ""
-    val app = meta.app?.lowercase()
-    if (app != null && app.isNotBlank()) return app
-    val argv0 = meta.argv0?.substringAfterLast('/')?.removePrefix("-")?.lowercase()
-    val proc = meta.process?.lowercase().orEmpty()
-    // A wrapper such as a shim often runs with the real program's name in argv0.
-    return if (!argv0.isNullOrBlank() && argv0 != proc && proc !in SHELLS) argv0 else proc
-}
-
-private val SHELLS = setOf(
-    "zsh", "bash", "fish", "sh", "ash", "nu", "nushell", "dash", "ksh", "tcsh", "login", "pwsh", "powershell", "elvish", "xonsh", "cmd",
-)
 
 private val DEFAULT_WINDOW_LABEL = Regex("^Window [0-9a-f]{6,}$")
 

@@ -16,7 +16,7 @@ import com.jeffarese.rexmobile.ui.REX_CARDS
 import com.jeffarese.rexmobile.ui.REX_GLYPHS
 import com.jeffarese.rexmobile.ui.Target
 import com.jeffarese.rexmobile.ui.glyphName
-import com.jeffarese.rexmobile.ui.programOf
+import com.jeffarese.rexmobile.model.programOf
 import com.jeffarese.rexmobile.ui.representativeBlock
 import com.jeffarese.rexmobile.ui.windowTitle
 import kotlin.math.roundToInt

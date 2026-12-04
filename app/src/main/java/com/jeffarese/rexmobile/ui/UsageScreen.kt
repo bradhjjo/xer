@@ -51,11 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -582,14 +578,8 @@ private fun Rings(outer: Int?, inner: Int?, statusColor: Color? = null) {
     val ic = gaugeColor(inner ?: 0)
     Canvas(Modifier.fillMaxSize()) {
         val w = 7.dp.toPx()
-        fun ring(inset: Float, fraction: Float, color: Color) {
-            val topLeft = Offset(inset + w / 2, inset + w / 2)
-            val s = Size(size.width - 2 * inset - w, size.height - 2 * inset - w)
-            drawArc(track, 0f, 360f, false, topLeft, s, style = Stroke(w))
-            if (fraction > 0f) drawArc(color, -90f, 360f * fraction, false, topLeft, s, style = Stroke(w, cap = StrokeCap.Round))
-        }
-        ring(0f, if (statusColor != null) 1f else o, oc)
-        if (statusColor == null) ring(w + 3.dp.toPx(), i, ic)
+        drawUsageRing(if (statusColor != null) 1f else o, oc, track, w, 0f)
+        if (statusColor == null) drawUsageRing(i, ic, track, w, w + 3.dp.toPx())
     }
 }
 

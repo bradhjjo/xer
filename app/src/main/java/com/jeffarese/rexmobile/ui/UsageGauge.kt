@@ -16,11 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -148,13 +144,7 @@ private fun GaugeRings(gauge: AgentGauge, modifier: Modifier) {
     val innerColor = gaugeColor(gauge.inner ?: 0)
     Canvas(modifier) {
         val w = 2.5.dp.toPx()
-        fun ring(inset: Float, fraction: Float, color: Color) {
-            val topLeft = Offset(inset + w / 2, inset + w / 2)
-            val s = Size(size.width - 2 * inset - w, size.height - 2 * inset - w)
-            drawArc(track, 0f, 360f, false, topLeft, s, style = Stroke(w))
-            if (fraction > 0f) drawArc(color, -90f, 360f * fraction, false, topLeft, s, style = Stroke(w, cap = StrokeCap.Round))
-        }
-        ring(0f, if (gauge.pool) 1f else o, outerColor)
-        if (!gauge.pool) ring(w + 1.5.dp.toPx(), i, innerColor)
+        drawUsageRing(if (gauge.pool) 1f else o, outerColor, track, w, 0f)
+        if (!gauge.pool) drawUsageRing(i, innerColor, track, w, w + 1.5.dp.toPx())
     }
 }
