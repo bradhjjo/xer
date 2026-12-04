@@ -1,0 +1,1 @@
+- Under the hood: Settings, the reading of Claude's "You should know" notes and the chat's Markdown parser are reorganized into smaller files. The app behaves the same.
