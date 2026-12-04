@@ -1,2 +1,2 @@
-- Starts and opens Home and the terminal faster after this week's cleanup, with a startup profile made for the reorganized code.
+- The startup profile is made again for the reorganized code, so the parts of Home and the terminal that moved are compiled ahead of time again.
 - Under the hood: Home, the terminal screen and wheel scrolling are split into smaller pieces. The app behaves the same.
