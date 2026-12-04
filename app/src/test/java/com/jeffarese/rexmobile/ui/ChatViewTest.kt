@@ -210,7 +210,7 @@ class ChatViewTest {
         })
         val zoomAnswer = rule.onNode(hasText("From the live feed") and hasAnyAncestor(hasTestTag("overview-zoom")),
             useUnmergedTree = true)
-        val pane = paneChat(fixture.model, fixture.terminal.host.id, "b1")
+        val pane = checkNotNull(fixture.model.paneChats.find(fixture.terminal.host.id, "b1"))
         val full = rule.runOnIdle { checkNotNull(pane.preview.bounds) }
         fun firstZoomFrame(): androidx.compose.ui.geometry.Rect {
             repeat(5) {

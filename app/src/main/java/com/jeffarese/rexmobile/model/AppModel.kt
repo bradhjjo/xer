@@ -10,6 +10,7 @@ import com.jeffarese.rexmobile.BuildConfig
 import com.jeffarese.rexmobile.UpdateJob
 import com.jeffarese.rexmobile.WatchService
 import com.jeffarese.rexmobile.ui.Palette
+import com.jeffarese.rexmobile.ui.PaneChatStore
 import com.jeffarese.rexmobile.ui.Rex
 import com.jeffarese.rexmobile.ui.Target
 import com.jeffarese.rexmobile.ui.paletteOf
@@ -87,6 +88,8 @@ class AppModel(
 
     /** The chat view's source: each pane's conversation from the desktop chat feed. */
     val chatFeeds = com.jeffarese.rexmobile.chat.ChatFeeds(scope, http)
+
+    internal val paneChats = PaneChatStore()
 
     /** Account and agent usage from each host's chat feed sidecar. */
     val usageFeed = com.jeffarese.rexmobile.chat.UsageFeed(http)

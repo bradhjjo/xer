@@ -245,7 +245,7 @@ internal fun TerminalScreen(
     }
 
     val settings = model.settings
-    val chatPane = blockId?.let { remember(model, conn.id, it) { paneChat(model, conn.id, it) } }
+    val chatPane = blockId?.let { remember(model, conn.id, it) { model.paneChats.getOrCreate(conn.id, it) } }
     val chatShown = chatPane?.shown == true
     val phoneMode by settings.phoneMode.flow.collectOnMain()
     var directTyping by rememberSaveable { mutableStateOf(false) }

@@ -94,7 +94,6 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -140,7 +139,6 @@ import com.jeffarese.rexmobile.chat.ChatItem
 import com.jeffarese.rexmobile.chat.ChatTool
 import com.jeffarese.rexmobile.chat.answeredQuestions
 import com.jeffarese.rexmobile.chat.latestTurnDone
-import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.tts.ReadAloudController
 import com.jeffarese.rexmobile.tts.SpeechAnswer
 import com.jeffarese.rexmobile.tts.SpeechState
@@ -163,43 +161,10 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import kotlin.math.roundToInt
 
-internal class PaneChatState {
-    var shown by mutableStateOf(false)
-    val scroll = LazyListState()
-    val modeBounds = ChatModeBounds()
-    val preview = ChatPreviewState()
-
-    fun toggleMode() {
-        if (!shown) scroll.requestScrollToItem(0)
-        shown = !shown
-    }
-    var draft by mutableStateOf("")
-    val attachments = ChatAttachmentDraft()
-    var error by mutableStateOf<String?>(null)
-    var unsupportedFor by mutableStateOf<Pair<String?, String>?>(null)
-    /** When Stop last sent Escape here, on [SystemClock.uptimeMillis]; 0 once the guard ends. */
-    var stopSentAt by mutableStateOf(0L)
-}
-
 /** How long a Stop tap keeps further taps quiet after sending Escape, if the turn hasn't ended first. */
 internal const val STOP_GUARD_MS = 3_000L
 /** How long a send waits for Claude to close its survey after the chat dismisses it. */
 private const val SURVEY_DISMISS_MS = 3_000L
-
-private val paneChats = java.util.WeakHashMap<AppModel, MutableMap<Pair<String, String>, PaneChatState>>()
-
-private fun paneChatStates(model: AppModel) = paneChats.getOrPut(model) { mutableStateMapOf() }
-
-internal fun paneChat(model: AppModel, hostId: String, blockId: String): PaneChatState =
-    paneChatStates(model).getOrPut(hostId to blockId) { PaneChatState() }
-
-internal fun paneChatShown(model: AppModel, hostId: String, blockId: String): Boolean =
-    paneChatStates(model)[hostId to blockId]?.shown == true
-
-// Called on main before an IO scan, so a retained attachment in another pane is not an orphan.
-internal fun retainedChatCameraFiles(): Set<java.io.File> = paneChats.values.flatMap { panes ->
-    panes.values.flatMap { pane -> pane.attachments.files.mapNotNull { it.cameraFile } + listOfNotNull(pane.attachments.pendingCamera) }
-}.toSet()
 
 internal fun chatViewCommand(shown: Boolean, unavailable: String?, toggle: () -> Unit) = PaletteCommand(
     "chat-view", if (shown) "Terminal view" else "Chat view", unavailable.takeUnless { shown },
