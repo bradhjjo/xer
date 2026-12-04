@@ -1,0 +1,1 @@
+In the tab overview, a pane in chat mode now shows its chat as a small live card instead of the terminal: the latest messages at the bottom, updating as they arrive, with the working line while the agent works. Opening and leaving the overview zooms the chat itself, so the terminal behind it no longer flashes.

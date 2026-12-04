@@ -35,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -115,10 +116,16 @@ internal fun ChatFontScope(content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalTextStyle provides LocalTextStyle.current.merge(TextStyle(fontFamily = ChatLook.font)), content = content)
 }
 
+private val LocalReadOnlyMarkdown = staticCompositionLocalOf { false }
+
 @Composable
-internal fun ChatMarkdown(text: String, modifier: Modifier = Modifier, style: TextStyle = ChatLook.body) {
+internal fun ChatMarkdown(
+    text: String, modifier: Modifier = Modifier, style: TextStyle = ChatLook.body, readOnly: Boolean = false,
+) {
     val blocks = remember(text) { markdownBlocks(text) }
-    SelectionContainer(modifier) { MarkdownBlocks(blocks, style) }
+    if (readOnly) CompositionLocalProvider(LocalReadOnlyMarkdown provides true) {
+        Box(modifier) { MarkdownBlocks(blocks, style) }
+    } else SelectionContainer(modifier) { MarkdownBlocks(blocks, style) }
 }
 
 private val headingScales = listOf(1.55f, 1.35f, 1.2f, 1.1f, 1f, 0.95f)
@@ -193,7 +200,8 @@ private fun MarkdownTable(table: MarkdownBlock.Table, style: TextStyle) {
     val headerStyle = style.copy(fontWeight = FontWeight.SemiBold)
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val cells = remember(table) { table.rows.map { row -> row.map(::markdownInline) } }
+    val readOnly = LocalReadOnlyMarkdown.current
+    val cells = remember(table, readOnly) { table.rows.map { row -> row.map { markdownInline(it, links = !readOnly) } } }
     val columnCount = table.alignments.size
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val preferredWidths = remember(cells, measurer, density, style) {
@@ -262,7 +270,8 @@ private fun RowLabelTable(cells: List<List<AnnotatedString>>, style: TextStyle, 
 
 @Composable
 private fun MarkdownLine(text: String, style: TextStyle) {
-    val annotated = remember(text) { markdownInline(text) }
+    val readOnly = LocalReadOnlyMarkdown.current
+    val annotated = remember(text, readOnly) { markdownInline(text, links = !readOnly) }
     MarkdownLine(annotated, style)
 }
 
@@ -311,7 +320,8 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawChip(
 @Composable
 internal fun ChatCodeBlock(language: String, text: String, modifier: Modifier = Modifier, raw: Boolean = false) {
     val context = LocalContext.current
-    var wide by remember(raw) { mutableStateOf(raw) }
+    val readOnly = LocalReadOnlyMarkdown.current
+    var wide by remember(raw) { mutableStateOf(raw && !readOnly) }
     val highlighted = remember(text, raw) { if (raw) AnnotatedString(text) else highlightCode(text) }
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(ChatLook.codeBody)) {
         Row(
@@ -320,8 +330,10 @@ internal fun ChatCodeBlock(language: String, text: String, modifier: Modifier = 
         ) {
             Text(language.ifBlank { "Text" }.replaceFirstChar { it.uppercase() }, Modifier.weight(1f),
                 color = ChatLook.icon, fontSize = 14.sp)
-            CodeHeaderIcon(Icons.Outlined.ContentCopy, "Copy code") { copyText(context, text) }
-            CodeHeaderIcon(Icons.Outlined.OpenInFull, if (wide) "Wrap lines" else "Show long lines") { wide = !wide }
+            if (!readOnly) {
+                CodeHeaderIcon(Icons.Outlined.ContentCopy, "Copy code") { copyText(context, text) }
+                CodeHeaderIcon(Icons.Outlined.OpenInFull, if (wide) "Wrap lines" else "Show long lines") { wide = !wide }
+            }
         }
         val body = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 15.dp)
         if (wide) Text(highlighted, Modifier.horizontalScroll(rememberScrollState()).then(body), style = ChatLook.code, softWrap = false)

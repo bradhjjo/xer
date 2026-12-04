@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -34,6 +35,7 @@ import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -183,6 +185,33 @@ class ChatViewTest {
         rule.onNodeWithText("From the live feed").assertIsDisplayed()
         rule.onNodeWithText("Unsent chat draft").assertIsDisplayed()
         rule.onNodeWithContentDescription("Escape").assertDoesNotExist()
+    }
+
+    @Test
+    fun overviewZoomsFromChatAndSelectingTheCurrentCardReturnsToChat() = withTerminal { fixture ->
+        rule.onNodeWithContentDescription("Chat view").performClick()
+        rule.onNodeWithTag("chat-transcript").assertIsDisplayed()
+        val openOverview = rule.onNode(SemanticsMatcher("Opens tab overview") {
+            it.config.getOrNull(SemanticsActions.OnClick)?.label == "Open tab overview"
+        })
+        val zoomAnswer = rule.onNode(hasText("From the live feed") and hasAnyAncestor(hasTestTag("overview-zoom")),
+            useUnmergedTree = true)
+        rule.mainClock.autoAdvance = false
+        openOverview.performClick()
+        rule.mainClock.advanceTimeBy(96)
+        zoomAnswer.assertIsDisplayed()
+        rule.mainClock.advanceTimeBy(250)
+        rule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true) and hasClickAction()).performClick()
+        rule.mainClock.advanceTimeBy(96)
+        zoomAnswer.assertIsDisplayed()
+        rule.mainClock.advanceTimeBy(250)
+        rule.onNodeWithTag("overview-grid").assertDoesNotExist()
+        rule.onNodeWithTag("chat-transcript").assertIsDisplayed()
+        rule.onNodeWithText("From the live feed").assertIsDisplayed()
+        rule.runOnIdle {
+            assertEquals(2, fixture.opens)
+            assertEquals(1, fixture.feed.closes)
+        }
     }
 
     @Test

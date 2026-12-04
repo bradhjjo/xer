@@ -68,6 +68,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
@@ -87,9 +88,12 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jeffarese.rexmobile.chat.ChatFeed
+import com.jeffarese.rexmobile.chat.ChatFeedState
 import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.BlockMeta
 import com.jeffarese.rexmobile.model.ConnStatus
+import com.jeffarese.rexmobile.model.HostConfig
 import com.jeffarese.rexmobile.model.TabThumbnail
 import com.jeffarese.rexmobile.model.ThumbnailKey
 import com.jeffarese.rexmobile.rex.WindowView
@@ -115,6 +119,8 @@ internal fun TabOverview(
     modifier: Modifier = Modifier,
     terminalViewport: TerminalViewport,
     onUsage: () -> Unit = {},
+    currentChat: ChatFeedState? = null,
+    openChatFeed: ((HostConfig, String) -> ChatFeed)? = null,
 ) {
     val hosts by model.hostStates.collectOnMain()
     val screens by model.tabThumbnails.screens.collectOnMain()
@@ -127,13 +133,16 @@ internal fun TabOverview(
     val currentWindow = currentState?.views?.get(current.sessionId)?.windows?.firstOrNull { it.windowId == current.windowId }
     val currentBlock = current.blockId ?: currentWindow?.let(::shownBlock)
     val currentMeta = currentState?.blocks?.get(currentBlock)
+    val currentChatPreview = if (currentBlock != null && paneChatShown(model, current.hostId, currentBlock)) {
+        OverviewChat(currentChat ?: ChatFeedState(), currentState?.status == ConnStatus.ONLINE && currentMeta?.status?.state == "working")
+    } else null
     val currentTitle = currentWindow?.let { windowTitle(it, currentMeta) } ?: blockTitle(currentMeta)
     val progress = remember { Animatable(0f) }
     var overlayBounds by remember { mutableStateOf<Rect?>(null) }
     var currentPreview by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var zoom by remember { mutableStateOf<OverviewZoom?>(null) }
     var exit by remember { mutableStateOf<OverviewExit?>(null) }
-    val selecting = exit?.preview != null
+    val selecting = exit?.selecting == true
     var entered by remember { mutableStateOf(false) }
     var currentOnPage by remember { mutableStateOf(false) }
     val open by rememberUpdatedState(onOpen)
@@ -143,7 +152,8 @@ internal fun TabOverview(
         val leaving = exit
         val root = snapshotFlow { overlayBounds }.filterNotNull().first()
         if (zoom == null) {
-            val selecting = leaving?.preview != null
+            val selecting = leaving != null && leaving.selecting
+            val chat = if (selecting) leaving.chat else currentChatPreview
             val viewport = terminalViewport.overviewBounds()
             val preview = if (selecting) leaving.bounds else {
                 currentPreview?.takeIf { currentOnPage && it.isAttached }?.boundsInWindow()
@@ -152,10 +162,11 @@ internal fun TabOverview(
             zoom = OverviewZoom(
                 full = full,
                 card = preview?.takeUnless { it.isEmpty }?.translate(-root.topLeft),
-                snapshot = if (selecting) null else terminalViewport.overviewSnapshot(),
+                snapshot = if (selecting || chat != null) null else terminalViewport.overviewSnapshot(),
                 thumbnail = if (selecting) leaving.thumbnail else null,
                 preview = if (selecting) leaving.preview else null,
                 selecting = selecting,
+                chat = chat,
             )
         }
         progress.animateTo(if (leaving == null) 1f else 0f, tween(280, easing = FastOutSlowInEasing))
@@ -177,7 +188,7 @@ internal fun TabOverview(
     ) {
         Box(Modifier.matchParentSize().graphicsLayer {
             // Cover the underlying terminal while its snapshot or the selected card is in flight.
-            alpha = if (selecting || zoom?.snapshot != null) 1f else progress.value
+            alpha = if (selecting || zoom?.snapshot != null || zoom?.chat != null) 1f else progress.value
         }.background(Rex.bg))
         key(host?.id) {
             val sessions = state?.sessions.orEmpty()
@@ -200,6 +211,7 @@ internal fun TabOverview(
                 state?.views?.get(sid)?.windows.orEmpty()
                     .filter { it.terminalBlocks.isNotEmpty() }
                     .mapNotNull { paneFor(sid, it) }
+                    .filterNot { host != null && paneChatShown(model, host.id, it) }
             }.orEmpty()
             val online = state?.status == ConnStatus.ONLINE
             val leaving = exit != null
@@ -269,20 +281,31 @@ internal fun TabOverview(
                                     val workingPane = if (online) window.terminalBlocks.firstNotNullOfOrNull { pane ->
                                         state.blocks[pane.blockId]?.takeIf { it.statuses.any { s -> s.state == "working" } }
                                     } else null
-                                    val screen = block?.let { screens[ThumbnailKey(host.id, sid, it)] }
+                                    val chat = if (block != null && paneChatShown(model, host.id, block)) {
+                                        OverviewChat(
+                                            observeChatFeed(host.config, block, openChatFeed ?: model.chatFeeds::open,
+                                                enabled = sid == settledSession && online && !leaving && pageReady),
+                                            working = online && meta?.status?.state == "working",
+                                        )
+                                    } else null
+                                    val screen = if (chat == null && block != null) screens[ThumbnailKey(host.id, sid, block)] else null
                                     OverviewCard(
                                         windowTitle(window, meta), meta, workingTitleColor(workingPane),
-                                        screen.takeUnless { active && selecting }, cardGrid, active, interactive,
+                                        screen.takeUnless { active && selecting }, chat, cardGrid, active, interactive,
                                         onPreviewPositioned = { if (active) currentPreview = it },
                                         hidePreview = zoom?.selecting == true && exit?.target == target,
                                         onClick = { bounds ->
                                             if (exit == null) {
-                                                val preview = if (target != current && block != null) {
-                                                    val theme = RemoteTerminal.themeColors ?: RemoteTerminal.DEFAULT_COLORS
-                                                    terminalViewport.panePreview(block, model.cachedTerminal(host, sid, block),
-                                                        screen, programOf(meta), screen?.background ?: theme[TextStyle.COLOR_INDEX_BACKGROUND])
-                                                } else null
-                                                exit = OverviewExit(target, bounds, screen, preview)
+                                                val preview = when {
+                                                    target == current || block == null -> null
+                                                    chat != null -> PanePreview(block, null, cardGrid, programOf(meta), ChatLook.panel.toArgb(), chat = chat)
+                                                    else -> {
+                                                        val theme = RemoteTerminal.themeColors ?: RemoteTerminal.DEFAULT_COLORS
+                                                        terminalViewport.panePreview(block, model.cachedTerminal(host, sid, block),
+                                                            screen, programOf(meta), screen?.background ?: theme[TextStyle.COLOR_INDEX_BACKGROUND])
+                                                    }
+                                                }
+                                                exit = OverviewExit(target, bounds, screen, preview, chat)
                                             }
                                         },
                                     )
@@ -378,6 +401,7 @@ private fun OverviewCard(
     meta: BlockMeta?,
     workingColor: Color?,
     screen: TabThumbnail?,
+    chat: OverviewChat?,
     grid: TerminalGrid,
     active: Boolean,
     enabled: Boolean,
@@ -407,7 +431,8 @@ private fun OverviewCard(
                 .then(if (active) Modifier.border(2.dp, Color.White, shape) else Modifier)
                 .clip(shape).background(Rex.surface),
         ) {
-            if (screen != null) TabThumbnailCanvas(screen, Modifier.fillMaxSize(), grid, fitToCard = true)
+            if (chat != null) OverviewChatCanvas(chat)
+            else if (screen != null) TabThumbnailCanvas(screen, Modifier.fillMaxSize().testTag("overview-terminal-thumbnail"), grid, fitToCard = true)
         }
         Row(
             Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
@@ -422,8 +447,36 @@ private fun OverviewCard(
 }
 
 private data class OverviewExit(
-    val target: Target? = null, val bounds: Rect? = null, val thumbnail: TabThumbnail? = null, val preview: PanePreview? = null,
-)
+    val target: Target? = null, val bounds: Rect? = null, val thumbnail: TabThumbnail? = null,
+    val preview: PanePreview? = null, val chat: OverviewChat? = null,
+) {
+    val selecting get() = preview != null || chat != null
+}
+
+internal data class OverviewChat(val state: ChatFeedState, val working: Boolean)
+
+@Composable
+internal fun OverviewChatCanvas(chat: OverviewChat, modifier: Modifier = Modifier) {
+    // Measure text as on a phone, not at the miniature card's width. Keep the live edge at the bottom.
+    Layout(
+        modifier = modifier.fillMaxSize().background(ChatLook.panel).testTag("overview-chat-thumbnail"),
+        content = { ChatThumbnailTranscript(chat.state, chat.working, Modifier.fillMaxSize()) },
+    ) { measurables, constraints ->
+        val width = 400.dp.roundToPx()
+        val height = 640.dp.roundToPx()
+        val child = measurables.single().measure(Constraints.fixed(width, height))
+        val scale = minOf(constraints.maxWidth.toFloat() / width, constraints.maxHeight.toFloat() / height)
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            val x = ((constraints.maxWidth - width * scale) / 2).roundToInt()
+            val y = (constraints.maxHeight - height * scale).roundToInt()
+            child.placeWithLayer(x, y) {
+                transformOrigin = TransformOrigin(0f, 0f)
+                scaleX = scale
+                scaleY = scale
+            }
+        }
+    }
+}
 
 private data class OverviewZoom(
     val full: Rect,
@@ -432,6 +485,7 @@ private data class OverviewZoom(
     val thumbnail: TabThumbnail?,
     val preview: PanePreview?,
     val selecting: Boolean,
+    val chat: OverviewChat?,
 )
 
 private fun View.overviewBounds(): Rect? {
@@ -477,13 +531,19 @@ private fun OverviewZoomLayer(zoom: OverviewZoom, grid: TerminalGrid, progress: 
             alpha = if (!zoom.selecting && zoom.card == null) 1f - progress() else 1f
         }.background(Rex.surface),
         content = {
-            Box {
-                zoom.snapshot?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-                zoom.thumbnail?.let { TabThumbnailCanvas(it, Modifier.fillMaxSize(), grid, fitToCard = true) }
+            if (zoom.chat != null) OverviewChatCanvas(zoom.chat) else {
+                Box {
+                    zoom.snapshot?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+                    zoom.thumbnail?.let { TabThumbnailCanvas(it, Modifier.fillMaxSize(), grid, fitToCard = true) }
+                }
+                zoom.preview?.let { PanePreviewScreen(it, Modifier.fillMaxSize()) }
             }
-            zoom.preview?.let { PanePreviewScreen(it, Modifier.fillMaxSize()) }
         },
     ) { measurables, constraints ->
+        if (zoom.chat != null) {
+            val chat = measurables.single().measure(constraints)
+            return@Layout layout(chat.width, chat.height) { chat.place(0, 0) }
+        }
         val frame = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
         val layers = measurables.mapIndexed { index, measurable ->
             val source = if (index == 0) base else zoom.full

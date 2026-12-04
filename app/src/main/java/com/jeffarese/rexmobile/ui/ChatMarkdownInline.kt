@@ -130,7 +130,8 @@ private fun delimiterFor(marker: Char, length: Int) = Delimiter.entries.firstOrN
     it.marker[0] == marker && it.marker.length == length
 }
 
-internal fun markdownInline(text: String): AnnotatedString = buildAnnotatedString { appendInline(text) }
+internal fun markdownInline(text: String, links: Boolean = true): AnnotatedString =
+    buildAnnotatedString { appendInline(text, allowLinks = links) }
 
 private fun AnnotatedString.Builder.appendInline(text: String, allowLinks: Boolean = true, depth: Int = 0) {
     // Matched interiors at each depth are disjoint. Keep nested formatting, but bound total passes.

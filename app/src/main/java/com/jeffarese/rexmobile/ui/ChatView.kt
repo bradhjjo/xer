@@ -93,6 +93,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -103,6 +104,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -122,6 +124,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -181,8 +184,13 @@ private const val SURVEY_DISMISS_MS = 3_000L
 
 private val paneChats = java.util.WeakHashMap<AppModel, MutableMap<Pair<String, String>, PaneChatState>>()
 
+private fun paneChatStates(model: AppModel) = paneChats.getOrPut(model) { mutableStateMapOf() }
+
 internal fun paneChat(model: AppModel, hostId: String, blockId: String): PaneChatState =
-    paneChats.getOrPut(model) { mutableMapOf() }.getOrPut(hostId to blockId) { PaneChatState() }
+    paneChatStates(model).getOrPut(hostId to blockId) { PaneChatState() }
+
+internal fun paneChatShown(model: AppModel, hostId: String, blockId: String): Boolean =
+    paneChatStates(model)[hostId to blockId]?.shown == true
 
 // Called on main before an IO scan, so a retained attachment in another pane is not an orphan.
 internal fun retainedChatCameraFiles(): Set<java.io.File> = paneChats.values.flatMap { panes ->
@@ -359,16 +367,19 @@ internal fun claudeThinkingLabel(status: String?): String? {
  * Other agents keep the dots with "Working…". Nothing shimmers: the app's text holds still.
  */
 @Composable
-private fun ChatWorking(spin: ClaudeSpin?, modifier: Modifier = Modifier, backgroundTask: String? = null, onTerminal: () -> Unit = {}) {
-    val verb = rememberClaudeVerb()
+private fun ChatWorking(
+    spin: ClaudeSpin?, modifier: Modifier = Modifier, backgroundTask: String? = null,
+    onTerminal: () -> Unit = {}, animated: Boolean = true,
+) {
+    val verb = if (spin != null) rememberClaudeVerb() else "Working…"
     val thinking = spin?.thinking
-    val dots by rememberSpinnerDots(line = thinking != null)
+    val dots = if (animated) rememberSpinnerDots(line = thinking != null) else remember { mutableStateOf(spinnerDots(false, 0)) }
     val above = with(LocalDensity.current) { SPINNER_ABOVE_BASELINE.roundToPx() }
     Row(modifier) {
         Canvas(Modifier.size(width = 28.dp, height = 22.dp).alignBy { it.measuredHeight / 2 + above }) {
             val center = Offset(SPINNER_X.toPx(), size.height / 2)
             val unit = SPINNER_UNIT.toPx()
-            for (dot in dots) {
+            for (dot in dots.value) {
                 if (dot.r > 0.02f) drawCircle(ChatLook.working, radius = dot.r * unit, center = center + Offset(dot.x * unit, dot.y * unit))
             }
         }
@@ -636,18 +647,7 @@ private fun ChatTranscript(
             }
         }
     }
-    val rows = remember(items) {
-        buildList<MutableList<ChatItem>> {
-            for (item in items) {
-                val last = lastOrNull()
-                if (item.role == "tool" && item.tool != null && item.id !in questions &&
-                    last?.first()?.let { it.role == "tool" && it.tool != null && it.id !in questions } == true
-                ) {
-                    last.add(item)
-                } else add(mutableListOf(item))
-            }
-        }
-    }
+    val rows = remember(items) { groupChatRows(items, questions.keys) }
     // Only the rows present when this opening first has a transcript get the entrance.
     // Index by stable key so an arrival mid-transition never changes any row's delay.
     val entranceRows = remember(openingElapsed) {
@@ -708,6 +708,57 @@ private fun ChatTranscript(
     }
 }
 
+/** Compose from the bottom, stopping at the first row that fills the viewport. No scroll state. */
+@Composable
+internal fun ChatThumbnailTranscript(state: ChatFeedState, working: Boolean, modifier: Modifier = Modifier) {
+    val rows = remember(state.items, state.synced) {
+        // Bound the grouping work too; only the recent end of the transcript can appear here.
+        if (state.synced) groupChatRows(state.items.takeLast(64)) else emptyList()
+    }
+    ChatFontScope {
+        Box(modifier.background(ChatLook.panel)) {
+            if (!state.synced && state.status == ChatFeedStatus.Connecting) ChatExplanation("Connecting to chat…")
+            SubcomposeLayout(Modifier.fillMaxSize().clipToBounds().padding(horizontal = 16.dp, vertical = 12.dp)) { constraints ->
+                val rowConstraints = constraints.copy(minWidth = 0, minHeight = 0, maxHeight = Constraints.Infinity)
+                var bottom = constraints.maxHeight
+                val visible = buildList {
+                    if (working) {
+                        val footer = subcompose(0) { ChatWorking(null, Modifier.padding(top = 16.dp), animated = false) }
+                            .single().measure(rowConstraints)
+                        bottom -= footer.height
+                        add(footer to bottom)
+                    }
+                    for (index in rows.indices.reversed()) {
+                        if (bottom <= 0) break
+                        val row = rows[index]
+                        val first = row.first()
+                        val previous = rows.getOrNull(index - 1)?.last()
+                        val entry = subcompose(first.id) {
+                            val gap = Modifier.padding(top = if (previous == null) 0.dp else entryGap(previous, first))
+                            if (first.role == "tool" && first.tool != null) ChatToolRow(row.mapNotNull { it.tool }, gap, readOnly = true)
+                            else ChatEntry(first, false, gap, null, null, null, readOnly = true) {}
+                        }.single().measure(rowConstraints)
+                        bottom -= entry.height
+                        add(entry to bottom)
+                    }
+                }
+                layout(constraints.maxWidth, constraints.maxHeight) {
+                    for ((entry, y) in visible.asReversed()) entry.placeRelative(0, y)
+                }
+            }
+        }
+    }
+}
+
+private fun groupChatRows(items: List<ChatItem>, ungrouped: Set<String> = emptySet()) = buildList<MutableList<ChatItem>> {
+    fun groupedTool(item: ChatItem) = item.role == "tool" && item.tool != null && item.id !in ungrouped
+    for (item in items) {
+        val last = lastOrNull()
+        if (groupedTool(item) && last?.first()?.let(::groupedTool) == true) last.add(item)
+        else add(mutableListOf(item))
+    }
+}
+
 /**
  * Answers that end a turn and get the copy and read-aloud buttons. The turn ends at an answer when the next
  * user or tool entry is the user's, or there is none while idle. Notices in between, such as a compaction
@@ -734,22 +785,22 @@ private fun entryGap(previous: ChatItem, item: ChatItem) = when {
 @Composable
 private fun ChatEntry(
     item: ChatItem, turnEnd: Boolean, modifier: Modifier, images: ChatImageSource?,
-    speech: SpeechState?, speak: ((ChatItem) -> Unit)?, onImage: (ChatImage) -> Unit,
+    speech: SpeechState?, speak: ((ChatItem) -> Unit)?, readOnly: Boolean = false, onImage: (ChatImage) -> Unit,
 ) {
     when (item.role) {
         // A bubble from 86dp in to the right edge, whatever its length.
         "user" -> Column(
             modifier.fillMaxWidth().padding(start = 70.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (item.images.isNotEmpty()) ChatImageAttachments(item.images, images, onImage)
-            val text = userText(item)
+            if (!readOnly && item.images.isNotEmpty()) ChatImageAttachments(item.images, images, onImage)
+            val text = if (readOnly && item.images.isNotEmpty()) item.text.ifBlank { "Image attachment" } else userText(item)
             if (text.isNotBlank() || item.images.isEmpty()) {
                 ChatMarkdown(text, Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                    .background(ChatLook.bubble).padding(horizontal = 12.dp, vertical = 12.5.dp))
+                    .background(ChatLook.bubble).padding(horizontal = 12.dp, vertical = 12.5.dp), readOnly = readOnly)
             }
         }
         "assistant" -> Column(modifier.fillMaxWidth()) {
-            ChatMarkdown(item.text, Modifier.fillMaxWidth())
+            ChatMarkdown(item.text, Modifier.fillMaxWidth(), readOnly = readOnly)
             if (turnEnd) ChatActions(item.text, speech, speak?.let { { it(item) } })
         }
         "notice" -> ChatNotice(item, modifier)
@@ -789,16 +840,18 @@ private fun ChatAction(icon: ImageVector, label: String, onClick: () -> Unit) {
  * "Read 2 files, ran 2 commands ›" for several, and "Running ›" while one runs. Tapping it shows the details.
  */
 @Composable
-private fun ChatToolRow(tools: List<ChatTool>, modifier: Modifier) {
-    var open by rememberSaveable { mutableStateOf(false) }
+private fun ChatToolRow(tools: List<ChatTool>, modifier: Modifier, readOnly: Boolean = false) {
+    val open = if (readOnly) null else rememberSaveable { mutableStateOf(false) }
     val single = tools.singleOrNull()
     val subject = remember(single) { single?.let(::toolSubject).orEmpty() }
     val label = remember(tools) { toolRowLabel(tools) }
     Row(
-        modifier.clickable(role = Role.Button, onClickLabel = "Show tool activity") { open = true }.padding(vertical = 2.dp),
+        modifier.then(if (open == null) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = "Show tool activity") {
+            open.value = true
+        }).padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (label == "Running") {
+        if (label == "Running" && !readOnly) {
             ShimmerLabel(label, ChatLook.toolLine, ChatLook.muted, ChatLook.text, Modifier.weight(1f, fill = false))
         } else {
             Text(
@@ -813,10 +866,10 @@ private fun ChatToolRow(tools: List<ChatTool>, modifier: Modifier) {
                 Modifier.weight(1f, fill = false), style = ChatLook.toolLine, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
-        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = ChatLook.muted,
+        if (!readOnly) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = ChatLook.muted,
             modifier = Modifier.padding(start = 6.dp).size(22.dp))
     }
-    if (open) ChatToolSheet(tools) { open = false }
+    if (open?.value == true) ChatToolSheet(tools) { open.value = false }
 }
 
 /**

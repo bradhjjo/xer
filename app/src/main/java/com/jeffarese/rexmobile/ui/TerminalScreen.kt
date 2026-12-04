@@ -907,6 +907,8 @@ internal fun TerminalScreen(
             modifier = Modifier.statusBarsPadding().navigationBarsPadding()
                 .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
             terminalViewport = viewport,
+            currentChat = chat,
+            openChatFeed = openChatFeed,
         )
     }
 

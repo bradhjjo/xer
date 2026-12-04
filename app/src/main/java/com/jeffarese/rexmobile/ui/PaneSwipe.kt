@@ -106,6 +106,8 @@ internal data class PanePreview(
     val id: String, val screen: TabThumbnail?, val grid: TerminalGrid, val program: String, val background: Int,
     val cursorColumn: Int? = null, val cursorRow: Int? = null,
     val remoteSize: RemoteSize? = null,
+    // Overview handoffs for chat panes must not reveal either terminal during navigation.
+    val chat: OverviewChat? = null,
 )
 
 internal fun TerminalViewport.panePreview(
@@ -427,7 +429,9 @@ internal fun PaneSwipe(
 
 @Composable
 internal fun PanePreviewScreen(preview: PanePreview, modifier: Modifier) {
-    if (preview.screen != null) {
+    if (preview.chat != null) {
+        OverviewChatCanvas(preview.chat, modifier)
+    } else if (preview.screen != null) {
         TabThumbnailCanvas(preview.screen, modifier, preview.grid, preview.cursorColumn, preview.cursorRow)
     } else {
         Box(modifier.background(Color(preview.background)), contentAlignment = Alignment.Center) {

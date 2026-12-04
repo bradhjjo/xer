@@ -22,7 +22,10 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -36,6 +39,11 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.test.core.app.ApplicationProvider
 import com.jeffarese.rexmobile.FakeRex
+import com.jeffarese.rexmobile.chat.ChatFeed
+import com.jeffarese.rexmobile.chat.ChatFeedState
+import com.jeffarese.rexmobile.chat.ChatFeedStatus
+import com.jeffarese.rexmobile.chat.ChatItem
+import com.jeffarese.rexmobile.chat.ChatTool
 import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.ConnStatus
 import com.jeffarese.rexmobile.model.ThumbnailKey
@@ -54,6 +62,7 @@ import com.jeffarese.rexmobile.rex.str
 import com.jeffarese.rexmobile.terminal.RemoteTerminal
 import com.jeffarese.rexmobile.terminal.TerminalViewport
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.encodeToJsonElement
@@ -169,6 +178,67 @@ class TabOverviewTest {
             assertTrue(preview.screen?.lines?.first()?.any { it.text.startsWith("Actual b5") } == true)
         }
         zoom.assertDoesNotExist()
+    }
+
+    @Test
+    fun chatCardsShowOnlySyncedHistoryAndObserveOnlyTheSettledPage() {
+        val first = ChatItem("first", role = "assistant", text = "Synced chat answer")
+        val tool = ChatItem("tool", role = "tool", text = "", tool = ChatTool("Read", status = "running"))
+        val second = PreviewFeed(ChatFeedState(ChatFeedStatus.Connecting, items = listOf(first)))
+        val other = PreviewFeed(ChatFeedState(ChatFeedStatus.Live, items = listOf(first.copy(text = "Other page chat"))))
+        show(chatFeeds = mapOf("b2" to second, "b5" to other))
+        rule.onNodeWithText("Connecting to chat…", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText(first.text, useUnmergedTree = true).assertDoesNotExist()
+        rule.runOnIdle {
+            assertEquals(1, second.opens)
+            assertEquals(0, other.opens)
+        }
+        waitUntil { ThumbnailKey(current.hostId, "s1", "b1") in model.tabThumbnails.screens.value }
+        fun terminalIn(title: String) = rule.onNode(hasTestTag("overview-terminal-thumbnail") and
+            hasAnyAncestor(hasClickAction() and hasAnyDescendant(hasText(title))), useUnmergedTree = true)
+        terminalIn("First tab").assertIsDisplayed()
+        terminalIn("Second tab").assertDoesNotExist()
+        assertTrue(ThumbnailKey(current.hostId, "s1", "b2") !in model.tabThumbnails.screens.value)
+
+        rule.runOnIdle { second.state.value = ChatFeedState(ChatFeedStatus.Live, items = listOf(first, tool)) }
+        val answer = rule.onNodeWithText(first.text, useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("Running", useUnmergedTree = true).assertIsDisplayed().assert(!hasClickAction())
+        rule.onNodeWithContentDescription("Copy").assertDoesNotExist()
+        val latest = first.copy(id = "latest", text = "Just arrived")
+        rule.runOnIdle { second.state.value = second.state.value.copy(items = listOf(first, tool, latest)) }
+        val liveAnswer = rule.onNodeWithText(latest.text, useUnmergedTree = true).assertIsDisplayed()
+        assertTrue(liveAnswer.getUnclippedBoundsInRoot().top > answer.getUnclippedBoundsInRoot().top)
+        rule.onNodeWithText("Working…", useUnmergedTree = true).assertIsDisplayed()
+
+        card("Second tab").performTouchInput { swipeLeft(startX = right - 10f, endX = -width.toFloat()) }
+        rule.onNodeWithText("Other page chat", useUnmergedTree = true).assertIsDisplayed()
+        rule.runOnIdle {
+            assertEquals(1, second.closes)
+            assertEquals(1, other.opens)
+            assertEquals(0, other.closes)
+        }
+
+        rule.mainClock.autoAdvance = false
+        card("Other tab").performClick()
+        rule.mainClock.advanceTimeBy(96)
+        rule.onNode(hasText("Other page chat") and hasAnyAncestor(hasTestTag("overview-zoom")), useUnmergedTree = true)
+            .assertIsDisplayed()
+        rule.mainClock.advanceTimeBy(250)
+        rule.runOnIdle {
+            assertEquals(1, other.closes)
+            assertEquals(Target(current.hostId, "s2", "w4", "b5"), opened)
+            val cover = checkNotNull(openedPreview)
+            assertNull(cover.screen)
+            assertEquals("Other page chat", cover.chat?.state?.items?.single()?.text)
+            assertTrue(paneChat(model, current.hostId, "b5").shown)
+        }
+    }
+
+    private class PreviewFeed(initial: ChatFeedState) : ChatFeed {
+        override val state = MutableStateFlow(initial)
+        var opens = 0
+        var closes = 0
+        override fun close() { closes++ }
     }
 
     @Test
@@ -551,7 +621,7 @@ class TabOverviewTest {
 
     private fun selected(value: Boolean) = SemanticsMatcher.expectValue(SemanticsProperties.Selected, value)
 
-    private fun connectHosts() {
+    private fun connectHosts(chatUrl: String? = null) {
         val sessions = listOf(
             session("s1", "Main session", window("w1", "First tab", "b1"), window("w2", "Second tab", "b2"), window("w3", "Third tab", "b3")),
             session("s2", "Other session", window("w4", "Other tab", "b4", "b5")),
@@ -564,16 +634,19 @@ class TabOverviewTest {
             }
         }
         rex.blocks.forEach { it.screen = "\u001b[33mActual ${it.id}" }
-        val studio = model.hostStore.add("Studio", "studio.test")
+        val studio = model.hostStore.add("Studio", "studio.test").copy(chatFeedUrl = chatUrl)
+        if (chatUrl != null) model.hostStore.update(studio)
         model.hostStore.add("Laptop", "laptop.test")
-        waitUntil { model.connections.value.size == 2 }
+        waitUntil { model.connections.value.size == 2 && model.connection(studio.id)?.config?.chatFeedUrl == chatUrl }
         model.connections.value.forEach { it.connect() }
         waitUntil { model.hostStates.value.size == 2 && model.hostStates.value.all { it.second.status == ConnStatus.ONLINE } }
         current = Target(studio.id, "s1", "w1", "b1")
     }
 
-    private fun show(phoneMode: Boolean = false) {
-        connectHosts()
+    private fun show(phoneMode: Boolean = false, chatFeeds: Map<String, PreviewFeed> = emptyMap()) {
+        if (chatFeeds.isNotEmpty()) rex.block("b2").statuses = listOf(FakeRex.status("claude", "working"))
+        connectHosts(chatUrl = "https://chat.example.test".takeIf { chatFeeds.isNotEmpty() })
+        chatFeeds.keys.forEach { paneChat(model, current.hostId, it).shown = true }
         // Seed the emulator independently of the fake's control screen.
         live = RemoteTerminal(model.connection(current.hostId)!!, "s1", "b1", rex)
         live.session.setRemoteSize(80, 24)
@@ -592,7 +665,8 @@ class TabOverviewTest {
                     opened = target
                     openedPreview = preview
                     visible = false
-                }, onDismiss = { visible = false }, onMore = {}, onAddHost = { adding = true }, terminalViewport = viewport)
+                }, onDismiss = { visible = false }, onMore = {}, onAddHost = { adding = true }, terminalViewport = viewport,
+                    openChatFeed = { _, block -> chatFeeds.getValue(block).also { it.opens++ } })
             }
         }
     }
