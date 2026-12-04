@@ -653,9 +653,7 @@ class RemoteTerminal(
         held.drain(0, ::applyRemoteSize, ::feed)
         phase = Phase.LIVE
         lastLoad = Load(snapshotBytes, SystemClock.uptimeMillis() - freshAt, 0, 0, 0, 0, shownEarlyIn, restored = true, screenBytes = screenBytes)
-        _syncing.value = false
-        _catchingUp.value = false
-        scheduleScreenRead()
+        finishLiveTransition()
     }
 
     /**
@@ -837,9 +835,7 @@ class RemoteTerminal(
             snapshotBytes, started - freshAt, asked - started, content.length, read - asked, SystemClock.uptimeMillis() - read, shownEarlyIn,
             snapshotUnreadable = snapshotUnreadable,
         )
-        _syncing.value = false
-        _catchingUp.value = false
-        scheduleScreenRead()
+        finishLiveTransition()
     }
 
     /**
@@ -852,6 +848,10 @@ class RemoteTerminal(
         phase = Phase.LIVE
         redrawOwed = true
         earlyControlScreen = null
+        finishLiveTransition()
+    }
+
+    private fun finishLiveTransition() {
         _syncing.value = false
         _catchingUp.value = false
         scheduleScreenRead()
