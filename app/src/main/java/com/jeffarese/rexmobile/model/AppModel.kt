@@ -12,7 +12,6 @@ import com.jeffarese.rexmobile.WatchService
 import com.jeffarese.rexmobile.ui.Palette
 import com.jeffarese.rexmobile.ui.PaneChatStore
 import com.jeffarese.rexmobile.ui.Rex
-import com.jeffarese.rexmobile.ui.Target
 import com.jeffarese.rexmobile.ui.paletteOf
 import android.os.VibrationEffect
 import android.os.Vibrator

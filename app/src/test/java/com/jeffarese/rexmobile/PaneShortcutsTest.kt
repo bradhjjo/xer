@@ -12,7 +12,7 @@ import com.jeffarese.rexmobile.rex.Layer
 import com.jeffarese.rexmobile.rex.ProgramStatus
 import com.jeffarese.rexmobile.rex.SessionView
 import com.jeffarese.rexmobile.rex.WindowView
-import com.jeffarese.rexmobile.ui.Target
+import com.jeffarese.rexmobile.model.Target
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
