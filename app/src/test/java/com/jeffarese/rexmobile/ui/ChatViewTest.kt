@@ -64,6 +64,8 @@ import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ApplicationProvider
+import com.jeffarese.rexmobile.chat.MarkdownBlock
+import com.jeffarese.rexmobile.chat.markdownBlocks
 import com.jeffarese.rexmobile.FakeRex
 import com.jeffarese.rexmobile.RexMobileApp
 import com.jeffarese.rexmobile.chat.ChatEvent

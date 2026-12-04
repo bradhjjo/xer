@@ -1,7 +1,7 @@
 package com.jeffarese.rexmobile.tts
 
-import com.jeffarese.rexmobile.ui.MarkdownBlock
-import com.jeffarese.rexmobile.ui.markdownBlocks
+import com.jeffarese.rexmobile.chat.MarkdownBlock
+import com.jeffarese.rexmobile.chat.markdownBlocks
 import java.lang.Character.UnicodeScript
 
 // Possessive runs keep a long URL from recursing once per character in the regex engine.
