@@ -72,6 +72,7 @@ import com.jeffarese.rexmobile.chat.ChatEvent
 import com.jeffarese.rexmobile.chat.ChatFeed
 import com.jeffarese.rexmobile.chat.ChatFeedState
 import com.jeffarese.rexmobile.chat.ChatFeedStatus
+import com.jeffarese.rexmobile.chat.ChatImage
 import com.jeffarese.rexmobile.chat.ChatItem
 import com.jeffarese.rexmobile.chat.ChatSseEvent
 import com.jeffarese.rexmobile.chat.ChatTimeline
@@ -400,6 +401,41 @@ class ChatViewTest {
         val prompt = rule.onNodeWithText("First prompt").getUnclippedBoundsInRoot()
         assertTrue(prompt.top - transcript.top in 20.dp..40.dp)
         rule.onNodeWithContentDescription("Jump to latest").assertDoesNotExist()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun userBubblesFitTheirTextAndAlignWithAttachmentsAtTheTranscriptEnd() {
+        val shortPrompt = "First prompt"
+        val longPrompt = "A long prompt that wraps across several lines. ".repeat(4).trimEnd()
+        rule.setContent { RexTheme {
+            ChatView(ChatFeedState(ChatFeedStatus.Live, items = listOf(
+                ChatItem("short", role = "user", text = shortPrompt),
+                ChatItem("long", role = "user", text = longPrompt),
+                ChatItem("image", role = "user", text = "[Image #1]", images = listOf(ChatImage("image", "image/png"))),
+            )), LazyListState(), working = false, onTerminal = {}, onHostSettings = null,
+                modifier = Modifier.fillMaxSize())
+        } }
+        val transcript = rule.onNodeWithTag("chat-transcript").getUnclippedBoundsInRoot()
+        val contentEnd = transcript.right - 16.dp
+        fun bubble(text: String) = rule.onNode(hasTestTag("chat-user-bubble") and hasAnyDescendant(hasText(text)),
+            useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val short = bubble(shortPrompt)
+        val long = bubble(longPrompt)
+        assertTrue(short.right - short.left < long.right - long.left)
+        assertEquals(contentEnd, short.right)
+        assertEquals(contentEnd, long.right)
+        assertEquals(transcript.left + 16.dp + 70.dp, long.left)
+
+        val layouts = mutableListOf<TextLayoutResult>()
+        rule.onNodeWithText(longPrompt).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val layout = layouts.single()
+        assertTrue(layout.lineCount > 1)
+        assertEquals(0f, layout.getLineLeft(layout.lineCount - 1), 0.5f)
+
+        val attachment = rule.onNode(hasClickAction() and hasAnyDescendant(hasContentDescription("Image attachment 1")),
+            useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertEquals(contentEnd, attachment.right)
     }
 
     @Test
