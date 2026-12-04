@@ -88,6 +88,7 @@ import com.jeffarese.rexmobile.terminal.ScreenReader
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -1210,6 +1211,22 @@ class ChatViewTest {
         rule.onNodeWithContentDescription("Stop").assertIsEnabled().performClick()
         waitUntil { events.size >= 4 }
         assertEquals(escape + escape, events.toList())
+    }
+
+    @Test
+    fun oldStopGuardExpiryDoesNotEnableStopForANewerEscape() {
+        val pane = PaneChatState()
+        val firstSentAt = 1L
+        val latestSentAt = firstSentAt + 100L
+
+        pane.markStopSent(firstSentAt)
+        pane.clearStopGuardIfCurrent(firstSentAt)
+        pane.markStopSent(latestSentAt)
+        pane.clearStopGuardIfCurrent(firstSentAt)
+        assertTrue(pane.stopGuardActive)
+
+        pane.clearStopGuardIfCurrent(latestSentAt)
+        assertFalse(pane.stopGuardActive)
     }
 
     @Test

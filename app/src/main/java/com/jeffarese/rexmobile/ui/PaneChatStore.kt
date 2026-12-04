@@ -43,4 +43,14 @@ internal class PaneChatState(val store: PaneChatStore? = null) {
     var unsupportedFor by mutableStateOf<Pair<String?, String>?>(null)
     /** When Stop last sent Escape here, on [SystemClock.uptimeMillis]; 0 once the guard ends. */
     var stopSentAt by mutableStateOf(0L)
+
+    val stopGuardActive: Boolean get() = stopSentAt != 0L
+
+    fun markStopSent(now: Long) {
+        stopSentAt = now
+    }
+
+    fun clearStopGuardIfCurrent(sentAt: Long) {
+        if (stopSentAt == sentAt) stopSentAt = 0L
+    }
 }
