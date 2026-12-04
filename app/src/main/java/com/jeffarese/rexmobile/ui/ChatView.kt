@@ -267,7 +267,6 @@ internal fun ChatView(
     onTerminal: () -> Unit,
     onHostSettings: (() -> Unit)?,
     modifier: Modifier = Modifier,
-    composer: (@Composable () -> Unit)? = null,
     screen: State<ScreenInfo>? = null,
     awaitingApproval: Boolean = false,
     composerUnderlay: Boolean = false,
@@ -303,7 +302,7 @@ internal fun ChatView(
     // can be seen through the bottom fade without changing the slot or the terminal's input layout.
     val hasComposerSlot = state.status != ChatFeedStatus.NotConfigured && state.status !is ChatFeedStatus.Unsupported
     val compact = chatLandscape()
-    val underlay = if (composerUnderlay && composer == null && hasComposerSlot && !compact) 112.dp else 0.dp
+    val underlay = if (composerUnderlay && hasComposerSlot && !compact) 112.dp else 0.dp
     ChatFontScope {
         Box(modifier.background(ChatLook.outside).then(if (readOnly) Modifier else Modifier.keepTapsOffTerminal())) {
             val panelShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
@@ -359,7 +358,6 @@ internal fun ChatView(
                         verticalAlignment = Alignment.CenterVertically) { label() }
                     else TextButton(onClick = { readAloud?.stop(speechOwner) }, modifier = stopModifier) { label() }
                 }
-                if (composer != null) Box(Modifier.align(Alignment.BottomCenter)) { composer() }
             }
         }
     }

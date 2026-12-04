@@ -175,7 +175,7 @@ fun HomeScreen(model: AppModel, onOpen: (Target) -> Unit, onHosts: () -> Unit, o
     // Current from the first frame, so a restored scroll position isn't lost to an empty list.
     val hosts by model.hostStates.collectOnMain()
     // A preference, not just screen state: it stays as the user left it across launches.
-    var watchOnly by remember { mutableStateOf(model.prefs.getBoolean("watch_only", false)) }
+    val watchOnly by model.settings.watchOnly.flow.collectOnMain()
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     // Set when the user opens search, so the keyboard comes up then, not when Home comes back with it open.
@@ -223,8 +223,7 @@ fun HomeScreen(model: AppModel, onOpen: (Target) -> Unit, onHosts: () -> Unit, o
     }
 
     fun setWatchOnly(on: Boolean) {
-        watchOnly = on
-        model.prefs.edit().putBoolean("watch_only", on).apply()
+        model.settings.watchOnly.value = on
     }
 
     /**

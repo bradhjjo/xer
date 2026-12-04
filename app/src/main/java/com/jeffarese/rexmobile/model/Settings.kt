@@ -67,9 +67,6 @@ class Settings(context: Context, private val prefs: SharedPreferences) {
     /** Resize terminals to this phone (true), or mirror the desktop's size. The terminal's top bar toggles it too. */
     val phoneMode = bool(PHONE_MODE, true)
 
-    /** The terminal's top bar folded to one thin line, giving the terminal its room. */
-    val terminalHeaderCollapsed = bool(TERMINAL_HEADER_COLLAPSED, false)
-
     /** Claude's strip of mode, effort and commands shown over the key bar; hidden until the key bar's button shows it. */
     val claudeStripShown = bool(CLAUDE_STRIP_SHOWN, false)
 
@@ -98,6 +95,9 @@ class Settings(context: Context, private val prefs: SharedPreferences) {
     val hiddenKeys = Setting(prefs.getStringSet(HIDDEN_KEYS, null)?.toSet() ?: emptySet()) {
         prefs.edit().putStringSet(HIDDEN_KEYS, it).apply()
     }
+
+    /** Show only agents' tabs on Home, hiding the rest. */
+    val watchOnly = bool(WATCH_ONLY, false)
 
     /** The key bar's keys in the order the user put them; keys missing from it go after, in the bar's own order. */
     val keyOrder = list(KEY_ORDER)
@@ -186,7 +186,6 @@ class Settings(context: Context, private val prefs: SharedPreferences) {
         private const val TERMINAL_FONT = "terminal_font"
         private const val CHAT_FONT = "chat_font"
         const val PHONE_MODE = "phone_mode"
-        const val TERMINAL_HEADER_COLLAPSED = "terminal_header_collapsed"
         const val CLAUDE_STRIP_SHOWN = "claude_strip_shown"
         const val KEEP_SCREEN_ON = "keep_screen_on"
         const val HAPTICS = "haptics"
@@ -201,6 +200,7 @@ class Settings(context: Context, private val prefs: SharedPreferences) {
         const val ALERT_VIBRATE = "alert_vibrate"
         const val STAY_CONNECTED = "stay_connected_s"
         const val WATCH_IN_BACKGROUND = "watch_in_background"
+        const val WATCH_ONLY = "watch_only"
         const val LAG_NOTE_DISMISSED = "scroll_lag_note_dismissed"
         const val SCROLL_LAG_NOTE = "scroll_lag_note"
         /** Themes chosen that the app no longer has have been forgotten (AppModel). */

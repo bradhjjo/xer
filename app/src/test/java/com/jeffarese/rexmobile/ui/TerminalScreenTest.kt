@@ -100,7 +100,6 @@ class TerminalScreenTest {
         val model = ApplicationProvider.getApplicationContext<RexMobileApp>().model
         val host = model.hostStore.add("nowhere", "127.0.0.1:1")
         rule.waitUntil(5_000) { model.connection(host.id) != null }
-        model.settings.terminalHeaderCollapsed.value = true
         var back = false
         rule.setContent { RexTheme { TerminalScreen(model, Target(host.id, "session", "window", null), onBack = { back = true }) } }
         rule.onNodeWithContentDescription("More").performClick()
@@ -109,7 +108,6 @@ class TerminalScreenTest {
         assertEquals(!fit, model.settings.phoneMode.value)
         rule.onNodeWithContentDescription("Back").performClick()
         assertTrue(back)
-        assertTrue(model.settings.terminalHeaderCollapsed.value)
     }
 
     @Test
