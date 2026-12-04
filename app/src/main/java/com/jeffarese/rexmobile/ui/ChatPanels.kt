@@ -15,19 +15,19 @@ internal fun ChatBottom(
     pane: PaneChatState,
     input: ChatPaneInput,
     enabled: Boolean,
-    awaitingApproval: Boolean,
+    composerCovered: Boolean,
     working: Boolean,
     screen: ScreenInfo,
     picker: ClaudePickerState?,
     pickerEnabled: Boolean,
 ) {
-    val preview = ChatComposerPreview(enabled && !awaitingApproval, working, input.stopEnabled(screen, working),
-        awaitingApproval, screen.claudeSuggestion.takeIf { !working }, picker, pickerEnabled, input.isClaude)
+    val preview = ChatComposerPreview(enabled && !composerCovered, working, input.stopEnabled(screen, working),
+        composerCovered, screen.claudeSuggestion.takeIf { !working }, picker, pickerEnabled, input.isClaude)
     SideEffect { pane.preview.composer = preview }
     // Keep the covered terminal's rows stable: resizing it would redraw the live menu we answer.
     Box(Modifier.onSizeChanged { pane.preview.composerHeight = it.height }
-        .then(if (awaitingApproval) Modifier.background(ChatLook.panel) else Modifier)) {
-        Box(if (awaitingApproval) Modifier.alpha(0f).clearAndSetSemantics { } else Modifier) {
+        .then(if (composerCovered) Modifier.background(ChatLook.panel) else Modifier)) {
+        Box(if (composerCovered) Modifier.alpha(0f).clearAndSetSemantics { } else Modifier) {
             ChatComposer(pane, preview.enabled, working, preview.stopEnabled, input::stop, input,
                 suggestion = preview.suggestion, picker = picker, pickerEnabled = pickerEnabled)
         }

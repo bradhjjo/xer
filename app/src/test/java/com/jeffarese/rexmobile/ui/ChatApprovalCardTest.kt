@@ -171,7 +171,7 @@ class ChatApprovalCardTest {
                                 chosen.add(o)
                                 CompletableDeferred(AnswerDelivery.SENT)
                             } else null
-                        }, promptsOnly = true, chatApprovalsOnly = true, claudeApprovals = true, chatToolName = "Bash",
+                        }, mode = BottomOverlayMode.ChatLowerApproval, claudeApprovals = true, chatToolName = "Bash",
                             chatCanChoose = { immediatelyLive }, onReviewInTerminal = { reviews++ })
                     })
                 }
