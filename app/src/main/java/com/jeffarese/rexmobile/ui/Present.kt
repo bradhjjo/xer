@@ -102,12 +102,14 @@ fun displayProgram(meta: BlockMeta?): String {
     }
 }
 
+private val URGENT_STATUS_RANK = com.jeffarese.rexmobile.model.statusRank("error")
+
 /** The block to represent a window in lists: the one that most needs attention, else the focused one. */
 fun representativeBlock(win: WindowView, metas: Map<String, BlockMeta>): String? {
     val ids = win.terminalBlocks.map { it.blockId }
     val urgent = ids.maxByOrNull { id -> metas[id]?.status?.let { com.jeffarese.rexmobile.model.statusRank(it.state) } ?: 0 }
     val urgentRank = urgent?.let { metas[it]?.status?.let { s -> com.jeffarese.rexmobile.model.statusRank(s.state) } } ?: 0
-    return if (urgentRank >= 3) urgent else win.focusedBlockId?.takeIf { it in ids } ?: ids.firstOrNull()
+    return if (urgentRank >= URGENT_STATUS_RANK) urgent else win.focusedBlockId?.takeIf { it in ids } ?: ids.firstOrNull()
 }
 
 /** Other names programs run under, mapped to the Rex glyph for them. */

@@ -139,6 +139,7 @@ import com.jeffarese.rexmobile.model.Liveness
 import com.jeffarese.rexmobile.model.PanePrompt
 import com.jeffarese.rexmobile.model.PanePrompts
 import com.jeffarese.rexmobile.model.programOf
+import com.jeffarese.rexmobile.model.statusRank
 import com.jeffarese.rexmobile.rex.ProgramStatus
 import com.jeffarese.rexmobile.rex.RexCallException
 import com.jeffarese.rexmobile.rex.SessionSummary
@@ -1319,12 +1320,16 @@ internal fun <T> AnimatedHomeRows(
  * The sort is stable, so tabs in the same state keep the host's order.
  */
 internal fun tabOrder(w: WindowView, metas: Map<String, BlockMeta>, live: Boolean): Int {
-    val states = w.blocks.flatMapTo(mutableSetOf()) { b -> metas[b.blockId]?.statuses.orEmpty().map { it.state } }
-    return when {
-        "blocked" in states -> 0
-        "error" in states -> 1
-        live && "working" in states -> 2
-        "done" in states -> 4
+    val highest = w.blocks.asSequence()
+        .flatMap { metas[it.blockId]?.statuses.orEmpty() }
+        .map { it.state }
+        .filter { live || it != "working" }
+        .maxByOrNull(::statusRank)
+    return when (highest) {
+        "blocked" -> 0
+        "error" -> 1
+        "working" -> 2
+        "done" -> 4
         else -> 3
     }
 }

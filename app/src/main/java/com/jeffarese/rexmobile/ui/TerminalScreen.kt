@@ -5,7 +5,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.res.Configuration
 import android.os.Build
-import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -119,7 +118,6 @@ import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.ConnStatus
 import com.jeffarese.rexmobile.model.HostConfig
 import com.jeffarese.rexmobile.model.HostConnection
-import com.jeffarese.rexmobile.model.KeepScreenOn
 import com.jeffarese.rexmobile.model.programOf
 import com.jeffarese.rexmobile.model.runsClaude
 import com.jeffarese.rexmobile.rex.StreamState
@@ -140,7 +138,6 @@ import kotlin.math.min
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 private val NO_INFO = MutableStateFlow(ScreenInfo())
@@ -477,26 +474,10 @@ internal fun TerminalScreen(
     val working = foregroundTurn(live, isClaude, info.value, meta?.status, agentWorking(live, meta?.status?.state, interruptible))
     // Stop's one-Escape guard ends with the turn, even while the chat view is closed.
     LaunchedEffect(working) { if (!working) chatPane?.stopSentAt = 0L }
-    val keepScreenOn by settings.keepScreenOn.flow.collectOnMain()
-    // A touch or a key restarts the time an agent's work keeps the screen on. Read only by the effect,
-    // so a touch doesn't redraw the screen.
-    val lastTouch = remember { MutableStateFlow(SystemClock.uptimeMillis()) }
-    val touched = { lastTouch.value = SystemClock.uptimeMillis() }
-    viewport.onTyped = touched
-    LaunchedEffect(working, keepScreenOn) {
-        lastTouch.collectLatest { t ->
-            val left = keepScreenOnFor(keepScreenOn, working, SystemClock.uptimeMillis() - t)
-            viewport.keepScreenOn = left > 0
-            if (left in 1 until Long.MAX_VALUE) {
-                delay(left)
-                viewport.keepScreenOn = false
-            }
-        }
-    }
+    val touched = rememberKeepScreenOnTouch(viewport, settings, working)
     // Compose's haptics follow the setting app-wide; the terminal view's own (a long press to select) follow it here.
     val haptics by settings.haptics.flow.collectOnMain()
     LaunchedEffect(haptics) { viewport.terminalView.isHapticFeedbackEnabled = haptics }
-    DisposableEffect(viewport) { onDispose { viewport.keepScreenOn = false } }
     // Keep the composer's stream checks; the cover only blocks input during a switch to another pane.
     val waiting = when {
         blockId == null && (win != null || view != null && lastWindow != null) -> "This tab has no terminal"
@@ -1154,20 +1135,6 @@ private fun screenLinks(terminal: RemoteTerminal): List<String> {
  */
 internal fun agentWorking(live: Boolean, state: String?, interruptible: Boolean): Boolean =
     live && (state == "working" || interruptible)
-
-/** How long an agent's work keeps the screen on after the last touch or key: a phone left on a long run still goes dark. */
-internal const val WORKING_AWAKE_MS = 10 * 60_000L
-
-/**
- * How much longer the terminal keeps the screen on, [sinceTouch] ms after the user last touched it or
- * typed: [Long.MAX_VALUE] for as long as it shows, 0 for not at all. While an agent is [working] it is
- * until [WORKING_AWAKE_MS] after that touch; then the system's own timeout applies.
- */
-internal fun keepScreenOnFor(setting: KeepScreenOn, working: Boolean, sinceTouch: Long): Long = when (setting) {
-    KeepScreenOn.ALWAYS -> Long.MAX_VALUE
-    KeepScreenOn.NEVER -> 0
-    KeepScreenOn.WORKING -> if (working) (WORKING_AWAKE_MS - sinceTouch).coerceAtLeast(0) else 0
-}
 
 /**
  * What the Claude strip shows for its mode or effort: the value [read] from the screen, else the
