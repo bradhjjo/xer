@@ -738,7 +738,10 @@ internal fun TerminalScreen(
                 session = sessionLabel?.takeIf { it.isNotBlank() } ?: sid,
                 program = program,
                 paneCount = blockIds.size,
-                workingColor = workingTitleColor(meta.takeIf { live && active && !overviewShown }),
+                workingColor = workingTitleColor(meta.takeIf {
+                    live && active && !overviewShown &&
+                        (!chatShown || working || backgroundTaskLabel(live, isClaude, info.value, meta?.status) == null)
+                }),
                 gauge = gauge,
                 onUsage = onUsage,
                 onBack = onBack,
