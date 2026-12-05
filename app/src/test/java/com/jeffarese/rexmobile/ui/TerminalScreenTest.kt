@@ -153,6 +153,26 @@ class TerminalScreenTest {
     }
 
     @Test
+    fun theTopBarProgramFollowsThePaneSelectedOnThePhone() {
+        openTwoPaneTab(firstProgram = "claude", secondProgram = "codex")
+        val first = rule.onNodeWithContentDescription("Pane 1, Claude")
+        val second = rule.onNodeWithContentDescription("Pane 2, Codex")
+        val claude = rule.onNodeWithTag("top-bar-program-claude", useUnmergedTree = true)
+        val codex = rule.onNodeWithTag("top-bar-program-codex", useUnmergedTree = true)
+
+        first.assertIsSelected()
+        claude.assertIsDisplayed()
+        codex.assertDoesNotExist()
+        second.performClick().assertIsSelected()
+        codex.assertIsDisplayed()
+        claude.assertDoesNotExist()
+        rule.onNodeWithText("Named tab").assertIsDisplayed()
+        first.performClick().assertIsSelected()
+        claude.assertIsDisplayed()
+        codex.assertDoesNotExist()
+    }
+
+    @Test
     fun theTitleOpensTheOverviewOverTheTerminalAndCloseLeavesIt() {
         openTwoPaneTab()
         rule.onNodeWithText("Named tab").performClick()
@@ -235,6 +255,8 @@ class TerminalScreenTest {
         val first = rule.onNodeWithContentDescription("Pane 1, bash")
         val second = rule.onNodeWithContentDescription("Pane 2, Claude")
         val map = rule.onNodeWithContentDescription("Pane map")
+        val bar = rule.onNodeWithTag("terminal-top-bar").getUnclippedBoundsInRoot()
+        assertEquals(bar.bottom, rule.onNodeWithTag("terminal-viewport").getUnclippedBoundsInRoot().top)
         first.assertIsDisplayed().assertIsSelected()
         second.assertIsDisplayed()
         map.assertDoesNotExist()
@@ -244,6 +266,7 @@ class TerminalScreenTest {
         rule.mainClock.advanceTimeBy(100)
         second.assertIsSelected()
         map.assertIsDisplayed()
+        assertEquals(bar.bottom, map.getUnclippedBoundsInRoot().top)
         map.assertWidthIsEqualTo(50.dp).assertHeightIsEqualTo(32.dp)
         rule.onNodeWithTag("terminal-outgoing").assertExists()
         rule.onNodeWithTag("terminal-cover").assertExists()
@@ -461,6 +484,8 @@ class TerminalScreenTest {
         onOverview: () -> Unit = {},
         seed: (AppModel, ThumbnailKey) -> Unit = { _, _ -> },
         captureBack: (() -> Unit) -> Unit = {},
+        firstProgram: String = "bash",
+        secondProgram: String = "claude",
     ): MutableStateFlow<HostState> {
         val model = ApplicationProvider.getApplicationContext<RexMobileApp>().model
         val host = model.hostStore.add("nowhere", "127.0.0.1:1")
@@ -483,7 +508,7 @@ class TerminalScreenTest {
         state.update { it.copy(
             sessions = listOf(SessionSummary("session", "Dev session")),
             views = mapOf("session" to session),
-            blocks = mapOf("a" to BlockMeta("session", process = "bash"), "b" to BlockMeta("session", process = "claude")),
+            blocks = mapOf("a" to BlockMeta("session", process = firstProgram), "b" to BlockMeta("session", process = secondProgram)),
         ) }
         rule.setContent {
             val view = LocalView.current

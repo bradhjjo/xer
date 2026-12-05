@@ -70,15 +70,7 @@ import kotlin.math.sin
 
 internal class ChatModeBounds {
     var curtainVisible by mutableStateOf(false)
-    private var terminalButton by mutableStateOf<Rect?>(null)
-    private var chatButton by mutableStateOf<Rect?>(null)
-
-    // Land on the terminal button that is revealed on close, even if the headers differ in size.
-    val anchor get() = terminalButton ?: chatButton
-
-    fun record(chat: Boolean, bounds: Rect) {
-        if (chat) chatButton = bounds else terminalButton = bounds
-    }
+    var anchor by mutableStateOf<Rect?>(null)
 }
 
 @Composable
@@ -91,30 +83,27 @@ internal fun ChatModeButton(
     command: PaletteCommand,
     chat: Boolean,
     bounds: ChatModeBounds?,
-    progress: State<Float>,
-    buttonSize: Dp,
-    circleSize: Dp,
-    background: Color,
-    tint: Color,
     workingColor: Color?,
 ) {
+    val progress = chatModeIconProgress(chat)
+    val circleSize = 40.dp
     val enabled = command.subtitle == null
     val orbit = if (enabled) workingOrbit(workingColor, circleSize) else Modifier
     IconButton(
         onClick = command.run,
         enabled = enabled,
-        modifier = Modifier.size(buttonSize).semantics {
+        modifier = Modifier.size(48.dp).semantics {
             contentDescription = command.title
             if (enabled && workingColor != null) stateDescription = "Working"
         },
     ) {
         Box(
-            Modifier.size(circleSize).background(background, CircleShape).then(orbit).onGloballyPositioned {
-                bounds?.record(chat, Rect(it.localToRoot(Offset.Zero), Size(it.size.width.toFloat(), it.size.height.toFloat())))
+            Modifier.size(circleSize).background(Rex.surfaceHigh, CircleShape).then(orbit).onGloballyPositioned {
+                bounds?.anchor = Rect(it.localToRoot(Offset.Zero), Size(it.size.width.toFloat(), it.size.height.toFloat()))
             },
             contentAlignment = Alignment.Center,
         ) {
-            val color = if (enabled) tint else tint.copy(alpha = 0.38f)
+            val color = if (enabled) Rex.text else Rex.text.copy(alpha = 0.38f)
             Icon(Icons.Outlined.ChatBubbleOutline, null, tint = color, modifier = Modifier.size(22.dp).graphicsLayer {
                 alpha = 1f - progress.value
                 rotationZ = -45f * progress.value
@@ -193,13 +182,15 @@ internal fun ChatCurtainLayout(
     input: @Composable () -> Unit,
     curtain: @Composable () -> Unit,
     foreground: @Composable BoxScope.() -> Unit = {},
+    topBar: @Composable () -> Unit = {},
 ) {
     Layout(modifier = modifier, content = {
         Box(content = terminal)
         Box { input() }
         Box { curtain() }
         Box(content = foreground)
-    }) { (terminal, input, curtain, foreground), constraints ->
+        Box { topBar() }
+    }) { (terminal, input, curtain, foreground, topBar), constraints ->
         val width = constraints.maxWidth
         val height = constraints.maxHeight
         val panel = input.measure(Constraints.fixedWidth(width).copy(maxHeight = height))
@@ -210,11 +201,14 @@ internal fun ChatCurtainLayout(
         val composerTop = if (chatShown) sheet[ChatComposerTop] else AlignmentLine.Unspecified
         val controls = foreground.measure(Constraints.fixed(width,
             if (composerTop == AlignmentLine.Unspecified) viewportHeight else composerTop.coerceIn(0, height)))
+        // The composer and terminal input can leave less room than the bar needs.
+        val header = topBar.measure(Constraints.fixedWidth(width).copy(maxHeight = height))
         layout(width, height) {
             viewport.placeRelative(0, 0)
             panel.placeRelative(0, viewportHeight)
             sheet.placeRelative(0, 0)
             controls.placeRelative(0, 0)
+            header.placeRelative(0, 0)
         }
     }
 }
@@ -269,7 +263,7 @@ internal fun ChatModeLayer(
             }
         }.then(if (shown) Modifier else Modifier.clearAndSetSemantics { }),
     ) {
-        Column(Modifier.fillMaxSize().padding(top = chatHeaderHeight()).graphicsLayer { alpha = reveal.value }) {
+        Column(Modifier.fillMaxSize().padding(top = TERMINAL_BAR_HEIGHT).graphicsLayer { alpha = reveal.value }) {
             Box(Modifier.weight(1f).fillMaxSize()) {
                 content(elapsed.takeIf { shown && !transition.currentState })
             }

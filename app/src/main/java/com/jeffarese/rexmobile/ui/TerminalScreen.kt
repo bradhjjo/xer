@@ -729,12 +729,14 @@ internal fun TerminalScreen(
                     modifier = Modifier.align(Alignment.TopEnd).padding(top = TERMINAL_BAR_HEIGHT, end = 12.dp),
                 )
             }
+        }, topBar = {
             KeepUsageFresh(model, routeActive)
-            val gauge = rememberAgentGauge(model, target.hostId, programOf(meta ?: tabMeta))
+            val program = programOf(meta ?: tabMeta)
+            val gauge = rememberAgentGauge(model, target.hostId, program)
             TerminalTopBar(
                 title = win?.let { windowTitle(it, tabMeta) } ?: "Terminal",
                 session = sessionLabel?.takeIf { it.isNotBlank() } ?: sid,
-                program = programOf(tabMeta),
+                program = program,
                 paneCount = blockIds.size,
                 workingColor = workingTitleColor(meta.takeIf {
                     live && active && !overviewShown &&
@@ -749,7 +751,6 @@ internal fun TerminalScreen(
                     menuLinks = terminal?.let(::screenLinks).orEmpty()
                     menu = true
                 },
-                modifier = Modifier.align(Alignment.TopCenter),
                 chat = chatShown,
                 chatToggle = chatToggle,
                 chatModeBounds = chatPane?.modeBounds,

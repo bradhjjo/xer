@@ -1,5 +1,7 @@
 package com.jeffarese.rexmobile.ui
 
+import android.content.res.Configuration
+
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -60,6 +62,7 @@ import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -233,6 +236,10 @@ internal fun ChatCardLayout(
         }
     }
 }
+
+@Composable
+private fun chatLandscape(): Boolean =
+    LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
 @Composable
 internal fun ChatView(
