@@ -1,0 +1,1 @@
+- Switching between chat and the terminal no longer makes the terminal dip and come back: chat lifts away like a curtain and the terminal behind it stays exactly as it was.
