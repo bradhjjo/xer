@@ -47,6 +47,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
@@ -111,6 +112,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -132,6 +134,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jeffarese.rexmobile.chat.ChatFeed
@@ -1118,17 +1121,19 @@ internal fun ChatComposer(
                         actions()
                     }
                 } else {
-                    FoldingComposerRows(twoRows, field, { plus(editable, circleSize) }, modelPill, actions)
+                    FoldingComposerRows(twoRows, picker != null && pane.draft.isNotEmpty(),
+                        field, { plus(editable, circleSize) }, modelPill, actions)
                 }
             }
         }
     }
 }
 
-// Keep one field and one set of controls mounted; only their measured bounds move.
+// Keep the field and controls mounted while their rows move.
 @Composable
 private fun FoldingComposerRows(
     twoRows: Boolean,
+    wideDraft: Boolean,
     field: @Composable (Modifier) -> Unit,
     plus: @Composable () -> Unit,
     model: @Composable (Modifier) -> Unit,
@@ -1154,7 +1159,9 @@ private fun FoldingComposerRows(
         val chip = modelSlot.measure(loose.copy(maxWidth = inlineWidth))
         val fraction = expansion
         fun between(start: Int, end: Int) = (start + (end - start) * fraction).roundToInt()
-        val fieldWidth = between(inlineWidth, width)
+        // Keep hints and suggestions at their inline width, including their ellipsis. A draft
+        // with a picker already calls for two rows and can wrap at the full editing width.
+        val fieldWidth = if (wideDraft) width else inlineWidth
         val input = fieldSlot.measure(loose.copy(minWidth = fieldWidth, maxWidth = fieldWidth))
         val foldedHeight = maxOf(input.height, add.height, buttons.height)
         val fieldRowHeight = maxOf(input.height, 26.dp.roundToPx())
@@ -1166,8 +1173,21 @@ private fun FoldingComposerRows(
         layout(width, height) {
             fun controlY(h: Int) = between((foldedHeight - h) / 2, controlsTop + (controlsHeight - h) / 2)
             chip.placeRelative(add.width, controlY(chip.height))
+            val fieldX = between(add.width, 0)
             val fieldY = between((foldedHeight - input.height) / 2, (fieldRowHeight - input.height) / 2)
-            input.placeRelative(between(add.width, 0), fieldY)
+            val viewportWidth = between(inlineWidth, width)
+            if (viewportWidth < fieldWidth) {
+                // Reveal the wide draft as the controls clear it without remeasuring the text.
+                input.placeRelativeWithLayer(fieldX, fieldY) {
+                    shape = GenericShape { size, direction ->
+                        val left = if (direction == LayoutDirection.Ltr) 0f else size.width - viewportWidth
+                        addRect(Rect(left, 0f, left + viewportWidth, size.height))
+                    }
+                    clip = true
+                }
+            } else {
+                input.placeRelative(fieldX, fieldY)
+            }
             add.placeRelative(0, controlY(add.height))
             buttons.placeRelative(width - buttons.width, controlY(buttons.height))
         }
