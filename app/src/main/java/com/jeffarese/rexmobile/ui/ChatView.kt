@@ -6,6 +6,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -67,6 +68,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -74,6 +76,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -116,6 +119,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.LastBaseline
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.boundsInWindow
@@ -916,6 +920,7 @@ internal fun chatSendProblem(blocked: Boolean, screen: ScreenInfo, input: String
 }
 
 /** The Claude app's composer: a floating pill with a plus button, the field, a mic and a round action. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ChatComposer(
     pane: PaneChatState,
@@ -947,10 +952,10 @@ internal fun ChatComposer(
         compact -> 2.dp
         else -> 12.dp
     }
-    val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    // Decide the form from the destination inset; imePadding still follows the animated inset.
+    val keyboardTarget = WindowInsets.imeAnimationTarget.getBottom(LocalDensity.current) > 0
     var fieldFocused by remember(pane) { mutableStateOf(false) }
-    // Like the Claude app, one row until the field is in use; then the model picker gets its own row.
-    val twoRows = picker != null && !compact && ((fieldFocused && keyboard) ||
+    val twoRows = picker != null && !compact && ((fieldFocused && keyboardTarget) ||
         pane.draft.isNotEmpty() || attachments.files.isNotEmpty() || picker.sheetOpen)
     // Keep the activity-result launchers registered when the plus moves between rows.
     val plus = remember(pane, attachments, readOnly) {
@@ -1078,7 +1083,7 @@ internal fun ChatComposer(
                 Modifier.fillMaxWidth().heightIn(min = if (compact) 36.dp else 56.dp)
                     .clip(pillShape).background(ChatLook.composer.copy(alpha = 0.96f)).border(1.dp, ChatLook.composerEdge, pillShape)
                     .padding(horizontal = 10.dp, vertical = if (compact) 1.dp else 10.dp),
-                verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 8.dp, Alignment.CenterVertically),
+                verticalArrangement = Arrangement.Center,
             ) {
                 val modelPill: @Composable (Modifier) -> Unit = { space ->
                     if (picker != null) Box(space.padding(start = 8.dp, end = 8.dp)) {
@@ -1101,27 +1106,70 @@ internal fun ChatComposer(
                             if (canSend) ChatLook.text else ChatLook.send, ChatLook.sendArrow, canSend, circleSize, onClick = send.takeUnless { readOnly })
                     }
                 }
-                // The field keeps its place in the first row, so it keeps focus when the second row opens.
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    if (!twoRows) {
+                if (compact) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         plus(editable, circleSize)
-                        if (compact) modelPill(Modifier.widthIn(max = 148.dp))
-                    }
-                    field(if (twoRows) Modifier.weight(1f).heightIn(min = 26.dp) else Modifier.weight(1f))
-                    if (!twoRows) {
-                        if (compact) pane.error?.let {
+                        modelPill(Modifier.widthIn(max = 148.dp))
+                        field(Modifier.weight(1f))
+                        pane.error?.let {
                             Text(it, Modifier.weight(1f, fill = false).align(Alignment.CenterVertically).padding(end = 8.dp),
                                 color = ChatLook.error, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         actions()
                     }
-                }
-                if (twoRows) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    plus(editable, circleSize)
-                    modelPill(Modifier.weight(1f))
-                    actions()
+                } else {
+                    FoldingComposerRows(twoRows, field, { plus(editable, circleSize) }, modelPill, actions)
                 }
             }
+        }
+    }
+}
+
+// Keep one field and one set of controls mounted; only their measured bounds move.
+@Composable
+private fun FoldingComposerRows(
+    twoRows: Boolean,
+    field: @Composable (Modifier) -> Unit,
+    plus: @Composable () -> Unit,
+    model: @Composable (Modifier) -> Unit,
+    actions: @Composable () -> Unit,
+) {
+    val transition = updateTransition(twoRows, label = "Composer rows")
+    val expansion by transition.animateFloat(transitionSpec = { tween(180) }, label = "Composer fold") {
+        if (it) 1f else 0f
+    }
+    Layout(modifier = Modifier.fillMaxWidth(), content = {
+        Box { field(Modifier.fillMaxWidth()) }
+        Box { plus() }
+        Box(Modifier.graphicsLayer { alpha = expansion }) {
+            if (transition.currentState || twoRows) model(Modifier.fillMaxWidth())
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) { actions() }
+    }) { (fieldSlot, plusSlot, modelSlot, actionsSlot), constraints ->
+        val width = constraints.maxWidth
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val add = plusSlot.measure(loose)
+        val buttons = actionsSlot.measure(loose.copy(maxWidth = width - add.width))
+        val inlineWidth = width - add.width - buttons.width
+        val chip = modelSlot.measure(loose.copy(maxWidth = inlineWidth))
+        val fraction = expansion
+        fun between(start: Int, end: Int) = (start + (end - start) * fraction).roundToInt()
+        val fieldWidth = between(inlineWidth, width)
+        val input = fieldSlot.measure(loose.copy(minWidth = fieldWidth, maxWidth = fieldWidth))
+        val foldedHeight = maxOf(input.height, add.height, buttons.height)
+        val fieldRowHeight = maxOf(input.height, 26.dp.roundToPx())
+        val controlsTop = fieldRowHeight + 8.dp.roundToPx()
+        val controlsHeight = maxOf(add.height, chip.height, buttons.height)
+        val height = constraints.constrainHeight(between(foldedHeight, controlsTop + controlsHeight))
+
+        // Report the interpolated height to the curtain and preview, not just the target height.
+        layout(width, height) {
+            fun controlY(h: Int) = between((foldedHeight - h) / 2, controlsTop + (controlsHeight - h) / 2)
+            chip.placeRelative(add.width, controlY(chip.height))
+            val fieldY = between((foldedHeight - input.height) / 2, (fieldRowHeight - input.height) / 2)
+            input.placeRelative(between(add.width, 0), fieldY)
+            add.placeRelative(0, controlY(add.height))
+            buttons.placeRelative(width - buttons.width, controlY(buttons.height))
         }
     }
 }
