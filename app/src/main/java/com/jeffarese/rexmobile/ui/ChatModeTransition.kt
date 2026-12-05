@@ -14,6 +14,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
@@ -250,8 +251,11 @@ internal fun chatInputTransition(fromOverview: Boolean = false): AnimatedContent
             sizeTransform = fade.sizeTransform,
         ) else ContentTransform(
             fade.targetContentEnter,
-            fadeOut(Motion.fade()) + slideOutVertically(Motion.fade()) { offset },
-            sizeTransform = fade.sizeTransform,
+            // Let the measured InputPanel set a floor for the container height. Snap only the
+            // outgoing composer's layout height away; still draw its fade and slide unclipped.
+            fadeOut(Motion.fade()) + slideOutVertically(Motion.fade()) { offset } +
+                shrinkVertically(animationSpec = snap(), shrinkTowards = Alignment.Top, clip = false),
+            sizeTransform = null,
         )
     }
 }
