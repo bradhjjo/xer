@@ -1,0 +1,1 @@
+- Switching from chat back to the terminal no longer shakes the screen up and down at the end: the terminal keeps its height while the chat box fades away.
