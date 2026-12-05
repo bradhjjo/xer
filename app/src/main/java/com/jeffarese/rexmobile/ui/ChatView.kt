@@ -50,6 +50,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowUpward
@@ -762,8 +763,11 @@ private fun ChatEntry(
             if (item.images.isNotEmpty()) ChatImageAttachments(item.images, images, if (readOnly) null else onImage)
             val text = userText(item)
             if (text.isNotBlank() || item.images.isEmpty()) {
-                ChatMarkdown(text, Modifier.testTag("chat-user-bubble").clip(RoundedCornerShape(16.dp))
-                    .background(ChatLook.bubble).padding(horizontal = 12.dp, vertical = 12.5.dp), readOnly = readOnly)
+                val bubble = Modifier.testTag("chat-user-bubble").clip(RoundedCornerShape(16.dp))
+                    .background(ChatLook.bubble).padding(horizontal = 12.dp, vertical = 12.5.dp)
+                // Prompts preserve what the user typed, including Markdown markers and line breaks.
+                val content: @Composable () -> Unit = { Text(text, style = ChatLook.body) }
+                if (readOnly) Box(bubble) { content() } else SelectionContainer(bubble, content)
             }
         }
         "assistant" -> Column(modifier.fillMaxWidth()) {

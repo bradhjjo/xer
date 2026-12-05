@@ -50,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.jeffarese.rexmobile.terminal.RemoteTerminal
@@ -218,7 +219,8 @@ internal fun SideChatSheet(
         ) { conversation ->
             Column(
                 Modifier.fillMaxWidth().animateContentSize(Motion.size())
-                    .then(if (conversation.isEmpty()) Modifier else Modifier.verticalScroll(scroll)).padding(16.dp),
+                    .then(if (conversation.isEmpty()) Modifier else Modifier.verticalScroll(scroll))
+                    .testTag("side-chat-conversation").padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (conversation.isEmpty()) {
@@ -226,7 +228,8 @@ internal fun SideChatSheet(
                 }
                 conversation.forEachIndexed { index, (question, reply) ->
                     key(index) {
-                        Box(Modifier.align(Alignment.End).background(Rex.surfaceHigh, RoundedCornerShape(12.dp)).padding(10.dp)) {
+                        Box(Modifier.align(Alignment.End).testTag("side-chat-user-bubble")
+                            .background(Rex.surfaceHigh, RoundedCornerShape(12.dp)).padding(10.dp)) {
                             Text(question)
                         }
                         AnimatedContent(

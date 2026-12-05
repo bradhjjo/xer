@@ -406,6 +406,72 @@ class ChatViewTest {
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun liveUserBubblesPreserveLiteralTextAndFitAtTheTranscriptEnd() {
+        var prompt by mutableStateOf("First prompt")
+        val scroll = LazyListState()
+        rule.setContent { RexTheme {
+            ChatView(userPromptState(prompt), scroll, false, {}, null, Modifier.fillMaxSize())
+        } }
+        assertUserPromptBubbles { prompt = it }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun overviewUserBubblesMatchTheLiveTranscript() {
+        var prompt by mutableStateOf("First prompt")
+        rule.setContent { RexTheme {
+            OverviewChatCanvas(OverviewChat(userPromptState(prompt), ChatPreviewInputs(working = false), bounds = null))
+        } }
+        assertUserPromptBubbles { prompt = it }
+    }
+
+    private fun userPromptState(prompt: String) = ChatFeedState(ChatFeedStatus.Live,
+        items = listOf(ChatItem("prompt", role = "user", text = prompt)))
+
+    private fun assertUserPromptBubbles(updatePrompt: (String) -> Unit) {
+        val prompts = listOf(
+            "First prompt" to 1,
+            "1. 재동기화해, 2. 버려" to 1,
+            "- x" to 1,
+            "첫 줄\n\n  Second line" to 3,
+            "# Heading" to 1,
+            "```sh\necho hi\n```" to 3,
+            "A long prompt that wraps across several lines. ".repeat(4).trimEnd() to null,
+            "long_unbroken_word".repeat(7) to null,
+        )
+        val transcript = rule.onNodeWithTag("chat-transcript").getUnclippedBoundsInRoot()
+        val bubble = rule.onNodeWithTag("chat-user-bubble", useUnmergedTree = true)
+        for ((prompt, lineCount) in prompts) {
+            rule.runOnIdle { updatePrompt(prompt) }
+            val bounds = bubble.getUnclippedBoundsInRoot()
+            assertEquals(prompt, transcript.right - 16.dp, bounds.right)
+            val maxWidthStart = transcript.left + 16.dp + 70.dp
+            if (lineCount == null) {
+                assertEquals(prompt, maxWidthStart, bounds.left)
+            } else {
+                assertTrue(prompt, bounds.left > maxWidthStart)
+            }
+
+            val layouts = mutableListOf<TextLayoutResult>()
+            rule.onNodeWithText(prompt, useUnmergedTree = true).assertIsDisplayed()
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val layout = layouts.single()
+            if (lineCount == null) {
+                assertTrue(prompt, layout.lineCount > 1)
+            } else {
+                assertEquals(prompt, lineCount, layout.lineCount)
+                val widestLine = (0 until layout.lineCount).maxOf { layout.getLineRight(it) - layout.getLineLeft(it) }
+                val expectedWidth = with(rule.density) { widestLine.toDp() } + 24.dp
+                assertEquals(prompt, expectedWidth.value, (bounds.right - bounds.left).value, 1f)
+            }
+            for (line in 0 until layout.lineCount) {
+                assertEquals(prompt, 0f, layout.getLineLeft(line), 0.5f)
+            }
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun userBubblesFitTheirTextAndAlignWithAttachmentsAtTheTranscriptEnd() {
         val shortPrompt = "First prompt"
         val longPrompt = "A long prompt that wraps across several lines. ".repeat(4).trimEnd()
@@ -767,7 +833,7 @@ class ChatViewTest {
         )))
         val scroll = LazyListState()
         rule.setContent { RexTheme { ChatView(state, scroll, true, {}, null, Modifier.fillMaxSize()) } }
-        listOf("A bold question", "Bullet", "First", "echo hi", "Agent notice").forEach {
+        listOf("A **bold** question", "Bullet", "First", "echo hi", "Agent notice").forEach {
             rule.onNodeWithText(it).assertIsDisplayed()
         }
         rule.onNodeWithText(shownVerb()).assertIsDisplayed()

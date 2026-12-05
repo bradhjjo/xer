@@ -8,14 +8,18 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -31,6 +35,7 @@ class SideChatSheetTest {
 
     @Test
     fun sendsOneQuestionShowsTheReplyAndCloses() {
+        val questionText = "1. 재동기화해, 2. 버려"
         val submitted = AtomicReference<String>()
         val answer = CompletableDeferred<String>()
         rule.setContent {
@@ -49,11 +54,17 @@ class SideChatSheetTest {
         rule.onNodeWithText("Ask about this without adding to the session.").assertIsDisplayed()
         val send = rule.onNodeWithContentDescription("Send side question")
         send.assertIsNotEnabled()
-        rule.onNodeWithText("Type or hold to talk").performTextInput("what is 1+1")
+        rule.onNodeWithText("Type or hold to talk").performTextInput(questionText)
         send.assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
         waitUntil { submitted.get() != null }
-        assertEquals("what is 1+1", submitted.get())
+        assertEquals(questionText, submitted.get())
         rule.onNodeWithText("Waiting for Claude…").assertIsDisplayed()
+        val text = rule.onNodeWithText(questionText).assertIsDisplayed().getUnclippedBoundsInRoot()
+        val bubble = rule.onNodeWithTag("side-chat-user-bubble").getUnclippedBoundsInRoot()
+        val conversation = rule.onNodeWithTag("side-chat-conversation").getUnclippedBoundsInRoot()
+        assertEquals(text.right - text.left + 20.dp, bubble.right - bubble.left)
+        assertEquals(conversation.right - 16.dp, bubble.right)
+        assertTrue(bubble.left > conversation.left + 16.dp)
         send.assertIsNotEnabled()
         answer.complete("2야.")
         waitUntil { rule.onAllNodesWithText("2야.").fetchSemanticsNodes().isNotEmpty() }
