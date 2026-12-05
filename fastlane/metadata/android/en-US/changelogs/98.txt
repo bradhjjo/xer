@@ -1,0 +1,1 @@
+- Switching between chat and the terminal now moves the whole screen as one: the chat box folds away with the conversation, and the terminal's input bar is already in place underneath.
