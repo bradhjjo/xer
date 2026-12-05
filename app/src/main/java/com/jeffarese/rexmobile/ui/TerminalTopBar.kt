@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -37,8 +38,7 @@ import androidx.compose.ui.unit.sp
 internal val TERMINAL_BAR_HEIGHT = 56.dp
 
 /**
- * The terminal's top bar. The tab overview shows the same bar, with ✕ in place of ‹, so its title
- * and ⋯ stay exactly where they were when it opens.
+ * Shared by the terminal, chat, and tab overview. The overview uses ✕ in place of ‹.
  */
 @Composable
 internal fun TerminalTopBar(
@@ -63,18 +63,8 @@ internal fun TerminalTopBar(
     chatModeBounds: ChatModeBounds? = null,
     menu: @Composable () -> Unit = {},
 ) {
-    // Keep one icon animation alive when switching from one header to the other.
-    val icon = if (chatToggle != null) chatModeIconProgress(chat) else null
-    if (chat) {
-        ChatHeader(title, session, program, onBack, onOverview, onPalette, onMore, modifier, workingColor,
-            gauge, onUsage, paneCount, modeButton = { size ->
-                if (chatToggle != null && icon != null) ChatModeButton(chatToggle, true, chatModeBounds, icon,
-                    size, size, ChatLook.composerButton, ChatLook.text, workingColor)
-            }, menu = menu)
-        return
-    }
     Row(
-        modifier.fillMaxWidth().height(TERMINAL_BAR_HEIGHT)
+        modifier.fillMaxWidth().height(TERMINAL_BAR_HEIGHT).background(Rex.bg).testTag("terminal-top-bar")
             .then(if (onPalette != null) Modifier.pullForPalette(onOpen = onPalette) else Modifier)
             .padding(horizontal = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -115,8 +105,7 @@ internal fun TerminalTopBar(
             }
         }
         gauge?.let { UsageGaugeButton(it, onUsage) }
-        if (chatToggle != null && icon != null) ChatModeButton(chatToggle, false, chatModeBounds, icon,
-            48.dp, 40.dp, Rex.surfaceHigh, Rex.text, workingColor)
+        if (chatToggle != null) ChatModeButton(chatToggle, chat, chatModeBounds, workingColor)
         Box {
             IconButton(onClick = onMore, enabled = moreEnabled) {
                 Box(Modifier.size(40.dp).background(Rex.surfaceHigh, CircleShape), contentAlignment = Alignment.Center) {
@@ -133,8 +122,9 @@ internal fun TerminalTopBar(
 internal fun TopBarProgramIcon(program: String, paneCount: Int) {
     val size = 28.dp
     val layers = stackLayers(paneCount)
+    val icon = Modifier.testTag("top-bar-program-$program")
     if (layers == 0) {
-        ProgramIcon(program, size = size)
+        ProgramIcon(program, size = size, modifier = icon)
     } else {
         val shape = RoundedCornerShape(size * 0.27f)
         Box(Modifier.size(size)) {
@@ -146,7 +136,7 @@ internal fun TopBarProgramIcon(program: String, paneCount: Int) {
                         .border(1.dp, Rex.divider.copy(alpha = 0.6f), shape),
                 )
             }
-            ProgramIcon(program, size = size)
+            ProgramIcon(program, size = size, modifier = icon)
         }
     }
 }

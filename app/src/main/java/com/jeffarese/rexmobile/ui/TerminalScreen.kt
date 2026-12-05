@@ -729,6 +729,7 @@ internal fun TerminalScreen(
                     modifier = Modifier.align(Alignment.TopEnd).padding(top = TERMINAL_BAR_HEIGHT, end = 12.dp),
                 )
             }
+        }, topBar = {
             KeepUsageFresh(model, routeActive)
             val gauge = rememberAgentGauge(model, target.hostId, programOf(meta ?: tabMeta))
             TerminalTopBar(
@@ -736,10 +737,7 @@ internal fun TerminalScreen(
                 session = sessionLabel?.takeIf { it.isNotBlank() } ?: sid,
                 program = programOf(tabMeta),
                 paneCount = blockIds.size,
-                workingColor = workingTitleColor(meta.takeIf {
-                    live && active && !overviewShown &&
-                        (!chatShown || working || backgroundTaskLabel(live, isClaude, info.value, meta?.status) == null)
-                }),
+                workingColor = workingTitleColor(meta.takeIf { live && active && !overviewShown }),
                 gauge = gauge,
                 onUsage = onUsage,
                 onBack = onBack,
@@ -749,7 +747,6 @@ internal fun TerminalScreen(
                     menuLinks = terminal?.let(::screenLinks).orEmpty()
                     menu = true
                 },
-                modifier = Modifier.align(Alignment.TopCenter),
                 chat = chatShown,
                 chatToggle = chatToggle,
                 chatModeBounds = chatPane?.modeBounds,

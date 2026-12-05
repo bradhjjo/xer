@@ -218,6 +218,8 @@ class ChatViewTest {
             useUnmergedTree = true)
         val pane = checkNotNull(fixture.model.paneChats.find(fixture.terminal.host.id, "b1"))
         val full = rule.runOnIdle { checkNotNull(pane.preview.bounds) }
+        val bar = rule.onNodeWithTag("terminal-top-bar").fetchSemanticsNode().boundsInWindow
+        assertEquals(bar.bottom, full.top, 1f)
         fun firstZoomFrame(): androidx.compose.ui.geometry.Rect {
             repeat(5) {
                 rule.mainClock.advanceTimeByFrame()
@@ -607,23 +609,23 @@ class ChatViewTest {
             assertEquals(Rex.palette.text, titleColor())
             assertWorking()
             rule.runOnIdle { chat = true }
-            assertEquals(ChatLook.text, titleColor())
+            assertEquals(Rex.palette.text, titleColor())
             assertWorking()
             rule.runOnIdle { workingColor = null }
-            assertEquals(ChatLook.text, titleColor())
+            assertEquals(Rex.palette.text, titleColor())
         } finally {
             Settings.Global.putString(resolver, key, original)
         }
     }
 
     @Test
-    fun portraitChatHeaderShowsTheStackOnlyForMultiplePanes() = checkMultiPaneChatHeader(compact = false)
+    fun portraitChatHeaderKeepsItsTitleInPlaceWhenPanesStack() = checkMultiPaneChatHeader()
 
     @Test
     @Config(sdk = [34], qualifiers = "w832dp-h384dp-land-xxhdpi")
-    fun landscapeChatHeaderShowsTheStackOnlyForMultiplePanes() = checkMultiPaneChatHeader(compact = true)
+    fun landscapeChatHeaderKeepsItsTitleInPlaceWhenPanesStack() = checkMultiPaneChatHeader()
 
-    private fun checkMultiPaneChatHeader(compact: Boolean) {
+    private fun checkMultiPaneChatHeader() {
         var paneCount by mutableStateOf(1)
         var opened = 0
         rule.setContent { RexTheme {
@@ -632,14 +634,16 @@ class ChatViewTest {
         } }
         val title = rule.onNodeWithText("Session title", useUnmergedTree = true)
         val session = rule.onNodeWithText("Desk", useUnmergedTree = true)
+        val program = rule.onNodeWithTag("top-bar-program-claude", useUnmergedTree = true)
         val before = title.getUnclippedBoundsInRoot()
+        val iconBefore = program.getUnclippedBoundsInRoot()
         val paneHint = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "3 panes")
         rule.onNode(paneHint).assertDoesNotExist()
         rule.runOnIdle { paneCount = 3 }
         val after = title.getUnclippedBoundsInRoot()
-        assertTrue(after.left > before.left)
-        if (compact) assertTrue(session.getUnclippedBoundsInRoot().left > after.right)
-        else assertTrue(session.getUnclippedBoundsInRoot().top >= after.bottom)
+        assertEquals(before, after)
+        assertEquals(iconBefore, program.getUnclippedBoundsInRoot())
+        assertTrue(session.getUnclippedBoundsInRoot().top >= after.bottom)
         rule.onNode(hasText("Session title") and paneHint).performClick()
         assertEquals(1, opened)
         rule.runOnIdle { paneCount = 1 }
@@ -648,7 +652,7 @@ class ChatViewTest {
 
     @Test
     @Config(sdk = [34], qualifiers = "w832dp-h384dp-land-xxhdpi")
-    fun landscapeAtDoubleFontSizeFitsBothHeaderLabelsAndLeavesAnImeSizedTranscript() {
+    fun landscapeAtDoubleFontSizeKeepsTheTranscriptBelowTheBarAndTheComposerAvailable() {
         val pixelDensity = rule.density.density
         val pane = PaneChatState().apply {
             draft = "Several\nlines\nof draft"
@@ -662,8 +666,8 @@ class ChatViewTest {
                         ChatView(ChatFeedState(ChatFeedStatus.Live, items = listOf(
                             ChatItem("reply", role = "assistant", text = "Transcript message"),
                         )), LazyListState(), false, {}, null,
-                            Modifier.fillMaxSize().padding(top = chatHeaderHeight()), composerUnderlay = true)
-                        ChatHeader("Permission safety", "Demo", "claude", {}, {}, null, {}, Modifier, null) {}
+                            Modifier.fillMaxSize().padding(top = TERMINAL_BAR_HEIGHT), composerUnderlay = true)
+                        TerminalTopBar("Permission safety", "Demo", "claude", {}, {}, null, {}, chat = true)
                     }
                     ChatComposer(pane, enabled = true, working = false,
                         stopEnabled = false, onStop = {})
@@ -671,14 +675,10 @@ class ChatViewTest {
             }
         } }
         val transcript = rule.onNodeWithTag("chat-transcript").getUnclippedBoundsInRoot()
-        assertTrue("visible transcript: $transcript", transcript.bottom - transcript.top >= 28.dp)
-        for (text in listOf("Permission safety", "Demo")) {
-            val title = rule.onNodeWithText(text, useUnmergedTree = true).assertIsDisplayed()
-            assertTrue(title.getUnclippedBoundsInRoot().bottom <= transcript.top)
-            val layouts = mutableListOf<TextLayoutResult>()
-            title.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-            assertTrue(!layouts.single().didOverflowHeight)
-        }
+        val bar = rule.onNodeWithTag("terminal-top-bar").getUnclippedBoundsInRoot()
+        assertEquals(TERMINAL_BAR_HEIGHT, bar.bottom - bar.top)
+        assertEquals(bar.bottom, transcript.top)
+        assertTrue("visible transcript: $transcript", transcript.bottom > transcript.top)
         rule.onNodeWithContentDescription("Send chat message").assertIsDisplayed()
         rule.onNodeWithText("The message wasn't sent.").assertIsDisplayed()
     }

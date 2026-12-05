@@ -8,16 +8,22 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -38,16 +44,88 @@ class ChatModeButtonTest {
     })
 
     @Test
-    fun terminalHeaderDrawsWorkingOrbitWithoutMovingButton() = checkOrbit(chat = false, diameterDp = 40)
+    fun terminalHeaderDrawsWorkingOrbitWithoutMovingButton() = checkOrbit(chat = false)
 
     @Test
-    fun chatHeaderDrawsWorkingOrbitWithoutMovingButton() = checkOrbit(chat = true, diameterDp = 44)
+    fun chatHeaderDrawsWorkingOrbitWithoutMovingButton() = checkOrbit(chat = true)
 
     @Test
     @Config(qualifiers = "w832dp-h384dp-land-xxhdpi")
-    fun compactChatHeaderDrawsWorkingOrbitWithoutMovingButton() = checkOrbit(chat = true, diameterDp = 36)
+    fun landscapeChatHeaderDrawsWorkingOrbitWithoutMovingButton() = checkOrbit(chat = true)
 
-    private fun checkOrbit(chat: Boolean, diameterDp: Int) {
+    @Test
+    @Config(qualifiers = "w411dp-h914dp-port-xxhdpi")
+    fun switchingModesOnlyChangesTheModeGlyphInPortrait() = checkSharedBar()
+
+    @Test
+    @Config(qualifiers = "w832dp-h384dp-land-xxhdpi")
+    fun switchingModesOnlyChangesTheModeGlyphInLandscape() = checkSharedBar()
+
+    private fun checkSharedBar() {
+        val chat = mutableStateOf(false)
+        val gauge = AgentGauge(40, 20, "40", out = false, pool = false, "Usage gauge")
+        val anchor = ChatModeBounds()
+        lateinit var root: View
+        rule.setContent {
+            val view = LocalView.current
+            SideEffect { root = view }
+            RexTheme {
+                TerminalTopBar("Title", "Session", "claude", {}, {}, null, {},
+                    chat = chat.value, gauge = gauge, chatModeBounds = anchor,
+                    chatToggle = chatViewCommand(chat.value, null) { chat.value = !chat.value })
+            }
+        }
+        val bar = rule.onNodeWithTag("terminal-top-bar")
+        val barBounds = bar.fetchSemanticsNode().boundsInRoot
+        fun bounds(mode: String) = listOf(
+            bar,
+            rule.onNodeWithContentDescription("Back", useUnmergedTree = true),
+            rule.onNodeWithTag("top-bar-program-claude", useUnmergedTree = true),
+            rule.onNodeWithText("Title", useUnmergedTree = true),
+            rule.onNodeWithText("Session", useUnmergedTree = true),
+            rule.onNodeWithContentDescription(gauge.description, useUnmergedTree = true),
+            rule.onNodeWithContentDescription(mode),
+            rule.onNodeWithContentDescription("More", useUnmergedTree = true),
+        ).map { it.fetchSemanticsNode().boundsInRoot }
+        fun pixels(area: Rect) = rule.runOnIdle {
+            val width = area.width.roundToInt()
+            val height = area.height.roundToInt()
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            canvas.translate(-area.left, -area.top)
+            root.draw(canvas)
+            IntArray(width * height).also {
+                bitmap.getPixels(it, 0, width, 0, 0, width, height)
+                bitmap.recycle()
+            }
+        }
+
+        bar.assertHeightIsEqualTo(56.dp)
+        val terminalBounds = bounds("Chat view")
+        val circle = checkNotNull(anchor.anchor)
+        val terminalFrame = pixels(barBounds)
+        val terminalGlyph = pixels(circle).toList()
+        rule.runOnIdle { chat.value = true }
+        rule.mainClock.advanceTimeBy(Motion.CHAT_ICON_MS.toLong() + 64)
+        bar.assertHeightIsEqualTo(56.dp)
+        assertEquals(terminalBounds, bounds("Terminal view"))
+        assertEquals(circle, anchor.anchor)
+        assertNotEquals(terminalGlyph, pixels(circle).toList())
+
+        val chatFrame = pixels(barBounds)
+        val width = barBounds.width.roundToInt()
+        val localCircle = circle.translate(-barBounds.topLeft)
+        val untouched = terminalFrame.indices.all { index ->
+            val x = index % width + 0.5f
+            val y = index / width + 0.5f
+            (x >= localCircle.left && x < localCircle.right && y >= localCircle.top && y < localCircle.bottom) ||
+                terminalFrame[index] == chatFrame[index]
+        }
+        assertTrue("Only pixels inside the mode button circle may change", untouched)
+    }
+
+    private fun checkOrbit(chat: Boolean) {
+        val diameterDp = 40
         val workingColor = mutableStateOf<Color?>(null)
         val subtitle = mutableStateOf<String?>(null)
         val present = mutableStateOf(true)

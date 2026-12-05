@@ -108,7 +108,7 @@ class ChatModeTransitionTest {
         }
         rule.setContent {
             RexTheme {
-                val bounds = remember { ChatModeBounds().apply { record(false, Rect(0f, 0f, 48f, 48f)) } }
+                val bounds = remember { ChatModeBounds().apply { anchor = Rect(0f, 0f, 48f, 48f) } }
                 val controls = remember { TerminalControls(sink, StickyModifiers()) }
                 ChatCurtainLayout(chatShown.value, terminal = {
                     Box(Modifier.fillMaxSize().testTag("terminal-area"))
