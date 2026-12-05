@@ -533,6 +533,7 @@ internal fun TerminalScreen(
                 terminal = terminal, switch = paneSwitch, selectPane = selectPane,
                 active = active, paneOrder = paneIds, tabOrder = windows.map { it.windowId }, orderedTab = orderedTab && nextWindow != null,
                 modifier = Modifier.fillMaxSize().padding(top = TERMINAL_BAR_HEIGHT, bottom = handleHeight)
+                    .terminalCurtain(chatShown, chatPane?.modeBounds)
                     .then(if (chatShown) Modifier.clearAndSetSemantics { } else Modifier),
             )
             // The last screen stays while it reconnects, faded so it doesn't pass for current. Not at

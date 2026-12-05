@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
@@ -70,6 +71,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 internal class ChatModeBounds {
+    var curtainVisible by mutableStateOf(false)
     private var terminalButton by mutableStateOf<Rect?>(null)
     private var chatButton by mutableStateOf<Rect?>(null)
 
@@ -203,7 +205,12 @@ internal fun ChatModeLayer(
     val elapsed = transition.animateFloat(
         transitionSpec = { if (targetState) Motion.chatClock() else snap() }, label = "Chat stagger clock",
     ) { if (it) Motion.CHAT_OPEN_MS.toFloat() else 0f }
-    if (!transition.currentState && !transition.targetState && !transition.isRunning) return
+    val visible = transition.currentState || transition.targetState || transition.isRunning
+    SideEffect { bounds.curtainVisible = visible }
+    DisposableEffect(bounds) {
+        onDispose { bounds.curtainVisible = false }
+    }
+    if (!visible) return
 
     var origin by remember { mutableStateOf(Offset.Zero) }
     Box(
