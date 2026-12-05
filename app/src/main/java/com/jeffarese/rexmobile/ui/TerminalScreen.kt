@@ -49,6 +49,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -521,7 +522,16 @@ internal fun TerminalScreen(
         // In landscape the rows matter more than the handle; the palette still switches panes.
         val handleShown = paneIds.isNotEmpty() &&
             LocalConfiguration.current.orientation != Configuration.ORIENTATION_LANDSCAPE
+        val handleVisible by rememberUpdatedState(handleShown && !chatShown)
         val handleHeight by animateDpAsState(if (handleShown) PANE_HANDLE_HEIGHT else 0.dp, Motion.size(), label = "pane handle")
+        val workers = remember(state.views[sid]?.windows, state.blocks, conn.id, sid, win?.windowId) {
+            selectPaneWorkers(state, conn.id, sid, win?.windowId)
+        }
+        val showTabOverview = {
+            keyboard?.hide()
+            overviewShown = true
+            onOverview()
+        }
         val claudePicker = rememberClaudePicker(model, blockId, info,
             chat?.agent?.takeIf { chatShown }?.let { it == "claude" } ?: isClaude,
             chat?.items?.takeIf { chatShown })
@@ -691,19 +701,25 @@ internal fun TerminalScreen(
             }
             androidx.compose.animation.AnimatedVisibility(
                 // The chat covers the handle's strip; switching panes waits for Terminal view.
-                handleShown && !chatShown, Modifier.align(Alignment.BottomCenter).height(handleHeight).clipToBounds(),
+                handleVisible, Modifier.align(Alignment.BottomCenter).height(handleHeight).clipToBounds(),
                 enter = fadeIn(Motion.fade()), exit = fadeOut(Motion.fade()),
             ) {
-                key(win?.windowId) {
-                    PaneHandle(
-                        panes = paneIds,
-                        selected = blockId,
-                        metas = state.blocks,
-                        onSelect = selectPane,
-                        onSplit = { splitRight?.run() },
-                        canSplit = active && opening == null && splitRight != null,
-                    )
-                }
+                PaneHandle(
+                    panes = paneIds,
+                    selected = blockId,
+                    metas = state.blocks,
+                    onSelect = selectPane,
+                    onSplit = { splitRight?.run() },
+                    canSplit = active && opening == null && splitRight != null,
+                    windowId = win?.windowId,
+                    workers = workers,
+                    workersEnabled = { handleVisible },
+                    animateWorkers = { handleVisible && !overviewShown },
+                    onWorkers = {
+                        val blocked = workers.firstOrNull { it.blocked }
+                        if (blocked != null) openTarget(blocked.target) else showTabOverview()
+                    },
+                )
             }
             if (!chatShown) PullUpGauge(sideChat.progress, Modifier.align(Alignment.BottomCenter).padding(bottom = handleHeight + 12.dp))
             key(win?.windowId) {
@@ -727,11 +743,7 @@ internal fun TerminalScreen(
                 gauge = gauge,
                 onUsage = onUsage,
                 onBack = onBack,
-                onOverview = {
-                    keyboard?.hide()
-                    overviewShown = true
-                    onOverview()
-                },
+                onOverview = showTabOverview,
                 onPalette = { paletteShown = true },
                 onMore = {
                     menuLinks = terminal?.let(::screenLinks).orEmpty()
