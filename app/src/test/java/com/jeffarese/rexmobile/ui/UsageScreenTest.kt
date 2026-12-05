@@ -92,10 +92,10 @@ class UsageScreenTest {
         assertEndsAtSummary(summary)
     }
 
-    @Test fun usageTileShowsTheBindingWindowPercentUsed() {
+    @Test fun usageTileShowsTheFiveHourWindowPercentUsed() {
         showUsage()
         val inTile = hasAnyAncestor(tile("5h 10% · 7d 25%"))
-        rule.onNode(hasText("25%") and inTile, useUnmergedTree = true).assertIsDisplayed()
+        rule.onNode(hasText("10%") and inTile, useUnmergedTree = true).assertIsDisplayed()
         rule.onNode(hasText("used") and inTile, useUnmergedTree = true).assertIsDisplayed()
     }
 

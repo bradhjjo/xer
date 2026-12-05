@@ -539,7 +539,7 @@ private fun RingTile(providerId: String, account: UsageAccount, agents: List<Hos
     val five = if (error) null else account.windows.find { it.id == "5h" }?.let { shown(it, now) }
     val credits = if (error || !account.creditsOnly) null else account.spend
     val week = if (error) null else account.windows.find { it.id == "7d" }?.let { shown(it, now) } ?: credits?.percent
-    val binding = if (error) null else account.binding(now)?.let { shown(it, now) } ?: credits?.percent
+    val centerUsage = if (error) null else five ?: account.binding(now)?.let { shown(it, now) } ?: credits?.percent
     Column(
         modifier.clip(RoundedCornerShape(18.dp)).background(Rex.surface).clickable(onClick = onClick).padding(14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -549,10 +549,10 @@ private fun RingTile(providerId: String, account: UsageAccount, agents: List<Hos
             Rings(week, five)
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    binding?.let { "$it%" } ?: "—",
-                    color = if (binding != null && binding >= 100) Rex.error else Rex.text, fontSize = 20.sp, fontFamily = Rex.mono, fontWeight = FontWeight.SemiBold,
+                    centerUsage?.let { "$it%" } ?: "—",
+                    color = if (centerUsage != null && centerUsage >= 100) Rex.error else Rex.text, fontSize = 20.sp, fontFamily = Rex.mono, fontWeight = FontWeight.SemiBold,
                 )
-                Text("used", color = Rex.textFaint, fontSize = 11.sp, modifier = Modifier.alpha(if (binding != null) 1f else 0f))
+                Text("used", color = Rex.textFaint, fontSize = 11.sp, modifier = Modifier.alpha(if (centerUsage != null) 1f else 0f))
             }
         }
         Text(account.label.ifBlank { "Account" }, color = Rex.text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
