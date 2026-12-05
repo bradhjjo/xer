@@ -1,0 +1,1 @@
+- Terminal mode shows your session's busy workers at the left of the pane handle: stacked agent icons with a pulsing bar for working and an amber bar for waiting. Tap it to jump to the one waiting for you, or to open the tab overview.
