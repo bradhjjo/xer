@@ -1,0 +1,2 @@
+- Putting the keyboard away in chat now folds the model row as the keyboard starts to go, in one smooth motion, instead of snapping shut at the end.
+- The number inside each Usage ring is now the five-hour usage, so every account reads the same way.
