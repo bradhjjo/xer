@@ -1,0 +1,1 @@
+- The terminal no longer shakes while the keyboard opens or closes: it settles on its new size once and slides with the input bar.
