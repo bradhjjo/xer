@@ -1,9 +1,5 @@
 package com.jeffarese.rexmobile.ui
 
-import androidx.compose.animation.AnimatedContentTransitionScope
-import androidx.compose.animation.ContentTransform
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloat
@@ -12,14 +8,12 @@ import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -57,12 +51,16 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.AlignmentLine
+import androidx.compose.ui.layout.HorizontalAlignmentLine
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.first
@@ -184,11 +182,49 @@ private fun workingOrbit(workingColor: Color?, circleSize: Dp): Modifier {
 }
 
 private val ChatSlide = 18.dp
+private val ChatComposerTop = HorizontalAlignmentLine { a, b -> minOf(a, b) }
 
-/** The terminal is never resized or replaced by the morph; the clip only affects chat drawing. */
+/** The terminal and its input are measured independently of the curtain laid over them. */
+@Composable
+internal fun ChatCurtainLayout(
+    chatShown: Boolean,
+    modifier: Modifier = Modifier.fillMaxSize(),
+    terminal: @Composable BoxScope.() -> Unit,
+    input: @Composable () -> Unit,
+    curtain: @Composable () -> Unit,
+    foreground: @Composable BoxScope.() -> Unit = {},
+) {
+    Layout(modifier = modifier, content = {
+        Box(content = terminal)
+        Box { input() }
+        Box { curtain() }
+        Box(content = foreground)
+    }) { (terminal, input, curtain, foreground), constraints ->
+        val width = constraints.maxWidth
+        val height = constraints.maxHeight
+        val panel = input.measure(Constraints.fixedWidth(width).copy(maxHeight = height))
+        val viewportHeight = height - panel.height
+        val viewport = terminal.measure(Constraints.fixed(width, viewportHeight))
+        val sheet = curtain.measure(Constraints.fixed(width, height))
+        // Floating prompts still attach to the bottom of the active transcript or terminal area.
+        val composerTop = if (chatShown) sheet[ChatComposerTop] else AlignmentLine.Unspecified
+        val controls = foreground.measure(Constraints.fixed(width,
+            if (composerTop == AlignmentLine.Unspecified) viewportHeight else composerTop.coerceIn(0, height)))
+        layout(width, height) {
+            viewport.placeRelative(0, 0)
+            panel.placeRelative(0, viewportHeight)
+            sheet.placeRelative(0, 0)
+            controls.placeRelative(0, 0)
+        }
+    }
+}
+
+/** One draw clip for the transcript and its composer. */
 @Composable
 internal fun ChatModeLayer(
     shown: Boolean, bounds: ChatModeBounds, fromOverview: Boolean = false,
+    modifier: Modifier = Modifier,
+    composer: @Composable () -> Unit = {},
     content: @Composable (State<Float>?) -> Unit,
 ) {
     // An overview zoom already performed the entrance; don't replay the mode morph on hand-off.
@@ -214,7 +250,7 @@ internal fun ChatModeLayer(
 
     var origin by remember { mutableStateOf(Offset.Zero) }
     Box(
-        Modifier.fillMaxSize().onGloballyPositioned { origin = it.localToRoot(Offset.Zero) }.drawWithContent {
+        modifier.fillMaxSize().onGloballyPositioned { origin = it.localToRoot(Offset.Zero) }.drawWithContent {
             val fraction = morph.value
             drawRect(Color.Black, alpha = 0.48f * fraction)
             if (fraction == 0f) return@drawWithContent
@@ -233,8 +269,14 @@ internal fun ChatModeLayer(
             }
         }.then(if (shown) Modifier else Modifier.clearAndSetSemantics { }),
     ) {
-        Box(Modifier.fillMaxSize().padding(top = chatHeaderHeight()).graphicsLayer { alpha = reveal.value }) {
-            content(elapsed.takeIf { shown && !transition.currentState })
+        Column(Modifier.fillMaxSize().padding(top = chatHeaderHeight()).graphicsLayer { alpha = reveal.value }) {
+            Box(Modifier.weight(1f).fillMaxSize()) {
+                content(elapsed.takeIf { shown && !transition.currentState })
+            }
+            Box(Modifier.fillMaxWidth().background(Rex.bg).layout { measurable, constraints ->
+                val panel = measurable.measure(constraints)
+                layout(panel.width, panel.height, mapOf(ChatComposerTop to 0)) { panel.placeRelative(0, 0) }
+            }) { composer() }
         }
     }
 }
@@ -245,24 +287,3 @@ internal fun Modifier.chatRowEntrance(elapsed: State<Float>?, index: Int?): Modi
         alpha = progress
         translationY = ChatSlide.toPx() * (1f - progress)
     }
-
-@Composable
-internal fun chatInputTransition(fromOverview: Boolean = false): AnimatedContentTransitionScope<Boolean>.() -> ContentTransform {
-    if (fromOverview) return { ContentTransform(EnterTransition.None, ExitTransition.None, sizeTransform = null) }
-    val offset = with(LocalDensity.current) { ChatSlide.roundToPx() }
-    return {
-        val fade = Motion.crossFade()
-        if (targetState) ContentTransform(
-            fadeIn(Motion.chatReveal()) + slideInVertically(Motion.chatReveal()) { offset },
-            fade.initialContentExit,
-            sizeTransform = fade.sizeTransform,
-        ) else ContentTransform(
-            fade.targetContentEnter,
-            // Let the measured InputPanel set a floor for the container height. Snap only the
-            // outgoing composer's layout height away; still draw its fade and slide unclipped.
-            fadeOut(Motion.fade()) + slideOutVertically(Motion.fade()) { offset } +
-                shrinkVertically(animationSpec = snap(), shrinkTowards = Alignment.Top, clip = false),
-            sizeTransform = null,
-        )
-    }
-}

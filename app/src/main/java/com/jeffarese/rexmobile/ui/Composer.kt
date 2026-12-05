@@ -81,6 +81,7 @@ fun Composer(
     enabled: Boolean = true,
     shell: Boolean = false,
     focusRequester: FocusRequester? = null,
+    inputEnabled: Boolean = true,
 ) {
     val haptic = LocalHapticFeedback.current
     val haptics = rememberViewHaptics()
@@ -110,6 +111,7 @@ fun Composer(
             if (value.text.isEmpty()) Text(hint, color = Rex.textFaint, fontSize = 15.sp, maxLines = 1)
             BasicTextField(
                 value = value,
+                enabled = inputEnabled,
                 onValueChange = { new ->
                     val typed = if (controls.modifiers.armed && enabled) insertedChar(value, new) else null
                     if (typed != null) {

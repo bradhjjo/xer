@@ -8,7 +8,6 @@ import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -519,12 +518,14 @@ internal fun TerminalScreen(
         val placement = promptPlacement(
             chatShown, chat?.status, live, syncing, ready, acceptsInput, catchingUp, meta?.status?.state,
         )
-        // Terminal
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            // In landscape the rows matter more than the handle; the palette still switches panes.
-            val handleShown = paneIds.isNotEmpty() &&
-                LocalConfiguration.current.orientation != Configuration.ORIENTATION_LANDSCAPE
-            val handleHeight by animateDpAsState(if (handleShown) PANE_HANDLE_HEIGHT else 0.dp, Motion.size(), label = "pane handle")
+        // In landscape the rows matter more than the handle; the palette still switches panes.
+        val handleShown = paneIds.isNotEmpty() &&
+            LocalConfiguration.current.orientation != Configuration.ORIENTATION_LANDSCAPE
+        val handleHeight by animateDpAsState(if (handleShown) PANE_HANDLE_HEIGHT else 0.dp, Motion.size(), label = "pane handle")
+        val claudePicker = rememberClaudePicker(model, blockId, info,
+            chat?.agent?.takeIf { chatShown }?.let { it == "claude" } ?: isClaude,
+            chat?.items?.takeIf { chatShown })
+        ChatCurtainLayout(chatShown, Modifier.weight(1f).fillMaxWidth(), terminal = {
             // Keep the first and last terminal rows clear of the floating controls.
             PaneSwipe(
                 viewport = viewport, windowId = win?.windowId, blockId = blockId,
@@ -578,9 +579,50 @@ internal fun TerminalScreen(
                     modifier = Modifier.align(Alignment.TopCenter).padding(top = TERMINAL_BAR_HEIGHT),
                 )
             }
-            // Over the live viewport and pane handle, without changing the viewport owner.
+        }, input = {
+            InputPanel(
+                blockId = blockId,
+                model = model,
+                controls = controls,
+                info = info,
+                claudePicker = claudePicker,
+                isClaude = isClaude,
+                working = working,
+                directTyping = directTyping,
+                hint = when {
+                    noteInBox -> "Ask Claude about the note…"
+                    agentPane -> "Message ${displayProgram(meta).ifBlank { "the agent" }}…"
+                    else -> "Run a command…"
+                },
+                onPaste = {
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.let(controls::paste)
+                },
+                onToggleTyping = { directTyping = !directTyping },
+                overlay = commandsOverlay,
+                waiting = if (chatShown) "Chat view is open" else waiting,
+                shell = !agentPane && !isClaude,
+                composerFocus = composerFocus,
+                onTyped = touched,
+                covered = chatShown,
+                modeBounds = chatPane?.modeBounds,
+            )
+        }, curtain = {
             if (chatPane != null && chat != null) key(chatPane) {
-                ChatModeLayer(chatShown, chatPane.modeBounds, fromOverview = paneSwitch.overviewCover?.preview?.chat != null) { openingElapsed ->
+                ChatModeLayer(
+                    chatShown, chatPane.modeBounds, fromOverview = paneSwitch.overviewCover?.preview?.chat != null,
+                    composer = {
+                        if (placement.hasComposerSlot) {
+                            ChatBottom(chatPane, chatInput, chatShown && active,
+                                composerCovered = placement.composerCovered(info.value.prompt),
+                                working = working, screen = info.value,
+                                picker = claudePicker.takeIf { chat.agent?.let { it == "claude" } ?: isClaude },
+                                pickerEnabled = waiting == null && !catchingUp && chatInput.canStop(info.value))
+                        } else {
+                            Spacer(Modifier.navigationBarsPadding().onSizeChanged { chatPane.preview.composerHeight = it.height })
+                        }
+                    },
+                ) { openingElapsed ->
                     ChatCardLayout(Modifier.fillMaxSize(), preview = chatPane.preview, transcript = { cardBelow ->
                         ChatView(
                             chat, chatPane.scroll, working = if (backgroundTaskLabel(live, isClaude, info.value, meta?.status) != null)
@@ -617,6 +659,7 @@ internal fun TerminalScreen(
                     })
                 }
             }
+        }, foreground = {
             BottomOverlay(
                 info = info,
                 // Chat uses the current stream even when the covered viewport hasn't drawn yet.
@@ -758,49 +801,7 @@ internal fun TerminalScreen(
                     })
                 }
             }
-        }
-
-        val claudePicker = rememberClaudePicker(model, blockId, info,
-            chat?.agent?.takeIf { chatShown }?.let { it == "claude" } ?: isClaude,
-            chat?.items?.takeIf { chatShown })
-        AnimatedContent(chatShown, transitionSpec = chatInputTransition(fromOverview = paneSwitch.overviewCover?.preview?.chat != null),
-            label = "pane input") { showChat ->
-            if (showChat && chatPane != null) {
-                if (placement.hasComposerSlot) {
-                    ChatBottom(chatPane, chatInput, chatShown && active,
-                        composerCovered = placement.composerCovered(info.value.prompt),
-                        working = working, screen = info.value,
-                        picker = claudePicker.takeIf { chat?.agent?.let { it == "claude" } ?: isClaude },
-                        pickerEnabled = waiting == null && !catchingUp && chatInput.canStop(info.value))
-                } else {
-                    Spacer(Modifier.navigationBarsPadding().onSizeChanged { chatPane.preview.composerHeight = it.height })
-                }
-            } else InputPanel(
-                blockId = blockId,
-                model = model,
-                controls = controls,
-                info = info,
-                claudePicker = claudePicker,
-                isClaude = isClaude,
-                working = working,
-                directTyping = directTyping,
-                hint = when {
-                    noteInBox -> "Ask Claude about the note…"
-                    agentPane -> "Message ${displayProgram(meta).ifBlank { "the agent" }}…"
-                    else -> "Run a command…"
-                },
-                onPaste = {
-                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.let(controls::paste)
-                },
-                onToggleTyping = { directTyping = !directTyping },
-                overlay = commandsOverlay,
-                waiting = if (chatShown) "Chat view is open" else waiting,
-                shell = !agentPane && !isClaude,
-                composerFocus = composerFocus,
-                onTyped = touched,
-            )
-        }
+        })
         if (rootFeedback == null) ManagementSnackbarHost(feedback)
     }
 
