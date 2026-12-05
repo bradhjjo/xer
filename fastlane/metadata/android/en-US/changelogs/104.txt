@@ -1,0 +1,1 @@
+- On a narrow screen the chat's working line still shows "thinking…" and the turn time when Claude Code wraps its spinner status onto the next line, and the effort reads right too.
