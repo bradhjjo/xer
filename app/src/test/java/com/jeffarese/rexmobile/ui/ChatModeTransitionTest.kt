@@ -1,21 +1,33 @@
 package com.jeffarese.rexmobile.ui
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.height
+import androidx.test.core.app.ApplicationProvider
+import com.jeffarese.rexmobile.RexMobileApp
+import com.jeffarese.rexmobile.terminal.ScreenInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -29,46 +41,100 @@ import org.robolectric.annotation.Config
 class ChatModeTransitionTest {
     @get:Rule val rule = createComposeRule()
 
-    @Test
-    fun closingChatSettlesTheTerminalHeightBeforeATallerComposerExits() =
-        assertTerminalHeightSettlesEarly(chatHeight = 144.dp, inputHeight = 80.dp)
+    private val chatShown = mutableStateOf(false)
+    private val inputFocus = FocusRequester()
+    private val chatFocus = FocusRequester()
+    private lateinit var composer: LayoutCoordinates
+    private lateinit var curtain: LayoutCoordinates
 
     @Test
-    fun outgoingComposerCanShrinkWithoutAddingATerminalRow() =
-        assertTerminalHeightSettlesEarly(chatHeight = 80.dp, inputHeight = 80.dp, outgoingHeight = 32.dp)
-
-    private fun assertTerminalHeightSettlesEarly(chatHeight: Dp, inputHeight: Dp, outgoingHeight: Dp = chatHeight) {
-        val chatShown = mutableStateOf(true)
-        rule.setContent {
-            // Same weighted sibling layout as TerminalScreen, with fixed content and insets.
-            Column(Modifier.fillMaxSize()) {
-                Box(Modifier.weight(1f).fillMaxWidth().testTag("terminal-area"))
-                AnimatedContent(chatShown.value, transitionSpec = chatInputTransition()) { shown ->
-                    val height = if (!shown) inputHeight else if (chatShown.value) chatHeight else outgoingHeight
-                    Spacer(Modifier.fillMaxWidth().height(height))
-                }
-            }
-        }
-        fun terminalHeight() = rule.onNodeWithTag("terminal-area").getUnclippedBoundsInRoot().height
-
+    fun terminalInputDoesNotMoveAndTheComposerLeavesWithTheCurtain() {
+        setContent()
         rule.mainClock.autoAdvance = false
-        val initial = terminalHeight()
-        val target = initial + chatHeight - inputHeight
-        rule.runOnIdle { chatShown.value = false }
-        val heights = buildList {
-            add(initial)
-            // Sample past the 360 ms morph and the disposal of the outgoing input content.
-            repeat(30) {
-                rule.mainClock.advanceTimeByFrame()
-                add(terminalHeight())
-            }
+        val input = rule.onNodeWithTag("terminal-input")
+        val viewport = rule.onNodeWithTag("terminal-area")
+        val initialInput = input.getUnclippedBoundsInRoot()
+        val initialViewport = viewport.getUnclippedBoundsInRoot()
+        fun checkFrame() {
+            rule.mainClock.advanceTimeByFrame()
+            rule.waitForIdle()
+            assertEquals(initialInput, input.getUnclippedBoundsInRoot())
+            assertEquals(initialViewport, viewport.getUnclippedBoundsInRoot())
         }
 
-        assertEquals("Viewport must reach its final height before the input fade ends", target, heights[4])
-        val final = heights.last()
-        assertEquals(target, final)
-        assertTrue("Viewport must never grow beyond its final height: $heights", heights.all { it <= final })
-        val changes = heights.zipWithNext().count { (a, b) -> a != b }
-        assertTrue("Viewport must resize at most once: $heights", changes <= 1)
+        rule.runOnIdle { chatShown.value = true }
+        repeat(Motion.CHAT_OPEN_MS / 16 + 6) { checkFrame() }
+        rule.onNodeWithTag("chat-composer", useUnmergedTree = true)
+            .assert(hasAnyAncestor(hasTestTag("chat-curtain")))
+            .assertExists()
+
+        rule.runOnIdle { chatShown.value = false }
+        repeat(6) { checkFrame() }
+        rule.runOnIdle {
+            val layer = curtain.boundsInRoot()
+            val bottom = composer.boundsInRoot()
+            assertTrue("Composer is still laid out inside the closing sheet", composer.isAttached &&
+                bottom.width > 0f && bottom.height > 0f && bottom.left >= layer.left && bottom.top >= layer.top &&
+                bottom.right <= layer.right && bottom.bottom == layer.bottom)
+        }
+        repeat(Motion.CHAT_CLOSE_MS / 16 + 6) { checkFrame() }
+        rule.onNodeWithTag("chat-curtain").assertDoesNotExist()
+        rule.onNodeWithTag("chat-composer", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun chatHidesTerminalInputSemanticsAndKeepsTheKeyboardFocus() {
+        setContent()
+        rule.runOnIdle { inputFocus.requestFocus() }
+        rule.onNodeWithContentDescription("Message").assertIsFocused()
+
+        rule.runOnIdle { chatShown.value = true }
+        rule.onNodeWithContentDescription("Message").assertDoesNotExist()
+        rule.onNodeWithText("Chat view is open").assertDoesNotExist()
+        rule.runOnIdle {
+            chatFocus.requestFocus()
+            runCatching { inputFocus.requestFocus() }
+        }
+        rule.onNodeWithTag("chat-field").assertIsFocused()
+    }
+
+    private fun setContent() {
+        val model = ApplicationProvider.getApplicationContext<RexMobileApp>().model
+        val info = mutableStateOf(ScreenInfo())
+        val sink = object : TerminalSink {
+            override fun key(code: Int, ctrl: Boolean, alt: Boolean, shift: Boolean) = Unit
+            override fun bytes(bytes: ByteArray) = Unit
+            override fun paste(text: String) = Unit
+        }
+        rule.setContent {
+            RexTheme {
+                val bounds = remember { ChatModeBounds().apply { record(false, Rect(0f, 0f, 48f, 48f)) } }
+                val controls = remember { TerminalControls(sink, StickyModifiers()) }
+                ChatCurtainLayout(chatShown.value, terminal = {
+                    Box(Modifier.fillMaxSize().testTag("terminal-area"))
+                }, input = {
+                    Box(Modifier.testTag("terminal-input")) {
+                        InputPanel(
+                            blockId = null, model = model, controls = controls, info = info,
+                            isClaude = false, working = false, directTyping = false, hint = "Run a command…",
+                            onPaste = {}, onToggleTyping = {}, composerFocus = inputFocus,
+                            waiting = "Chat view is open".takeIf { chatShown.value },
+                            covered = chatShown.value, modeBounds = bounds,
+                        )
+                    }
+                }, curtain = {
+                    ChatModeLayer(chatShown.value, bounds,
+                        modifier = Modifier.testTag("chat-curtain").onGloballyPositioned { curtain = it },
+                        composer = {
+                            Box(Modifier.fillMaxWidth().height(144.dp).testTag("chat-composer")
+                                .onGloballyPositioned { composer = it }) {
+                                BasicTextField("", {}, Modifier.focusRequester(chatFocus).testTag("chat-field"),
+                                    enabled = chatShown.value)
+                            }
+                        },
+                    ) { }
+                })
+            }
+        }
     }
 }

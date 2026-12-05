@@ -1,8 +1,6 @@
 package com.jeffarese.rexmobile.ui
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,18 +38,19 @@ class ChatModeTerminalCurtainTest {
         var availableHeight = 0
         rule.setContent {
             val bounds = remember { ChatModeBounds() }
-            Column(Modifier.fillMaxSize()) {
-                Box(Modifier.weight(1f).fillMaxWidth().onSizeChanged { availableHeight = it.height }) {
-                    Box(Modifier.fillMaxSize().terminalCurtain(chatShown.value, bounds)) {
-                        // Measure inside the curtain modifier, where PaneSwipe lays out its viewport.
-                        Spacer(Modifier.fillMaxSize().onSizeChanged { heights += it.height })
-                    }
-                    ChatModeLayer(chatShown.value, bounds) { }
+            ChatCurtainLayout(chatShown.value, terminal = {
+                Box(Modifier.fillMaxSize().onSizeChanged { availableHeight = it.height }
+                    .terminalCurtain(chatShown.value, bounds)) {
+                    // Measure inside the curtain modifier, where PaneSwipe lays out its viewport.
+                    Spacer(Modifier.fillMaxSize().onSizeChanged { heights += it.height })
                 }
-                AnimatedContent(chatShown.value, transitionSpec = chatInputTransition()) { shown ->
-                    Spacer(Modifier.fillMaxWidth().height(if (shown) composer.value else input.value))
-                }
-            }
+            }, input = {
+                Spacer(Modifier.fillMaxWidth().height(input.value))
+            }, curtain = {
+                ChatModeLayer(chatShown.value, bounds, composer = {
+                    Spacer(Modifier.fillMaxWidth().height(composer.value))
+                }) { }
+            })
         }
 
         rule.mainClock.autoAdvance = false
@@ -71,7 +70,7 @@ class ChatModeTerminalCurtainTest {
         rule.runOnIdle { chatShown.value = true }
         assertUnchangedFor(40)
         rule.runOnIdle {
-            assertTrue(availableHeight < initial)
+            assertEquals(initial, availableHeight)
             composer.value = 216.dp
             if (terminalHeightChanges) input.value = 112.dp
         }

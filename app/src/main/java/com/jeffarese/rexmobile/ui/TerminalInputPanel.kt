@@ -3,9 +3,13 @@ package com.jeffarese.rexmobile.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
@@ -23,8 +27,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.terminal.ScreenInfo
@@ -68,6 +78,8 @@ internal fun InputPanel(
     composerFocus: FocusRequester? = null,
     onTyped: () -> Unit = {},
     claudePicker: ClaudePickerState = rememberClaudePicker(model, blockId, info, isClaude),
+    covered: Boolean = false,
+    modeBounds: ChatModeBounds? = null,
 ) {
     var draft by remember(blockId) {
         val saved = blockId?.let { model.drafts[it] }.orEmpty()
@@ -96,7 +108,7 @@ internal fun InputPanel(
             }
         }
     }
-    val ready = waiting == null
+    val ready = !covered && waiting == null
     /** Paste [text] and press Enter, unless a menu would take that Enter as its answer. True if it was sent. */
     fun send(text: String): Boolean {
         if (!ready || (text.isNotEmpty() && menuOpen)) return false
@@ -115,7 +127,13 @@ internal fun InputPanel(
     val suggestions = if (isClaude && !directTyping) slashSuggestions(draft.text) else null
     // A command being typed brings its suggestions up even while the strip is hidden.
     val commandsShown = allCommands && isClaude && !directTyping && (stripShown || suggestions != null)
-    BackHandler(commandsShown) { allCommands = false }
+    BackHandler(!covered && commandsShown) { allCommands = false }
+    LaunchedEffect(covered) {
+        if (covered) {
+            allCommands = false
+            confirming = null
+        }
+    }
     val sendEnabled = !menuOpen && ready
     fun command(text: String) {
         if (text in CONFIRMED_COMMANDS) confirming = text to false else send(text)
@@ -152,7 +170,16 @@ internal fun InputPanel(
         DisposableEffect(overlay) { onDispose { overlay.content = null } }
     }
 
-    Column(Modifier.fillMaxWidth().background(Rex.surface).imePadding().navigationBarsPadding()) {
+    Column(Modifier.fillMaxWidth().background(Rex.surface)
+        .windowInsetsPadding(terminalInputIme(covered, modeBounds)).navigationBarsPadding()
+        .then(if (covered) Modifier.focusProperties { canFocus = false }
+            .clearAndSetSemantics { invisibleToUser() }
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+                }
+            } else Modifier),
+    ) {
         HorizontalDivider(thickness = 0.5.dp, color = Rex.divider)
         if (suggestions != null && !suggestionsOver) {
             SlashSuggestions(suggestions, sendEnabled = sendEnabled, expanded = commandsShown, onExpand = toggleCommands, onPick = ::pick)
@@ -195,12 +222,13 @@ internal fun InputPanel(
                 menuOpen = menuOpen,
                 enabled = ready,
                 shell = shell,
-                focusRequester = composerFocus,
+                focusRequester = composerFocus.takeUnless { covered },
+                inputEnabled = !covered,
             )
         }
     }
 
-    confirming?.let { (cmd, picked) ->
+    confirming?.takeUnless { covered }?.let { (cmd, picked) ->
         val (title, body, action) = when (cmd) {
             "/exit" -> Triple("Quit Claude?", "Claude ends here. If it wasn't started from a shell, the pane closes.", "Quit")
             else -> Triple("Clear the conversation?", "Claude starts a new conversation. /resume can bring this one back.", "Clear")
@@ -217,6 +245,30 @@ internal fun InputPanel(
             },
             dismissButton = { TextButton(onClick = { confirming = null }) { Text("Cancel") } },
         )
+    }
+}
+
+private class TerminalInputIme {
+    var bottom: Int? = null
+    var held = false
+}
+
+/** In chat only the upper sheet follows the keyboard, not the terminal panel underneath. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun terminalInputIme(covered: Boolean, bounds: ChatModeBounds?): WindowInsets {
+    val ime = WindowInsets.ime
+    val target = WindowInsets.imeAnimationTarget
+    val last = remember { TerminalInputIme() }
+    return remember(ime, target, covered, bounds) {
+        object : WindowInsets by ime {
+            override fun getBottom(density: Density): Int {
+                val bottom = ime.getBottom(density)
+                last.held = covered || bounds?.curtainVisible == true ||
+                    (last.held && bottom != target.getBottom(density))
+                return (if (last.held) last.bottom ?: bottom else bottom).also { last.bottom = it }
+            }
+        }
     }
 }
 
