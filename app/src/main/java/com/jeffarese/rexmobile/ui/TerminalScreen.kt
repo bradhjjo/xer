@@ -731,11 +731,12 @@ internal fun TerminalScreen(
             }
         }, topBar = {
             KeepUsageFresh(model, routeActive)
-            val gauge = rememberAgentGauge(model, target.hostId, programOf(meta ?: tabMeta))
+            val program = programOf(meta ?: tabMeta)
+            val gauge = rememberAgentGauge(model, target.hostId, program)
             TerminalTopBar(
                 title = win?.let { windowTitle(it, tabMeta) } ?: "Terminal",
                 session = sessionLabel?.takeIf { it.isNotBlank() } ?: sid,
-                program = programOf(tabMeta),
+                program = program,
                 paneCount = blockIds.size,
                 workingColor = workingTitleColor(meta.takeIf { live && active && !overviewShown }),
                 gauge = gauge,
