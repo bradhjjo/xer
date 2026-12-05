@@ -1,0 +1,2 @@
+- The top bar now looks exactly the same in chat and terminal view: same height, buttons, title and menu. Switching modes changes only the mode button, so nothing jumps.
+- In a tab with more than one pane, the top bar icon now shows the agent in the pane you are looking at, not the tab's first pane.
