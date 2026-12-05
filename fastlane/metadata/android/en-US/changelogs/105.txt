@@ -1,0 +1,1 @@
+- Your own chat messages now always sit at the right edge in a bubble that fits the text, like the Claude app. A message that starts with "1." or "-" no longer stretches into a wide, centered-looking bubble, and it shows exactly what you typed.
