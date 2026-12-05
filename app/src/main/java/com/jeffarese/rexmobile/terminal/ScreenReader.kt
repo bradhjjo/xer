@@ -107,9 +107,13 @@ object ScreenReader {
         // Claude Code keeps its spinner, effort and footer just above or below its input box. Its
         // slash command menu takes the footer's place and can run taller than that.
         val near = box?.last?.takeIf { it < end - 6 } ?: end
-        val bottom = rows.subList(maxOf(0, near - 11), near + 1).map { it.text }
-        val spinnerMatch = bottom.asReversed().firstNotNullOfOrNull { SPINNER.matchEntire(it) }
+        val bottomRows = rows.subList(maxOf(0, near - 11), near + 1)
+        val bottom = bottomRows.map { it.text }
+        val spinnerRow = bottom.indexOfLast(SPINNER::matches)
+        val spinnerMatch = bottom.getOrNull(spinnerRow)?.let(SPINNER::matchEntire)
         val spinner = spinnerMatch?.groupValues?.get(1)
+        val status = spinnerMatch?.groupValues?.get(2)?.trim()?.takeIf { it.isNotEmpty() }
+        val spinnerStatus = status?.let { joinSpinnerStatus(it, bottomRows, spinnerRow) }
         val footer = rows.subList(0, end + 1).filter { !it.blank }.takeLast(3).map { it.text }.asReversed()
         val boxFooter = box?.let { rows.subList(it.last + 1, end + 1) }.orEmpty()
         val shellCount = boxFooter.firstNotNullOfOrNull { row ->
@@ -121,7 +125,7 @@ object ScreenReader {
         return ScreenInfo(
             prompt = readPreviewQuestion(lines, rows, style) ?: readMenu(rows, style) ?: yesNoLine?.let(::readYesNo),
             claudeMode = footer.firstNotNullOfOrNull(ClaudeFooter::modeOf),
-            claudeEffort = ClaudeFooter.effortOf(rows.map { it.text }, bottom, footer),
+            claudeEffort = ClaudeFooter.effortOf(rows.map { it.text }, bottom, footer, spinnerStatus?.takeIf { it != status }),
             claudeModel = ClaudeFooter.modelOf(rows.map { it.text }, footer),
             interruptible = spinner != null || bottom.any { it.contains("esc to interrupt", ignoreCase = true) },
             claudeInput = box?.let { inputOf(rows, it, style) },
@@ -129,7 +133,7 @@ object ScreenReader {
             fyi = fyi,
             survey = box?.let { surveyOf(rows, fyi?.screenRow ?: it.first, style) },
             claudeSpinnerVerb = spinner,
-            claudeSpinnerStatus = spinnerMatch?.groupValues?.get(2)?.trim()?.takeIf { it.isNotEmpty() },
+            claudeSpinnerStatus = spinnerStatus,
             claudeTaskTurnActive = box?.let {
                 boxFooter.any { row -> CLAUDE_INTERRUPT_HINT.containsMatchIn(row.text.trim()) } ||
                     (it.first - 1 downTo maxOf(0, it.first - 11)).asSequence().map { row -> rows[row].text }
@@ -682,6 +686,20 @@ object ScreenReader {
      * two spaces after a different glyph, and stays when the turn is over.
      */
     private val SPINNER = Regex("""^\s*[·✢✳✶✻✽*] (\p{L}[\p{L}'’-]*…)(?:\s(.*))?$""")
+
+    private fun joinSpinnerStatus(status: String, bottom: List<ScreenRow>, spinnerRow: Int): String {
+        if ('(' !in status || ')' in status) return status
+        return buildString {
+            append(status)
+            for (i in spinnerRow + 1..minOf(spinnerRow + 2, bottom.lastIndex)) {
+                val row = bottom[i]
+                val text = row.text.trim()
+                if (text.isEmpty() || row.rule || row.titledRule || text.startsWith('❯') || SPINNER.matches(row.text)) break
+                append(' ').append(text)
+                if (')' in text) break
+            }
+        }
+    }
 
     // ---- Claude Code's input box ----
 

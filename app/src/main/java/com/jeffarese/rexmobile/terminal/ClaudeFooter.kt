@@ -25,8 +25,9 @@ internal object ClaudeFooter {
      * The badge Claude Code shows briefly after a change wins, then the spinner's "thinking with high
      * effort", then a status line's "Model@high", then the banner at the top.
      */
-    fun effortOf(all: List<String>, bottom: List<String>, footer: List<String>): String? =
+    fun effortOf(all: List<String>, bottom: List<String>, footer: List<String>, wrappedSpinnerStatus: String?): String? =
         bottom.asReversed().firstNotNullOfOrNull { EFFORT_BADGE.find(it)?.groupValues?.get(1) }
+            ?: wrappedSpinnerStatus?.let { WITH_EFFORT.find(it)?.groupValues?.get(1) }
             ?: bottom.asReversed().firstNotNullOfOrNull { WITH_EFFORT.find(it)?.groupValues?.get(1) }
             ?: footer.firstNotNullOfOrNull { AT_EFFORT.find(it)?.groupValues?.get(1) }
             ?: all.asReversed().firstNotNullOfOrNull { WITH_EFFORT.find(it)?.groupValues?.get(1) }

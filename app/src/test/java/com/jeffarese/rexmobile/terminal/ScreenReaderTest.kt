@@ -2,6 +2,7 @@ package com.jeffarese.rexmobile.terminal
 
 import com.jeffarese.rexmobile.terminal.ScreenPrompt.Kind
 import com.jeffarese.rexmobile.terminal.view.TestSession
+import com.jeffarese.rexmobile.ui.claudeThinkingLabel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -685,6 +686,55 @@ class ScreenReaderTest {
         assertTrue(read(listOf("✳ Transmuting…", "", "> "), 2).interruptible)
         assertTrue(read(listOf("* Thinking… (12s · ↑ 1.2k tokens · esc to interrupt)", "> "), 1).interruptible)
         assertFalse(read(listOf("⏺ Volcanoes… are openings", "> "), 1).interruptible)
+    }
+
+    @Test
+    fun spinnerThinkingStatusWrapsOntoTheNextRow() {
+        val info = read(listOf("✶ Musing… (3s ·", "  thinking with xhigh effort)", "following row", "────", "❯", "────"), 4)
+        assertEquals("(3s · thinking with xhigh effort)", info.claudeSpinnerStatus)
+        assertEquals("3s · thinking…", claudeThinkingLabel(info.claudeSpinnerStatus))
+        assertEquals("xhigh", info.claudeEffort)
+    }
+
+    @Test
+    fun spinnerThoughtForStatusWrapsOntoTheNextRow() {
+        val info = read(listOf("✶ Musing… (3s ·", "  thought for 1s)", "────", "❯", "────"), 3)
+        assertEquals("(3s · thought for 1s)", info.claudeSpinnerStatus)
+        assertEquals("3s · thought for 1s", claudeThinkingLabel(info.claudeSpinnerStatus))
+    }
+
+    @Test
+    fun spinnerStatusAndEffortWrapOverTwoRows() {
+        val rows = listOf("✶ Musing… (3s ·", "  thinking with", "  xhigh effort)", "────", "❯", "────")
+        val info = read(rows, 4)
+        assertEquals("(3s · thinking with xhigh effort)", info.claudeSpinnerStatus)
+        assertEquals("xhigh", info.claudeEffort)
+        assertEquals("low", read(rows + "  ○ low · /effort", 4).claudeEffort)
+    }
+
+    @Test
+    fun unclosedSpinnerStatusStopsAtTheInputBox() {
+        for (border in listOf("────", "──────── Session title ─")) {
+            val info = read(listOf("✶ Musing… (3s ·", "  thinking", border, "❯ draft)", "────"), 3)
+            assertEquals(border, "draft)", info.claudeInput)
+            assertEquals(border, "(3s · thinking", info.claudeSpinnerStatus)
+        }
+    }
+
+    @Test
+    fun unclosedSpinnerStatusStopsAtBlankPromptOrTwoExtraRows() {
+        val spinner = "✶ Musing… (3s ·"
+        assertEquals("(3s ·", read(listOf(spinner, " ", "thinking)"), 2).claudeSpinnerStatus)
+        assertEquals("(3s ·", read(listOf(spinner, "  ❯ draft)"), 1).claudeSpinnerStatus)
+        assertEquals("(3s · thinking with", read(listOf(spinner, "thinking", "with", "xhigh effort)"), 3).claudeSpinnerStatus)
+        assertEquals("(3s · thinking", read(listOf(spinner, "thinking"), 1).claudeSpinnerStatus)
+    }
+
+    @Test
+    fun latestSpinnerStillWinsWhenAnEarlierStatusIsUnclosed() {
+        val info = read(listOf("✶ Musing… (3s ·", "✽ Lollygagging… (4s ·", "  thinking)"), 2)
+        assertEquals("Lollygagging…", info.claudeSpinnerVerb)
+        assertEquals("(4s · thinking)", info.claudeSpinnerStatus)
     }
 
     @Test
