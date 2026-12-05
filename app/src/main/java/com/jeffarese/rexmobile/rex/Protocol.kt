@@ -83,14 +83,14 @@ data class WindowView(
     /** The [blocks] the app can open. */
     val terminalBlocks: List<BlockInfo> get() = blocks.filter { it.isTerminal }
 
-    /** Blocks with their rects, tiled ones in layout order, then floating ones. */
+    /** Blocks with rects of at least four finite values, in layer and layout order. */
     val placedBlocks: List<Pair<String, List<Double>>>
-        get() = layers.orEmpty().flatMap { layer ->
-            val leaves = layer.layout?.leaves().orEmpty()
-            if (layer.kind == "tiled") leaves
-            else leaves.map { (id, r) ->
-                // A floating layer's layout rects are fractions of the window already.
-                id to r
+        get() = buildList {
+            for (layer in layers.orEmpty()) {
+                for (leaf in layer.layout?.leaves().orEmpty()) {
+                    val rect = leaf.second
+                    if (rect.size >= 4 && rect.all { it.isFinite() }) add(leaf)
+                }
             }
         }
 }

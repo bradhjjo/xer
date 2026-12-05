@@ -1,10 +1,42 @@
 package com.jeffarese.rexmobile.ui
 
+import com.jeffarese.rexmobile.rex.BlockInfo
+import com.jeffarese.rexmobile.rex.Layer
+import com.jeffarese.rexmobile.rex.LayoutNode
+import com.jeffarese.rexmobile.rex.WindowView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PaneOrderTest {
+    @Test
+    fun terminalsWithInvalidRectsStayInSwipeOrderAfterPlacedPanes() {
+        val normalRect = listOf(0.0, 0.0, 1.0, 1.0)
+        val layout = listOf(
+            LayoutNode(rect = emptyList(), blockId = "empty"),
+            LayoutNode(rect = listOf(0.0, 0.0, 1.0), blockId = "short"),
+            LayoutNode(rect = listOf(0.0, 0.0, 1.0, Double.NaN), blockId = "nonfinite"),
+            LayoutNode(rect = normalRect, blockId = "normal"),
+        ).reduceRight { leaf, rest -> LayoutNode(split = LayoutNode.Split(before = leaf, after = rest)) }
+        val window = WindowView(
+            windowId = "window",
+            layers = listOf(
+                Layer(
+                    layout = layout,
+                    blocks = listOf("short", "normal", "empty", "nonfinite").map { BlockInfo(it) },
+                ),
+            ),
+        )
+
+        val placed = window.placedBlocks
+        assertEquals(listOf("normal" to normalRect), placed)
+
+        val blockIds = window.terminalBlocks.map { it.blockId }
+        val placedPanes = placed.filter { it.first in blockIds }
+        val paneIds = paneOrder(placedPanes) + blockIds.filter { id -> placedPanes.none { it.first == id } }
+        assertEquals(listOf("normal", "short", "empty", "nonfinite"), paneIds)
+    }
+
     @Test
     fun sideBySidePanesFollowLeftToRightWithinTheRowTolerance() {
         val placed = listOf(
