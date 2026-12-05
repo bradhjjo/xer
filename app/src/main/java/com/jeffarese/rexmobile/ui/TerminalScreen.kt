@@ -49,12 +49,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -520,6 +522,7 @@ internal fun TerminalScreen(
         // In landscape the rows matter more than the handle; the palette still switches panes.
         val handleShown = paneIds.isNotEmpty() &&
             LocalConfiguration.current.orientation != Configuration.ORIENTATION_LANDSCAPE
+        val handleVisible by rememberUpdatedState(handleShown && !chatShown)
         val handleHeight by animateDpAsState(if (handleShown) PANE_HANDLE_HEIGHT else 0.dp, Motion.size(), label = "pane handle")
         val workers = remember(state.views[sid]?.windows, state.blocks, conn.id, sid, win?.windowId) {
             selectPaneWorkers(state, conn.id, sid, win?.windowId)
@@ -698,7 +701,7 @@ internal fun TerminalScreen(
             }
             androidx.compose.animation.AnimatedVisibility(
                 // The chat covers the handle's strip; switching panes waits for Terminal view.
-                handleShown && !chatShown, Modifier.align(Alignment.BottomCenter),
+                handleVisible, Modifier.align(Alignment.BottomCenter).height(handleHeight).clipToBounds(),
                 enter = fadeIn(Motion.fade()), exit = fadeOut(Motion.fade()),
             ) {
                 PaneHandle(
@@ -709,8 +712,9 @@ internal fun TerminalScreen(
                     onSplit = { splitRight?.run() },
                     canSplit = active && opening == null && splitRight != null,
                     windowId = win?.windowId,
-                    stripHeight = handleHeight,
                     workers = workers,
+                    workersEnabled = { handleVisible },
+                    animateWorkers = { handleVisible && !overviewShown },
                     onWorkers = {
                         val blocked = workers.firstOrNull { it.blocked }
                         if (blocked != null) openTarget(blocked.target) else showTabOverview()

@@ -57,9 +57,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -68,7 +70,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -77,10 +79,10 @@ import com.jeffarese.rexmobile.model.programOf
 import kotlinx.coroutines.delay
 
 internal val PANE_HANDLE_HEIGHT = 36.dp
-private val WorkerTouchExtension = 8.dp
 private val WorkerIconSize = 18.dp
 private val WorkerRing = 2.dp
-private val WorkerOverlap = (-3).dp
+private val WorkerPitch = WorkerIconSize - 3.dp
+private val WorkerMinWidth = 48.dp
 private val WorkerInset = 8.dp
 private val WorkerLabelGap = 7.dp
 
@@ -94,39 +96,47 @@ internal fun PaneHandle(
     canSplit: Boolean,
     modifier: Modifier = Modifier,
     windowId: String? = null,
-    stripHeight: Dp = PANE_HANDLE_HEIGHT,
     workers: List<PaneWorker> = emptyList(),
+    workersEnabled: () -> Boolean = { true },
+    animateWorkers: () -> Boolean = { true },
     onWorkers: () -> Unit = {},
 ) {
     val measurer = rememberTextMeasurer()
-    val minTouchWidth = LocalViewConfiguration.current.minimumTouchTargetSize.width
+    val viewConfiguration = LocalViewConfiguration.current
+    val minTouch = viewConfiguration.minimumTouchTargetSize
     val labelStyle = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = Rex.mono)
-    SubcomposeLayout(modifier.height(stripHeight + WorkerTouchExtension).clipToBounds()) { constraints ->
+    SubcomposeLayout(modifier.height(PANE_HANDLE_HEIGHT).clipToBounds()) { constraints ->
         val width = constraints.maxWidth
         val height = constraints.maxHeight
+        val stripHeight = height.toDp()
         // Give the original center controls the entire strip first, just as before.
         val center = subcompose("controls") {
-            Box(Modifier.clipToBounds()) {
-                key(windowId) { PaneControls(panes, selected, metas, onSelect, onSplit, canSplit) }
+            StripTouchBounds(viewConfiguration, minTouch.copy(height = minOf(minTouch.height, stripHeight))) {
+                Box(Modifier.clipToBounds()) {
+                    key(windowId) { PaneControls(panes, selected, metas, onSelect, onSplit, canSplit) }
+                }
             }
-        }.single().measure(Constraints(maxWidth = width, maxHeight = stripHeight.roundToPx().coerceIn(0, height)))
+        }.single().measure(Constraints(maxWidth = width, maxHeight = height))
         val centerX = Alignment.CenterHorizontally.align(center.width, width, layoutDirection)
         // Leave a gutter outside the center's layout bounds for its expanded touch targets.
         val sideLimit = (centerX - 8.dp.roundToPx()).coerceAtLeast(0)
-        val minTouch = minTouchWidth.roundToPx()
+        val minTouchWidth = minTouch.width.roundToPx()
         // A narrow button can get extra hit slop on both sides from Compose.
-        val sideWidth = if (sideLimit >= minTouch) sideLimit else (2 * sideLimit - minTouch).coerceAtLeast(0)
+        val sideWidth = if (sideLimit >= minTouchWidth) sideLimit else (2 * sideLimit - minTouchWidth).coerceAtLeast(0)
         val tileWidth = WorkerIconSize.roundToPx() + 2 * WorkerRing.roundToPx()
-        val fit = fitPaneWorkers(
+        val pitch = WorkerPitch.roundToPx()
+        val fit = if (sideWidth < WorkerMinWidth.roundToPx()) null else fitPaneWorkers(
             total = workers.size,
             available = sideWidth - WorkerInset.roundToPx(),
-            stackWidth = { tileWidth * it + WorkerOverlap.roundToPx() * (it - 1) },
+            stackWidth = { workerStackWidth(it, tileWidth, pitch) },
             labelWidth = { measurer.measure("+$it", style = labelStyle, maxLines = 1, softWrap = false).size.width },
             gap = WorkerLabelGap.roundToPx(),
         )
         val side = subcompose("workers") {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                WorkerButton(workers, fit, labelStyle, onWorkers)
+                StripTouchBounds(viewConfiguration, minTouch.copy(height = 0.dp)) {
+                    WorkerButton(workers, fit, labelStyle, workersEnabled(), animateWorkers(), onWorkers)
+                }
             }
         }.single().measure(Constraints(maxWidth = sideWidth, maxHeight = height))
         layout(width, height) {
@@ -136,22 +146,40 @@ internal fun PaneHandle(
     }
 }
 
+@Composable
+private fun StripTouchBounds(configuration: ViewConfiguration, targetSize: DpSize, content: @Composable () -> Unit) {
+    // Clipping alone still permits Compose's near-hit expansion beyond the clipped bounds.
+    val bounded = remember(configuration, targetSize) {
+        object : ViewConfiguration by configuration {
+            override val minimumTouchTargetSize = targetSize
+        }
+    }
+    CompositionLocalProvider(LocalViewConfiguration provides bounded, content = content)
+}
+
 private data class WorkerDisplay(val icons: List<PaneWorker>, val hidden: Int)
 
 @Composable
-private fun WorkerButton(workers: List<PaneWorker>, fit: WorkerFit?, labelStyle: TextStyle, onClick: () -> Unit) {
+private fun WorkerButton(
+    workers: List<PaneWorker>,
+    fit: WorkerFit?,
+    labelStyle: TextStyle,
+    enabled: Boolean,
+    animate: Boolean,
+    onClick: () -> Unit,
+) {
     val display = fit?.let { WorkerDisplay(workers.take(it.icons), it.hidden) }
     val state = remember { MutableTransitionState<WorkerDisplay?>(null) }
     state.targetState = display
     val transition = rememberTransition(state, label = "Busy workers")
     val waiting = workers.count { it.blocked }
-    val button = if (display != null) {
+    val button = if (enabled && display != null) {
         val description = "${workers.size} ${if (workers.size == 1) "worker" else "workers"}, $waiting waiting for you"
-        Modifier.defaultMinSize(minWidth = 48.dp)
-            .clickable(role = Role.Button, onClick = onClick)
+        Modifier.clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description }
     } else Modifier
-    Box(Modifier.clipToBounds().then(button).height(PANE_HANDLE_HEIGHT + WorkerTouchExtension)) {
+    val width = if (display != null) Modifier.defaultMinSize(minWidth = WorkerMinWidth) else Modifier
+    Box(Modifier.clipToBounds().then(width).then(button).height(PANE_HANDLE_HEIGHT)) {
         transition.AnimatedContent(
             modifier = Modifier.align(Alignment.BottomStart).height(PANE_HANDLE_HEIGHT)
                 .padding(start = WorkerInset).clearAndSetSemantics { },
@@ -164,9 +192,7 @@ private fun WorkerButton(workers: List<PaneWorker>, fit: WorkerFit?, labelStyle:
                     Modifier.wrapContentSize(Alignment.CenterStart, unbounded = true),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(WorkerOverlap, Alignment.Start)) {
-                        content.icons.forEach { worker -> key(worker.target) { WorkerIcon(worker) } }
-                    }
+                    WorkerStack(content.icons, animate)
                     if (content.hidden > 0) {
                         if (content.icons.isNotEmpty()) Spacer(Modifier.width(WorkerLabelGap))
                         Text("+${content.hidden}", color = Rex.textDim, style = labelStyle, maxLines = 1, softWrap = false)
@@ -177,15 +203,31 @@ private fun WorkerButton(workers: List<PaneWorker>, fit: WorkerFit?, labelStyle:
     }
 }
 
+private fun workerStackWidth(count: Int, tileWidth: Int, pitch: Int): Int =
+    if (count == 0) 0 else tileWidth + (count - 1) * pitch
+
 @Composable
-private fun WorkerIcon(worker: PaneWorker) {
+private fun WorkerStack(workers: List<PaneWorker>, animate: Boolean) {
+    Layout(content = { workers.forEach { worker -> key(worker.target) { WorkerIcon(worker, animate) } } }) { children, _ ->
+        val tiles = children.map { it.measure(Constraints()) }
+        val pitch = WorkerPitch.roundToPx()
+        val width = workerStackWidth(tiles.size, tiles.firstOrNull()?.width ?: 0, pitch)
+        layout(width, tiles.maxOfOrNull { it.height } ?: 0) {
+            // Later tiles (including their rings) draw over the preceding icons.
+            tiles.forEachIndexed { index, tile -> tile.place(index * pitch, 0) }
+        }
+    }
+}
+
+@Composable
+private fun WorkerIcon(worker: PaneWorker, animate: Boolean) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.background(Rex.bg, RoundedCornerShape(WorkerIconSize * 0.27f + WorkerRing)).padding(WorkerRing)) {
             ProgramIcon(worker.program, size = WorkerIconSize)
         }
         // The icon ends 2dp before the edge of its ring.
         Spacer(Modifier.height(4.dp - WorkerRing))
-        val pulse = if (!worker.blocked) {
+        val pulse = if (animate && !worker.blocked) {
             rememberInfiniteTransition(label = "Working bar").animateFloat(
                 initialValue = 1f, targetValue = 0.3f,
                 animationSpec = infiniteRepeatable(tween(700, easing = EaseInOut), RepeatMode.Reverse),

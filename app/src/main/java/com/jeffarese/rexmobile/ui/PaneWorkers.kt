@@ -11,7 +11,7 @@ internal fun selectPaneWorkers(state: HostState, hostId: String, sessionId: Stri
         for (window in state.views[sessionId]?.windows.orEmpty()) {
             if (window.windowId == shownWindowId) continue
             val terminals = window.terminalBlocks.associateBy { it.blockId }
-            val placed = paneOrder(window.placedBlocks).filter { it in terminals }.distinct()
+            val placed = paneOrder(window.placedBlocks.filter { (id, rect) -> id in terminals && rect.size >= 4 }).distinct()
             for (id in placed + (terminals.keys - placed.toSet())) {
                 val meta = state.blocks[id]
                 val status = meta?.status?.state
