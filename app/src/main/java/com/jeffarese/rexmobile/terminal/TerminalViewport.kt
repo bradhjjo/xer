@@ -100,12 +100,21 @@ class TerminalViewport(context: Context, private val typeface: Typeface, private
 
     internal fun previewGrid(size: RemoteSize?): TerminalGrid {
         val mirrorSize = size?.takeIf { mode == Mode.MIRROR && width > 0 && height > 0 }
-        val text = if (mirrorSize != null) {
-            fitTextSize(mirrorSize.columns, mirrorSize.rows, width - paddingLeft - paddingRight, height)
-        } else phoneTextSize
-        val metrics = TerminalRenderer.measureFont(text, typeface)
+        val fit = mirrorSize?.let { fitMirror(it, width - paddingLeft - paddingRight, height) }
+        val text = fit?.textSize ?: phoneTextSize
+        val metrics = fit?.metrics ?: TerminalRenderer.measureFont(text, typeface)
         return TerminalGrid(typeface, boldTypeface, text, metrics.cellWidth, metrics.lineSpacing.toFloat(),
             metrics.firstRowTop.toFloat(), paddingLeft, mirrorSize?.columns)
+    }
+
+    internal fun imePaneOffset(visibleHeight: Int, paneWidth: Int, paneHeight: Int): Int {
+        val size = remoteSize
+        if (mode != Mode.MIRROR || size == null || zoom > 1.001f) return visibleHeight - paneHeight
+        // A width-limited mirror grid can leave a lot of space under its last row. Let
+        // the keyboard cross that space before moving the grid out of its usual top alignment.
+        val fit = fitMirror(size, paneWidth - paddingLeft - paddingRight, paneHeight)
+        val gridHeight = size.rows * fit.metrics.lineSpacing + fit.metrics.firstRowTop
+        return minOf(0, visibleHeight - minOf(gridHeight, paneHeight))
     }
 
     internal fun phoneGridSize(grid: TerminalGrid): RemoteSize? = if (width <= 0 || height <= 0) null else RemoteSize(
@@ -365,8 +374,8 @@ class TerminalViewport(context: Context, private val typeface: Typeface, private
                     setTerminalSize(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                     return
                 }
-                val text = fitTextSize(size.columns, size.rows, width - paddingLeft - paddingRight, height)
-                setText(text)
+                val fit = fitMirror(size, width - paddingLeft - paddingRight, height)
+                setText(fit.textSize)
                 val w = ceil(size.columns * terminalView.fontWidth).toInt() + 2
                 val h = size.rows * terminalView.fontLineSpacing + terminalView.fontLineSpacingAndAscent + 2
                 setTerminalSize(w, h)
@@ -390,17 +399,31 @@ class TerminalViewport(context: Context, private val typeface: Typeface, private
         terminalView.layoutParams = lp
     }
 
-    /** The largest text size, up to the phone size, that fits the whole grid on screen. */
-    private fun fitTextSize(cols: Int, rows: Int, w: Int, h: Int): Int {
+    private data class MirrorFit(
+        val size: RemoteSize, val width: Int, val height: Int, val maxText: Int,
+        val textSize: Int, val metrics: TerminalRenderer.FontMetrics,
+    )
+
+    private var lastMirrorFit: MirrorFit? = null
+
+    /** The largest text size, up to the phone size plus 2sp, that fits the whole grid on screen. */
+    private fun fitMirror(size: RemoteSize, width: Int, height: Int): MirrorFit {
         var lo = minText
-        var hi = max(minText, phoneTextSize + sp(2f))
+        val maxText = max(minText, phoneTextSize + sp(2f))
+        lastMirrorFit?.let {
+            if (it.size == size && it.width == width && it.height == height && it.maxText == maxText) return it
+        }
+        var hi = maxText
         while (lo < hi) {
             val mid = (lo + hi + 1) / 2
             val metrics = TerminalRenderer.measureFont(mid, typeface)
-            if (cols * metrics.cellWidth <= w && rows * metrics.lineSpacing + metrics.firstRowTop <= h) lo = mid
+            if (size.columns * metrics.cellWidth <= width &&
+                size.rows * metrics.lineSpacing + metrics.firstRowTop <= height
+            ) lo = mid
             else hi = mid - 1
         }
-        return lo
+        return MirrorFit(size, width, height, maxText, lo, TerminalRenderer.measureFont(lo, typeface))
+            .also { lastMirrorFit = it }
     }
 
     /** Place the grid: `panX`/`panY` are its visible top-left corner in this view. */
