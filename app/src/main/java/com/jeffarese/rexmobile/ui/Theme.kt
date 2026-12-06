@@ -40,6 +40,7 @@ data class Palette(
     val working: Color,
     val blocked: Color,
     val done: Color,
+    val usageWarn: Color,
     val error: Color,
     val keyBg: Color,
     val keyActive: Color,
@@ -114,6 +115,7 @@ data class Palette(
             working = Color(0xFF3B8BFF),
             blocked = Color(0xFFF5A524),
             done = Color(0xFF34D399),
+            usageWarn = Color(0xFFFACC15),
             error = Color(0xFFF87171),
             keyBg = Color(0xFF22222A),
             keyActive = Color(0xFF3A3A48),
@@ -150,6 +152,7 @@ fun paletteOf(theme: RexTheme): Palette {
         working = c("info"),
         blocked = c("warning"),
         done = c("success"),
+        usageWarn = if (theme.dark) Palette.Default.usageWarn else Color(0xFFA16207),
         error = c("danger"),
         keyBg = step(0.08f),
         keyActive = step(0.16f),
@@ -182,6 +185,7 @@ object Rex {
     val working get() = palette.working
     val blocked get() = palette.blocked
     val done get() = palette.done
+    val usageWarn get() = palette.usageWarn
     val error get() = palette.error
     val online get() = palette.done
     val offline get() = palette.error
