@@ -1,0 +1,3 @@
+- Chat cards in the tab overview now fill the card like terminal cards, showing your latest messages and the input box instead of a small centered screen.
+- Opening a chat from the tab overview lands in place, without the content dropping and jumping back up.
+- A tab you haven't named now takes its title from the pane you're looking at, matching its icon.
