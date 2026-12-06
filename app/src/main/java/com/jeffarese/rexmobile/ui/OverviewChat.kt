@@ -117,10 +117,12 @@ internal fun ChatOverviewCover(chat: OverviewChat?) {
     val density = LocalDensity.current
     AnimatedVisibility(visibility, enter = EnterTransition.None, exit = fadeOut(Motion.fade()),
         modifier = Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInWindow() }.clearAndSetSemantics {}) {
-        Box(Modifier.absoluteOffset {
-            IntOffset((bounds.left - origin.x).roundToInt(), (bounds.top - origin.y).roundToInt())
-        }.size(with(density) { bounds.width.toDp() }, with(density) { bounds.height.toDp() })) {
-            OverviewChatCanvas(preview)
+        // AnimatedVisibility measures its content at the full overlay size. Let the
+        // preview inside that overlay measure at the same size as the last zoom frame.
+        Box {
+            OverviewChatCanvas(preview, Modifier.absoluteOffset {
+                IntOffset((bounds.left - origin.x).roundToInt(), (bounds.top - origin.y).roundToInt())
+            }.size(with(density) { bounds.width.toDp() }, with(density) { bounds.height.toDp() }))
         }
     }
 }

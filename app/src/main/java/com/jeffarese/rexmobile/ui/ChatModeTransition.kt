@@ -56,6 +56,7 @@ import androidx.compose.ui.layout.HorizontalAlignmentLine
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -263,7 +264,8 @@ internal fun ChatModeLayer(
             }
         }.then(if (shown) Modifier else Modifier.clearAndSetSemantics { }),
     ) {
-        Column(Modifier.fillMaxSize().padding(top = TERMINAL_BAR_HEIGHT).graphicsLayer { alpha = reveal.value }) {
+        Column(Modifier.fillMaxSize().padding(top = TERMINAL_BAR_HEIGHT).testTag("chat-surface")
+            .graphicsLayer { alpha = reveal.value }) {
             Box(Modifier.weight(1f).fillMaxSize()) {
                 content(elapsed.takeIf { shown && !transition.currentState })
             }
