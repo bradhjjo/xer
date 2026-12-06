@@ -126,8 +126,9 @@ internal fun UsageGaugeButton(gauge: AgentGauge, onClick: () -> Unit, size: Dp =
             contentAlignment = Alignment.Center,
         ) {
             GaugeRings(gauge, Modifier.size(size - 6.dp))
+            val redCenter = gauge.out || (!gauge.pool && (gauge.center.toIntOrNull() ?: 0) >= USAGE_RED_PERCENT)
             Text(
-                gauge.center, color = if (gauge.out) Rex.error else Rex.text,
+                gauge.center, color = if (redCenter) Rex.error else Rex.text,
                 fontSize = if (gauge.center.length > 2) 9.sp else 11.sp, fontFamily = Rex.mono, fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
             )

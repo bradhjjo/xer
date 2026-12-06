@@ -1,5 +1,7 @@
 package com.jeffarese.rexmobile.ui
 
+import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -7,6 +9,8 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import com.jeffarese.rexmobile.chat.HostUsageAgent
 import com.jeffarese.rexmobile.chat.MergedUsage
 import com.jeffarese.rexmobile.chat.UsageAccount
@@ -95,6 +99,37 @@ class UsageGaugeTest {
         rule.onNodeWithText("40", useUnmergedTree = true).assertIsDisplayed()
         rule.onNodeWithContentDescription("Usage: 40% used on home. 5 hours 0% used, 7 days 40% used")
             .assertIsDisplayed()
+    }
+
+    @Test fun gaugeColorsChangeAtTheWarningAndErrorBoundaries() {
+        assertEquals(Rex.done, gaugeColor(0))
+        assertEquals(Rex.done, gaugeColor(49))
+        assertEquals(Rex.usageWarn, gaugeColor(50))
+        assertEquals(Rex.usageWarn, gaugeColor(79))
+        assertEquals(Rex.error, gaugeColor(80))
+        assertEquals(Rex.error, gaugeColor(100))
+    }
+
+    @Test fun theCenterTurnsRedAt80WithoutChangingPoolLabels() {
+        val at79 = AgentGauge(79, 60, "79", out = false, pool = false, "79% used")
+        val at80 = AgentGauge(60, 80, "80", out = false, pool = false, "80% used")
+        val poolWithQuota = AgentGauge(0, null, "81", out = false, pool = true, "has quota")
+        val poolWithoutQuota = agentGauge(usage, "desk", "agy", now)!!
+        rule.setContent { RexTheme {
+            Row {
+                listOf(at79, at80, poolWithQuota, poolWithoutQuota).forEach { UsageGaugeButton(it, onClick = {}) }
+            }
+        } }
+
+        fun centerColor(label: String) = mutableListOf<TextLayoutResult>().apply {
+            rule.onNodeWithText(label, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(this) }
+        }.single().layoutInput.style.color
+
+        assertEquals(Rex.text, centerColor("79"))
+        assertEquals(Rex.error, centerColor("80"))
+        assertEquals(Rex.text, centerColor("81"))
+        assertEquals(Rex.error, centerColor("M"))
     }
 
     @Test fun theChatHeaderShowsTheGaugeToo() {

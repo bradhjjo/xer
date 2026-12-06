@@ -93,7 +93,7 @@ internal fun UsageSpend.text(): String {
     return if (limit == null) "${amount(used)} $name spent" else "${amount(used)} of ${amount(limit)} $name spent"
 }
 
-/** Green while there is room, red once a window is all but gone; past its reset, a window shows as empty again. */
+/** Past its reset, a window shows as empty again. */
 internal fun shown(w: UsageWindow, now: Long): Int =
     if (w.resetsAt != null && w.resetsAt <= now) 0 else w.usedPercent.coerceIn(0, 100)
 
@@ -120,7 +120,13 @@ private fun ago(ms: Long): String = when {
     else -> "${ms / DAY}d ago"
 }
 
-internal fun gaugeColor(percent: Int) = if (percent >= 90) Rex.error else Rex.done
+internal const val USAGE_RED_PERCENT = 80
+
+internal fun gaugeColor(percent: Int) = when {
+    percent >= USAGE_RED_PERCENT -> Rex.error
+    percent >= 50 -> Rex.usageWarn
+    else -> Rex.done
+}
 
 /** Account and agent usage across configured hosts, using the Headroom ring layout. */
 @Composable
