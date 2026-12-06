@@ -94,27 +94,35 @@ class OverviewChatMatchTest {
                 .fetchSemanticsNodes().singleOrNull() ?: return@mapNotNull null
             node.boundsInRoot.takeUnless { it.isEmpty }?.let { label to it }
         }.sortedBy { it.second.top }
-        fun matchRows(from: List<Pair<String, Rect>>, to: List<Pair<String, Rect>>, source: Rect, frame: Rect) {
-            val scale = minOf(frame.width / source.width, frame.height / source.height)
-            val origin = frame.center - Offset(source.width, source.height) * (scale / 2f)
-            assertEquals(from.map { it.first }, to.map { it.first })
-            from.zip(to).forEach { (live, small) ->
-                val expected = origin + (live.second.topLeft - source.topLeft) * scale
-                assertEquals(live.first, expected.x, small.second.left, 1.5f)
-                assertEquals(live.first, expected.y, small.second.top, 1.5f)
-                assertEquals(live.first, live.second.height * scale, small.second.height, 1.5f)
-            }
-        }
         fun assertRect(expected: Rect, actual: Rect) {
             assertEquals(expected.left, actual.left, 1f)
             assertEquals(expected.top, actual.top, 1f)
             assertEquals(expected.right, actual.right, 1f)
             assertEquals(expected.bottom, actual.bottom, 1f)
         }
+        fun matchRows(from: List<Pair<String, Rect>>, to: List<Pair<String, Rect>>, source: Rect, frame: Rect) {
+            val scale = maxOf(frame.width / source.width, frame.height / source.height)
+            val origin = Offset(frame.center.x - source.width * scale / 2f, frame.bottom - source.height * scale)
+            val expected = from.mapNotNull { (label, rect) ->
+                val clipped = Rect(
+                    origin + (rect.topLeft - source.topLeft) * scale,
+                    origin + (rect.bottomRight - source.topLeft) * scale,
+                ).intersect(frame)
+                if (clipped.isEmpty) null else label to clipped
+            }
+            assertEquals(expected.map { it.first }, to.map { it.first })
+            expected.zip(to).forEach { (live, small) ->
+                assertRect(live.second, small.second)
+            }
+        }
 
         refreshPreview()
         val live = bounds("live")
         val thumbnail = bounds("card")
+        val previewTranscript = rule.onNode(hasTestTag("chat-transcript") and hasAnyAncestor(hasTestTag("card")),
+            useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertEquals(thumbnail.left, previewTranscript.left, 1f)
+        assertEquals(thumbnail.right, previewTranscript.right, 1f)
         val edge = rows("live")
         assertTrue(edge.size < labels.size)
         assertEquals(listOf("1 running task", "Composer draft"), edge.takeLast(2).map { it.first })
