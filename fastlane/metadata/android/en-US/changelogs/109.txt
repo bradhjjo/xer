@@ -1,0 +1,1 @@
+- Usage rings now change color in three steps: green under 50%, yellow from 50%, red from 80%. The number in the top bar gauge turns red from 80%.
