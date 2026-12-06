@@ -46,7 +46,6 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -74,7 +73,7 @@ class HomeAnswersTest {
         it.getSharedPreferences("hosts", Context.MODE_PRIVATE).edit().putString("list", "[]").commit()
     }
     private val model = AppModel(context, rex)
-    private val at = Instant.now().minusSeconds(60).toString()
+    private val at = "2026-12-06T05:57:00Z"
     private val alwaysAllow = "Yes, and always allow access to /private/tmp/claude-502/-Users-dev-person-workspace-rex-mobile/" +
         "34274be2-8e3d-4e8e-b42e-fe0949a9fa8d/scratchpad/prompts-live/probe1 from this project"
 
@@ -264,8 +263,9 @@ class HomeAnswersTest {
         rule.onNodeWithText("Yes").assertIsNotEnabled()
         rule.onNodeWithText("No").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Answering"))
 
-        // Confirmation polls on a real dispatcher. Step Compose one frame per check so a
-        // transient snackbar stays observable while waiting for that work and the card reread.
+        val noKeys = listOf("digit_4 press", "digit_4 release")
+        // Confirmation polls on a real dispatcher. Step Compose one frame per check so the
+        // transient snackbar stays observable while waiting for that work.
         rule.mainClock.autoAdvance = false
         try {
             waitUntil(WAIT_MS) {
@@ -273,24 +273,19 @@ class HomeAnswersTest {
                 outcome() != null
             }
             assertEquals("Sent No, but Claude didn't seem to take it", outcome())
-            val noKeys = listOf("digit_4 press", "digit_4 release")
             assertEquals(noKeys, pressed.toList())
             rule.onNodeWithText("Open").assertHasClickAction()
-            waitUntil(WAIT_MS) {
-                rule.mainClock.advanceTimeByFrame()
-                offers("No")
-            }
-            rule.onNodeWithText("No").assertIsEnabled()
-            onPress = { rex.block("b1").screen = "\u001b[H⏺ Done." }
-            rule.onNodeWithText("No").performSemanticsAction(SemanticsActions.OnClick)
-            waitUntil(WAIT_MS) {
-                rule.mainClock.advanceTimeByFrame()
-                pressed.size == 4 && !offers("No")
-            }
-            assertEquals(noKeys + noKeys, pressed.toList())
         } finally {
             rule.mainClock.autoAdvance = true
         }
+
+        // Let Compose finish the old prompt's exit before looking for the reread prompt's button.
+        waitUntil(WAIT_MS) { offers("No") }
+        rule.onNodeWithText("No").assertIsEnabled()
+        onPress = { rex.block("b1").screen = "\u001b[H⏺ Done." }
+        rule.onNodeWithText("No").performSemanticsAction(SemanticsActions.OnClick)
+        waitUntil(WAIT_MS) { pressed.size == 4 && !offers("No") }
+        assertEquals(noKeys + noKeys, pressed.toList())
     }
 
     private fun vt(name: String) = javaClass.classLoader!!.getResource("screens/$name.vt")!!.readText()
