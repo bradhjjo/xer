@@ -173,6 +173,20 @@ class TerminalScreenTest {
     }
 
     @Test
+    fun anUnnamedTabTitleFollowsThePaneSelectedOnThePhone() {
+        openTwoPaneTab(firstProgram = "claude", secondProgram = "codex", tabLabel = null)
+        val claudeTitle = blockTitle(BlockMeta("session", process = "claude"))
+        val codexTitle = blockTitle(BlockMeta("session", process = "codex"))
+
+        rule.onNodeWithText(claudeTitle).assertIsDisplayed()
+        rule.onNodeWithContentDescription("Pane 2, Codex").performClick().assertIsSelected()
+        rule.onNodeWithText(codexTitle).assertIsDisplayed()
+        rule.onNodeWithText(claudeTitle).assertDoesNotExist()
+        rule.onNodeWithContentDescription("Pane 1, Claude").performClick().assertIsSelected()
+        rule.onNodeWithText(claudeTitle).assertIsDisplayed()
+    }
+
+    @Test
     fun theTitleOpensTheOverviewOverTheTerminalAndCloseLeavesIt() {
         openTwoPaneTab()
         rule.onNodeWithText("Named tab").performClick()
@@ -486,6 +500,7 @@ class TerminalScreenTest {
         captureBack: (() -> Unit) -> Unit = {},
         firstProgram: String = "bash",
         secondProgram: String = "claude",
+        tabLabel: String? = "Named tab",
     ): MutableStateFlow<HostState> {
         val model = ApplicationProvider.getApplicationContext<RexMobileApp>().model
         val host = model.hostStore.add("nowhere", "127.0.0.1:1")
@@ -493,7 +508,7 @@ class TerminalScreenTest {
         rule.runOnIdle { seed(model, ThumbnailKey(host.id, "session", "b")) }
         val state = model.connection(host.id)!!.state as MutableStateFlow<HostState>
         val tab = WindowView(
-            windowId = "window", label = "Named tab", focusedBlockId = "a",
+            windowId = "window", label = tabLabel, focusedBlockId = "a",
             layers = listOf(
                 Layer(
                     blocks = listOf(BlockInfo("a"), BlockInfo("b"), BlockInfo("walkthrough", creatorName = "walkthrough")),

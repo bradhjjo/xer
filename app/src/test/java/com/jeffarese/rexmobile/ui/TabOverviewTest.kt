@@ -4,9 +4,11 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Insets
 import android.graphics.Typeface
 import android.os.Looper
 import android.view.View
+import android.view.WindowInsets
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -14,12 +16,17 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
@@ -35,6 +42,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.test.core.app.ApplicationProvider
@@ -202,17 +210,18 @@ class TabOverviewTest {
         assertTrue(ThumbnailKey(current.hostId, "s1", "b2") !in model.tabThumbnails.screens.value)
 
         rule.runOnIdle { second.state.value = ChatFeedState(ChatFeedStatus.Live, items = listOf(first, tool)) }
-        val answer = rule.onNodeWithText(first.text, useUnmergedTree = true).assertIsDisplayed()
-        rule.onNodeWithText("Running", useUnmergedTree = true).assertIsDisplayed().assert(!hasClickAction())
+        // A short transcript can sit above the bottom-anchored crop in the overview.
+        val answer = rule.onNodeWithText(first.text, useUnmergedTree = true).assertExists()
+        rule.onNodeWithText("Running", useUnmergedTree = true).assertExists().assert(!hasClickAction())
         rule.onNodeWithContentDescription("Copy").assertDoesNotExist()
         val latest = first.copy(id = "latest", text = "Just arrived")
         rule.runOnIdle { second.state.value = second.state.value.copy(items = listOf(first, tool, latest)) }
-        val liveAnswer = rule.onNodeWithText(latest.text, useUnmergedTree = true).assertIsDisplayed()
+        val liveAnswer = rule.onNodeWithText(latest.text, useUnmergedTree = true).assertExists()
         assertTrue(liveAnswer.getUnclippedBoundsInRoot().top > answer.getUnclippedBoundsInRoot().top)
-        rule.onNodeWithText("Working…", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("Working…", useUnmergedTree = true).assertExists()
 
         card("Second tab").performTouchInput { swipeLeft(startX = right - 10f, endX = -width.toFloat()) }
-        rule.onNodeWithText("Other page chat", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("Other page chat", useUnmergedTree = true).assertExists()
         rule.runOnIdle {
             assertEquals(1, second.closes)
             assertEquals(1, other.opens)
@@ -221,7 +230,7 @@ class TabOverviewTest {
 
         rule.mainClock.autoAdvance = false
         card("Other tab").performClick()
-        rule.mainClock.advanceTimeBy(96)
+        rule.mainClock.advanceTimeBy(224)
         rule.onNode(hasText("Other page chat") and hasAnyAncestor(hasTestTag("overview-zoom")), useUnmergedTree = true)
             .assertIsDisplayed()
         rule.mainClock.advanceTimeBy(250)
@@ -240,6 +249,103 @@ class TabOverviewTest {
         var opens = 0
         var closes = 0
         override fun close() { closes++ }
+    }
+
+    @Test
+    fun chatZoomAndCoverLandAtLiveChatBoundsWithSystemBars() {
+        rex.block("b1").process = "claude"
+        connectHosts(chatUrl = "https://chat.example.test")
+        val draft = "Composer draft"
+        val pane = model.paneChats.getOrCreate(current.hostId, "b1").apply {
+            shown = true
+            this.draft = draft
+        }
+        val feed = PreviewFeed(ChatFeedState(ChatFeedStatus.Live, agent = "claude",
+            items = listOf(ChatItem("answer", role = "assistant", text = "At the live edge"))))
+        model.settings.phoneMode.value = false
+        rule.setContent {
+            val root = LocalView.current
+            SideEffect { overviewView = root }
+            RexTheme {
+                TerminalScreen(model, current, onBack = {}, openChatFeed = { _, _ -> feed })
+            }
+        }
+
+        val status = WindowInsets.Type.statusBars()
+        val nav = WindowInsets.Type.navigationBars()
+        val statusTop = with(rule.density) { 24.dp.roundToPx() }
+        val navBottom = with(rule.density) { 48.dp.roundToPx() }
+        rule.runOnIdle {
+            overviewView.dispatchApplyWindowInsets(WindowInsets.Builder()
+                .setInsets(status, Insets.of(0, statusTop, 0, 0)).setVisible(status, true)
+                .setInsets(nav, Insets.of(0, 0, 0, navBottom)).setVisible(nav, true)
+                .build())
+        }
+        fun bounds(tag: String) = rule.onNodeWithTag(tag, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        fun composerBounds(surface: String) = rule.onNode(
+            hasText(draft) and hasAnyAncestor(hasTestTag(surface)), useUnmergedTree = true,
+        ).getUnclippedBoundsInRoot()
+        fun assertAligned(expected: DpRect, actual: DpRect) {
+            assertEquals(expected.left.value, actual.left.value, 0.5f)
+            assertEquals(expected.top.value, actual.top.value, 0.5f)
+            assertEquals(expected.right.value, actual.right.value, 0.5f)
+            assertEquals(expected.bottom.value, actual.bottom.value, 0.5f)
+        }
+        val liveBounds = bounds("chat-surface")
+        val liveComposer = composerBounds("chat-surface")
+        assertEquals(24.dp + TERMINAL_BAR_HEIGHT, liveBounds.top)
+        assertEquals(bounds("terminal-top-bar").bottom, liveBounds.top)
+        assertTrue(liveComposer.bottom <= liveBounds.bottom - 48.dp)
+        rule.runOnIdle {
+            assertEquals(statusTop + with(rule.density) { TERMINAL_BAR_HEIGHT.roundToPx() }, pane.preview.bounds?.top?.toInt())
+            assertEquals(overviewView.height, pane.preview.bounds?.bottom?.toInt())
+            assertEquals(navBottom, checkNotNull(pane.preview.composerHeight) - checkNotNull(pane.preview.composerContentHeight))
+        }
+        val overviewAction = SemanticsMatcher("Open tab overview action") {
+            it.config.getOrNull(SemanticsActions.OnClick)?.label == "Open tab overview"
+        }
+
+        rule.mainClock.autoAdvance = false
+        rule.onNode(overviewAction).performClick()
+        rule.mainClock.advanceTimeBy(32)
+        assertAligned(liveBounds, bounds("overview-zoom"))
+        assertAligned(liveComposer, composerBounds("overview-zoom"))
+        rule.mainClock.advanceTimeBy(320)
+
+        val activePreview = rule.onNode(hasTestTag("overview-card-preview") and hasAnyAncestor(selected(true)),
+            useUnmergedTree = true).getUnclippedBoundsInRoot()
+        rule.runOnIdle {
+            val image = Bitmap.createBitmap(overviewView.width, overviewView.height, Bitmap.Config.ARGB_8888)
+            overviewView.draw(Canvas(image))
+            with(rule.density) {
+                assertEquals(Color.WHITE, image.getPixel(((activePreview.left + activePreview.right) / 2).roundToPx(),
+                    activePreview.top.roundToPx() + 2))
+            }
+            image.recycle()
+        }
+        rule.mainClock.autoAdvance = true
+        card("Second tab").performClick()
+        rule.onNodeWithTag("overview-grid").assertDoesNotExist()
+        rule.onNodeWithTag("chat-surface").assertDoesNotExist()
+        rule.mainClock.autoAdvance = false
+        rule.onNode(overviewAction).performClick()
+        rule.mainClock.advanceTimeBy(352)
+        card("First tab").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        var lastZoom: DpRect? = null
+        var lastZoomComposer: DpRect? = null
+        repeat(22) {
+            rule.mainClock.advanceTimeByFrame()
+            if (rule.onAllNodesWithTag("overview-zoom", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()) {
+                lastZoom = bounds("overview-zoom")
+                lastZoomComposer = composerBounds("overview-zoom")
+            }
+        }
+        assertAligned(liveBounds, checkNotNull(lastZoom))
+        assertAligned(liveComposer, checkNotNull(lastZoomComposer))
+        assertAligned(liveBounds, bounds("overview-chat-thumbnail"))
+        assertAligned(liveComposer, composerBounds("overview-chat-thumbnail"))
+        assertAligned(liveBounds, bounds("chat-surface"))
+        assertAligned(liveComposer, composerBounds("chat-surface"))
     }
 
     @Test

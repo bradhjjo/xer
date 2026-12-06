@@ -241,7 +241,8 @@ class ChatViewTest {
         val returnFrame = firstZoomFrame()
         assertEquals(card.top, returnFrame.top, 1f)
         assertEquals(card.bottom, returnFrame.bottom, 1f)
-        rule.mainClock.advanceTimeBy(80)
+        // The short transcript starts above the card's crop and enters view as the zoom expands.
+        rule.mainClock.advanceTimeBy(224)
         zoomAnswer.assertIsDisplayed()
         rule.mainClock.advanceTimeBy(250)
         rule.onNodeWithTag("overview-grid").assertDoesNotExist()

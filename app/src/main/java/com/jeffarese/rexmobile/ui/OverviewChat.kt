@@ -117,10 +117,12 @@ internal fun ChatOverviewCover(chat: OverviewChat?) {
     val density = LocalDensity.current
     AnimatedVisibility(visibility, enter = EnterTransition.None, exit = fadeOut(Motion.fade()),
         modifier = Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInWindow() }.clearAndSetSemantics {}) {
-        Box(Modifier.absoluteOffset {
-            IntOffset((bounds.left - origin.x).roundToInt(), (bounds.top - origin.y).roundToInt())
-        }.size(with(density) { bounds.width.toDp() }, with(density) { bounds.height.toDp() })) {
-            OverviewChatCanvas(preview)
+        // AnimatedVisibility measures its content at the full overlay size. Let the
+        // preview inside that overlay measure at the same size as the last zoom frame.
+        Box {
+            OverviewChatCanvas(preview, Modifier.absoluteOffset {
+                IntOffset((bounds.left - origin.x).roundToInt(), (bounds.top - origin.y).roundToInt())
+            }.size(with(density) { bounds.width.toDp() }, with(density) { bounds.height.toDp() }))
         }
     }
 }
@@ -136,15 +138,15 @@ internal fun OverviewChatCanvas(chat: OverviewChat, modifier: Modifier = Modifie
         val source = chat.bounds?.let { IntSize(it.width.roundToInt().coerceAtLeast(1), it.height.roundToInt().coerceAtLeast(1)) }
             ?: frame
         val child = measurables.single().measure(Constraints.fixed(source.width, source.height))
-        val scale = minOf(frame.width.toFloat() / source.width, frame.height.toFloat() / source.height)
+        val scale = maxOf(frame.width.toFloat() / source.width, frame.height.toFloat() / source.height)
         layout(frame.width, frame.height) {
-            // Use subpixel offsets so the centered fit and the 1:1 endpoint share the same transform.
+            // Keep the composer at the bottom throughout the zoom to the 1:1 endpoint.
             child.placeWithLayer(0, 0) {
                 transformOrigin = TransformOrigin(0f, 0f)
                 scaleX = scale
                 scaleY = scale
                 translationX = (frame.width - source.width * scale) / 2f
-                translationY = (frame.height - source.height * scale) / 2f
+                translationY = frame.height - source.height * scale
             }
         }
     }
