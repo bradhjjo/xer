@@ -734,7 +734,7 @@ internal fun TerminalScreen(
             val program = programOf(meta ?: tabMeta)
             val gauge = rememberAgentGauge(model, target.hostId, program)
             TerminalTopBar(
-                title = win?.let { windowTitle(it, tabMeta) } ?: "Terminal",
+                title = win?.let { windowTitle(it, meta ?: tabMeta) } ?: "Terminal",
                 session = sessionLabel?.takeIf { it.isNotBlank() } ?: sid,
                 program = program,
                 paneCount = blockIds.size,
