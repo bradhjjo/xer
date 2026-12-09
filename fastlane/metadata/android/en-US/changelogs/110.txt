@@ -1,0 +1,3 @@
+- New Glass look: a new app icon, and a new default dark theme with a near-black background and an orange accent. Its terminal colors match.
+- The chat composer now floats in a glass dock at the bottom, with chips to switch between the session's panes.
+- Approval cards, tool rows and your message bubbles have a cleaner design, and buttons are easier to tap.
