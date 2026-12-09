@@ -1,6 +1,5 @@
 <resources>
-    <color name="bg">#FF0E0E12</color>
-    <color name="ic_bg">#FF15131C</color>
+    <color name="bg">#FF101014</color>
     <!-- The default light theme's background, Merino Light's canvas, for starting in the light look. -->
     <color name="bg_light">#FFF6F7F9</color>
     <!-- Starting as the phone is: dark in values-night. -->

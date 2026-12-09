@@ -1,14 +1,15 @@
-"""xer's mark: a bold x with a terminal cursor, drawn here so every size comes from one source.
+"""xer's F·Glass icon, drawn here so every size comes from one source.
 
     uv run -q --with pillow python -I art/logo/make_logo.py [repo root]
 
-Writes the adaptive launcher layers (gradient background, white foreground and monochrome),
-the white notification icon, and the rounded tiles for the app and README.
+Writes the adaptive launcher layers, the white notification icon, and the
+rounded tiles for the app and README.
 """
 import sys
+from math import hypot
 from pathlib import Path
 
-from PIL import Image, ImageColor, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 ROOT = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[2]
 RES = ROOT / "app/src/main/res"
@@ -16,81 +17,94 @@ RES = ROOT / "app/src/main/res"
 SS = 4  # supersampling
 ADAPTIVE = 108
 VIEWPORT = 72
-
-# Rex's warm upper-right glow and cool lower-left edge, with pink off the white strokes.
-X_STOPS = (0.0, 0.48, 0.74, 1.0)
-Y_STOPS = (0.0, 0.45, 1.0)
-COLORS = (
-    ("#E36CDA", "#FF661C", "#FF8B14", "#FFC500"),
-    ("#B87DFF", "#CA4EB5", "#FDC7DA", "#FF735D"),
-    ("#5FC6FF", "#9661ED", "#BC52CE", "#D76AF3"),
-)
-
-
-def blend_positions(size, stops, visible):
-    for i in range(size):
-        # Extend the nearest edge through the adaptive icon's bleed.
-        p = min(1.0, max(0.0, 0.5 + ((i + 0.5) / size - 0.5) / visible))
-        j = next(j for j in range(len(stops) - 1) if p <= stops[j + 1])
-        t = (p - stops[j]) / (stops[j + 1] - stops[j])
-        yield j, t * t * (3 - 2 * t)
+TOP = (58, 58, 70)
+BASE = (16, 16, 20)
+CURSOR = (255, 102, 28)
+X_BOTTOM = (201, 201, 214)
 
 
 def lerp(a, b, t):
-    return tuple(v + (w - v) * t for v, w in zip(a, b))
+    return tuple(round(v + (w - v) * t) for v, w in zip(a, b))
 
 
-def gradient(size, visible=1.0):
-    """Blend horizontally and vertically across the colour mesh."""
-    xs = list(blend_positions(size, X_STOPS, visible))
-    rows = []
-    for colors in COLORS:
-        rgb = [ImageColor.getrgb(color) for color in colors]
-        rows.append([lerp(rgb[j], rgb[j + 1], t) for j, t in xs])
+def gradient(size, viewport):
+    """The light is centered at the top of the visible tile, with its edge extended into the bleed."""
+    edge = (size - viewport) / 2
     pixels = bytearray()
-    for j, t in blend_positions(size, Y_STOPS, visible):
-        for a, b in zip(rows[j], rows[j + 1]):
-            pixels.extend(round(v) for v in lerp(a, b, t))
+    for y in range(size):
+        dy = min(viewport, max(0, y + 0.5 - edge))
+        for x in range(size):
+            dx = min(viewport / 2, abs(x + 0.5 - size / 2))
+            pixels.extend(lerp(TOP, BASE, min(1, hypot(dx, dy) / (viewport * 0.9))))
     return Image.frombytes("RGB", (size, size), bytes(pixels))
 
 
-def mark_mask(size, inset):
-    """The x and the cursor as an alpha mask, filling the square [inset, size - inset]."""
+def mark(size, scale, left, top, *, monochrome=False):
+    """Draw the reference X and cursor, with a uniform scale in both axes."""
     big = size * SS
-    m = Image.new("L", (big, big), 0)
-    d = ImageDraw.Draw(m)
-    lo, hi = inset * SS, (size - inset) * SS
-    span = hi - lo
-    w = round(span * 0.17)  # stroke width
-    r = w // 2
-    # The x sits up and left, leaving the cursor its corner.
-    x0, y0 = lo + r, lo + r
-    x1, y1 = lo + round(span * 0.70), lo + round(span * 0.70)
-    for a, b in (((x0, y0), (x1, y1)), ((x0, y1), (x1, y0))):
-        d.line([a, b], fill=255, width=w)
-        for cx, cy in (a, b):
-            d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=255)
-    # The cursor: a block under the line, as a terminal shows it.
-    cw, ch = round(span * 0.24), round(span * 0.11)
-    cx1, cy1 = hi, hi
-    d.rounded_rectangle([cx1 - cw, cy1 - ch, cx1, cy1], radius=ch // 3, fill=255)
-    return m.resize((size, size), Image.LANCZOS)
+    unit = scale * SS
 
+    def box(x, y, width, height):
+        return ((left + x * scale) * SS, (top + y * scale) * SS,
+                (left + (x + width) * scale) * SS, (top + (y + height) * scale) * SS)
 
-def white(size, inset):
-    img = Image.new("RGBA", (size, size), (255, 255, 255, 0))
-    img.putalpha(mark_mask(size, inset))
-    return img
+    strokes = Image.new("L", (big, big))
+    draw = ImageDraw.Draw(strokes)
+    opacity = 255 if monochrome else round(0.92 * 255)
+    for start_x, end_x in ((30, 66), (66, 30)):
+        start = ((left + start_x * scale) * SS, (top + 30 * scale) * SS)
+        end = ((left + end_x * scale) * SS, (top + 66 * scale) * SS)
+        draw.line([start, end], fill=opacity, width=round(11 * unit))
+        for x, y in ((start_x, 30), (end_x, 66)):
+            draw.ellipse(box(x - 5.5, y - 5.5, 11, 11), fill=opacity)
+
+    cursor = Image.new("L", (big, big))
+    ImageDraw.Draw(cursor).rounded_rectangle(box(70, 72, 16, 7), radius=2 * unit, fill=255)
+
+    def layer(color, mask):
+        img = Image.new("RGBA", (size, size), color)
+        img.putalpha(mask.resize((size, size), Image.Resampling.LANCZOS))
+        return img
+
+    white = (255, 255, 255)
+    if monochrome:
+        result = layer(white, strokes)
+        result.alpha_composite(layer(white, cursor))
+        return result
+
+    glow = Image.new("L", (big, big))
+    ImageDraw.Draw(glow).rounded_rectangle(box(68, 72, 20, 8), radius=3 * unit, fill=round(0.9 * 255))
+    result = layer(CURSOR, glow.filter(ImageFilter.GaussianBlur(4 * unit)))
+    x_mark = Image.new("RGBA", (size, size))
+    rows = ImageDraw.Draw(x_mark)
+    for y in range(size):
+        fraction = (y + 0.5 - top - 24.5 * scale) / (47 * scale)
+        rows.line([(0, y), (size - 1, y)], fill=lerp(white, X_BOTTOM, min(1, max(0, fraction))))
+    x_mark.putalpha(strokes.resize((size, size), Image.Resampling.LANCZOS))
+    result.alpha_composite(x_mark)
+    result.alpha_composite(layer(CURSOR, cursor))
+    return result
 
 
 def on_tile(size):
-    """The white mark on a rounded tile for the app and README."""
+    """The full rounded reference tile for the app and README."""
     big = size * SS
-    mask = Image.new("L", (big, big), 0)
-    ImageDraw.Draw(mask).rounded_rectangle([0, 0, big - 1, big - 1], radius=round(big * 0.22), fill=255)
-    tile = gradient(size)
-    tile.putalpha(mask.resize((size, size), Image.LANCZOS))
-    tile.alpha_composite(white(size, round(size * 0.18)))
+    unit = big / ADAPTIVE
+    mask = Image.new("L", (big, big))
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, big - 1, big - 1], radius=26 * unit, fill=255)
+    tile = gradient(size, size).convert("RGBA")
+    tile.alpha_composite(mark(size, size / ADAPTIVE, 0, 0))
+    rim_mask = Image.new("L", (big, big))
+    # Pillow draws inward, so the outer edge is half the stroke width outside the reference path.
+    inset = 0.25 * unit
+    ImageDraw.Draw(rim_mask).rounded_rectangle(
+        [inset, inset, big - 1 - inset, big - 1 - inset],
+        radius=25.75 * unit, outline=round(0.14 * 255), width=round(1.5 * unit),
+    )
+    rim = Image.new("RGBA", (size, size), "white")
+    rim.putalpha(rim_mask.resize((size, size), Image.Resampling.LANCZOS))
+    tile.alpha_composite(rim)
+    tile.putalpha(mask.resize((size, size), Image.Resampling.LANCZOS))
     return tile
 
 
@@ -101,16 +115,23 @@ def save(img, path):
 
 
 DENSITIES = {"mdpi": 1, "hdpi": 1.5, "xhdpi": 2, "xxhdpi": 3, "xxxhdpi": 4}
-for name, scale in DENSITIES.items():
-    # The 108dp layers have a 72dp viewport and a 66dp safe zone for the mark.
-    layer = round(ADAPTIVE * scale)
-    mark = white(layer, round(layer * 0.30))
-    save(gradient(layer, VIEWPORT / ADAPTIVE), RES / f"drawable-{name}/ic_launcher_background.png")
-    save(mark, RES / f"drawable-{name}/ic_launcher_foreground.png")
-    save(mark, RES / f"drawable-{name}/ic_launcher_monochrome.png")
-    # A notification icon is 24dp, white on clear, with 2dp around it.
-    n = round(24 * scale)
-    save(white(n, round(n * 2 / 24)), RES / f"drawable-{name}/ic_notification.png")
+for name, density in DENSITIES.items():
+    # Fit the tile to the 72dp viewport. The mark then sits inside the 66dp safe zone.
+    layer = round(ADAPTIVE * density)
+    viewport = layer * VIEWPORT / ADAPTIVE
+    inset = (layer - viewport) / 2
+    scale = viewport / ADAPTIVE
+    save(gradient(layer, viewport), RES / f"drawable-{name}/ic_launcher_background.png")
+    save(mark(layer, scale, inset, inset), RES / f"drawable-{name}/ic_launcher_foreground.png")
+    save(mark(layer, scale, inset, inset, monochrome=True), RES / f"drawable-{name}/ic_launcher_monochrome.png")
+
+    # Fit the same mark to a 24dp notification icon with at least 2dp of clear space.
+    n = round(24 * density)
+    scale = n * (20 / 24) / (86 - 24.5)
+    left = n / 2 - (24.5 + 86) / 2 * scale
+    top = n / 2 - (24.5 + 79) / 2 * scale
+    save(mark(n, scale, left, top, monochrome=True), RES / f"drawable-{name}/ic_notification.png")
+
 # Shown at 21–72dp in the app.
 save(on_tile(288), RES / "drawable-nodpi/xer_mark.png")
 save(on_tile(512), ROOT / "art/preview/logo.png")

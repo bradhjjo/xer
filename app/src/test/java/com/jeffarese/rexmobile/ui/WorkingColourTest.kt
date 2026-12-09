@@ -23,7 +23,7 @@ class WorkingColourTest {
 
     @Test
     fun isUnseensBlueInEveryLook() {
-        assertEquals(Color(0xFF3B8BFF), Palette.Default.working)
+        assertEquals(Color(0xFF5FC6FF), Palette.Default.working)
         assertEquals(Palette.Default.unseen, Palette.Default.working)
         val p = paletteOf(theme("#4a90c9"))
         assertEquals(p.unseen, p.working)

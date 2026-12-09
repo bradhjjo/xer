@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import com.jeffarese.rexmobile.model.Appearance
 import com.jeffarese.rexmobile.model.RexTheme
 import com.jeffarese.rexmobile.model.Themes
+import com.jeffarese.rexmobile.terminal.RemoteTerminal
 import com.jeffarese.rexmobile.model.AppModel
 
 /**
@@ -87,8 +88,8 @@ internal fun ThemesPage(model: AppModel, onBack: () -> Unit) {
     }
 }
 
-/** Red, green, yellow and blue from the emulator's own palette, for the app's own look's swatch. */
-private val DEFAULT_SWATCH = listOf(Color(0xFFCD0000), Color(0xFF00CD00), Color(0xFFCDCD00), Color(0xFF6495ED))
+/** The Glass terminal's red, green, yellow and blue. */
+private val DEFAULT_SWATCH = (1..4).map { Color(RemoteTerminal.DEFAULT_COLORS[it]) }
 
 /** A theme's red, green, yellow and blue, as its terminals show them. */
 private fun swatchOf(t: RexTheme) = (1..4).map { Color(RexTheme.argb(t.terminal.palette[it])) }

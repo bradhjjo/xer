@@ -79,7 +79,7 @@ class Themes(private val context: Context) {
         return all.firstOrNull { it.id == id }
     }
 
-    /** "xer" for the app's own look, else the theme's name. */
+    /** "Glass" for the app's own look, else the theme's name. */
     fun name(id: String): String = byId(id)?.name ?: DEFAULT_NAME
 
     /** Keep [theme], which the app now wears, for the next launch, in place of the last one as dark or as light. */
@@ -100,7 +100,7 @@ class Themes(private val context: Context) {
         const val WORN_FILE = "worn-themes.json"
         /** The app's own dark look, from before it had themes. */
         const val DEFAULT = "rex"
-        const val DEFAULT_NAME = "xer"
+        const val DEFAULT_NAME = "Glass"
         const val DEFAULT_LIGHT = "sandstone"
     }
 }

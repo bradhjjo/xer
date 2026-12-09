@@ -18,7 +18,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class PaletteContrastTest {
     private val themes = Themes(ApplicationProvider.getApplicationContext()).all
-    private val palettes = listOf("xer" to Palette.Default) + themes.map { it.name to paletteOf(it) }
+    private val palettes = listOf(Themes.DEFAULT_NAME to Palette.Default) + themes.map { it.name to paletteOf(it) }
 
     @After
     fun tearDown() = Rex.wear(Palette.Default)
@@ -31,6 +31,27 @@ class PaletteContrastTest {
     @Test
     fun everyThemeIsChecked() {
         assertEquals(16, palettes.size)
+    }
+
+    @Test
+    fun glassTextReadsOnCanvasCardsAndItsAccent() {
+        val p = Palette.Default
+        val textTokens = mapOf(
+            "text" to p.text, "textDim" to p.textDim, "textFaint" to p.textFaint,
+            "accent" to p.accent, "unseen" to p.unseen, "working" to p.working,
+            "blocked" to p.blocked, "done" to p.done, "usageWarn" to p.usageWarn, "error" to p.error,
+            "planMode" to p.planMode, "acceptEdits" to p.acceptEdits, "bypassMode" to p.bypassMode,
+        )
+        for ((background, fill) in mapOf("bg" to p.bg, "surface" to p.surface)) {
+            for ((token, ink) in textTokens) {
+                val contrast = Palette.contrast(ink, fill)
+                assertTrue("$token on $background reads at $contrast:1", contrast >= Palette.READABLE)
+            }
+            assertTrue(Palette.contrast(p.textDim, fill) >= Palette.contrast(p.textFaint, fill) * Palette.DIM_OVER_FAINT)
+        }
+        assertTrue(Palette.contrast(p.onAccent, p.accent) >= Palette.READABLE)
+        assertTrue(Palette.contrast(p.onBlocked, p.blocked) >= Palette.READABLE)
+        assertTrue(Palette.contrast(p.accent, p.keyActive) >= Palette.READABLE)
     }
 
     @Test

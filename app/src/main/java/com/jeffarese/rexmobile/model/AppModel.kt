@@ -223,10 +223,13 @@ class AppModel(
     private fun isNight(config: Configuration) =
         config.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
 
+    private fun terminalColors(theme: RexTheme?, terminalsToo: Boolean) =
+        if (terminalsToo) theme?.terminalColors ?: RemoteTerminal.DEFAULT_COLORS else null
+
     /** Wear [theme]: the app's colors, and the terminals' unless they keep the Mac's. Main thread only. */
     private fun wear(theme: RexTheme?, terminalsToo: Boolean) {
         Rex.wear(theme?.let(::paletteOf) ?: Palette.Default)
-        val colors = theme?.terminalColors?.takeIf { terminalsToo }
+        val colors = terminalColors(theme, terminalsToo)
         if (RemoteTerminal.themeColors !== colors) {
             RemoteTerminal.themeColors = colors
             terminals.values.forEach { it.refreshColors() }
@@ -254,7 +257,7 @@ class AppModel(
         // one the app wore before, kept apart from the rest (see Themes), or its own look, which reads none.
         theme.value.let { t ->
             Rex.wear(t?.let(::paletteOf) ?: Palette.Default)
-            RemoteTerminal.themeColors = t?.terminalColors?.takeIf { settings.terminalColorsFromTheme.value }
+            RemoteTerminal.themeColors = terminalColors(t, settings.terminalColorsFromTheme.value)
         }
         scope.launch(Dispatchers.Main) {
             combine(theme, settings.terminalColorsFromTheme.flow) { t, terminalsToo -> t to terminalsToo }

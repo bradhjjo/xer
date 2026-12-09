@@ -99,26 +99,26 @@ data class Palette(
             return lerp(color, toward, enough)
         }
 
-        /** The app's own look, from before it had themes, with its faint text brought up to [READABLE]. */
+        /** Glass, the app's default dark look. */
         val Default = Palette(
             dark = true,
-            bg = Color(0xFF0E0E12),
-            surface = Color(0xFF1A1A21),
-            surfaceHigh = Color(0xFF24242D),
-            divider = Color(0xFF2C2C36),
-            text = Color(0xFFF2F2F7),
-            textDim = Color(0xFF9494A0),
-            textFaint = Color(0xFF82828D),
-            accent = Color(0xFFFF6A3D),
-            onAccent = Color.White,
-            unseen = Color(0xFF3B8BFF),
-            working = Color(0xFF3B8BFF),
-            blocked = Color(0xFFF5A524),
-            done = Color(0xFF34D399),
-            usageWarn = Color(0xFFFACC15),
-            error = Color(0xFFF87171),
-            keyBg = Color(0xFF22222A),
-            keyActive = Color(0xFF3A3A48),
+            bg = Color(0xFF101014),
+            surface = Color(0xFF1B1B22),
+            surfaceHigh = Color(0xFF25252E),
+            divider = Color(0xFF383842),
+            text = Color(0xFFF4F3F8),
+            textDim = Color(0xFFA7A7B5),
+            textFaint = Color(0xFF8C8C9B),
+            accent = Color(0xFFFF661C),
+            onAccent = Color(0xFF101014),
+            unseen = Color(0xFF5FC6FF),
+            working = Color(0xFF5FC6FF),
+            blocked = Color(0xFFFFC500),
+            done = Color(0xFF64D6A4),
+            usageWarn = Color(0xFFFFC500),
+            error = Color(0xFFFF7D88),
+            keyBg = Color(0xFF1B1B22),
+            keyActive = Color(0xFF2E2E37),
         )
     }
 }
@@ -152,7 +152,7 @@ fun paletteOf(theme: RexTheme): Palette {
         working = c("info"),
         blocked = c("warning"),
         done = c("success"),
-        usageWarn = if (theme.dark) Palette.Default.usageWarn else Color(0xFFA16207),
+        usageWarn = if (theme.dark) Color(0xFFFACC15) else Color(0xFFA16207),
         error = c("danger"),
         keyBg = step(0.08f),
         keyActive = step(0.16f),

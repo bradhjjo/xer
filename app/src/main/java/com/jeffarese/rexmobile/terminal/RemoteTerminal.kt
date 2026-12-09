@@ -986,7 +986,7 @@ class RemoteTerminal(
         main.removeCallbacks(recheckResizeDraw)
     }
 
-    /** The colors to show: the app theme's, else the Mac's, else null for the emulator's own. Main thread only. */
+    /** The colors to show: the app theme's, else the Mac's, else null for the Glass fallback. Main thread only. */
     private fun colors(): IntArray? = themeColors ?: theme
 
     /** The theme without this pane's program overrides. Main thread only. */
@@ -1561,11 +1561,16 @@ class RemoteTerminal(
             return colors
         }
 
-        /** The emulator's built-in colors, with a background that matches the app. */
-        val DEFAULT_COLORS: IntArray = com.jeffarese.rexmobile.terminal.emulator.TerminalColorScheme().mDefaultColors.copyOf().also {
-            it[TextStyle.COLOR_INDEX_BACKGROUND] = 0xff0e0e12.toInt()
-            it[TextStyle.COLOR_INDEX_FOREGROUND] = 0xffe6e6ef.toInt()
-            it[TextStyle.COLOR_INDEX_CURSOR] = 0xffff5a8a.toInt()
+        /** The Glass terminal palette, with the emulator's extended ANSI colors. */
+        val DEFAULT_COLORS: IntArray = com.jeffarese.rexmobile.terminal.emulator.TerminalColorScheme().mDefaultColors.copyOf().also { colors ->
+            val ansi = intArrayOf(
+                0x858592, 0xE97A82, 0x70C99B, 0xD8B45B, 0x76A9EF, 0xC68CE8, 0x5FC6FF, 0xD8D8E3,
+                0x9A9AA6, 0xFF9CA5, 0x92E3B7, 0xFFC500, 0x9AC6FF, 0xE0ABFA, 0x9DE0FF, 0xF4F3F8,
+            )
+            ansi.forEachIndexed { i, rgb -> colors[i] = 0xff000000.toInt() or rgb }
+            colors[TextStyle.COLOR_INDEX_BACKGROUND] = 0xff101014.toInt()
+            colors[TextStyle.COLOR_INDEX_FOREGROUND] = 0xfff4f3f8.toInt()
+            colors[TextStyle.COLOR_INDEX_CURSOR] = 0xffff661c.toInt()
         }
     }
 }

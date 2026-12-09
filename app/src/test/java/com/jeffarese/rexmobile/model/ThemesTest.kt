@@ -56,7 +56,8 @@ class ThemesTest {
         assertEquals(0xff091a30.toInt(), ocean.terminalColors[TextStyle.COLOR_INDEX_BACKGROUND])
         assertEquals("Sandstone", model.themes.name(Themes.DEFAULT_LIGHT))
         assertNull(model.themes.byId(Themes.DEFAULT))
-        assertEquals("xer", model.themes.name(Themes.DEFAULT))
+        assertEquals("rex", Themes.DEFAULT)
+        assertEquals("Glass", model.themes.name(Themes.DEFAULT))
     }
 
     @Test
@@ -77,9 +78,9 @@ class ThemesTest {
     }
 
     @Test
-    fun theAppStartsInItsOwnLookWithTheMacsTerminalColors() {
+    fun theAppStartsInGlassAndUsesItsTerminalColors() {
         assertEquals(Palette.Default, Rex.palette)
-        assertNull(RemoteTerminal.themeColors)
+        assertSame(RemoteTerminal.DEFAULT_COLORS, RemoteTerminal.themeColors)
     }
 
     @Test
@@ -91,6 +92,13 @@ class ThemesTest {
         model.settings.terminalColorsFromTheme.value = false
         waitFor("the Mac's terminal colors") { RemoteTerminal.themeColors == null }
         assertEquals(Color(0xFF091A30), Rex.bg)
+
+        model.settings.themeDark.value = Themes.DEFAULT
+        waitFor("Glass") { Rex.palette == Palette.Default }
+        assertNull(RemoteTerminal.themeColors)
+
+        model.settings.terminalColorsFromTheme.value = true
+        waitFor("Glass terminal colors") { RemoteTerminal.themeColors === RemoteTerminal.DEFAULT_COLORS }
     }
 
     @Test
