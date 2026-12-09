@@ -1,0 +1,2 @@
+- The chat composer is simpler: the box around it and the pane chips above it are gone, so the composer floats on its own and leaves more room for the conversation.
+- The send button is grey until there is something to send, then turns orange.
