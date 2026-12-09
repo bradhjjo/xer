@@ -1,10 +1,7 @@
 package com.jeffarese.rexmobile.ui
 
-import androidx.compose.ui.graphics.Color
 import com.jeffarese.rexmobile.rex.ProgramStatus
 import com.jeffarese.rexmobile.terminal.ScreenInfo
-
-internal val backgroundTaskBlue = Color(0xff6ba6e8)
 
 private val rexBackground = Regex("""[1-9][0-9]* shells? still running""")
 

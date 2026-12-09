@@ -73,42 +73,37 @@ import com.jeffarese.rexmobile.chat.markdownBlocks
  * code under a header with the language, highlighted and wrapped rather than scrolled sideways.
  */
 internal object ChatLook {
-    val outside = Color(0xff0b0b0b)
-    val panel = Color(0xff151515)
-    val panelEdge = Color(0xff2c2c2c)
-    val text = Color(0xfff5f5f3)
-    val muted = Color(0xff9a9893)
-    val icon = Color(0xffc2c2b8)
-    val bubble = Color(0xff0d0d0d)
-    val chip = Color(0xff262626)
-    val chipEdge = Color(0xff3d3d3b)
-    val chipText = Color(0xff73a5df)
-    val codeHeader = Color(0xff0d0d0d)
-    val codeBody = Color(0xff111111)
-    val codeText = Color(0xffebecf0)
-    val composer = Color(0xff222220)
-    val composerEdge = Color(0xff42413d)
-    val composerHint = Color(0xff97958e)
-    val composerButton = Color(0xff2f2f2f)
-    val plusIcon = Color(0xffe4e3e0)
-    val micIcon = Color(0xffbcbcb2)
-    val send = Color(0xff777777)
-    val sendArrow = Color(0xff21211f)
-    val error = Color(0xffffa9a9)
-    val working = Color(0xffda7757)
-    val turnDone = Color(0xff98958e)
+    val outside get() = Rex.bg
+    val panel get() = Rex.bg
+    val panelEdge get() = Rex.divider
+    val text get() = Rex.text
+    val muted get() = Rex.textDim
+    val icon get() = Rex.textDim
+    val chip get() = Rex.surfaceHigh
+    val chipEdge get() = Rex.divider
+    val chipText get() = Rex.working
+    val codeHeader get() = Rex.surfaceHigh
+    val codeBody get() = Rex.surface
+    val codeText get() = Rex.text
+    val composer get() = Rex.surfaceHigh
+    val composerEdge get() = Rex.divider
+    val composerHint get() = Rex.textDim
+    val composerButton get() = Rex.surface
+    val error get() = Rex.error
+    val working get() = Rex.working
+    val turnDone get() = Rex.textDim
 
     /** The chat font from Settings, or null for the phone's own; the chat's text styles and [ChatFontScope] use it. */
     var font: FontFamily? by mutableStateOf(null)
 
-    val body get() = TextStyle(fontFamily = font, fontSize = 14.5.sp, lineHeight = 21.6.sp, color = text)
+    val body get() = TextStyle(fontFamily = font, fontSize = 15.sp, lineHeight = 23.sp, color = text)
     /** The Claude app draws its working verb and turn-done line a little larger than the transcript. */
     val workingLine get() = TextStyle(fontFamily = font, fontSize = 15.1.sp, lineHeight = 23.sp, color = working)
     /** Tool rows ("Ran 2 commands ›") are set about a tenth smaller than the transcript, as in the Claude app. */
     val toolLine get() = TextStyle(fontFamily = font, fontSize = 13.sp, lineHeight = 19.4.sp, color = text)
     val turnDoneLine get() = TextStyle(fontFamily = font, fontSize = 15.6.sp, lineHeight = 23.2.sp, color = turnDone)
     val code get() = TextStyle(fontFamily = RexFonts.monoFamily(), fontSize = 11.5.sp, lineHeight = 15.8.sp, color = codeText, fontFeatureSettings = NO_LIGATURES)
-    val inlineCode get() = SpanStyle(fontFamily = RexFonts.monoFamily(), fontSize = 13.sp, color = Color(0xff80a6d4), fontFeatureSettings = NO_LIGATURES)
+    val inlineCode get() = SpanStyle(fontFamily = RexFonts.monoFamily(), fontSize = 13.sp, color = Rex.working, fontFeatureSettings = NO_LIGATURES)
     /** JetBrains Mono joins => into one arrow; the Claude app shows the characters. */
     const val NO_LIGATURES = "liga 0, calt 0"
 }
@@ -325,10 +320,10 @@ internal fun ChatCodeBlock(language: String, text: String, modifier: Modifier = 
     val context = LocalContext.current
     val readOnly = LocalReadOnlyMarkdown.current
     var wide by remember(raw) { mutableStateOf(raw) }
-    val highlighted = remember(text, raw) { if (raw) AnnotatedString(text) else highlightCode(text) }
+    val highlighted = remember(text, raw, Rex.palette) { if (raw) AnnotatedString(text) else highlightCode(text) }
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(ChatLook.codeBody)) {
         Row(
-            Modifier.fillMaxWidth().background(ChatLook.codeHeader).height(40.dp).padding(start = 16.dp, end = 13.5.dp),
+            Modifier.fillMaxWidth().background(ChatLook.codeHeader).height(48.dp).padding(start = 16.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(language.ifBlank { "Text" }.replaceFirstChar { it.uppercase() }, Modifier.weight(1f),
@@ -344,7 +339,7 @@ internal fun ChatCodeBlock(language: String, text: String, modifier: Modifier = 
 
 @Composable
 private fun CodeHeaderIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: (() -> Unit)?) {
-    Box(Modifier.size(35.dp).then(if (onClick == null) Modifier else Modifier.roundClickable(label, onClick = onClick)),
+    Box(Modifier.size(48.dp).then(if (onClick == null) Modifier else Modifier.roundClickable(label, onClick = onClick)),
         contentAlignment = Alignment.Center) {
         Icon(icon, label.takeIf { onClick != null }, tint = ChatLook.icon, modifier = Modifier.size(15.dp))
     }
@@ -355,14 +350,13 @@ internal fun copyText(context: Context, text: String) {
     clipboard.setPrimaryClip(ClipData.newPlainText("Chat", text))
 }
 
-// Colors measured from the Claude app's code blocks.
-private val keywordColor = Color(0xffc482e4)
-private val stringColor = Color(0xff9fe070)
-private val callColor = Color(0xff76b3f0)
-private val numberColor = Color(0xff6de5e4)
-private val propertyColor = Color(0xffe47a84)
-private val typeColor = Color(0xffeead6c)
-private val commentColor = Color(0xff9399a4)
+private val keywordColor get() = Rex.accent
+private val stringColor get() = Rex.done
+private val callColor get() = Rex.working
+private val numberColor get() = Rex.working
+private val propertyColor get() = Rex.error
+private val typeColor get() = Rex.blocked
+private val commentColor get() = Rex.textDim
 
 private val keywords = setOf(
     "const", "let", "var", "function", "return", "if", "else", "for", "while", "do", "switch", "case", "break",

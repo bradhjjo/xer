@@ -156,16 +156,16 @@ internal fun ModelPicker(
             withStyle(SpanStyle(color = ChatLook.muted)) { append(effortLabel(it)) }
         }
     }
-    Text(
-        label,
-        modifier = Modifier.alpha(if (enabled) 1f else 0.4f)
+    Box(Modifier.heightIn(min = 48.dp)
+        .then(if (readOnly) Modifier else Modifier.clickable(enabled = enabled, role = Role.Button, onClickLabel = "Select model") {
+            effortPage = false
+            open = true
+        }), contentAlignment = Alignment.Center) {
+        Text(label, Modifier.alpha(if (enabled) 1f else 0.4f)
             .clip(RoundedCornerShape(50)).background(ChatLook.composerButton)
-            .then(if (readOnly) Modifier else Modifier.clickable(enabled = enabled, role = Role.Button, onClickLabel = "Select model") {
-                effortPage = false
-                open = true
-            }).padding(horizontal = 12.dp, vertical = if (compact) 4.dp else 8.dp),
-        color = ChatLook.text, fontSize = if (compact) 12.sp else 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-    )
+            .padding(horizontal = 12.dp, vertical = if (compact) 4.dp else 8.dp),
+            color = ChatLook.text, fontSize = if (compact) 12.sp else 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
     if (!readOnly && open && enabled) {
         ModalBottomSheet(
             onDismissRequest = { open = false },

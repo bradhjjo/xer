@@ -251,25 +251,22 @@ internal fun ChatModeLayer(
             if (fraction == 0f) return@drawWithContent
             val anchor = bounds.anchor
             if (fraction == 1f || anchor == null) {
-                drawRect(ChatLook.outside)
                 drawContent()
             } else {
                 val rect = lerp(anchor.translate(-origin), Rect(Offset.Zero, size), fraction)
                 val radius = minOf(anchor.width, anchor.height) / 2f * (1f - fraction)
                 val path = Path().apply { addRoundRect(RoundRect(rect, CornerRadius(radius))) }
-                clipPath(path) {
-                    drawRect(ChatLook.outside)
-                    this@drawWithContent.drawContent()
-                }
+                clipPath(path) { this@drawWithContent.drawContent() }
             }
         }.then(if (shown) Modifier else Modifier.clearAndSetSemantics { }),
     ) {
         Column(Modifier.fillMaxSize().padding(top = TERMINAL_BAR_HEIGHT).testTag("chat-surface")
-            .graphicsLayer { alpha = reveal.value }) {
+            // Fade the backing and its content as one layer, leaving the terminal visible until the chat draws.
+            .graphicsLayer { alpha = reveal.value }.background(ChatLook.outside)) {
             Box(Modifier.weight(1f).fillMaxSize()) {
                 content(elapsed.takeIf { shown && !transition.currentState })
             }
-            Box(Modifier.fillMaxWidth().background(Rex.bg).layout { measurable, constraints ->
+            Box(Modifier.fillMaxWidth().layout { measurable, constraints ->
                 val panel = measurable.measure(constraints)
                 layout(panel.width, panel.height, mapOf(ChatComposerTop to 0)) { panel.placeRelative(0, 0) }
             }) { composer() }

@@ -172,7 +172,8 @@ class ChatApprovalCardTest {
                                 CompletableDeferred(AnswerDelivery.SENT)
                             } else null
                         }, mode = BottomOverlayMode.ChatLowerApproval, claudeApprovals = true, chatToolName = "Bash",
-                            chatCanChoose = { immediatelyLive }, onReviewInTerminal = { reviews++ })
+                            chatCanChoose = { immediatelyLive }, onReviewInTerminal = { reviews++ },
+                            chatWorkingDirectory = "file://studio/home/dev/work/xer")
                     })
                 }
             }
@@ -184,6 +185,7 @@ class ChatApprovalCardTest {
     fun aQuickDoubleTapSendsOnceAndALostAnswerCanRetryOnTheSameMenu() {
         show()
         rule.onNodeWithText("Bash wants to run:").assertIsDisplayed()
+        rule.onNodeWithText("~/work/xer").assertIsDisplayed()
         rule.onNodeWithText("npm test").assertIsDisplayed()
         rule.onNodeWithText(ALWAYS).assertDoesNotExist()
         rule.onNodeWithText(AUTO).assertIsDisplayed()

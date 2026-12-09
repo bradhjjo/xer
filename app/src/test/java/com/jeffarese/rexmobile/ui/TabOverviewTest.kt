@@ -212,7 +212,8 @@ class TabOverviewTest {
         rule.runOnIdle { second.state.value = ChatFeedState(ChatFeedStatus.Live, items = listOf(first, tool)) }
         // A short transcript can sit above the bottom-anchored crop in the overview.
         val answer = rule.onNodeWithText(first.text, useUnmergedTree = true).assertExists()
-        rule.onNodeWithText("Running", useUnmergedTree = true).assertExists().assert(!hasClickAction())
+        rule.onNodeWithText("Read", useUnmergedTree = true).assertExists().assert(!hasClickAction())
+        rule.onNodeWithContentDescription("Running", useUnmergedTree = true).assertExists()
         rule.onNodeWithContentDescription("Copy").assertDoesNotExist()
         val latest = first.copy(id = "latest", text = "Just arrived")
         rule.runOnIdle { second.state.value = second.state.value.copy(items = listOf(first, tool, latest)) }
@@ -249,6 +250,37 @@ class TabOverviewTest {
         var opens = 0
         var closes = 0
         override fun close() { closes++ }
+    }
+
+    @Test
+    fun dockChipSwitchesTheTabAndKeepsItsOwnDraftAndSelection() {
+        rex.block("b1").process = "claude"
+        rex.block("b2").process = "claude"
+        connectHosts(chatUrl = "https://chat.example.test")
+        for (id in listOf("b1", "b2")) model.paneChats.getOrCreate(current.hostId, id).apply {
+            shown = true
+            draft = "Draft for $id"
+        }
+        rule.setContent { RexTheme {
+            TerminalScreen(model, current, onBack = {}, openChatFeed = { _, id ->
+                PreviewFeed(ChatFeedState(ChatFeedStatus.Live, agent = "claude",
+                    items = listOf(ChatItem(id, role = "assistant", text = "Reply for $id"))))
+            })
+        } }
+        fun chip(title: String) = rule.onNode(hasText(title, substring = true) and hasClickAction() and
+            hasAnyAncestor(hasTestTag("chat-dock")))
+        val first = chip("First tab")
+        val second = chip("Second tab")
+        rule.onNodeWithText("Reply for b1").assertIsDisplayed()
+        first.assert(selected(true))
+        second.assert(selected(false)).performClick()
+        rule.onNodeWithText("Reply for b2").assertIsDisplayed()
+        rule.onNodeWithText("Draft for b2").assertIsDisplayed()
+        second.assert(selected(true))
+        first.assert(selected(false)).performClick()
+        rule.onNodeWithText("Reply for b1").assertIsDisplayed()
+        rule.onNodeWithText("Draft for b1").assertIsDisplayed()
+        first.assert(selected(true))
     }
 
     @Test
@@ -299,7 +331,8 @@ class TabOverviewTest {
         rule.runOnIdle {
             assertEquals(statusTop + with(rule.density) { TERMINAL_BAR_HEIGHT.roundToPx() }, pane.preview.bounds?.top?.toInt())
             assertEquals(overviewView.height, pane.preview.bounds?.bottom?.toInt())
-            assertEquals(navBottom, checkNotNull(pane.preview.composerHeight) - checkNotNull(pane.preview.composerContentHeight))
+            assertEquals(navBottom + with(rule.density) { 16.dp.roundToPx() },
+                checkNotNull(pane.preview.composerHeight) - checkNotNull(pane.preview.composerContentHeight))
         }
         val overviewAction = SemanticsMatcher("Open tab overview action") {
             it.config.getOrNull(SemanticsActions.OnClick)?.label == "Open tab overview"

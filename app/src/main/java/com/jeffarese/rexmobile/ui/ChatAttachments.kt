@@ -419,7 +419,7 @@ internal fun AttachmentChips(
                     Text(attachment.name, color = ChatLook.text, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(Formatter.formatFileSize(context, attachment.size), color = ChatLook.composerHint, fontSize = 11.sp)
                 }
-                Box(Modifier.size(32.dp).then(if (readOnly) Modifier else Modifier.clickable(enabled = enabled && !draft.uploading && !draft.picking,
+                Box(Modifier.size(48.dp).then(if (readOnly) Modifier else Modifier.clickable(enabled = enabled && !draft.uploading && !draft.picking,
                     onClickLabel = "Remove ${attachment.name}") { draft.remove(attachment) }), contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.Close, if (readOnly) null else "Remove ${attachment.name}", Modifier.size(16.dp), tint = ChatLook.text)
                 }

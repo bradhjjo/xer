@@ -237,7 +237,8 @@ class ChatViewTest {
         zoomAnswer.assertIsDisplayed()
         rule.mainClock.advanceTimeBy(250)
         val card = rule.onNodeWithTag("overview-card-preview", useUnmergedTree = true).fetchSemanticsNode().boundsInWindow
-        rule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true) and hasClickAction()).performClick()
+        rule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true) and hasClickAction() and
+            hasAnyDescendant(hasTestTag("overview-card-preview")), useUnmergedTree = true).performClick()
         val returnFrame = firstZoomFrame()
         assertEquals(card.top, returnFrame.top, 1f)
         assertEquals(card.bottom, returnFrame.bottom, 1f)
@@ -448,9 +449,9 @@ class ChatViewTest {
             rule.runOnIdle { updatePrompt(prompt) }
             val bounds = bubble.getUnclippedBoundsInRoot()
             assertEquals(prompt, transcript.right - 16.dp, bounds.right)
-            val maxWidthStart = transcript.left + 16.dp + 70.dp
+            val maxWidthStart = transcript.left + 16.dp + (transcript.right - transcript.left - 32.dp) * 0.25f
             if (lineCount == null) {
-                assertEquals(prompt, maxWidthStart, bounds.left)
+                assertEquals(prompt, maxWidthStart.value, bounds.left.value, 0.5f)
             } else {
                 assertTrue(prompt, bounds.left > maxWidthStart)
             }
@@ -464,7 +465,7 @@ class ChatViewTest {
             } else {
                 assertEquals(prompt, lineCount, layout.lineCount)
                 val widestLine = (0 until layout.lineCount).maxOf { layout.getLineRight(it) - layout.getLineLeft(it) }
-                val expectedWidth = with(rule.density) { widestLine.toDp() } + 24.dp
+                val expectedWidth = with(rule.density) { widestLine.toDp() } + 28.dp
                 assertEquals(prompt, expectedWidth.value, (bounds.right - bounds.left).value, 1f)
             }
             for (line in 0 until layout.lineCount) {
@@ -495,7 +496,7 @@ class ChatViewTest {
         assertTrue(short.right - short.left < long.right - long.left)
         assertEquals(contentEnd, short.right)
         assertEquals(contentEnd, long.right)
-        assertEquals(transcript.left + 16.dp + 70.dp, long.left)
+        assertEquals((transcript.left + 16.dp + (transcript.right - transcript.left - 32.dp) * 0.25f).value, long.left.value, 0.5f)
 
         val layouts = mutableListOf<TextLayoutResult>()
         rule.onNodeWithText(longPrompt).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
@@ -521,7 +522,7 @@ class ChatViewTest {
         rule.onNodeWithText(events[1].item.text).assertIsDisplayed()
         rule.runOnIdle { state = early.reduce(events).reduce(events).reduce(ChatEvent.Synced(1, 7)).state }
 
-        val texts = listOf(events[0].item.text, "이것도 참고해.", events[1].item.text, "Read comparison.txt", "두 번째 비교도 마쳤어.")
+        val texts = listOf(events[0].item.text, "이것도 참고해.", events[1].item.text, "comparison.txt", "두 번째 비교도 마쳤어.")
         val bounds = texts.map { text ->
             rule.onAllNodesWithText(text).assertCountEquals(1)
             rule.onNodeWithText(text).assertIsDisplayed().getUnclippedBoundsInRoot()
@@ -581,6 +582,40 @@ class ChatViewTest {
         rule.runOnIdle { assertEquals(reserved, scroll.layoutInfo.viewportSize.height) }
         rule.mainClock.advanceTimeBy(400)
         rule.runOnIdle { assertEquals(full, scroll.layoutInfo.viewportSize.height) }
+    }
+
+    @Test
+    fun latestMessageClearsTheGrowingDockWithAndWithoutIme() {
+        val pane = PaneChatState()
+        val state = ChatFeedState(ChatFeedStatus.Live, items = (1..40).map { ChatItem("$it", role = "user", text = "Prompt $it") })
+        lateinit var root: View
+        rule.setContent { RexTheme {
+            val view = LocalView.current
+            SideEffect { root = view }
+            Column(Modifier.fillMaxSize().testTag("dock-test-surface")) {
+                ChatView(state, pane.scroll, false, {}, null, Modifier.weight(1f).fillMaxWidth(), composerUnderlay = true)
+                ChatComposer(pane, true, false, false, {})
+            }
+        } }
+        fun bounds(tag: String) = rule.onNodeWithTag(tag, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        fun verify(gap: Float) {
+            val surface = bounds("dock-test-surface")
+            val dock = bounds("chat-dock")
+            val latest = rule.onNodeWithText("Prompt 40").assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertEquals(gap, (surface.bottom - dock.bottom).value, 0.5f)
+            assertTrue(latest.bottom < dock.top)
+            rule.onNodeWithContentDescription("Jump to latest").assertDoesNotExist()
+        }
+        setComposerIme(root, false)
+        verify(16f)
+        val emptyHeight = bounds("chat-dock").let { it.bottom - it.top }
+        rule.runOnIdle { pane.draft = "line\n".repeat(6) }
+        assertTrue(bounds("chat-dock").let { it.bottom - it.top } > emptyHeight)
+        verify(16f)
+        setComposerIme(root, true)
+        verify(with(rule.density) { 300.toDp().value })
+        setComposerIme(root, false)
+        verify(16f)
     }
 
     @Test
@@ -904,8 +939,8 @@ class ChatViewTest {
         var state by mutableStateOf(ChatFeedState(ChatFeedStatus.Live, items = listOf(first)))
         val scroll = LazyListState()
         rule.setContent { RexTheme { ChatView(state, scroll, true, {}, null, Modifier.fillMaxSize()) } }
-        rule.onNode(hasText("Running") and hasClickAction()).performClick()
-        rule.onNodeWithText("echo first").assertIsDisplayed()
+        rule.onNode(hasText("Bash") and hasContentDescription("Running") and hasClickAction()).performClick()
+        rule.onNode(hasText("echo first") and !hasClickAction()).assertIsDisplayed()
         val dialog = checkNotNull(ShadowDialog.getLatestDialog())
         rule.runOnIdle {
             val completed = first.copy(tool = first.tool!!.copy(status = "completed", output = "first result"))
@@ -950,7 +985,7 @@ class ChatViewTest {
         rule.runOnIdle {
             state = state.copy(items = listOf(pending.copy(tool = pending.tool!!.copy(status = "denied"))))
         }
-        rule.onNodeWithText("AskUserQuestion · denied").assertIsDisplayed()
+        rule.onNode(hasText("AskUserQuestion") and hasContentDescription("Denied") and hasClickAction()).assertIsDisplayed()
         rule.onNodeWithText("Questions").assertDoesNotExist()
     }
 
