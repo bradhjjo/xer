@@ -253,37 +253,6 @@ class TabOverviewTest {
     }
 
     @Test
-    fun dockChipSwitchesTheTabAndKeepsItsOwnDraftAndSelection() {
-        rex.block("b1").process = "claude"
-        rex.block("b2").process = "claude"
-        connectHosts(chatUrl = "https://chat.example.test")
-        for (id in listOf("b1", "b2")) model.paneChats.getOrCreate(current.hostId, id).apply {
-            shown = true
-            draft = "Draft for $id"
-        }
-        rule.setContent { RexTheme {
-            TerminalScreen(model, current, onBack = {}, openChatFeed = { _, id ->
-                PreviewFeed(ChatFeedState(ChatFeedStatus.Live, agent = "claude",
-                    items = listOf(ChatItem(id, role = "assistant", text = "Reply for $id"))))
-            })
-        } }
-        fun chip(title: String) = rule.onNode(hasText(title, substring = true) and hasClickAction() and
-            hasAnyAncestor(hasTestTag("chat-dock")))
-        val first = chip("First tab")
-        val second = chip("Second tab")
-        rule.onNodeWithText("Reply for b1").assertIsDisplayed()
-        first.assert(selected(true))
-        second.assert(selected(false)).performClick()
-        rule.onNodeWithText("Reply for b2").assertIsDisplayed()
-        rule.onNodeWithText("Draft for b2").assertIsDisplayed()
-        second.assert(selected(true))
-        first.assert(selected(false)).performClick()
-        rule.onNodeWithText("Reply for b1").assertIsDisplayed()
-        rule.onNodeWithText("Draft for b1").assertIsDisplayed()
-        first.assert(selected(true))
-    }
-
-    @Test
     fun chatZoomAndCoverLandAtLiveChatBoundsWithSystemBars() {
         rex.block("b1").process = "claude"
         connectHosts(chatUrl = "https://chat.example.test")

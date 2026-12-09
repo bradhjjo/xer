@@ -623,21 +623,11 @@ internal fun TerminalScreen(
                     chatShown, chatPane.modeBounds, fromOverview = paneSwitch.overviewCover?.preview?.chat != null,
                     composer = {
                         if (placement.hasComposerSlot) {
-                            val tabs = remember(windows, state.blocks, conn.id, sid) {
-                                chatDockTabs(windows, state.blocks, conn.id, sid)
-                            }
                             ChatBottom(chatPane, chatInput, chatShown && active,
                                 composerCovered = placement.composerCovered(info.value.prompt),
                                 working = working, screen = info.value,
                                 picker = claudePicker.takeIf { chat.agent?.let { it == "claude" } ?: isClaude },
-                                pickerEnabled = waiting == null && !catchingUp && chatInput.canStop(info.value),
-                                tabs = tabs, selectedTab = Target(conn.id, sid, win?.windowId.orEmpty(), blockId),
-                                onSelectTab = { next ->
-                                    focus.clearFocus()
-                                    keyboard?.hide()
-                                    if (next.windowId == win?.windowId) next.blockId?.let(selectPane)
-                                    else openTarget(next)
-                                })
+                                pickerEnabled = waiting == null && !catchingUp && chatInput.canStop(info.value))
                         } else {
                             Spacer(Modifier.navigationBarsPadding().onSizeChanged { chatPane.preview.composerHeight = it.height })
                         }

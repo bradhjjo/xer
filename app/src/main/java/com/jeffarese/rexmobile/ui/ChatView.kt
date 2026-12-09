@@ -4,6 +4,7 @@ import android.content.res.Configuration
 import android.graphics.Paint
 import android.os.Build
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
@@ -149,7 +150,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.jeffarese.rexmobile.model.Target
 import com.jeffarese.rexmobile.chat.ChatFeed
 import com.jeffarese.rexmobile.chat.ChatFeedState
 import com.jeffarese.rexmobile.chat.ChatFeedStatus
@@ -934,9 +934,6 @@ internal fun ChatComposer(
     isClaude: Boolean = input?.isClaude == true,
     previewBottomInset: Dp = 0.dp,
     modifier: Modifier = Modifier,
-    tabs: List<ChatDockTab> = emptyList(),
-    selectedTab: Target? = null,
-    onSelectTab: ((Target) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val attachments = if (readOnly) pane.attachments else rememberChatAttachmentDraft(pane)
@@ -946,9 +943,10 @@ internal fun ChatComposer(
     var sendingCommand by remember(pane) { mutableStateOf(false) }
     val editable = enabled && !attachments.uploading && !attachments.picking && !sendingCommand
     val compact = chatLandscape()
-    val bottomInsets = WindowInsets.navigationBars.add(WindowInsets(bottom = if (compact) 0.dp else 16.dp))
-        .union(WindowInsets.ime).only(WindowInsetsSides.Bottom)
-    // The row transition uses the destination, while the dock follows only the animated inset.
+    val navigationInsets = WindowInsets.navigationBars.add(WindowInsets(bottom = if (compact) 0.dp else 16.dp))
+    val keyboardInsets = WindowInsets.ime.add(WindowInsets(bottom = if (compact) 0.dp else 8.dp))
+    val bottomInsets = navigationInsets.union(keyboardInsets).only(WindowInsetsSides.Bottom)
+    // The row transition uses the destination, while the pill follows only the animated inset.
     val keyboardTarget = WindowInsets.imeAnimationTarget.getBottom(LocalDensity.current) > 0
     var fieldFocused by remember(pane) { mutableStateOf(false) }
     val twoRows = picker != null && !compact && ((fieldFocused && keyboardTarget) ||
@@ -1022,13 +1020,8 @@ internal fun ChatComposer(
         Column(modifier.fillMaxWidth()
             .then(if (readOnly) Modifier.padding(bottom = previewBottomInset)
                 else Modifier.windowInsetsPadding(bottomInsets).onSizeChanged { pane.preview.composerContentHeight = it.height })
-            .padding(horizontal = 12.dp).glassDock().testTag("chat-dock")
-            .then(if (readOnly) Modifier else Modifier.keepTapsOffTerminal())
-            .padding(horizontal = if (compact) 6.dp else 10.dp, vertical = if (compact) 1.dp else 10.dp)) {
-            if (!compact && tabs.isNotEmpty()) {
-                ChatDockTabs(tabs, selectedTab, onSelectTab?.takeUnless { readOnly })
-                Box(Modifier.height(10.dp))
-            }
+            .padding(horizontal = 12.dp)
+            .then(if (readOnly) Modifier else Modifier.keepTapsOffTerminal())) {
             if (!compact) pane.error?.let {
                 Text(it, color = ChatLook.error, fontSize = 13.sp,
                     modifier = Modifier.padding(bottom = 6.dp).background(ChatLook.panel, RoundedCornerShape(8.dp))
@@ -1084,8 +1077,7 @@ internal fun ChatComposer(
             }
             Column(
                 Modifier.fillMaxWidth().heightIn(min = if (compact) 48.dp else 52.dp)
-                    .clip(RoundedCornerShape(22.dp)).background(Rex.surfaceHigh)
-                    .border(1.dp, Rex.divider, RoundedCornerShape(22.dp))
+                    .glassComposerPill().testTag("chat-composer-pill")
                     .padding(horizontal = if (compact) 2.dp else 4.dp),
                 verticalArrangement = Arrangement.Center,
             ) {
@@ -1105,8 +1097,10 @@ internal fun ChatComposer(
                             editable && stopEnabled, dimWhenDisabled = true, onClick = onStop.takeUnless { readOnly })
                     } else {
                         val canSend = editable && (pane.draft.isNotBlank() || attachments.files.isNotEmpty())
+                        val fill by animateColorAsState(if (canSend) Rex.accent else Rex.surface, tween(120), label = "Send fill")
+                        val tint by animateColorAsState(if (canSend) Rex.onAccent else Rex.textFaint, tween(120), label = "Send arrow")
                         ComposerCircle(Icons.Outlined.ArrowUpward, "Send chat message",
-                            Rex.accent, Rex.onAccent, canSend, dimWhenDisabled = true, onClick = send.takeUnless { readOnly })
+                            fill, tint, canSend, onClick = send.takeUnless { readOnly })
                     }
                 }
                 if (compact) {
@@ -1130,9 +1124,10 @@ internal fun ChatComposer(
 }
 
 @Composable
-private fun Modifier.glassDock(): Modifier {
-    val shape = RoundedCornerShape(28.dp)
-    val surface = Rex.surface.copy(alpha = 0.84f)
+private fun Modifier.glassComposerPill(): Modifier {
+    val radius = 22.dp
+    val shape = RoundedCornerShape(radius)
+    val surface = Rex.surfaceHigh.copy(alpha = 0.92f)
     val dark = Rex.palette.dark
     val highlight = if (dark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.06f)
     val shadowColor = Color.Black.copy(alpha = if (dark) 0.45f else 0.18f)
@@ -1154,10 +1149,10 @@ private fun Modifier.glassDock(): Modifier {
                 drawPath(edge, surface)
                 drawContent()
                 clipPath(edge) {
-                    clipRect(bottom = 28.dp.toPx()) { drawPath(edge, highlight, style = stroke) }
+                    clipRect(bottom = radius.toPx()) { drawPath(edge, highlight, style = stroke) }
                 }
             }
-        }
+        }.clip(shape).border(1.dp, Rex.divider, shape)
 }
 
 // Keep the field and controls mounted while their rows move.

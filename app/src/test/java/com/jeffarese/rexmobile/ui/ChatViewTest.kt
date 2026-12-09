@@ -2,6 +2,8 @@ package com.jeffarese.rexmobile.ui
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.os.Looper
 import android.provider.Settings
 import android.view.MotionEvent
@@ -27,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -585,37 +588,93 @@ class ChatViewTest {
     }
 
     @Test
-    fun latestMessageClearsTheGrowingDockWithAndWithoutIme() {
+    fun latestMessageClearsTheGrowingComposerPillWithAndWithoutIme() {
         val pane = PaneChatState()
         val state = ChatFeedState(ChatFeedStatus.Live, items = (1..40).map { ChatItem("$it", role = "user", text = "Prompt $it") })
         lateinit var root: View
         rule.setContent { RexTheme {
             val view = LocalView.current
             SideEffect { root = view }
-            Column(Modifier.fillMaxSize().testTag("dock-test-surface")) {
+            Column(Modifier.fillMaxSize().testTag("composer-test-surface")) {
                 ChatView(state, pane.scroll, false, {}, null, Modifier.weight(1f).fillMaxWidth(), composerUnderlay = true)
                 ChatComposer(pane, true, false, false, {})
             }
         } }
         fun bounds(tag: String) = rule.onNodeWithTag(tag, useUnmergedTree = true).getUnclippedBoundsInRoot()
-        fun verify(gap: Float) {
-            val surface = bounds("dock-test-surface")
-            val dock = bounds("chat-dock")
+        val pillTag = "chat-composer-pill"
+        val jump = rule.onNodeWithContentDescription("Jump to latest")
+        fun verify(gap: Float): Float {
+            val surface = bounds("composer-test-surface")
+            val pill = bounds(pillTag)
             val latest = rule.onNodeWithText("Prompt 40").assertIsDisplayed().getUnclippedBoundsInRoot()
-            assertEquals(gap, (surface.bottom - dock.bottom).value, 0.5f)
-            assertTrue(latest.bottom < dock.top)
-            rule.onNodeWithContentDescription("Jump to latest").assertDoesNotExist()
+            assertEquals(gap, (surface.bottom - pill.bottom).value, 0.5f)
+            assertEquals(12f, (pill.left - surface.left).value, 0.5f)
+            assertEquals(12f, (surface.right - pill.right).value, 0.5f)
+            assertTrue(pill.top - latest.bottom >= 11.dp)
+            jump.assertDoesNotExist()
+            return (pill.top - latest.bottom).value
         }
-        setComposerIme(root, false)
-        verify(16f)
-        val emptyHeight = bounds("chat-dock").let { it.bottom - it.top }
+        val navigationBarPx = 72
+        val closedGap = 16f + with(rule.density) { navigationBarPx.toDp().value }
+        setComposerIme(root, false, navigationBarPx)
+        val clearance = verify(closedGap)
+        val emptyHeight = bounds(pillTag).let { it.bottom - it.top }
         rule.runOnIdle { pane.draft = "line\n".repeat(6) }
-        assertTrue(bounds("chat-dock").let { it.bottom - it.top } > emptyHeight)
-        verify(16f)
-        setComposerIme(root, true)
-        verify(with(rule.density) { 300.toDp().value })
-        setComposerIme(root, false)
-        verify(16f)
+        assertTrue(bounds(pillTag).let { it.bottom - it.top } > emptyHeight)
+        assertEquals(clearance, verify(closedGap), 0.5f)
+        setComposerIme(root, true, navigationBarPx, imeHeightPx = navigationBarPx)
+        assertEquals(clearance, verify(closedGap), 0.5f)
+        setComposerIme(root, true, navigationBarPx, imeHeightPx = 150)
+        assertEquals(clearance, verify(8f + with(rule.density) { 150.toDp().value }), 0.5f)
+        setComposerIme(root, true, navigationBarPx)
+        val openGap = 8f + with(rule.density) { 300.toDp().value }
+        assertEquals(clearance, verify(openGap), 0.5f)
+        rule.onNodeWithTag("chat-transcript").performScrollToIndex(30)
+        assertTrue(jump.assertIsDisplayed().getUnclippedBoundsInRoot().bottom < bounds(pillTag).top)
+        jump.performClick()
+        assertEquals(clearance, verify(openGap), 0.5f)
+        setComposerIme(root, false, navigationBarPx)
+        assertEquals(clearance, verify(closedGap), 0.5f)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun sendButtonUsesNeutralColorsUntilThereIsADraft() {
+        val pane = PaneChatState()
+        lateinit var root: View
+        lateinit var palette: Palette
+        rule.setContent { RexTheme {
+            val view = LocalView.current
+            val currentPalette = Rex.palette
+            SideEffect { root = view; palette = currentPalette }
+            ChatComposer(pane, true, false, false, {})
+        } }
+        val send = rule.onNodeWithContentDescription("Send chat message")
+        fun colors(): Set<Int> {
+            val bounds = send.fetchSemanticsNode().boundsInRoot
+            return rule.runOnIdle {
+                val image = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+                root.draw(Canvas(image))
+                buildSet {
+                    for (y in bounds.top.toInt() until bounds.bottom.toInt()) {
+                        for (x in bounds.left.toInt() until bounds.right.toInt()) add(image.getPixel(x, y))
+                    }
+                }
+            }
+        }
+        fun verifyColors(fill: Color, arrow: Color) {
+            val pixels = colors()
+            assertTrue(fill.toArgb() in pixels)
+            assertTrue(arrow.toArgb() in pixels)
+        }
+        send.assertIsNotEnabled()
+        verifyColors(palette.surface, palette.textFaint)
+        rule.runOnIdle { pane.draft = "Hello" }
+        send.assertIsEnabled()
+        verifyColors(palette.accent, palette.onAccent)
+        rule.runOnIdle { pane.draft = "" }
+        send.assertIsNotEnabled()
+        verifyColors(palette.surface, palette.textFaint)
     }
 
     @Test
@@ -690,14 +749,18 @@ class ChatViewTest {
     @Config(sdk = [34], qualifiers = "w832dp-h384dp-land-xxhdpi")
     fun landscapeAtDoubleFontSizeKeepsTheTranscriptBelowTheBarAndTheComposerAvailable() {
         val pixelDensity = rule.density.density
+        val imeHeight = with(rule.density) { 300.toDp() }
+        lateinit var root: View
         val pane = PaneChatState().apply {
             draft = "Several\nlines\nof draft"
             error = "The message wasn't sent."
         }
         rule.setContent { RexTheme {
+            val view = LocalView.current
+            SideEffect { root = view }
             CompositionLocalProvider(LocalDensity provides Density(pixelDensity, 2f)) {
-                // The visible app height between the landscape status bar and IME on a phone.
-                Column(Modifier.fillMaxWidth().height(108.dp)) {
+                // Leave 108 dp between the landscape status bar and IME.
+                Column(Modifier.fillMaxWidth().height(108.dp + imeHeight).testTag("landscape-chat-surface")) {
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         ChatView(ChatFeedState(ChatFeedStatus.Live, items = listOf(
                             ChatItem("reply", role = "assistant", text = "Transcript message"),
@@ -710,6 +773,16 @@ class ChatViewTest {
                 }
             }
         } }
+        fun bottomGap(): Float {
+            val surface = rule.onNodeWithTag("landscape-chat-surface").getUnclippedBoundsInRoot()
+            val pill = rule.onNodeWithTag("chat-composer-pill").getUnclippedBoundsInRoot()
+            return (surface.bottom - pill.bottom).value
+        }
+        val navigationBarPx = 72
+        setComposerIme(root, false, navigationBarPx)
+        assertEquals(with(rule.density) { navigationBarPx.toDp().value }, bottomGap(), 0.5f)
+        setComposerIme(root, true, navigationBarPx)
+        assertEquals(imeHeight.value, bottomGap(), 0.5f)
         val transcript = rule.onNodeWithTag("chat-transcript").getUnclippedBoundsInRoot()
         val bar = rule.onNodeWithTag("terminal-top-bar").getUnclippedBoundsInRoot()
         assertEquals(TERMINAL_BAR_HEIGHT, bar.bottom - bar.top)
@@ -835,11 +908,15 @@ class ChatViewTest {
         assertTrue(items.zipWithNext().all { (above, below) -> above.bottom <= below.top })
     }
 
-    private fun setComposerIme(root: View, visible: Boolean) = rule.runOnIdle {
+    private fun setComposerIme(
+        root: View, visible: Boolean, navigationBarPx: Int = 0, imeHeightPx: Int = 300,
+    ) = rule.runOnIdle {
         val type = WindowInsetsCompat.Type.ime()
         val insets = WindowInsetsCompat.Builder()
-            .setInsets(type, Insets.of(0, 0, 0, if (visible) 300 else 0))
+            .setInsets(type, Insets.of(0, 0, 0, if (visible) imeHeightPx else 0))
             .setVisible(type, visible)
+            .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, navigationBarPx))
+            .setVisible(WindowInsetsCompat.Type.navigationBars(), navigationBarPx > 0)
             .build()
         ViewCompat.dispatchApplyWindowInsets(root, insets)
     }
