@@ -1,19 +1,26 @@
 package com.jeffarese.rexmobile.ui
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsFocused
@@ -35,6 +42,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w411dp-h914dp-xxhdpi")
@@ -96,6 +104,34 @@ class ChatModeTransitionTest {
             runCatching { inputFocus.requestFocus() }
         }
         rule.onNodeWithTag("chat-field").assertIsFocused()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun morphDoesNotCoverTheTerminalBeforeChatIsVisible() {
+        lateinit var root: View
+        rule.setContent {
+            val view = LocalView.current
+            SideEffect { root = view }
+            Box(Modifier.fillMaxSize().background(Color.Green)) {
+                val bounds = remember { ChatModeBounds().apply { anchor = Rect(0f, 0f, 48f, 48f) } }
+                ChatModeLayer(chatShown.value, bounds) { Box(Modifier.fillMaxSize().background(Color.Blue)) }
+            }
+        }
+        fun center(): Color = rule.runOnIdle {
+            val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+            root.draw(Canvas(bitmap))
+            Color(bitmap.getPixel(bitmap.width / 2, bitmap.height / 2)).also { bitmap.recycle() }
+        }
+        rule.mainClock.autoAdvance = false
+        rule.runOnIdle { chatShown.value = true }
+        rule.mainClock.advanceTimeBy(128)
+        assertTrue("Terminal remains visible while the curtain expands", center().green > 0.35f)
+        rule.mainClock.advanceTimeBy(480)
+        assertEquals(Color.Blue, center())
+        rule.runOnIdle { chatShown.value = false }
+        rule.mainClock.advanceTimeBy(224)
+        assertTrue("Terminal is visible once the chat fades out", center().green > 0.35f)
     }
 
     private fun setContent() {

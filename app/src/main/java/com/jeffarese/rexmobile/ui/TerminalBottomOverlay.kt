@@ -118,6 +118,7 @@ internal fun BottomOverlay(
     answers: PromptAnswers = rememberPromptAnswers(info),
     onReviewInTerminal: (() -> Unit)? = null,
     chatPreview: ChatPreviewState? = null,
+    chatWorkingDirectory: String? = null,
 ) {
     val current = info.value.prompt?.takeIf { mode.showsPrompt(it.claudeQuestion) }
     val prompt = current?.takeIf { live }
@@ -209,7 +210,7 @@ internal fun BottomOverlay(
         chatPreview.approval = shown?.takeUnless { collapsed }?.let { p ->
             val display = p.copy(context = chatContextNow ?: p.context)
             ChatApprovalPreview(if (claudeApprovals) chatApproval(display, chatToolName) else null,
-                unreadableChatApproval(display))
+                unreadableChatApproval(display), chatWorkingDirectory)
         }
     }
 
@@ -275,6 +276,7 @@ internal fun BottomOverlay(
                             modifier = Modifier.keepTapsOffTerminal(), enabled = ready && !answers.blocks(p),
                             onReviewInTerminal = onReviewInTerminal,
                             onCollapse = { collapsed = true },
+                            workingDirectory = chatWorkingDirectory,
                         )
                         else -> PromptCard(
                             displayPrompt, onChoose = choose, onCollapse = { collapsed = true }, modifier = Modifier.keepTapsOffTerminal(),

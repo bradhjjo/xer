@@ -41,6 +41,7 @@ import com.jeffarese.rexmobile.chat.ChatFeedState
 import com.jeffarese.rexmobile.chat.ChatFeedStatus
 import com.jeffarese.rexmobile.chat.ChatImageSource
 import com.jeffarese.rexmobile.tts.SpeechState
+import com.jeffarese.rexmobile.model.Target
 import kotlin.math.roundToInt
 
 /** Geometry and inputs from the live chat, not the terminal grid hidden behind it. */
@@ -69,7 +70,7 @@ internal data class ChatPreviewInputs(
 
 internal data class ChatWorkingPaint(val verb: String, val dots: State<List<SpinnerDot>>)
 
-internal data class ChatApprovalPreview(val approval: ChatApproval?, val fallback: ChatApproval)
+internal data class ChatApprovalPreview(val approval: ChatApproval?, val fallback: ChatApproval, val workingDirectory: String? = null)
 
 internal data class ChatComposerPreview(
     val enabled: Boolean,
@@ -80,6 +81,8 @@ internal data class ChatComposerPreview(
     val picker: ClaudePickerState?,
     val pickerEnabled: Boolean,
     val isClaude: Boolean,
+    val tabs: List<ChatDockTab> = emptyList(),
+    val selectedTab: Target? = null,
 )
 
 internal data class OverviewChat(
@@ -169,7 +172,7 @@ private fun OverviewChatSurface(chat: OverviewChat) {
         }, card = {
             if (chat.cardHeight > 0) Box(Modifier.fillMaxWidth().height(with(density) { chat.cardHeight.toDp() })) {
                 chat.approval?.let { ChatApprovalCard(it.approval, it.fallback, {}, onReviewInTerminal = {},
-                    onCollapse = {}, readOnly = true) }
+                    onCollapse = {}, readOnly = true, workingDirectory = it.workingDirectory) }
             }
         })
         if (chat.state.status == ChatFeedStatus.NotConfigured || chat.state.status is ChatFeedStatus.Unsupported) {
@@ -183,6 +186,7 @@ private fun OverviewChatSurface(chat: OverviewChat) {
                     composer?.stopEnabled ?: false, {}, suggestion = composer?.suggestion,
                     picker = composer?.picker, pickerEnabled = composer?.pickerEnabled ?: false,
                     readOnly = true, isClaude = composer?.isClaude ?: (chat.state.agent == "claude"),
+                    tabs = composer?.tabs.orEmpty(), selectedTab = composer?.selectedTab,
                     previewBottomInset = with(density) {
                         ((chat.composerHeight ?: 0) - (chat.composerContentHeight ?: chat.composerHeight ?: 0)).coerceAtLeast(0).toDp()
                     },

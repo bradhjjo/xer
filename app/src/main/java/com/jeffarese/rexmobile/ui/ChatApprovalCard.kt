@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -25,13 +26,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jeffarese.rexmobile.terminal.PromptOption
@@ -39,7 +40,6 @@ import com.jeffarese.rexmobile.terminal.ScreenPrompt
 
 internal data class ChatApproval(
     val title: String,
-    val glyph: String,
     val subject: String,
     val actions: List<Action>,
     val additionalContext: String? = null,
@@ -48,12 +48,12 @@ internal data class ChatApproval(
     data class Action(val label: String, val option: PromptOption, val primary: Boolean = false)
 }
 
-internal enum class ApprovalTool(val title: String, val glyph: String) {
-    BASH("Bash wants to run:", ">_"),
-    EDIT("Edit wants to change:", "✎"),
-    WRITE("Write wants to create:", "+"),
-    WEB("Web Fetch wants to open:", "↗"),
-    OTHER("Tool wants approval:", "◇"),
+internal enum class ApprovalTool(val title: String) {
+    BASH("Bash wants to run:"),
+    EDIT("Edit wants to change:"),
+    WRITE("Write wants to create:"),
+    WEB("Web Fetch wants to open:"),
+    OTHER("Tool wants approval:"),
 }
 
 private val permissionQuestion = Regex(
@@ -96,7 +96,7 @@ internal fun chatApproval(prompt: ScreenPrompt, runningToolName: String?): ChatA
         ApprovalTool.EDIT, ApprovalTool.WRITE, ApprovalTool.WEB -> prompt.context.drop(2).joinToString("\n").ifBlank { null }
         else -> null
     }
-    return ChatApproval(kind.title, kind.glyph, subject, prompt.options.map { option ->
+    return ChatApproval(kind.title, subject, prompt.options.map { option ->
         when (option) {
             once -> ChatApproval.Action("Allow once", option, primary = true)
             deny -> ChatApproval.Action("Deny", option)
@@ -120,7 +120,7 @@ private fun ScreenPrompt.denial(): PromptOption? {
 
 /** An unverified menu never falls through to the terminal's tappable choices in Chat. */
 internal fun unreadableChatApproval(prompt: ScreenPrompt) = ChatApproval(
-    prompt.question ?: "Review this prompt", "◇",
+    prompt.question ?: "Review this prompt",
     prompt.context.joinToString("\n"),
     listOfNotNull(prompt.denial()?.let { ChatApproval.Action("Deny", it) }),
 )
@@ -135,6 +135,7 @@ internal fun ChatApprovalCard(
     onReviewInTerminal: () -> Unit,
     onCollapse: () -> Unit,
     readOnly: Boolean = false,
+    workingDirectory: String? = null,
 ) {
     val overflow = remember(approval) { mutableStateOf(false) }
     val reviewOnly = approval == null || overflow.value
@@ -142,83 +143,94 @@ internal fun ChatApprovalCard(
     val checkLayout: (TextLayoutResult) -> Unit = {
         if (!reviewOnly && it.hasVisualOverflow) overflow.value = true
     }
-    val shape = RoundedCornerShape(32.dp)
-    val tile = Color(0xff2b2b2b)
+    val shape = RoundedCornerShape(20.dp)
     Column(
         modifier.fillMaxWidth().padding(horizontal = 16.dp)
             .then(if (readOnly) Modifier else Modifier.maxHeightFraction(0.60f)).clip(shape)
-            .background(Color(0xff212121)).border(1.dp, Color(0xff545454), shape)
+            .background(Rex.surface).border(1.dp, Rex.divider, shape)
             .semantics { paneTitle = card.title }
             .verticalScroll(rememberScrollState(), enabled = !readOnly).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(
-            Modifier.padding(start = 4.dp, top = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(36.dp).background(tile, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-                Text(card.glyph, color = ChatLook.text, fontFamily = Rex.mono, fontSize = 18.sp)
+            Box(Modifier.size(8.dp).background(Rex.blocked, CircleShape))
+            Text("Approval pending", color = Rex.blocked, fontWeight = FontWeight.SemiBold, fontSize = 13.sp,
+                modifier = Modifier.weight(1f, fill = false))
+            Column(Modifier.weight(1.4f)) {
+                Text(card.title, color = Rex.textDim, fontSize = 13.sp, onTextLayout = checkLayout)
+                val path = if (reviewOnly) null else remember(workingDirectory) { prettyPath(workingDirectory) }
+                if (path != null) {
+                    Text(path, color = Rex.textDim, fontSize = 13.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
-            Text(card.title, color = ChatLook.text, fontWeight = FontWeight.Bold, fontSize = 16.sp,
-                modifier = Modifier.weight(1f), onTextLayout = checkLayout)
             if (readOnly) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                Icon(Icons.Outlined.ExpandMore, null, tint = ChatLook.text)
-            } else IconButton(onClick = onCollapse) { Icon(Icons.Outlined.ExpandMore, "Hide the answers", tint = ChatLook.text) }
+                Icon(Icons.Outlined.ExpandMore, null, tint = Rex.textDim)
+            } else IconButton(onClick = onCollapse) { Icon(Icons.Outlined.ExpandMore, "Hide the answers", tint = Rex.textDim) }
         }
         val subject = listOfNotNull(card.subject, card.additionalContext).joinToString("\n")
         if (!reviewOnly) {
-            ApprovalSubject(subject, tile, checkLayout)
+            ApprovalSubject(subject, checkLayout)
             card.question?.let { Text(it, Modifier.fillMaxWidth(), color = ChatLook.text, fontSize = 14.sp, onTextLayout = checkLayout) }
         }
         if (reviewOnly) Text(
             "The full prompt cannot be verified in Chat.", color = ChatLook.muted, fontSize = 13.sp,
         )
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (reviewOnly) {
-                Box(
-                    Modifier.fillMaxWidth().heightIn(min = 38.dp).clip(RoundedCornerShape(18.dp))
-                        .background(Color.White).then(if (readOnly) Modifier else Modifier.clickable(role = Role.Button, onClick = onReviewInTerminal))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text("Review in Terminal", color = Color.Black, fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
-                }
-            }
-            for ((label, option, primary) in card.actions) {
-                if (reviewOnly && !option.isDenial()) continue
-                Box(
-                    Modifier.fillMaxWidth().heightIn(min = 38.dp).clip(RoundedCornerShape(18.dp))
-                        .then(if (primary) Modifier.background(Color.White) else Modifier.border(1.dp, Color(0xff414141), RoundedCornerShape(18.dp)))
-                        .then(if (readOnly) Modifier else Modifier.clickable(enabled = enabled, role = Role.Button) {
-                            if (reviewOnly) {
-                                if (option.isDenial() && fallback.actions.any { it.option == option }) onChoose(option)
-                            } else if (!overflow.value) onChoose(option)
-                        }).padding(horizontal = 12.dp, vertical = 8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val color = if (primary) Color.Black else Color.White
-                    Column(Modifier.fillMaxWidth()) {
-                        Text(label, Modifier.fillMaxWidth(), color = color, fontSize = 14.sp, fontWeight = FontWeight.Medium,
-                            textAlign = TextAlign.Center, onTextLayout = checkLayout)
-                        option.detail?.takeIf { it.isNotBlank() }?.let {
-                            Text(it, Modifier.fillMaxWidth(), color = color, fontSize = 12.sp,
-                                textAlign = TextAlign.Center, onTextLayout = checkLayout)
-                        }
-                    }
-                }
+        val action: @Composable (ChatApproval.Action, Modifier) -> Unit = { (label, option, primary), space ->
+            ApprovalButton(label, primary, space, enabled, readOnly, option.detail, checkLayout) {
+                if (reviewOnly) {
+                    if (option.isDenial() && fallback.actions.any { it.option == option }) onChoose(option)
+                } else if (!overflow.value) onChoose(option)
             }
         }
-        if (reviewOnly) ApprovalSubject(subject, tile, checkLayout)
+        val deny = card.actions.singleOrNull { it.option.isDenial() }
+        val allow = card.actions.singleOrNull { it.primary }
+        if (!reviewOnly && card.actions.size == 2 && deny != null && allow != null) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                action(deny, Modifier.weight(1f))
+                action(allow, Modifier.weight(1f))
+            }
+        } else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (reviewOnly) ApprovalButton("Review in Terminal", true, Modifier.fillMaxWidth(),
+                enabled = true, readOnly = readOnly, onClick = onReviewInTerminal)
+            for (choice in card.actions) {
+                if (!reviewOnly || choice.option.isDenial()) action(choice, Modifier.fillMaxWidth())
+            }
+        }
+        if (reviewOnly) ApprovalSubject(subject, checkLayout)
     }
 }
 
 @Composable
-private fun ApprovalSubject(subject: String, tile: Color, onTextLayout: (TextLayoutResult) -> Unit) {
+private fun ApprovalSubject(subject: String, onTextLayout: (TextLayoutResult) -> Unit) {
     if (subject.isNotBlank()) Text(
-        subject, color = ChatLook.text, fontFamily = Rex.mono, fontSize = 13.sp, lineHeight = 18.sp,
-        modifier = Modifier.fillMaxWidth().background(tile, RoundedCornerShape(16.dp)).padding(12.dp),
+        subject, color = Rex.text, fontFamily = Rex.mono, fontSize = 13.sp, lineHeight = 19.sp,
+        modifier = Modifier.fillMaxWidth().background(Rex.bg, RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         onTextLayout = onTextLayout,
     )
+}
+
+@Composable
+private fun ApprovalButton(
+    label: String, primary: Boolean, modifier: Modifier, enabled: Boolean, readOnly: Boolean,
+    detail: String? = null, onTextLayout: (TextLayoutResult) -> Unit = {}, onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(14.dp)
+    val color = if (primary) Rex.onAccent else Rex.text
+    Column(
+        modifier.heightIn(min = 48.dp).clip(shape)
+            .then(if (primary) Modifier.background(Rex.accent) else Modifier.border(1.dp, Rex.divider, shape))
+            .then(if (readOnly) Modifier else Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(label, color = color, fontSize = 15.sp, fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Medium,
+            textAlign = TextAlign.Center, onTextLayout = onTextLayout)
+        if (!detail.isNullOrBlank()) Text(detail, color = color, fontSize = 12.sp,
+            textAlign = TextAlign.Center, onTextLayout = onTextLayout)
+    }
 }

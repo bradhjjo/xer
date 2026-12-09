@@ -69,10 +69,10 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 
-private val sheetRule = Color(0xff282826)
-private val sheetHandle = Color(0xff393836)
-private val sheetCode = Color(0xff20201e)
-private val sheetSubtle = Color(0xffcbcabd)
+private val sheetRule get() = Rex.divider
+private val sheetHandle get() = Rex.divider
+private val sheetCode get() = Rex.surfaceHigh
+private val sheetSubtle get() = Rex.textDim
 private val sheetMono get() = ChatLook.code.copy(fontSize = 11.5.sp, lineHeight = 16.5.sp, letterSpacing = 0.sp)
 
 @Composable
@@ -268,10 +268,12 @@ private fun isPathTool(name: String) = when (name.lowercase()) {
 
 internal fun toolStatusLabel(status: String) = status.replaceFirstChar { it.uppercase() }
 
-private fun toolStatusColor(status: String) = when (status) {
-    "running" -> ChatLook.working
-    "denied", "error", "failed" -> ChatLook.error
-    else -> sheetSubtle
+internal fun toolStatusColor(status: String) = when (status) {
+    "running" -> Rex.working
+    "denied" -> Rex.blocked
+    "error", "failed" -> Rex.error
+    "completed" -> Rex.done
+    else -> Rex.textDim
 }
 
 @Composable
@@ -296,7 +298,7 @@ private fun LazyListScope.toolCode(section: String, rows: List<ToolCodeRow>) {
 
 @Composable
 private fun ToolCodeLine(row: ToolCodeRow, gutter: Dp) {
-    val highlighted = remember(row.text) { highlightCode(row.text) }
+    val highlighted = remember(row.text, Rex.palette) { highlightCode(row.text) }
     Row(Modifier.fillMaxWidth().heightIn(min = 16.5.dp).background(sheetCode).drawBehind {
         val x = gutter.toPx()
         drawLine(sheetRule, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)

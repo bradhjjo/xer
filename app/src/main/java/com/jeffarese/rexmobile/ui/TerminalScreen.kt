@@ -623,11 +623,21 @@ internal fun TerminalScreen(
                     chatShown, chatPane.modeBounds, fromOverview = paneSwitch.overviewCover?.preview?.chat != null,
                     composer = {
                         if (placement.hasComposerSlot) {
+                            val tabs = remember(windows, state.blocks, conn.id, sid) {
+                                chatDockTabs(windows, state.blocks, conn.id, sid)
+                            }
                             ChatBottom(chatPane, chatInput, chatShown && active,
                                 composerCovered = placement.composerCovered(info.value.prompt),
                                 working = working, screen = info.value,
                                 picker = claudePicker.takeIf { chat.agent?.let { it == "claude" } ?: isClaude },
-                                pickerEnabled = waiting == null && !catchingUp && chatInput.canStop(info.value))
+                                pickerEnabled = waiting == null && !catchingUp && chatInput.canStop(info.value),
+                                tabs = tabs, selectedTab = Target(conn.id, sid, win?.windowId.orEmpty(), blockId),
+                                onSelectTab = { next ->
+                                    focus.clearFocus()
+                                    keyboard?.hide()
+                                    if (next.windowId == win?.windowId) next.blockId?.let(selectPane)
+                                    else openTarget(next)
+                                })
                         } else {
                             Spacer(Modifier.navigationBarsPadding().onSizeChanged { chatPane.preview.composerHeight = it.height })
                         }
@@ -664,6 +674,7 @@ internal fun TerminalScreen(
                                 chatCanChoose = { p -> chatPane.shown && terminal?.streamState?.value == StreamState.LIVE &&
                                     terminal.screenInfo.value.prompt == p },
                                 chatPreview = chatPane.preview,
+                                chatWorkingDirectory = meta?.pwd,
                             )
                         }
                     })
@@ -695,12 +706,13 @@ internal fun TerminalScreen(
                 answers = controls.promptAnswers,
                 onReviewInTerminal = switchChat.takeIf { chatShown },
                 chatCanChoose = { (chatPane?.shown == true) == chatShown },
+                chatWorkingDirectory = meta?.pwd,
             )
             commandsOverlay.content?.takeUnless { chatShown }?.let { panel ->
                 Box(Modifier.align(Alignment.BottomCenter).padding(bottom = handleHeight).keepTapsOffTerminal()) { panel() }
             }
             androidx.compose.animation.AnimatedVisibility(
-                // The chat covers the handle's strip; switching panes waits for Terminal view.
+                // In Chat the dock owns pane switching; the handle is for Terminal.
                 handleVisible, Modifier.align(Alignment.BottomCenter).height(handleHeight).clipToBounds(),
                 enter = fadeIn(Motion.fade()), exit = fadeOut(Motion.fade()),
             ) {
