@@ -1,0 +1,3 @@
+- Chat keeps your draft and attachments if delivery is uncertain. Check Terminal view before sending again to avoid a duplicate.
+- Chat reconnects when your network changes or the feed stops responding. Switching panes dismisses the previous pane's command confirmation.
+- Screen readers announce chat send status. Links work on older Android versions, and xer handles denied notification permission.
