@@ -73,7 +73,7 @@ internal class InputQueue(private val link: Link) {
         class Chat(
             val steps: List<ChatPasteStep>,
             val read: (Boolean) -> String?,
-            val onPaste: (Boolean) -> Unit,
+            val onProgress: (ChatSendProgress) -> Unit,
             val settled: CompletableDeferred<Unit>,
             val visibleMarkerFloor: () -> java.math.BigInteger?,
         ) : Item
@@ -193,7 +193,7 @@ internal class InputQueue(private val link: Link) {
                 sendChatSequence(item.steps, read = { allowPasted ->
                     if (!item.settled.isActive) throw java.io.IOException("Chat send cancelled.")
                     item.read(allowPasted)
-                }, onPaste = item.onPaste, paste = { text ->
+                }, onProgress = item.onProgress, paste = { text ->
                     wire.event("paste", buildJsonObject { put("text", text) })
                 }, enter = {
                     // A single press is the submission; don’t send a follow-up event to the new screen.

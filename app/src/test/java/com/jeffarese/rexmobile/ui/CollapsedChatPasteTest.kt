@@ -155,7 +155,7 @@ class CollapsedChatPasteTest {
             val calls = mutableListOf<String>()
             val outcome = runCatching {
                 sendChatSequence(listOf(step), read = { pasted -> if (pasted) echo else "" },
-                    onPaste = {}, paste = { calls += "paste" }, enter = { calls += "enter" },
+                    onProgress = {}, paste = { calls += "paste" }, enter = { calls += "enter" },
                     confirmationMs = 100, visibleMarkerFloor = { calls += "floor"; 14.toBigInteger() })
             }
             if (echo == "[Pasted text #15]") {
@@ -169,7 +169,7 @@ class CollapsedChatPasteTest {
         var reads = 0
         val changed = runCatching {
             sendChatSequence(listOf(step), read = { if (reads++ == 0) "" else "desktop draft" },
-                onPaste = {}, paste = { fail("must not paste") }, enter = { fail("must not enter") },
+                onProgress = {}, paste = { fail("must not paste") }, enter = { fail("must not enter") },
                 visibleMarkerFloor = { error("must not sample after failed composer check") })
         }
         assertTrue(changed.exceptionOrNull() is IOException)
@@ -183,7 +183,7 @@ class CollapsedChatPasteTest {
             val outcome = runCatching {
                 sendChatSequence(chatPasteSteps(emptyList(), long, "claude"), read = { pasted ->
                     if (!pasted) "" else if (reads++ == 0) valid else last
-                }, onPaste = {}, paste = { calls += it }, enter = { calls += "enter" })
+                }, onProgress = {}, paste = { calls += it }, enter = { calls += "enter" })
             }
             if (last == valid) {
                 outcome.getOrThrow()

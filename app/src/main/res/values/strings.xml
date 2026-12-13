@@ -1,3 +1,9 @@
 <resources>
     <string name="app_name">xer</string>
+    <string name="chat_message_input">Chat message</string>
+    <string name="chat_sending">Sending…</string>
+    <string name="chat_delivery_unconfirmed">Delivery unconfirmed</string>
+    <string name="chat_send_unconfirmed">Couldn’t confirm delivery. Check Terminal view before sending again to avoid a duplicate.</string>
+    <string name="chat_review_terminal">Review in Terminal view</string>
+    <string name="chat_allow_sending_again">I checked — enable sending</string>
 </resources>

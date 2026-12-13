@@ -134,6 +134,21 @@ class ChatReducerTest {
         assertFalse(synced.reduce(ChatEvent.Hello("pi", 5)).reduce(item("c", 1)).state.synced)
     }
 
+    @Test fun `an unsupported pane cannot carry its previous session through a disconnect`() {
+        val live = ChatTimeline().reduce(listOf(ChatEvent.Hello("pi", 4), item("old", 1), ChatEvent.Synced(4, 1)))
+        val unsupported = live.reduce(ChatEvent.Unsupported("The pane is a shell"))
+        assertEquals(ChatFeedStatus.Unsupported("The pane is a shell"), unsupported.state.status)
+        assertFalse(unsupported.state.synced)
+        assertTrue(unsupported.state.items.isEmpty())
+        assertNull(unsupported.cursor)
+
+        val stale = unsupported.reduce(listOf(item("late", 2), ChatEvent.Synced(4, 2)))
+        assertEquals(unsupported.state, stale.state)
+        val recovered = stale.reduce(listOf(ChatEvent.Hello("codex", 5), item("new", 1), ChatEvent.Synced(5, 1)))
+        assertEquals(ChatFeedStatus.Live, recovered.state.status)
+        assertEquals(listOf("new"), recovered.state.items.map { it.id })
+    }
+
     @Test fun `resume hello retains the cursor and ignores already seen sequence numbers`() {
         val empty = ChatTimeline()
         assertNull(empty.cursor)

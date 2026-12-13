@@ -98,6 +98,7 @@ import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -141,7 +142,12 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
@@ -172,9 +178,11 @@ import com.jeffarese.rexmobile.rex.StreamState
 import com.jeffarese.rexmobile.rex.TerminalUploadFile
 import com.jeffarese.rexmobile.model.HostConnection
 import com.jeffarese.rexmobile.model.ConnStatus
-import kotlinx.coroutines.CancellationException
+import com.jeffarese.rexmobile.R
+import com.jeffarese.rexmobile.terminal.ChatSendProgress
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -934,14 +942,16 @@ internal fun ChatComposer(
     isClaude: Boolean = input?.isClaude == true,
     previewBottomInset: Dp = 0.dp,
     modifier: Modifier = Modifier,
+    onReviewTerminal: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val attachments = if (readOnly) pane.attachments else rememberChatAttachmentDraft(pane)
     val scope = rememberCoroutineScope()
     val liveInput by rememberUpdatedState(input)
     val liveEnabled by rememberUpdatedState(enabled)
-    var sendingCommand by remember(pane) { mutableStateOf(false) }
-    val editable = enabled && !attachments.uploading && !attachments.picking && !sendingCommand
+    val editable = enabled && !attachments.uploading && !attachments.picking
+    val canSubmit = editable && !attachments.submissionUnconfirmed
+    val messageLabel = stringResource(R.string.chat_message_input)
     val compact = chatLandscape()
     val navigationInsets = WindowInsets.navigationBars.add(WindowInsets(bottom = if (compact) 0.dp else 16.dp))
     val keyboardInsets = WindowInsets.ime.add(WindowInsets(bottom = if (compact) 0.dp else 8.dp))
@@ -982,51 +992,27 @@ internal fun ChatComposer(
             pane.draft = if (pane.draft.isBlank()) heard else pane.draft.trimEnd() + " " + heard
         }
     }
-    val send: () -> Unit = {
-        if (editable && !sendingCommand && input != null) {
-            attachments.job = scope.launch {
-                attachments.send(pane, check = input::sendProblem) { files, text, onPaste ->
-                    input.send(files.map { it.upload(context.contentResolver) }, text, onPaste) {
-                        liveEnabled && liveInput?.samePane(input) == true
-                    }
-                    if (files.isEmpty()) picker?.sent(text)
+    fun startSend(command: String? = null) {
+        if (input == null || !canSubmit || !liveEnabled || liveInput?.samePane(input) != true) return
+        attachments.launchSend(scope) {
+            val text = command ?: pane.draft
+            val textOnly = command != null || attachments.files.isEmpty()
+            attachments.send(pane, check = input::sendProblem, command = command,
+                onSubmitted = { if (textOnly) picker?.sent(text) }) { files, message, progress ->
+                input.send(files.map { it.upload(context.contentResolver) }, message, progress) {
+                    liveEnabled && liveInput?.samePane(input) == true
                 }
             }
         }
     }
-    val sendCommand: (String) -> Unit = { command ->
-        if (input != null && editable && pickerEnabled && !sendingCommand) {
-            sendingCommand = true
-            pane.error = null
-            scope.launch {
-                try {
-                    input.send(emptyList(), command, onPaste = {}) {
-                        liveEnabled && liveInput?.samePane(input) == true
-                    }
-                    picker?.sent(command)
-                } catch (e: TimeoutCancellationException) {
-                    pane.error = "The command timed out."
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    pane.error = e.message ?: "Couldn’t send the command."
-                } finally {
-                    sendingCommand = false
-                }
-            }
-        }
-    }
+    val sendCommand: (String) -> Unit = { if (pickerEnabled) startSend(it) }
     ChatFontScope {
         Column(modifier.fillMaxWidth()
             .then(if (readOnly) Modifier.padding(bottom = previewBottomInset)
                 else Modifier.windowInsetsPadding(bottomInsets).onSizeChanged { pane.preview.composerContentHeight = it.height })
             .padding(horizontal = 12.dp)
             .then(if (readOnly) Modifier else Modifier.keepTapsOffTerminal())) {
-            if (!compact) pane.error?.let {
-                Text(it, color = ChatLook.error, fontSize = 13.sp,
-                    modifier = Modifier.padding(bottom = 6.dp).background(ChatLook.panel, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 8.dp, vertical = 4.dp))
-            }
+            if (!readOnly && !compact) ChatSendFeedback(pane, enabled, onReviewTerminal)
             val commands = if (isClaude && attachments.files.isEmpty()) slashSuggestions(pane.draft) else null
             if (commands != null) ChatSlashMenu(commands, compact, editable, readOnly) { s ->
                 pane.draft = s.text
@@ -1063,7 +1049,8 @@ internal fun ChatComposer(
                         textStyle = ChatLook.body.copy(fontSize = fieldSize, lineHeight = fieldLine),
                         cursorBrush = SolidColor(ChatLook.text),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
-                        modifier = fieldModifier.onFocusChanged { fieldFocused = it.isFocused },
+                        modifier = fieldModifier.onFocusChanged { fieldFocused = it.isFocused }
+                            .semantics { contentDescription = messageLabel },
                         decorationBox = { field ->
                             Box {
                                 if (pane.draft.isEmpty()) Text(suggested ?: if (working) "Queue a message" else "Reply or hold to talk",
@@ -1083,7 +1070,7 @@ internal fun ChatComposer(
             ) {
                 val modelPill: @Composable (Modifier) -> Unit = { space ->
                     if (picker != null) Box(space.padding(start = 8.dp, end = 8.dp)) {
-                        ModelPicker(picker, editable && pickerEnabled, sendCommand, compact, readOnly)
+                        ModelPicker(picker, canSubmit && pickerEnabled, sendCommand, compact, readOnly)
                     }
                 }
                 val actions: @Composable () -> Unit = {
@@ -1096,11 +1083,11 @@ internal fun ChatComposer(
                         ComposerCircle(OutlinedStop, "Stop", Rex.surface, Rex.text,
                             editable && stopEnabled, dimWhenDisabled = true, onClick = onStop.takeUnless { readOnly })
                     } else {
-                        val canSend = editable && (pane.draft.isNotBlank() || attachments.files.isNotEmpty())
+                        val canSend = canSubmit && (pane.draft.isNotBlank() || attachments.files.isNotEmpty())
                         val fill by animateColorAsState(if (canSend) Rex.accent else Rex.surface, tween(120), label = "Send fill")
                         val tint by animateColorAsState(if (canSend) Rex.onAccent else Rex.textFaint, tween(120), label = "Send arrow")
                         ComposerCircle(Icons.Outlined.ArrowUpward, "Send chat message",
-                            fill, tint, canSend, onClick = send.takeUnless { readOnly })
+                            fill, tint, canSend, onClick = if (readOnly) null else ({ startSend() }))
                     }
                 }
                 if (compact) {
@@ -1108,10 +1095,8 @@ internal fun ChatComposer(
                         plus(editable)
                         modelPill(Modifier.widthIn(max = 148.dp))
                         field(Modifier.weight(1f))
-                        pane.error?.let {
-                            Text(it, Modifier.weight(1f, fill = false).align(Alignment.CenterVertically).padding(end = 8.dp),
-                                color = ChatLook.error, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
+                        if (!readOnly) ChatSendFeedback(pane, enabled, onReviewTerminal,
+                            compactStatus = Modifier.weight(1f, fill = false).padding(end = 8.dp))
                         actions()
                     }
                 } else {
@@ -1119,6 +1104,59 @@ internal fun ChatComposer(
                         field, { plus(editable) }, modelPill, actions)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ChatSendFeedback(
+    pane: PaneChatState, enabled: Boolean, onReviewTerminal: (() -> Unit)?, compactStatus: Modifier? = null,
+) {
+    val draft = pane.attachments
+    val message = when {
+        draft.submissionUnconfirmed -> stringResource(R.string.chat_send_unconfirmed)
+        draft.uploading -> stringResource(R.string.chat_sending)
+        else -> pane.error ?: return
+    }
+    val color = if (draft.uploading) ChatLook.text else ChatLook.error
+    val announce = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+    val allowSending = {
+        draft.allowSendingAgain()
+        pane.error = null
+    }
+    if (compactStatus != null) {
+        if (draft.submissionUnconfirmed) {
+            var showDetails by remember(pane, enabled) { mutableStateOf(false) }
+            val title = stringResource(R.string.chat_delivery_unconfirmed)
+            TextButton(modifier = compactStatus.then(announce), enabled = enabled, onClick = { showDetails = true }) {
+                Text(title, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (enabled && showDetails) AlertDialog(
+                onDismissRequest = { showDetails = false },
+                title = { Text(title) },
+                text = { Text(message) },
+                confirmButton = { TextButton(onClick = allowSending) {
+                    Text(stringResource(R.string.chat_allow_sending_again))
+                } },
+                dismissButton = { TextButton(onClick = {
+                    showDetails = false
+                    onReviewTerminal?.invoke()
+                }) { Text(stringResource(if (onReviewTerminal != null) R.string.chat_review_terminal else android.R.string.cancel)) } },
+            )
+        } else {
+            Text(message, compactStatus.then(announce), color = color, fontSize = 13.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        return
+    }
+    Column(Modifier.padding(bottom = 6.dp).background(ChatLook.panel, RoundedCornerShape(8.dp))
+        .padding(horizontal = 8.dp)) {
+        Text(message, color = color, fontSize = 13.sp, modifier = Modifier.padding(vertical = 4.dp).then(announce))
+        if (draft.submissionUnconfirmed) {
+            if (onReviewTerminal != null) TextButton(enabled = enabled, onClick = onReviewTerminal) {
+                Text(stringResource(R.string.chat_review_terminal))
+            }
+            TextButton(enabled = enabled, onClick = allowSending) { Text(stringResource(R.string.chat_allow_sending_again)) }
         }
     }
 }
@@ -1348,11 +1386,13 @@ internal class ChatPaneInput(
     }
 
     suspend fun send(
-        files: List<TerminalUploadFile>, text: String, onPaste: (Boolean) -> Unit, stillActive: () -> Boolean,
+        files: List<TerminalUploadFile>, text: String, onProgress: (ChatSendProgress) -> Unit, stillActive: () -> Boolean,
     ) {
         val remote = terminal ?: throw IOException("The pane isn’t ready.")
         val targetAgent = paneAgent(remote.blockId)
+        val sender = currentCoroutineContext()
         fun checked(allowPasted: Boolean, needsBracketedPaste: Boolean = false): String? {
+            sender.ensureActive()
             if (!stillActive() || paneAgent(remote.blockId) != targetAgent) throw IOException("The pane isn’t ready.")
             val latest = currentInput(allowPasted, needsBracketedPaste)
             latest.problem?.let { throw IOException(it) }
@@ -1364,7 +1404,7 @@ internal class ChatPaneInput(
         val paths = if (files.isEmpty()) emptyList() else conn.uploadChatFiles(remote.sessionId, files)
         val steps = chatPasteSteps(paths, text, targetAgent)
         val needsBracketedPaste = steps.any { step -> step.mayCollapse || step.text.any { it == '\n' || it == '\t' } }
-        remote.sendChat(steps, { checked(it, needsBracketedPaste) }, onPaste)
+        remote.sendChat(steps, { checked(it, needsBracketedPaste) }, onProgress)
     }
 
     /** Close a survey over Claude's input box with its Dismiss answer and wait for it to go. */

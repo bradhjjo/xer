@@ -5,7 +5,6 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
-import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import com.jeffarese.rexmobile.model.ConnStatus
 import com.jeffarese.rexmobile.model.HostState
@@ -48,7 +47,7 @@ class WatchService : Service() {
         updates?.cancel()
         updates = scope.launch {
             model.hostStates.map { list -> summary(list.map { it.second }) }.distinctUntilChanged().collect { text ->
-                runCatching { NotificationManagerCompat.from(this@WatchService).notify(Notifier.WATCHING_ID, notifier.watching(text)) }
+                notifier.updateWatching(text)
             }
         }
         return START_STICKY

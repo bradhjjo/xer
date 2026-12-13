@@ -6,10 +6,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.HttpUrl
@@ -17,6 +21,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
 import java.net.URLEncoder
+import java.util.concurrent.TimeUnit.SECONDS
 
 /** Opens the chat feed of a pane. One feed per host and block is shared by whoever has it open. */
 class ChatFeeds internal constructor(
@@ -39,7 +44,17 @@ class ChatFeeds internal constructor(
     }
 
     private val entries = mutableMapOf<Key, Entry>()
+    private val networkChanges = MutableStateFlow(0L)
+    // Chatfeed sends a heartbeat every 15 s. Bound inactivity without timing out the whole stream
+    // or changing the timeouts for Rex connections and image requests.
+    private val sseHttp by lazy {
+        http.newBuilder().readTimeout(45, SECONDS).build()
+    }
     private val images by lazy { ChatImages(http) }
+
+    internal fun onNetworkChanged() {
+        networkChanges.update { it + 1 }
+    }
 
     internal fun imagesFor(host: HostConfig, blockId: String?): ChatImageSource? {
         val pane = paneEndpoint(host.chatFeedUrl, blockId) ?: return null
@@ -92,29 +107,38 @@ class ChatFeeds internal constructor(
         }
         val endpoint = pane.newBuilder().addPathSegment("chat").build()
         var timeline = ChatTimeline()
-        var backoff = 1_000L
-        while (true) {
-            val url = endpoint.newBuilder().apply {
-                timeline.cursor?.let { addQueryParameter("since", it) }
-            }.build()
-            val message = try {
-                readEvents(url) { events ->
-                    if (events.any { it is ChatEvent.Hello }) backoff = 1_000L
-                    timeline = timeline.reduce(events)
-                    entry.state.value = timeline.state.visibleHistory()
-                }
-                "The chat feed disconnected"
-            } catch (e: IOException) {
-                e.message ?: "The chat feed could not be reached"
+        // A network change interrupts both a blocked read and retry backoff. Finish cancelling
+        // the old read before reconnecting, so only one socket can advance this pane's cursor.
+        networkChanges.collectLatest {
+            val current = entry.state.value
+            if (current.status == ChatFeedStatus.Live) {
+                entry.state.value = current.copy(status = ChatFeedStatus.Connecting)
             }
-            entry.state.value = timeline.state.visibleHistory().copy(status = ChatFeedStatus.Offline(message))
-            delay(backoff)
-            backoff = (backoff * 2).coerceAtMost(15_000L)
+            var backoff = 1_000L
+            while (true) {
+                val url = endpoint.newBuilder().apply {
+                    timeline.cursor?.let { addQueryParameter("since", it) }
+                }.build()
+                val message = try {
+                    readEvents(url) { events ->
+                        if (events.any { it is ChatEvent.Hello }) backoff = 1_000L
+                        timeline = timeline.reduce(events)
+                        entry.state.value = timeline.state.visibleHistory()
+                    }
+                    "The chat feed disconnected"
+                } catch (e: IOException) {
+                    e.message ?: "The chat feed could not be reached"
+                }
+                currentCoroutineContext().ensureActive()
+                entry.state.value = timeline.state.visibleHistory().copy(status = ChatFeedStatus.Offline(message))
+                delay(backoff)
+                backoff = (backoff * 2).coerceAtMost(15_000L)
+            }
         }
     }
 
     private suspend fun readEvents(url: HttpUrl, onEvents: (List<ChatEvent>) -> Unit) = coroutineScope {
-        val call = http.newCall(Request.Builder().url(url).header("Accept", "text/event-stream").build())
+        val call = sseHttp.newCall(Request.Builder().url(url).header("Accept", "text/event-stream").build())
         val read = async(Dispatchers.IO) {
             call.execute().use { response ->
                 if (response.code == 403) throw IOException("The chat feed refused this phone: check its --allow-login")
@@ -129,12 +153,11 @@ class ChatFeeds internal constructor(
                 val buffer = CharArray(8_192)
                 while (isActive) {
                     val size = reader.read(buffer)
-                    if (size < 0) {
-                        parser.endOfStream()?.decode()?.let { onEvents(listOf(it)) }
-                        break
-                    }
-                    val events = parser.feed(buffer, size).mapNotNull { it.decode() }
+                    val events = if (size < 0) listOfNotNull(parser.endOfStream()?.decode())
+                    else parser.feed(buffer, size).mapNotNull { it.decode() }
+                    ensureActive()
                     if (events.isNotEmpty()) onEvents(events)
+                    if (size < 0) break
                 }
             }
         }

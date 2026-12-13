@@ -15,11 +15,13 @@ internal class ChatPasteStep(
         matches(input, before, markerFloor)
 }
 
+internal enum class ChatSendProgress { PASTING, PASTED, SUBMITTING, SUBMITTED }
+
 /** Run on the emulator thread, inside one ordered input queue item. The read throws if unsafe. */
 internal suspend fun sendChatSequence(
     steps: List<ChatPasteStep>,
     read: (allowPasted: Boolean) -> String?,
-    onPaste: (acknowledged: Boolean) -> Unit,
+    onProgress: (ChatSendProgress) -> Unit,
     paste: suspend (String) -> Unit,
     enter: suspend () -> Unit,
     confirmationMs: Long = 7_000,
@@ -34,9 +36,9 @@ internal suspend fun sendChatSequence(
             if (live != before || !verify(live)) unverified()
             visibleMarkerFloor() ?: unverified()
         }
-        onPaste(false)
+        onProgress(ChatSendProgress.PASTING)
         paste(step.text)
-        onPaste(true)
+        onProgress(ChatSendProgress.PASTED)
         val seen = withTimeoutOrNull(confirmationMs) {
             var input = read(true)
             while (!step.visibleIn(input, before, markerFloor)) {
@@ -51,5 +53,7 @@ internal suspend fun sendChatSequence(
         before = latest
     }
     // No dispatcher hop or suspension between the final live read and sending the Enter RPC.
+    onProgress(ChatSendProgress.SUBMITTING)
     enter()
+    onProgress(ChatSendProgress.SUBMITTED)
 }

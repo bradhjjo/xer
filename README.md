@@ -40,6 +40,25 @@ SHA-256 for the certificate:
 
 More Macs go in the same way from Hosts (**+**, then **Scan pairing code** or an address).
 
+### Optional: connect a chat feed
+
+Follow the [chat feed install guide](desktop/chatfeed/README.md) on the Linux desktop running Rex and
+your agents. Publish the feed to your tailnet with Tailscale Serve. In xer, edit that Rex host under
+**Hosts** and paste the HTTPS URL from Serve into **Chat feed address**. Terminal access does not
+require a chat feed.
+
+## Chat and subscription usage
+
+In a Claude Code, Codex, or Pi pane, switch to **Chat view** from the toolbar or command palette to
+read the conversation, expand tool details, and view images recorded in the session. Send messages
+through the pane, or switch back to **Terminal view** for the full terminal. The composer can attach
+photos from the camera or photo picker and files from the Android document picker. Attachments need
+Rex API revision 23; xer uploads them to the Rex host and pastes their paths into the pane.
+
+With a chat feed configured, **Settings → Usage** shows account limits and which agents use each
+account. It shows available 5-hour and weekly limits for Claude Code and ChatGPT, including ChatGPT
+sign-ins from Codex, Pi, and OMP, plus Antigravity quota status from local logs.
+
 ## On a phone, the agents come first
 
 A phone is a poor place to type into a terminal and a good place to keep an eye on work. Home
@@ -233,9 +252,16 @@ The claims above come from tests that run against a real Rex server, not a mock:
   silicon Mac, `librexterm.so` for x86_64 Linux (`HOST_ONLY=1 scripts/build-libghostty.sh` rebuilds it).
 
 ```sh
-./gradlew :app:testDebugUnitTest                                              # unit tests
+./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --continue # Android CI checks
 REX_LIVE_HOST=<your-host>.ts.net ./gradlew :app:testDebugUnitTest --rerun     # plus the live ones
-scripts/bench-engine.sh                                                       # engine benchmarks on the emulator
+scripts/bench-engine.sh                                                     # engine benchmarks on the emulator
+```
+
+The desktop chat feed has its own Python tests. Install `Pillow>=10.1` in your Python environment
+to exercise thumbnail generation as CI does; the tests can also run without Pillow.
+
+```sh
+(cd desktop/chatfeed && python3 -m unittest discover -v)
 ```
 
 ## What it doesn't do yet
@@ -290,8 +316,8 @@ Without it, both are signed with the debug key, so they still install.
 
 Copyright 2026 Jeff Arese. xer's own code is under the [Apache License 2.0](LICENSE);
 [`terminal/NOTICE.md`](terminal/NOTICE.md) lists what it builds on and their licenses.
-[PRIVACY.md](PRIVACY.md) says what the app sends where (only to your own servers, and Google's code
-scanner if you scan a pairing code), and [SECURITY.md](SECURITY.md) how to report a security problem.
+[PRIVACY.md](PRIVACY.md) explains where the app sends data, including optional features, and
+[SECURITY.md](SECURITY.md) explains how to report a security problem.
 
 xer is unofficial: it isn't affiliated with or endorsed by Superlogical, and uses Rex's public API.
 Rex belongs to Superlogical, and each program's logo to its owner. Jujutsu's logo is copyright 2025

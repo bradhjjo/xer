@@ -575,7 +575,7 @@ internal fun TerminalScreen(
                 overlay,
                 // Only something on its way gets the dots: nothing will come of a closed pane, or a tab with no terminal.
                 spinning = !noTerminal && streamState != StreamState.ENDED && streamState != StreamState.FAILED,
-                action = if (streamState == StreamState.FAILED && terminal != null) "Retry" to {
+                action = if (streamState == StreamState.FAILED) "Retry" to {
                     conn.ensureAlive(force = true)
                     terminal.reconnectNow()
                 } else null,
@@ -623,11 +623,12 @@ internal fun TerminalScreen(
                     chatShown, chatPane.modeBounds, fromOverview = paneSwitch.overviewCover?.preview?.chat != null,
                     composer = {
                         if (placement.hasComposerSlot) {
-                            ChatBottom(chatPane, chatInput, chatShown && active,
+                            ChatBottom(chatPane, chatInput, chatShown && acceptsInput,
                                 composerCovered = placement.composerCovered(info.value.prompt),
                                 working = working, screen = info.value,
                                 picker = claudePicker.takeIf { chat.agent?.let { it == "claude" } ?: isClaude },
-                                pickerEnabled = waiting == null && !catchingUp && chatInput.canStop(info.value))
+                                pickerEnabled = waiting == null && !catchingUp && chatInput.canStop(info.value),
+                                onReviewTerminal = switchChat)
                         } else {
                             Spacer(Modifier.navigationBarsPadding().onSizeChanged { chatPane.preview.composerHeight = it.height })
                         }

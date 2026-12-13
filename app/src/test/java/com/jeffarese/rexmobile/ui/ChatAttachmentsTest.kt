@@ -4,6 +4,8 @@ import android.net.Uri
 import android.os.Looper
 import com.jeffarese.rexmobile.rex.UploadedChatFile
 import com.jeffarese.rexmobile.terminal.ChatPasteStep
+import com.jeffarese.rexmobile.terminal.ChatSendProgress
+import kotlinx.coroutines.CancellationException
 import com.jeffarese.rexmobile.terminal.sendChatSequence
 import com.jeffarese.rexmobile.terminal.ScreenInfo
 import com.jeffarese.rexmobile.terminal.ScreenPrompt
@@ -82,10 +84,10 @@ class ChatAttachmentsTest {
         val state = ChatAttachmentDraft().apply { add(file()) }
         val pane = PaneChatState().apply { draft = "retry me" }
         val calls = mutableListOf<String>()
-        state.send(pane, check = { null }) { _, text, onPaste ->
+        state.send(pane, check = { null }) { _, text, onProgress ->
             suspend fun upload(): List<UploadedChatFile> { calls += "upload"; throw IOException("Upload failed.") }
             val steps = chatPasteSteps(upload(), text, "claude")
-            sendChatSequence(steps, { "" }, onPaste, { calls += "paste" }, { calls += "enter" })
+            sendChatSequence(steps, { "" }, onProgress, { calls += "paste" }, { calls += "enter" })
         }
         assertEquals(listOf("upload"), calls)
         assertEquals("Upload failed.", pane.error)
@@ -110,8 +112,8 @@ class ChatAttachmentsTest {
     @Test fun textOnlyPasteFailureKeepsDraft() = runBlocking {
         val state = ChatAttachmentDraft()
         val pane = PaneChatState().apply { draft = "retry me" }
-        state.send(pane, check = { null }) { _, text, onPaste ->
-            sendChatSequence(chatPasteSteps(emptyList(), text, "claude"), { "" }, onPaste,
+        state.send(pane, check = { null }) { _, text, onProgress ->
+            sendChatSequence(chatPasteSteps(emptyList(), text, "claude"), { "" }, onProgress,
                 { throw IOException("Paste failed.") }, { fail("must not Enter") })
         }
         assertTrue(pane.error!!.contains("may have been pasted"))
@@ -122,14 +124,78 @@ class ChatAttachmentsTest {
         val state = ChatAttachmentDraft().apply { add(file()) }
         val pane = PaneChatState().apply { draft = "retry me" }
         val files = state.files
-        state.send(pane, check = { null }) { _, text, onPaste ->
-            sendChatSequence(chatPasteSteps(emptyList(), text, "claude"), { if (it) text else "" }, onPaste,
+        state.send(pane, check = { null }) { _, text, onProgress ->
+            sendChatSequence(chatPasteSteps(emptyList(), text, "claude"), { if (it) text else "" }, onProgress,
                 {}, { throw IOException("Enter not acknowledged.") })
         }
         assertTrue(pane.error!!.contains("Enter not acknowledged."))
-        assertTrue(pane.error!!.contains("was pasted"))
         assertEquals("retry me", pane.draft)
         assertSame(files, state.files)
+
+        // Enter may have reached the agent and cleared its input even though its reply was lost.
+        state.send(pane, check = { null }) { _, _, _ -> fail("must not retry an unconfirmed submission") }
+        assertEquals("retry me", pane.draft)
+        assertSame(files, state.files)
+        assertTrue(state.submissionUnconfirmed)
+
+        state.allowSendingAgain()
+        assertTrue(state.send(pane, check = { null }) { queuedFiles, text, _ ->
+            assertSame(files, queuedFiles)
+            assertEquals("retry me", text)
+        })
+        assertEquals("", pane.draft)
+        assertTrue(state.files.isEmpty())
+    }
+
+    @Test fun acknowledgedSendClearsDraftEvenIfComposerIsCancelledBeforeResuming() = runBlocking {
+        val pane = PaneChatState().apply { draft = "sent" }
+        pane.attachments.add(file())
+        try {
+            pane.attachments.send(pane, check = { null }) { _, _, progress ->
+                progress(ChatSendProgress.SUBMITTING)
+                progress(ChatSendProgress.SUBMITTED)
+                throw CancellationException("Switched panes")
+            }
+            fail("must propagate cancellation")
+        } catch (_: CancellationException) {
+            assertNull(pane.error)
+            assertEquals("", pane.draft)
+            assertTrue(pane.attachments.files.isEmpty())
+            assertFalse(pane.attachments.submissionUnconfirmed)
+        }
+    }
+
+    @Test fun confirmedCommandUpdatesPickerOnceEvenWhenSwitchingPanes() = runBlocking {
+        val pane = PaneChatState().apply { draft = "keep me" }
+        var updates = 0
+        try {
+            pane.attachments.send(pane, check = { null }, command = "/model sonnet",
+                onSubmitted = { updates++ }) { _, _, progress ->
+                progress(ChatSendProgress.SUBMITTING)
+                progress(ChatSendProgress.SUBMITTED)
+                throw CancellationException("Switched panes")
+            }
+            fail("must propagate cancellation")
+        } catch (_: CancellationException) {
+            assertEquals(1, updates)
+            assertEquals("keep me", pane.draft)
+        }
+    }
+
+    @Test fun unconfirmedCommandBlocksFurtherSendsWithoutEatingTheUsersDraft() = runBlocking {
+        val pane = PaneChatState().apply { draft = "unsent draft" }
+        val attachment = file()
+        pane.attachments.add(attachment)
+        pane.attachments.send(pane, check = { null }, command = "/model sonnet") { files, command, progress ->
+            assertTrue(files.isEmpty())
+            assertEquals("/model sonnet", command)
+            progress(ChatSendProgress.SUBMITTING)
+            throw IOException("Reply lost")
+        }
+        assertTrue(pane.attachments.submissionUnconfirmed)
+        assertFalse(pane.attachments.send(pane, check = { null }) { _, _, _ -> fail("must not send") })
+        assertEquals("unsent draft", pane.draft)
+        assertEquals(listOf(attachment), pane.attachments.files)
     }
 
     private fun failedSequence(read: (Int) -> String, paste: (Int) -> Unit = {}, errorText: String, pastes: Int) = runBlocking {
@@ -139,9 +205,9 @@ class ChatAttachmentsTest {
         var pasteCalls = 0
         var reads = 0
         var enters = 0
-        state.send(pane, check = { null }) { _, text, onPaste ->
+        state.send(pane, check = { null }) { _, text, onProgress ->
             val steps = chatPasteSteps(listOf(UploadedChatFile("/home/test/sample.png", true)), text, "claude")
-            sendChatSequence(steps, { allowPasted -> if (allowPasted) read(++reads) else "" }, onPaste,
+            sendChatSequence(steps, { allowPasted -> if (allowPasted) read(++reads) else "" }, onProgress,
                 { paste(++pasteCalls) }, { enters++ }, confirmationMs = 100)
         }
         assertEquals(pastes, pasteCalls)

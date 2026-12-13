@@ -54,7 +54,7 @@ internal fun ThemesPage(model: AppModel, onBack: () -> Unit) {
     val (dark, light) = remember { model.themes.all.partition { it.dark } }
     fun choose(theme: RexTheme?) {
         val isDark = theme?.dark ?: true
-        if (isDark) settings.themeDark.value = theme?.id ?: Themes.DEFAULT else settings.themeLight.value = theme!!.id
+        if (isDark) settings.themeDark.value = theme?.id ?: Themes.DEFAULT else settings.themeLight.value = theme.id
         if (appearance != Appearance.SYSTEM) settings.appearance.value = if (isDark) Appearance.DARK else Appearance.LIGHT
     }
     SubPage("Theme", onBack) {

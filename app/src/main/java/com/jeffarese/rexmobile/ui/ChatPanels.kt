@@ -20,6 +20,7 @@ internal fun ChatBottom(
     screen: ScreenInfo,
     picker: ClaudePickerState?,
     pickerEnabled: Boolean,
+    onReviewTerminal: () -> Unit,
 ) {
     val preview = ChatComposerPreview(enabled && !composerCovered, working, input.stopEnabled(screen, working),
         composerCovered = composerCovered, screen.claudeSuggestion.takeIf { !working }, picker, pickerEnabled, input.isClaude)
@@ -29,7 +30,8 @@ internal fun ChatBottom(
         .then(if (composerCovered) Modifier.background(ChatLook.panel) else Modifier)) {
         Box(if (composerCovered) Modifier.alpha(0f).clearAndSetSemantics { } else Modifier) {
             ChatComposer(pane, preview.enabled, working, preview.stopEnabled, input::stop, input,
-                suggestion = preview.suggestion, picker = picker, pickerEnabled = pickerEnabled)
+                suggestion = preview.suggestion, picker = picker, pickerEnabled = pickerEnabled,
+                onReviewTerminal = onReviewTerminal)
         }
     }
 }

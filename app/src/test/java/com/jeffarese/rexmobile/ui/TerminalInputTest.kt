@@ -129,6 +129,10 @@ class TerminalInputTest {
             listOf("https://github.com/acme/app/pull/12", "https://example.com/a", "https://example.com/docs"),
             findLinks(lines, columns = 80),
         )
+        assertEquals(
+            listOf("https://github.com/acme/app/pull/12", "https://example.com/a"),
+            findLinks(lines, columns = 80, max = 2),
+        )
     }
 
     @Test

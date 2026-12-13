@@ -1,5 +1,6 @@
 package com.jeffarese.rexmobile.model
 
+import android.Manifest
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
@@ -143,12 +144,13 @@ class AppModelTest {
 
     @Test
     fun watchingKeepsTheHostsConnectedAndNotifiesWhileAway() {
+        shadowOf(context as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         model.settings.watchInBackground.value = true
         model.settings.stayConnectedSeconds.value = 0
         model.onForeground()
         val host = host()
         waitFor("online") { host.state.value.status == ConnStatus.ONLINE }
-        val started = shadowOf(context as Application).nextStartedService
+        val started = shadowOf(context).nextStartedService
         assertEquals(WatchService::class.java.name, started?.component?.className)
 
         model.onBackground()
@@ -192,6 +194,7 @@ class AppModelTest {
 
     @Test
     fun withoutWatchingLeavingClosesTheConnectionsAndNothingIsNotified() {
+        shadowOf(context as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         model.settings.stayConnectedSeconds.value = 0
         model.onForeground()
         val host = host()

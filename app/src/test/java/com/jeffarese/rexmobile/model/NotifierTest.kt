@@ -1,9 +1,10 @@
 package com.jeffarese.rexmobile.model
 
+import android.Manifest
+import android.app.Application
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.content.Context
 import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.test.core.app.ApplicationProvider
@@ -15,6 +16,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -26,7 +28,7 @@ import java.time.Duration
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class NotifierTest {
-    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val context = ApplicationProvider.getApplicationContext<Application>()
     private val system = context.getSystemService(NotificationManager::class.java)
     private var now = 1_000_000L
 
@@ -38,6 +40,29 @@ class NotifierTest {
 
     /** Posted without a sound or pop-up of its own, as NotificationCompat silences one. */
     private val Notification.quiet get() = group == NotificationCompat.GROUP_KEY_SILENT
+
+    @Before
+    fun grantNotificationPermission() {
+        shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    @Test
+    fun notificationPostsAreSkippedUntilPermissionIsGranted() {
+        val notifier = notifier()
+        val alert = alert("b1", Alert.Kind.BLOCKED)
+        shadowOf(context).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+
+        notifier.post(alert, "mac")
+        notifier.updated("1.2.3")
+        notifier.updateWatching("1 host connected")
+        assertEquals(0, shadowOf(system).size())
+
+        grantNotificationPermission()
+        notifier.post(alert, "mac")
+        notifier.updated("1.2.3")
+        notifier.updateWatching("1 host connected")
+        assertEquals(3, shadowOf(system).size())
+    }
 
     @Test
     fun eachKindHasAChannelOfItsOwn() {

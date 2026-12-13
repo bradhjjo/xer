@@ -108,6 +108,35 @@ class InputPanelTest {
     }
 
     @Test
+    fun switchingPanesDismissesCommandConfirmationAndKeepsEachDraft() {
+        val model = ApplicationProvider.getApplicationContext<RexMobileApp>().model
+        model.settings.claudeStripShown.value = true
+        val info = mutableStateOf(ScreenInfo())
+        val block = mutableStateOf("first")
+        val controls = TerminalControls(sink, StickyModifiers())
+        rule.setContent {
+            RexTheme {
+                InputPanel(block.value, model, controls, info, isClaude = true, working = false,
+                    directTyping = false, hint = "Message Claude…", onPaste = {}, onToggleTyping = {})
+            }
+        }
+        rule.onNodeWithContentDescription("Message").performTextInput("/exi")
+        rule.onNodeWithText("/exit").performClick()
+        rule.onNodeWithText("Quit Claude?").assertIsDisplayed()
+
+        rule.runOnIdle { block.value = "second" }
+        rule.onNodeWithText("Quit Claude?").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Message").performTextInput("second draft")
+        rule.runOnIdle { block.value = "first" }
+        rule.onNodeWithText("Quit Claude?").assertDoesNotExist()
+        rule.runOnIdle {
+            assertEquals("/exi", model.drafts["first"])
+            assertEquals("second draft", model.drafts["second"])
+            assertTrue(sent.isEmpty())
+        }
+    }
+
+    @Test
     fun slashCommandsThatSendWaitForTheMenu() {
         val model = ApplicationProvider.getApplicationContext<RexMobileApp>().model
         model.settings.claudeStripShown.value = true

@@ -137,6 +137,8 @@ internal class ChatTimeline private constructor(
                 synced = true
             }
             is ChatEvent.Unsupported -> {
+                reset(generation)
+                seq = null
                 agent = null
                 status = ChatFeedStatus.Unsupported(event.reason)
             }

@@ -49,7 +49,8 @@ fun findLinks(lines: List<String>, columns: Int, max: Int = 10): List<String> {
             trimLink(url).let { found -= it; found += it }
         }
     }
-    return found.reversed().take(max)
+    // LinkedHashSet.reversed() resolves to a platform method on newer SDKs (API 35+).
+    return found.toList().asReversed().take(max)
 }
 
 private val INDENT = charArrayOf(' ', '\t', '│', '⎿')

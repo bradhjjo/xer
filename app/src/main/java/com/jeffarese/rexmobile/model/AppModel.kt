@@ -553,6 +553,7 @@ class AppModel(
     private fun onNetworkChanged(now: String) {
         val away = !foreground
         if (away && !settings.watchInBackground.value) return
+        chatFeeds.onNetworkChanged()
         val retried = if (away) emptyList() else terminals.values.filter { !it.paused && it.streamState.value != StreamState.LIVE }
         retried.forEach { it.reconnectNow() }
         val hosts = checkHosts { host -> terminals.values.filter { it.host === host && !it.paused } }

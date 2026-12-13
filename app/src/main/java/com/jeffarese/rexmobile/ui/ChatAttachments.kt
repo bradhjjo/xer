@@ -70,6 +70,7 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import androidx.core.content.FileProvider
 import com.jeffarese.rexmobile.rex.TerminalUploadFile
+import com.jeffarese.rexmobile.terminal.ChatSendProgress
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -127,10 +128,22 @@ internal class ChatAttachmentDraft {
         private set
     var uploading by mutableStateOf(false)
         private set
+    // Input may already be empty because the agent accepted Enter before its reply was lost.
+    var submissionUnconfirmed by mutableStateOf(false)
+        private set
     var picking by mutableStateOf(false)
     var menu by mutableStateOf(false)
     var pendingCamera: File? = null
-    var job: Job? = null
+    private var job: Job? = null
+
+    fun allowSendingAgain() {
+        submissionUnconfirmed = false
+    }
+
+    fun launchSend(scope: CoroutineScope, send: suspend () -> Unit) {
+        if (submissionUnconfirmed || job?.isActive == true) return
+        job = scope.launch { send() }
+    }
 
     fun add(attachment: ChatAttachment): String? {
         val problem = attachmentLimitProblem(files.size, attachment.size, attachment.name)
@@ -160,33 +173,58 @@ internal class ChatAttachmentDraft {
     suspend fun send(
         pane: PaneChatState,
         check: () -> String?,
-        uploadAndSend: suspend (List<ChatAttachment>, String, (Boolean) -> Unit) -> Unit,
-    ) {
-        if (uploading || picking || (files.isEmpty() && pane.draft.isBlank())) return
+        command: String? = null,
+        onSubmitted: () -> Unit = {},
+        uploadAndSend: suspend (List<ChatAttachment>, String, (ChatSendProgress) -> Unit) -> Unit,
+    ): Boolean {
+        if (uploading || picking || submissionUnconfirmed || (command == null && files.isEmpty() && pane.draft.isBlank())) return false
         pane.error = check()
-        if (pane.error != null) return
+        if (pane.error != null) return false
         uploading = true
         var pasteAcknowledged: Boolean? = null
+        var progress: ChatSendProgress? = null
+        var submitted = false
+        fun finish() {
+            submitted = true
+            if (command == null) {
+                clearFiles()
+                pane.draft = ""
+            }
+        }
         try {
-            uploadAndSend(files, pane.draft) { acknowledged ->
-                if (pasteAcknowledged != true) pasteAcknowledged = acknowledged
+            uploadAndSend(if (command == null) files else emptyList(), command ?: pane.draft) {
+                progress = it
+                when (it) {
+                    ChatSendProgress.PASTING -> if (pasteAcknowledged == null) pasteAcknowledged = false
+                    ChatSendProgress.PASTED -> pasteAcknowledged = true
+                    else -> Unit
+                }
             }
-            clearFiles()
-            pane.draft = ""
+            finish()
+            return true
         } catch (e: Exception) {
-            val error = when (e) {
-                is TimeoutCancellationException -> "The send timed out."
-                is CancellationException -> "Chat send cancelled."
-                else -> e.message ?: "Couldn’t send the message."
-            }
-            pane.error = error + when (pasteAcknowledged) {
-                true -> " Some or all of the message was pasted. Check Terminal view before retrying."
-                false -> " The message may have been pasted. Check Terminal view before retrying."
-                null -> ""
+            if (progress == ChatSendProgress.SUBMITTED) {
+                // The ACK can arrive just before the composer scope is cancelled on a pane switch.
+                finish()
+            } else {
+                submissionUnconfirmed = progress == ChatSendProgress.SUBMITTING
+                val error = when (e) {
+                    is TimeoutCancellationException -> if (command == null) "The send timed out." else "The command timed out."
+                    is CancellationException -> "Chat send cancelled."
+                    else -> e.message ?: if (command == null) "Couldn’t send the message." else "Couldn’t send the command."
+                }
+                pane.error = error + when {
+                    submissionUnconfirmed -> ""
+                    pasteAcknowledged == true -> " Some or all of the message was pasted. Check Terminal view before retrying."
+                    pasteAcknowledged == false -> " The message may have been pasted. Check Terminal view before retrying."
+                    else -> ""
+                }
             }
             if (e is CancellationException && e !is TimeoutCancellationException) throw e
+            return progress == ChatSendProgress.SUBMITTED
         } finally {
             uploading = false
+            if (submitted) onSubmitted()
         }
     }
 }

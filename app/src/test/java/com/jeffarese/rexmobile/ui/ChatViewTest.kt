@@ -51,6 +51,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -1245,6 +1246,50 @@ class ChatViewTest {
         rule.onNodeWithText("Deny").assertIsNotEnabled()
         assertEquals(2, events.size)
 
+    }
+
+    @Test
+    fun unconfirmedChatSendNeedsReviewEvenAfterTheDesktopInputClears() = withTerminal(agent = "codex") { fixture ->
+        fun drawEditor(content: String) {
+            val frame = "\u001b[2J\u001b[H\u001b[1m›\u001b[0m $content\r\n\r\n  ? for shortcuts\u001b[1;3H\u001b[?25h"
+            fixture.rex.datas.last().output(frame.toByteArray())
+        }
+        val enterReply = java.util.concurrent.CompletableFuture<kotlinx.serialization.json.JsonElement>()
+        val events = recordInput(fixture, echo = ::drawEditor, enterReply = enterReply)
+        val placeholder = "\u001b[2mAsk Codex to do anything\u001b[0m"
+        drawEditor(placeholder)
+        waitUntil { fixture.terminal.session.emulator?.let(ScreenReader::codexChatInput) == "" }
+        fun openChat() {
+            rule.onNodeWithContentDescription("More").performClick()
+            rule.onNodeWithText("Chat view").performClick()
+        }
+        openChat()
+        rule.onNodeWithContentDescription("Chat message").performTextInput("Send only once")
+        val send = rule.onNodeWithContentDescription("Send chat message")
+        val click = send.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+        rule.runOnIdle { click(); click() }
+        waitUntil { events.size >= 2 }
+        send.assertIsNotEnabled()
+        rule.onNodeWithText("Sending…").assertIsDisplayed()
+
+        drawEditor(placeholder)
+        waitUntil { fixture.terminal.session.emulator?.let(ScreenReader::codexChatInput) == "" }
+        enterReply.completeExceptionally(java.io.IOException("Lost Enter reply"))
+        val warning = rule.onNodeWithText("Couldn’t confirm delivery.", substring = true)
+        waitUntil { warning.isDisplayed() }
+        warning.assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, androidx.compose.ui.semantics.LiveRegionMode.Polite))
+        send.assertIsNotEnabled()
+        rule.onNodeWithText("Send only once").assertIsDisplayed()
+
+        rule.onNodeWithText("Review in Terminal view").performClick()
+        openChat()
+        warning.assertIsDisplayed()
+        send.assertIsNotEnabled()
+        rule.onNodeWithText("I checked — enable sending").performClick()
+        warning.assertDoesNotExist()
+        send.assertIsEnabled()
+        rule.onNodeWithText("Send only once").assertIsDisplayed()
+        assertEquals(listOf("paste:Send only once", "press:${RemoteKey.ENTER.key}"), events.toList())
     }
 
     @Test

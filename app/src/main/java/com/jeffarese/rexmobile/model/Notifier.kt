@@ -1,16 +1,20 @@
 package com.jeffarese.rexmobile.model
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.core.os.bundleOf
 import com.jeffarese.rexmobile.AnswerReceiver
 import com.jeffarese.rexmobile.MainActivity
@@ -107,7 +111,7 @@ class Notifier(private val context: Context, now: () -> Long = SystemClock::elap
             offered(prompt).forEach { builder.addAction(answerAction(prompt, it, alert.title, hostLabel)) }
             builder.addExtras(bundleOf(EXTRA_SEEN_AT to prompt.seenAt))
         }
-        runCatching { manager.notify(alert.blockId, ALERT_ID, builder.build()) }
+        publish(ALERT_ID, alert.blockId) { builder.build() }
     }
 
     /** Say [tap]'s answer is on its way, in place of the buttons, so a second tap can't send another. */
@@ -152,7 +156,7 @@ class Notifier(private val context: Context, now: () -> Long = SystemClock::elap
             .setContentIntent(openPane(p.hostId, p.sessionId, p.blockId))
             .addExtras(bundleOf(EXTRA_SEEN_AT to p.seenAt))
             .build()
-        runCatching { manager.notify(p.blockId, ALERT_ID, notification) }
+        publish(ALERT_ID, p.blockId) { notification }
     }
 
     /** Whether the pane's notification is still the one that offered [p], or what an answer to it made of it. */
@@ -169,6 +173,9 @@ class Notifier(private val context: Context, now: () -> Long = SystemClock::elap
         pacer.forgetAll()
         manager.activeNotifications.filter { it.id == ALERT_ID }.forEach { manager.cancel(it.tag, it.id) }
     }
+
+    /** Refreshes the ongoing notification; foreground promotion itself doesn't require permission. */
+    fun updateWatching(text: String) = publish(WATCHING_ID) { watching(text) }
 
     /** What [WatchService] shows while it runs, with a button to stop watching. */
     fun watching(text: String): Notification =
@@ -212,7 +219,15 @@ class Notifier(private val context: Context, now: () -> Long = SystemClock::elap
                 ),
             )
             .build()
-        runCatching { manager.notify(UPDATED_ID, notification) }
+        publish(UPDATED_ID) { notification }
+    }
+
+    private inline fun publish(id: Int, tag: String? = null, notification: () -> Notification) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        // Permission can still be revoked between this check and the call into Android.
+        runCatching { manager.notify(tag, id, notification()) }
     }
 
     private fun openPane(hostId: String, sessionId: String, blockId: String): PendingIntent =

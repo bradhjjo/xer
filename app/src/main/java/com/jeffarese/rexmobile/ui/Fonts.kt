@@ -31,15 +31,15 @@ object RexFonts {
     private val SYMBOLS = intArrayOf(R.font.noto_sans_symbols2, R.font.noto_sans_symbols, R.font.noto_sans_math)
 
     @Volatile private var app: Context? = null
-    /** The shared font files, loaded on first use. */
-    private val files by lazy { if (Build.VERSION.SDK_INT >= 29) app?.resources?.let(::Files) else null }
     private val d2coding by lazy {
         loadTerminal(TerminalFont.D2CODING, R.font.d2coding_regular, R.font.d2coding_bold)
     }
     private val jetendard by lazy {
         loadTerminal(TerminalFont.JETENDARD, R.font.jetendard_regular, R.font.jetendard_bold)
     }
-    private val mono by lazy { build { mono() } }
+    private val mono by lazy {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) CustomFonts.mono() else null
+    }
 
     data class TerminalTypefaces(val regular: Typeface, val bold: Typeface?)
 
@@ -86,16 +86,27 @@ object RexFonts {
 
     private fun plain(id: Int): Typeface? = app?.let { ctx -> runCatching { ResourcesCompat.getFont(ctx, id) }.getOrNull() }
 
-    private fun loadTerminal(choice: TerminalFont, regular: Int, bold: Int): TerminalTypefaces =
-        build { terminal(choice, regular, bold) } ?: TerminalTypefaces(plain(regular) ?: Typeface.MONOSPACE, plain(bold))
+    private fun loadTerminal(choice: TerminalFont, regular: Int, bold: Int): TerminalTypefaces {
+        val custom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) CustomFonts.terminal(choice, regular, bold) else null
+        return custom ?: TerminalTypefaces(plain(regular) ?: Typeface.MONOSPACE, plain(bold))
+    }
 
-    private fun <T> build(typeface: Files.() -> T): T? {
-        if (Build.VERSION.SDK_INT < 29) return null
-        // Throwable: some environments, such as unit tests, can't load fonts at all.
-        return try {
-            files?.typeface()
-        } catch (e: Throwable) {
-            null
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private object CustomFonts {
+        private val files by lazy { app?.resources?.let(::Files) }
+
+        fun terminal(choice: TerminalFont, regular: Int, bold: Int): TerminalTypefaces? =
+            build { terminal(choice, regular, bold) }
+
+        fun mono(): Typeface? = build { mono() }
+
+        private fun <T> build(typeface: Files.() -> T): T? {
+            // Throwable: some environments, such as unit tests, can't load fonts at all.
+            return try {
+                files?.typeface()
+            } catch (e: Throwable) {
+                null
+            }
         }
     }
 

@@ -301,9 +301,11 @@ def http_json(url, headers):
 
 
 def fetch_error(error, agent):
-    # Never pass upstream bodies on: they may echo credential material.
-    if isinstance(error, urllib.error.HTTPError) and error.code in (401, 403):
-        return f"Sign-in expired. Open {agent} with this account to renew it."
+    if isinstance(error, urllib.error.HTTPError):
+        # Close without reading: upstream bodies may echo credential material.
+        error.close()
+        if error.code in (401, 403):
+            return f"Sign-in expired. Open {agent} with this account to renew it."
     return "Usage unavailable for this account."
 
 

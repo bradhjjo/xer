@@ -613,7 +613,7 @@ class RemoteTerminal(
      */
     private fun restoreHistory(decoder: SnapshotDecoder) {
         // Until the history is all there, or the rest of it can't be read and what came stays.
-        while (session.restoreHistory(decoder, Int.MAX_VALUE) >= 0) Unit
+        while (session.restoreHistory(decoder, Int.MAX_VALUE) >= 0) { /* Drain all pages. */ }
         decoder.close()
         snapshot = null
         compressWhenQuiet()
@@ -1096,14 +1096,14 @@ class RemoteTerminal(
     }
 
     internal suspend fun sendChat(
-        steps: List<ChatPasteStep>, read: (Boolean) -> String?, onPaste: (Boolean) -> Unit,
+        steps: List<ChatPasteStep>, read: (Boolean) -> String?, onProgress: (ChatSendProgress) -> Unit,
     ) {
         wheel.stopWheel()
         val settled = CompletableDeferred<Unit>()
         val markerFloor = {
             session.emulator?.let(ScreenReader::claudeComposerMarkerFloor)
         }
-        if (!inputPump.isActive || !input.offer(InputQueue.Item.Chat(steps, read, onPaste, settled, markerFloor))) {
+        if (!inputPump.isActive || !input.offer(InputQueue.Item.Chat(steps, read, onProgress, settled, markerFloor))) {
             throw java.io.IOException("The pane isn’t ready.")
         }
         try {

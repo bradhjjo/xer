@@ -1,5 +1,7 @@
 package com.jeffarese.rexmobile
 
+import android.Manifest
+import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
@@ -43,7 +45,8 @@ class AnswerReceiverTest {
         block("b1").screen = vt("claude-permission-bash-staged")
     }
     // An empty saved list, so the store doesn't seed this build's preset hosts beside the fake one.
-    private val context: Context = ApplicationProvider.getApplicationContext<Context>().also {
+    private val context: Context = ApplicationProvider.getApplicationContext<Application>().also {
+        shadowOf(it).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         it.getSharedPreferences("hosts", Context.MODE_PRIVATE).edit().putString("list", "[]").commit()
     }
     private val model = AppModel(context, rex)

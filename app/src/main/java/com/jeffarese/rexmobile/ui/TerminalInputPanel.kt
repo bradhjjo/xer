@@ -119,7 +119,7 @@ internal fun InputPanel(
     // A command that ends the conversation, or Claude itself, waiting for the user to confirm it, and
     // whether it was picked from what the box suggested, which empties the box once it is sent. One
     // picked from every command leaves a message being written where it is.
-    var confirming by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var confirming by remember(blockId) { mutableStateOf<Pair<String, Boolean>?>(null) }
     val stripShown by model.settings.claudeStripShown.flow.collectOnMain()
     val stripItems by model.settings.stripItems.flow.collectOnMain()
     val strip = remember(stripItems) { stripItems?.filter { it in STRIP_IDS } ?: DEFAULT_STRIP }
@@ -157,7 +157,7 @@ internal fun InputPanel(
                         allCommands = false
                         pick(s)
                     })
-                    if (suggestionsOver && suggestions != null) {
+                    if (suggestionsOver) {
                         Column(Modifier.fillMaxWidth().background(Rex.surface)) {
                             HorizontalDivider(thickness = 0.5.dp, color = Rex.divider)
                             SlashSuggestions(suggestions, sendEnabled = sendEnabled, expanded = commandsShown, onExpand = toggleCommands, onPick = ::pick)

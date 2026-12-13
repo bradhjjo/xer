@@ -1,5 +1,6 @@
 package com.jeffarese.rexmobile
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
@@ -100,6 +101,9 @@ class MainActivity : ComponentActivity() {
         openTerminalPalette = open
     }
 
+    // This is the public Window.Callback override. AndroidX Core restricts its own override,
+    // but unhandled events still need its normal key dispatch (including on API 26–27).
+    @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val open = openTerminalPalette
         if (open != null && event.keyCode == KeyEvent.KEYCODE_P && event.isShiftPressed &&

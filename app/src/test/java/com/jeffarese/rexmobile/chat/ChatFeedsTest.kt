@@ -23,6 +23,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit.MILLISECONDS
 import java.util.concurrent.TimeUnit.SECONDS
 
 class ChatFeedsTest {
@@ -119,6 +120,164 @@ class ChatFeedsTest {
                 assertNotSame(reopened.state, feeds.open(testHost, "block:one/two +").state)
             } finally {
                 disconnect.countDown()
+                scope.cancel()
+                executor.shutdownNow()
+            }
+        }
+    }
+
+    @Test fun `silent SSE goes offline and resumes without losing the transcript`() = runBlocking<Unit> {
+        // Scale a configured inactivity timeout down, but leave an unbounded read unbounded.
+        val client = http.newBuilder().addInterceptor { chain ->
+            assertEquals(45_000, chain.readTimeoutMillis())
+            val request = chain.request()
+            if (request.url.queryParameter("since") == null) {
+                chain.withReadTimeout(chain.readTimeoutMillis().coerceAtMost(250), MILLISECONDS).proceed(request)
+            } else chain.proceed(request)
+        }.build()
+        val scope = CoroutineScope(coroutineContext + SupervisorJob())
+        val executor = Executors.newSingleThreadExecutor()
+        ServerSocket(0, 2, InetAddress.getByName("127.0.0.1")).use { server ->
+            server.soTimeout = 4_000
+            val testHost = host.copy(chatFeedUrl = "http://127.0.0.1:${server.localPort}")
+            val worker = executor.submit {
+                server.accept().use { first ->
+                    assertEquals("GET /v1/panes/a/chat HTTP/1.1", first.requestLine())
+                    first.sse("""
+                        event: hello
+                        data: {"agent":"pi","generation":7}
+
+                        event: item
+                        data: {"id":"a","role":"assistant","text":"before","seq":1}
+
+                        event: synced
+                        data: {"generation":7,"seq":1}
+                    """.trimIndent())
+                    // No EOF, error or heartbeats from the server. The client must close first.
+                    assertEquals(-1, first.getInputStream().read())
+                }
+                server.accept().use { retry ->
+                    assertEquals("GET /v1/panes/a/chat?since=7%3A1 HTTP/1.1", retry.requestLine())
+                    retry.sse("""
+                        event: hello
+                        data: {"agent":"pi","generation":7}
+
+                        event: item
+                        data: {"id":"a","role":"assistant","text":"stale","seq":1}
+
+                        event: item
+                        data: {"id":"b","role":"assistant","text":"after","seq":2}
+
+                        event: synced
+                        data: {"generation":7,"seq":2}
+                    """.trimIndent())
+                    assertEquals(-1, retry.getInputStream().read())
+                }
+            }
+            try {
+                val feed = ChatFeeds(scope, client).open(testHost, "a")
+                val offline = withTimeout(3_000) { feed.state.first { it.status is ChatFeedStatus.Offline } }
+                assertTrue(offline.synced)
+                assertEquals(listOf("before"), offline.items.map { it.text })
+                val recovered = withTimeout(3_000) { feed.state.first { it.status == ChatFeedStatus.Live && it.items.size == 2 } }
+                assertEquals(listOf("before", "after"), recovered.items.map { it.text })
+                scope.cancel()
+                withContext(Dispatchers.IO) { worker.get(4, SECONDS) }
+            } finally {
+                scope.cancel()
+                executor.shutdownNow()
+            }
+        }
+    }
+
+    @Test fun `network change replaces a silent connection for the newly selected pane`() = runBlocking<Unit> {
+        val scope = CoroutineScope(coroutineContext + SupervisorJob())
+        val grace = Channel<CompletableDeferred<Unit>>(Channel.UNLIMITED)
+        val feeds = ChatFeeds(scope, http) {
+            val end = CompletableDeferred<Unit>()
+            grace.send(end)
+            end.await()
+        }
+        val sendSynced = CountDownLatch(1)
+        val executor = Executors.newSingleThreadExecutor()
+        ServerSocket(0, 3, InetAddress.getByName("127.0.0.1")).use { server ->
+            server.soTimeout = 5_000
+            val testHost = host.copy(chatFeedUrl = "http://127.0.0.1:${server.localPort}")
+            val worker = executor.submit {
+                server.accept().use { oldPane ->
+                    assertEquals("GET /v1/panes/a/chat HTTP/1.1", oldPane.requestLine())
+                    oldPane.sse("""
+                        event: hello
+                        data: {"agent":"pi","generation":4}
+
+                        event: item
+                        data: {"id":"same","role":"assistant","text":"pane A","seq":1}
+
+                        event: synced
+                        data: {"generation":4,"seq":1}
+                    """.trimIndent())
+                    server.accept().use { selectedPane ->
+                        assertEquals("GET /v1/panes/b/chat HTTP/1.1", selectedPane.requestLine())
+                        selectedPane.sse("""
+                            event: hello
+                            data: {"agent":"pi","generation":4}
+
+                            event: item
+                            data: {"id":"same","role":"assistant","text":"pane B","seq":1}
+
+                            event: synced
+                            data: {"generation":4,"seq":1}
+                        """.trimIndent())
+                        assertEquals(-1, oldPane.getInputStream().read())
+                        // The server keeps the new pane's old connection open until the client cancels it.
+                        assertEquals(-1, selectedPane.getInputStream().read())
+                    }
+                }
+                server.accept().use { retry ->
+                    assertEquals("GET /v1/panes/b/chat?since=4%3A1 HTTP/1.1", retry.requestLine())
+                    retry.sse("""
+                        event: hello
+                        data: {"agent":"codex","generation":5}
+
+                        event: reset
+                        data: {"generation":5}
+
+                        event: item
+                        data: {"id":"same","role":"assistant","text":"new session","seq":1}
+
+                        event: synced
+                        data: {"generation":4,"seq":9}
+                    """.trimIndent())
+                    assertTrue(sendSynced.await(5, SECONDS))
+                    retry.getOutputStream().write("event: synced\ndata: {\"generation\":5,\"seq\":1}\n\n".toByteArray())
+                    assertEquals(-1, retry.getInputStream().read())
+                }
+            }
+            try {
+                val a = feeds.open(testHost, "a")
+                val aLive = withTimeout(5_000) { a.state.first { it.status == ChatFeedStatus.Live } }
+                a.close()
+                val expiry = withTimeout(5_000) { grace.receive() }
+                val b = feeds.open(testHost, "b")
+                val bLive = withTimeout(5_000) { b.state.first { it.status == ChatFeedStatus.Live } }
+                assertEquals("pane A", aLive.items.single().text)
+                assertEquals("pane B", bLive.items.single().text)
+                expiry.complete(Unit)
+                // Expiry and the call to onNetworkChanged share this test's dispatcher.
+                yield()
+                feeds.onNetworkChanged()
+                val replay = withTimeout(5_000) { b.state.first { it.generation == 5L && !it.synced } }
+                assertEquals(ChatFeedStatus.Connecting, replay.status)
+                assertTrue(replay.items.isEmpty())
+                sendSynced.countDown()
+                val recovered = withTimeout(5_000) { b.state.first { it.status == ChatFeedStatus.Live } }
+                assertEquals(5L, recovered.generation)
+                assertEquals("new session", recovered.items.single().text)
+                assertEquals(aLive, a.state.value)
+                scope.cancel()
+                withContext(Dispatchers.IO) { worker.get(5, SECONDS) }
+            } finally {
+                sendSynced.countDown()
                 scope.cancel()
                 executor.shutdownNow()
             }

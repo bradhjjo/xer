@@ -223,12 +223,38 @@ class UsageTest(unittest.TestCase):
         cached["windows"][0]["usedPercent"] = 90
         self.assertEqual(memo[key]["windows"][0]["usedPercent"], 25)
 
+    def test_http_401_closes_claude_and_codex_responses_without_reading(self):
+        self.claude_login(".claude", "fixture-claude-main", email="main@example.com")
+        self.write(".codex/auth.json", {"tokens": {
+            "account_id": "shared", "access_token": "fixture-access",
+        }})
+        claude_response, codex_response = Mock(), Mock()
+        claude_error = urllib.error.HTTPError("claude", 401, "fixture-upstream-secret", {}, claude_response)
+        codex_error = urllib.error.HTTPError(CHATGPT, 401, "fixture-upstream-secret", {}, codex_response)
+        self.addCleanup(claude_error.close)
+        self.addCleanup(codex_error.close)
+
+        def fetch(url, headers):
+            raise codex_error if url == CHATGPT else claude_error
+
+        data = usage(home=self.home, fetch=fetch, now=1000, memo={}, pause={})
+        for provider, agent, response in zip(
+                data["providers"], ("Claude Code", "Codex, Pi or OMP"), (claude_response, codex_response)):
+            with self.subTest(provider=provider["id"]):
+                self.assertEqual(provider["accounts"][0]["error"],
+                                 f"Sign-in expired. Open {agent} with this account to renew it.")
+                response.close.assert_called_once_with()
+                response.read.assert_not_called()
+        self.assertNotIn("fixture-upstream-secret", json.dumps(data))
+
     def test_claude_backs_off_after_429(self):
         self.write(".claude.json", {"oauthAccount": {"emailAddress": "main@example.com"}})
         self.claude_login(".claude", "fixture-claude-main", expires=10**12)
         calls = []
-        replies = [urllib.error.HTTPError("u", 429, "limited", {}, None),
-                   {"five_hour": {"utilization": 5, "resets_at": None}}]
+        response = Mock()
+        error = urllib.error.HTTPError("u", 429, "limited", {}, response)
+        self.addCleanup(error.close)
+        replies = [error, {"five_hour": {"utilization": 5, "resets_at": None}}]
 
         def fetch(url, headers):
             calls.append(url)
@@ -241,6 +267,8 @@ class UsageTest(unittest.TestCase):
         memo, pause = {}, {}
         limited = usage(home=self.home, fetch=fetch, now=1000, memo=memo, pause=pause)
         self.assertEqual(limited["providers"][0]["accounts"][0]["status"], "error")
+        response.close.assert_called_once_with()
+        response.read.assert_not_called()
         # Ten minutes without asking, even with nothing to show.
         usage(home=self.home, fetch=fetch, now=1000 + 9 * 60_000, memo=memo, pause=pause)
         self.assertEqual(len(calls), 1)
