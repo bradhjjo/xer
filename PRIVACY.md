@@ -36,6 +36,10 @@ ads or crash reporting of its own. Its developer receives nothing from the app.
   the update check and the model download above, if the phone's resolver fails (as can happen over a
   VPN on mobile data), xer asks Cloudflare's DNS over HTTPS, then Google's, for that public server
   name. They see your IP address and the name looked up. Your Rex hosts' names are never sent there.
+- **Your Android speech recognizer, when you tap the microphone in Chat view.** Android opens the
+  speech recognition app to take dictation. That app may process audio online according to its
+  settings and privacy policy. xer receives the recognized text and adds it to your editable draft.
+  The text goes to the Rex host only when you send it.
 - **Your Android text-to-speech engine, if Read aloud uses the system voice.** xer hands the cleaned
   answer text to the installed engine and selects only a voice the engine marks as offline. The
   engine is separate software; its own privacy policy applies. Supertonic synthesis, by contrast,
@@ -75,6 +79,10 @@ They stay in the app's private storage, aren't included in Android's backups, an
 uninstall xer. The optional model and any partially downloaded files stay in private, non-backed-up
 storage. You can remove them in Settings → Read aloud. The accepted model license revision is saved
 locally in Settings.
+
+For Home shortcuts, xer saves the host, session, tab and pane IDs of your favorites and up to
+12 recently opened tabs in private preferences. Titles and working directories come from the
+connected server. Unpinning removes a favorite. Removing a host clears its Home shortcuts.
 
 Chat history from the feed, unsent chat drafts, downloaded chat images (including cached
 thumbnails), and the last successful usage response from each host are held in memory, not saved to

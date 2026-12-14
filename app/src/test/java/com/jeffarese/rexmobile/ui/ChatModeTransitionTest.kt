@@ -151,7 +151,7 @@ class ChatModeTransitionTest {
                 }, input = {
                     Box(Modifier.testTag("terminal-input")) {
                         InputPanel(
-                            blockId = null, model = model, controls = controls, info = info,
+                            pane = null, model = model, controls = controls, info = info,
                             isClaude = false, working = false, directTyping = false, hint = "Run a command…",
                             onPaste = {}, onToggleTyping = {}, composerFocus = inputFocus,
                             waiting = "Chat view is open".takeIf { chatShown.value },

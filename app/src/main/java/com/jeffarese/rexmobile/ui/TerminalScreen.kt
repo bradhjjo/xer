@@ -115,7 +115,7 @@ internal fun TerminalScreen(
     // Null means the app's feeds. A default that reads [model] fails ART's verifier in this composable.
     openChatFeed: ((HostConfig, String) -> ChatFeed)? = null,
 ) {
-    val conn = model.connection(target.hostId)
+    val conn = model.connections.collectOnMain().value.firstOrNull { it.id == target.hostId }
     if (conn == null) {
         LaunchedEffect(Unit) { onBack() }
         return
@@ -202,7 +202,7 @@ internal fun TerminalScreen(
     }
 
     val settings = model.settings
-    val chatPane = blockId?.let { remember(model, conn.id, it) { model.paneChats.getOrCreate(conn.id, it) } }
+    val chatPane = blockId?.let { remember(model, conn, it) { model.paneChat(conn, it) } }
     val chatShown = chatPane?.shown == true
     val phoneMode by settings.phoneMode.flow.collectOnMain()
     var directTyping by rememberSaveable { mutableStateOf(false) }
@@ -239,7 +239,7 @@ internal fun TerminalScreen(
         closingPane = bid
         feedback.scope.launch {
             if (attempt(context, conn, "close the pane") { conn.closeBlock(sid, bid, undoable = true) } != null) {
-                model.dropTerminal(bid)
+                model.dropTerminal(conn, bid)
                 feedback.showClose(context, "Pane closed", undoOn = conn)
             } else if (closingPane == bid) closingPane = null
         }
@@ -289,7 +289,7 @@ internal fun TerminalScreen(
         }
     }
 
-    val terminal = remember(blockId, active) {
+    val terminal = remember(conn, sid, blockId, active) {
         blockId?.let { if (active) model.terminal(conn, sid, it) else model.cachedTerminal(conn, sid, it) }
     }
     DisposableEffect(terminal, active) {
@@ -305,8 +305,8 @@ internal fun TerminalScreen(
                     paneSwitch.revealed = null
                 }
             }
-            model.visibleBlockId = terminal.blockId
-            conn.markSeen(terminal.blockId)
+            model.visibleTerminal = terminal
+            terminal.host.markSeen(terminal.blockId)
             win?.let { model.viewedOnHome(conn, sid, it.windowId, terminal.blockId) }
         }
         onDispose {
@@ -316,7 +316,7 @@ internal fun TerminalScreen(
                     terminal.displayAcceptsInput = null
                     terminal.view = null
                     terminal.setPhoneSized(false)
-                    if (model.visibleBlockId == terminal.blockId) model.visibleBlockId = null
+                    if (model.visibleTerminal === terminal) model.visibleTerminal = null
                 }
                 viewport.detach()
             }
@@ -538,7 +538,7 @@ internal fun TerminalScreen(
             overviewShown = true
             onOverview()
         }
-        val claudePicker = rememberClaudePicker(model, blockId, info,
+        val claudePicker = rememberClaudePicker(chatPane, info,
             chat?.agent?.takeIf { chatShown }?.let { it == "claude" } ?: isClaude,
             chat?.items?.takeIf { chatShown })
         ChatCurtainLayout(chatShown, Modifier.weight(1f).fillMaxWidth(), terminal = {
@@ -597,7 +597,7 @@ internal fun TerminalScreen(
             }
         }, input = {
             InputPanel(
-                blockId = blockId,
+                pane = chatPane,
                 model = model,
                 controls = controls,
                 info = info,
@@ -917,7 +917,7 @@ internal suspend fun closeTab(
     onClosed: () -> Unit = {},
 ): Boolean {
     if (attempt(context, conn, "close the tab") { conn.closeWindow(sessionId, tab.windowId, undoable = true) } == null) return false
-    tab.terminalBlocks.forEach { model.dropTerminal(it.blockId) }
+    tab.terminalBlocks.forEach { model.dropTerminal(conn, it.blockId) }
     onClosed()
     feedback.showClose(context, "Tab closed", undoOn = conn)
     return true

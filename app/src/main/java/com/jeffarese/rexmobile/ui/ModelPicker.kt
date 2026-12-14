@@ -48,14 +48,13 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jeffarese.rexmobile.chat.ChatItem
-import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.terminal.ScreenInfo
 
 /** The last visible Claude settings, shared by the terminal strip and chat composer. */
-internal class ClaudePickerState(private val app: AppModel, private val blockId: String?) {
-    var model by mutableStateOf(blockId?.let { app.models[it] })
+internal class ClaudePickerState(private val pane: PaneChatState?) {
+    var model by mutableStateOf(pane?.claudeModel)
         private set
-    var effort by mutableStateOf(blockId?.let { app.efforts[it] })
+    var effort by mutableStateOf(pane?.claudeEffort)
         private set
     var ultracode by mutableStateOf(false)
         private set
@@ -103,20 +102,20 @@ internal class ClaudePickerState(private val app: AppModel, private val blockId:
 
     private fun rememberModel(value: String) {
         model = value
-        if (blockId != null) app.models[blockId] = value
+        pane?.claudeModel = value
     }
 
     private fun rememberEffort(value: String) {
         effort = value
-        if (blockId != null) app.efforts[blockId] = value
+        pane?.claudeEffort = value
     }
 }
 
 @Composable
 internal fun rememberClaudePicker(
-    app: AppModel, blockId: String?, info: State<ScreenInfo>, isClaude: Boolean, feed: List<ChatItem>? = null,
+    pane: PaneChatState?, info: State<ScreenInfo>, isClaude: Boolean, feed: List<ChatItem>? = null,
 ): ClaudePickerState {
-    val picker = remember(app, blockId) { ClaudePickerState(app, blockId) }
+    val picker = remember(pane) { ClaudePickerState(pane) }
     LaunchedEffect(picker, info, isClaude) {
         if (isClaude) snapshotFlow { info.value }.collect(picker::observe)
     }

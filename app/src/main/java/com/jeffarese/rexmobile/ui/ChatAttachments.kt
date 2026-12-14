@@ -6,6 +6,8 @@ import android.os.Build
 import android.provider.OpenableColumns
 import android.text.format.Formatter
 import android.util.Size
+import android.view.View
+import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -19,11 +21,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
@@ -61,7 +66,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
@@ -438,14 +445,31 @@ private fun AttachmentPopup(
     count: Int, onDismiss: () -> Unit, onManage: () -> Unit,
     onCamera: () -> Unit, onPhotos: () -> Unit, onFiles: () -> Unit,
 ) {
-    // The activity handles Back when Android isn't routing it to the IME.
-    BackHandler(onBack = onDismiss)
     val density = LocalDensity.current
     val ime = WindowInsets.ime.getBottom(density)
-    val navigationBar = WindowInsets.navigationBars.getBottom(density)
+    val direction = LocalLayoutDirection.current
+    val root = LocalView.current.rootView
+    var window by remember(root) { mutableStateOf(IntSize(root.width, root.height)) }
+    DisposableEffect(root) {
+        val listener = View.OnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
+            window = IntSize(right - left, bottom - top)
+        }
+        root.addOnLayoutChangeListener(listener)
+        onDispose { root.removeOnLayoutChangeListener(listener) }
+    }
+    val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout)
     val gap = with(density) { 4.dp.roundToPx() }
-    val properties = remember { PopupProperties(focusable = false, dismissOnBackPress = false, clippingEnabled = ime == 0) }
-    val position = remember {
+    val safe = IntRect(
+        bars.getLeft(density, direction) + gap, bars.getTop(density) + gap,
+        window.width - bars.getRight(density, direction) - gap, window.height - bars.getBottom(density) - gap,
+    )
+    // Keep a typing keyboard in place. With touch exploration, move focus into the menu.
+    val explore = LocalContext.current.getSystemService(AccessibilityManager::class.java)?.isTouchExplorationEnabled == true
+    val properties = remember(explore) {
+        PopupProperties(focusable = explore, dismissOnBackPress = explore, clippingEnabled = ime == 0 || explore)
+    }
+    BackHandler(enabled = !explore, onBack = onDismiss)
+    val position = remember(safe, density, direction) {
         object : PopupPositionProvider {
             private var origin: IntOffset? = null
 
@@ -456,21 +480,18 @@ private fun AttachmentPopup(
                 popupContentSize: IntSize,
             ): IntOffset {
                 origin?.let { return it }
-                val start = if (layoutDirection == LayoutDirection.Ltr) anchorBounds.left
-                    else anchorBounds.right - popupContentSize.width
-                // Open over the IME when there's room, otherwise above the plus. Keep the first
-                // placement even if Android dismisses the IME before sending Back to the activity.
-                val overlapsIme = ime > 0 && popupContentSize.height <= anchorBounds.height + ime - navigationBar
-                val top = if (overlapsIme) anchorBounds.top
-                    else (anchorBounds.top - popupContentSize.height - gap).coerceAtLeast(0)
-                val lastStart = (windowSize.width - popupContentSize.width).coerceAtLeast(0)
-                return IntOffset(start.coerceIn(0, lastStart), top).also { origin = it }
+                // Hold the placement when Back dismisses the IME before reaching the activity.
+                return attachmentMenuOffset(anchorBounds, safe, popupContentSize, layoutDirection, ime > 0, gap)
+                    .also { origin = it }
             }
         }
     }
     Popup(popupPositionProvider = position, onDismissRequest = onDismiss, properties = properties) {
         val shape = RoundedCornerShape(20.dp)
-        Column(Modifier.width(212.dp).clip(shape).background(ChatLook.composer)
+        val menuWidth = if (density.fontScale >= 1.4f) 300.dp else 248.dp
+        Column(Modifier.widthIn(max = with(density) { safe.width.coerceAtLeast(1).toDp() }).width(menuWidth)
+            .heightIn(max = with(density) { safe.height.coerceAtLeast(1).toDp() })
+            .clip(shape).background(ChatLook.composer)
             .border(1.dp, ChatLook.composerEdge, shape).padding(vertical = 6.dp)
             .verticalScroll(rememberScrollState())) {
             if (count > 0) DropdownMenuItem(
@@ -484,6 +505,17 @@ private fun AttachmentPopup(
             AttachmentMenuItem("Files", Icons.Outlined.UploadFile, canAdd, onFiles)
         }
     }
+}
+
+internal fun attachmentMenuOffset(
+    anchor: IntRect, safe: IntRect, menu: IntSize, direction: LayoutDirection, overIme: Boolean, gap: Int,
+): IntOffset {
+    val start = if (direction == LayoutDirection.Ltr) anchor.left else anchor.right - menu.width
+    val top = if (overIme) anchor.top else anchor.top - menu.height - gap
+    return IntOffset(
+        start.coerceIn(safe.left, maxOf(safe.left, safe.right - menu.width)),
+        top.coerceIn(safe.top, maxOf(safe.top, safe.bottom - menu.height)),
+    )
 }
 
 @Composable

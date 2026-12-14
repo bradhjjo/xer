@@ -2,6 +2,10 @@ package com.jeffarese.rexmobile.ui
 
 import android.net.Uri
 import android.os.Looper
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import com.jeffarese.rexmobile.rex.UploadedChatFile
 import com.jeffarese.rexmobile.terminal.ChatPasteStep
 import com.jeffarese.rexmobile.terminal.ChatSendProgress
@@ -37,6 +41,17 @@ class ChatAttachmentsTest {
 
     private fun file(size: Long = 12, camera: File? = null) =
         ChatAttachment(Uri.parse("content://documents/example"), "sample.png", size, true, camera)
+
+    @Test fun tallLandscapeMenuStaysBetweenTheStatusAndNavigationBars() {
+        val safe = IntRect(144, 84, 2388, 1005)
+        val anchor = IntRect(169, 268, 295, 394)
+        // With a large font the menu is taller than the keyboard and the gap above it.
+        val menu = IntSize(780, 900)
+        assertEquals(IntOffset(169, 105), attachmentMenuOffset(anchor, safe, menu, LayoutDirection.Ltr, true, 10))
+        assertEquals(IntOffset(144, 84), attachmentMenuOffset(anchor, safe, menu, LayoutDirection.Rtl, false, 10))
+        val short = IntSize(720, 420)
+        assertEquals(IntOffset(169, 268), attachmentMenuOffset(anchor, safe, short, LayoutDirection.Ltr, true, 10))
+    }
 
     @Test fun tenEntriesAndExactByteLimit() {
         val state = ChatAttachmentDraft()

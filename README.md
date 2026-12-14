@@ -30,30 +30,41 @@ SHA-256 for the certificate:
 31:21:A0:17:DD:EC:DF:6E:DF:FC:D7:89:25:49:62:FA:43:48:56:FE:70:32:1D:40:FA:01:DB:B5:19:F6:00:D7
 ```
 
-### Connect to your Mac
+### Connect to a Rex server
 
-1. On the Mac, run `rex server tailscale pair` to show a pairing code.
-2. In xer's welcome, tap **Scan a pairing code** and point the camera at it. Or type the address
-   from Rex's Server settings, such as `mac-rex.tail1234.ts.net`.
-3. Tap **Connect**. The app checks it can reach the server before adding it. If it uses a tailnet
-   address, Tailscale has to be running on the phone too.
+1. On your computer, run `rex server tailscale pair`. On the first screen in xer, tap
+   **Scan pairing code**. You can also tap **Enter address** and use the address from Rex's
+   Server settings. If you need help getting started, tap **Set up Rex on your computer**.
+2. Check the address. For a tailnet address such as `mac-rex.tail1234.ts.net`, connect the phone to
+   the same tailnet. For a local server using HTTP, include the scheme and port, for example
+   `http://192.168.1.4:7297`. Give the server a name if you like.
+3. Tap **Connect**. If the server can't be reached, correct the address and retry, or choose
+   **Save offline** to keep it for later. On Home, **Edit host** on the connection card opens
+   that server's settings. The host's **⋯** menu also has this action.
 
-More Macs go in the same way from Hosts (**+**, then **Scan pairing code** or an address).
+Add more servers under **Settings → Hosts → +**. Each host has its own optional chat feed.
 
-### Optional: connect a chat feed
+### Connect a chat feed
 
-Follow the [chat feed install guide](desktop/chatfeed/README.md) on the Linux desktop running Rex and
-your agents. Publish the feed to your tailnet with Tailscale Serve. In xer, edit that Rex host under
-**Hosts** and paste the HTTPS URL from Serve into **Chat feed address**. Terminal access does not
-require a chat feed.
+Follow the [chat feed install guide](desktop/chatfeed/README.md) on the Linux desktop running Rex
+and your agents. Publish the feed to your tailnet with Tailscale Serve. When adding a server in
+xer, tap **Add a chat feed (optional)** and paste the HTTPS URL from Serve into **Chat feed address**.
+You can leave it blank and use the terminal right away. Later, tap **Set up chat** in a supported
+pane to add the feed and open that conversation. **⋯ → Edit chat feed** in Chat view lets you
+change or clear the address.
 
 ## Chat and subscription usage
 
 In a Claude Code, Codex, or Pi pane, switch to **Chat view** from the toolbar or command palette to
 read the conversation, expand tool details, and view images recorded in the session. Send messages
 through the pane, or switch back to **Terminal view** for the full terminal. The composer can attach
-photos from the camera or photo picker and files from the Android document picker. Attachments need
-Rex API revision 23; xer uploads them to the Rex host and pastes their paths into the pane.
+photos from the camera or photo picker and files from the Android document picker. Tap **+** to add
+or review up to 10 attachments of up to 25 MB each. Sending attachments requires Rex API revision
+23. xer uploads them to the Rex host and pastes their paths into the pane.
+
+Tap the microphone to dictate into the draft using your Android speech recognizer. Review or edit
+the text before tapping Send. Drafts stay with their pane while xer is running. If delivery is
+uncertain, check the terminal before allowing another send.
 
 With a chat feed configured, **Settings → Usage** shows account limits and which agents use each
 account. It shows available 5-hour and weekly limits for Claude Code and ChatGPT, including ChatGPT
@@ -63,7 +74,12 @@ sign-ins from Codex, Pi, and OMP, plus Antigravity quota status from local logs.
 
 A phone is a poor place to type into a terminal and a good place to keep an eye on work. Home
 puts agents that need you first: permission requests, questions, passwords, and unhandled bells or
-notifications. Below that, each host lists its sessions and each session groups its tabs. Tabs show
+notifications. Pin a tab with the pin beside its name or from its long-press menu. **Favorites**
+and up to three **Recently opened** tabs appear below **Needs you**. These shortcuts open the
+specific pane on its own server and appear only when that pane is available. Search and the
+agents-only filter apply to both groups.
+
+Each host lists its sessions and each session groups its tabs. Tabs show
 animated dots while an agent works, a check for a finished agent, and an exclamation mark for a failure.
 Tap the session chevron to fold its tabs; long-press it or a tab to rename or close it.
 

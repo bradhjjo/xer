@@ -3,6 +3,7 @@ package com.jeffarese.rexmobile.ui
 import android.content.Context
 import android.os.Looper
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
@@ -165,6 +166,34 @@ class HomeShortcutRoutingTest {
     }
 
     @Test
+    fun switchingHostsWithTheSamePaneMarksOnlyTheAttachedHostSeen() {
+        val left = connected(model.hostStore.add("Left", "left.test").id)
+        val right = connected(model.hostStore.add("Right", "right.test").id)
+        fun markUnseen(conn: HostConnection) {
+            val state = conn.state.value
+            conn.publish(state.copy(blocks = state.blocks + ("b1" to state.blocks.getValue("b1").copy(unseen = true))))
+        }
+        markUnseen(left)
+        markUnseen(right)
+        val route = mutableStateOf(Target(left.id, "s1", "w1", "b1"))
+        rule.setContent {
+            RexTheme { TerminalScreen(model, route.value, onBack = {}) }
+        }
+        waitUntil { !left.state.value.blocks.getValue("b1").unseen }
+        rule.runOnIdle {
+            assertSame(left, model.visibleTerminal?.host)
+            assertTrue(right.state.value.blocks.getValue("b1").unseen)
+            route.value = Target(right.id, "s1", "w1", "b1")
+        }
+        waitUntil { !right.state.value.blocks.getValue("b1").unseen }
+        rule.runOnIdle {
+            assertSame(right, model.visibleTerminal?.host)
+            assertEquals(listOf(route.value, Target(left.id, "s1", "w1", "b1")),
+                model.homeShortcuts.state.value.recent.map { it.target() })
+        }
+    }
+
+    @Test
     fun closedExplicitPaneDoesNotOpenOrMarkASiblingSeen() {
         val host = model.hostStore.add("Studio", "fake.test")
         val conn = connected(host.id)
@@ -176,7 +205,7 @@ class HomeShortcutRoutingTest {
         }
         rule.runOnIdle {
             assertTrue(backed)
-            assertNull(model.visibleBlockId)
+            assertNull(model.visibleTerminal)
             assertTrue(conn.state.value.blocks.getValue("b1").unseen)
             assertTrue(model.homeShortcuts.state.value.recent.isEmpty())
         }
@@ -198,21 +227,21 @@ class HomeShortcutRoutingTest {
         }
         rule.runOnIdle {
             assertTrue(!backed)
-            assertNull(model.visibleBlockId)
+            assertNull(model.visibleTerminal)
             conn.publish(live.copy(views = mapOf("s1" to session.copy(windows = null))))
         }
         rule.runOnIdle {
             assertTrue(!backed)
-            assertNull(model.visibleBlockId)
+            assertNull(model.visibleTerminal)
             conn.publish(live)
         }
         rule.runOnIdle {
-            assertEquals("b2", model.visibleBlockId)
+            assertEquals("b2", model.visibleTerminal?.blockId)
             assertEquals(target, model.homeShortcuts.state.value.recent.single().target())
             conn.publish(live.copy(views = mapOf("s1" to session.copy(windows = listOf(sibling)))))
         }
         rule.runOnIdle {
-            assertEquals("b1", model.visibleBlockId)
+            assertEquals("b1", model.visibleTerminal?.blockId)
             assertTrue(!backed)
         }
     }

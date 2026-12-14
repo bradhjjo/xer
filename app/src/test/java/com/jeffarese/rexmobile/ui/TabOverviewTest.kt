@@ -113,8 +113,10 @@ class TabOverviewTest {
     @After
     fun tearDown() {
         if (::live.isInitialized) live.close()
-        listOf("b1", "b2", "b5").forEach(model::dropTerminal)
-        model.connections.value.forEach { it.disconnect() }
+        model.connections.value.forEach { host ->
+            listOf("b1", "b2", "b5").forEach { model.dropTerminal(host, it) }
+            host.disconnect()
+        }
         model.scope.cancel()
     }
 

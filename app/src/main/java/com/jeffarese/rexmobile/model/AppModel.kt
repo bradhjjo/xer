@@ -89,6 +89,10 @@ class AppModel(
 
     internal val paneChats = PaneChatStore()
 
+    /** An outgoing screen must not acquire a replacement server's composer. Main thread only. */
+    internal fun paneChat(host: HostConnection, blockId: String) =
+        if (connection(host.id) === host) paneChats.getOrCreate(host.id, blockId) else null
+
     /** Account and agent usage from each host's chat feed sidecar. */
     val usageFeed = com.jeffarese.rexmobile.chat.UsageFeed(http)
 
@@ -144,21 +148,12 @@ class AppModel(
     private val _alerts = MutableSharedFlow<Alert>(extraBufferCapacity = 16)
     val alerts: SharedFlow<Alert> = _alerts
 
-    /** Unsent message-box text per block, kept while moving between panes and screens. Main thread only. */
-    val drafts = HashMap<String, String>()
+    /** The terminal attached to the viewport, so its own alerts don't interrupt. */
+    @Volatile internal var visibleTerminal: RemoteTerminal? = null
 
-    /**
-     * Claude's effort level per block as last known, read from its footer or set from this app;
-     * the Claude strip shows it while the screen doesn't. Main thread only.
-     */
-    val efforts = HashMap<String, String>()
-    val models = HashMap<String, String>()
-
-    /** Claude's permission mode per block as last read from its footer, shown while a dialog hides it. Main thread only. */
-    val modes = HashMap<String, String>()
-
-    /** The block on screen, so its own alerts don't interrupt. */
-    @Volatile var visibleBlockId: String? = null
+    internal fun isVisible(alert: Alert): Boolean = visibleTerminal?.let {
+        it.blockId == alert.blockId && it.sessionId == alert.sessionId && connection(alert.hostId) === it.host
+    } == true
 
     /** The board's cards on screen on Home, as "hostId/blockId", so an alert one of them already shows needs no banner. */
     @Volatile var cardsOnScreen: Set<String> = emptySet()
@@ -352,7 +347,7 @@ class AppModel(
     }
 
     // Recently viewed terminals stay streaming, so moving between panes and tabs is instant.
-    private val terminals = LinkedHashMap<String, RemoteTerminal>(16, 0.75f, true)
+    private val terminals = LinkedHashMap<Pair<HostConnection, String>, RemoteTerminal>(16, 0.75f, true)
 
     /** Look at a kept terminal without starting a stream or counting it as a visit. Main thread only. */
     internal fun cachedTerminal(host: HostConnection, sessionId: String, blockId: String): RemoteTerminal? =
@@ -360,18 +355,15 @@ class AppModel(
 
     /** The live terminal for a block, started if needed, and streaming again if it was paused. Main thread only. */
     fun terminal(host: HostConnection, sessionId: String, blockId: String): RemoteTerminal {
-        terminals[blockId]?.let { t ->
-            if (t.host === host) return t.also { if (it.paused && foreground) it.resume() }
-            terminals.remove(blockId)?.close()
-        }
+        val key = host to blockId
+        terminals[key]?.let { return it.also { if (it.paused && foreground) it.resume() } }
         val t = RemoteTerminal(host, sessionId, blockId, http)
-        terminals[blockId] = t
+        terminals[key] = t
         t.start()
         while (terminals.size > MAX_TERMINALS) {
             // One opened ahead of time and never looked at goes first, then the one looked at longest ago.
-            val gone = terminals.values.firstOrNull { !it.viewed && it !== t } ?: terminals.values.first()
-            terminals.remove(gone.blockId)
-            gone.close()
+            val gone = terminals.entries.firstOrNull { !it.value.viewed && it.value !== t } ?: terminals.entries.first()
+            terminals.remove(gone.key)?.close()
         }
         return t
     }
@@ -383,8 +375,8 @@ class AppModel(
      * looked at, such as the one on screen. Main thread only.
      */
     fun prewarm(host: HostConnection, sessionId: String, blockId: String) {
-        // Not terminals[blockId], which would count as a visit in the recent order.
-        if (!foreground || terminals.entries.any { it.key == blockId && it.value.host === host }) return
+        // containsKey doesn't count as a visit in the recent order.
+        if (!foreground || terminals.containsKey(host to blockId)) return
         // A guess at what comes next isn't worth data that costs, the way the updater sees it.
         if (context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered ?: true) return
         if (terminals.size >= MAX_TERMINALS && terminals.values.all { it.viewed }) return
@@ -403,13 +395,13 @@ class AppModel(
         if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) supertonic.pause()
         terminals.values.forEach { it.trimMemory() }
         if (level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) return
-        val visible = visibleBlockId
-        closeTerminals { it.paused && it.blockId != visible }
+        val visible = visibleTerminal
+        closeTerminals { it.paused && it !== visible }
     }
 
     /** Forget a block's terminal, such as when the block closed. Main thread only. */
-    fun dropTerminal(blockId: String) {
-        terminals.remove(blockId)?.close()
+    fun dropTerminal(host: HostConnection, blockId: String) {
+        terminals.remove(host to blockId)?.close()
     }
 
     /** Close and forget the terminals that match. Main thread only. */
@@ -424,7 +416,7 @@ class AppModel(
         }
     }
 
-    private fun syncConnections(hosts: List<HostConfig>) {
+    private suspend fun syncConnections(hosts: List<HostConfig>) {
         val current = _connections.value.associateBy { it.id }
         val next = hosts.map { cfg ->
             val existing = current[cfg.id]
@@ -445,29 +437,37 @@ class AppModel(
             }
         }
         val gone = current.values.filter { c -> next.none { it === c } }
-        gone.forEach { it.disconnect() }
-        synchronized(homeShortcuts) {
-            // A replacement address might belong to a different server, even with the same saved host ID.
-            if (gone.isNotEmpty()) homeShortcuts.forgetHosts(gone.mapTo(HashSet()) { it.id })
-            _connections.value = next
+        if (gone.isEmpty()) {
+            synchronized(homeShortcuts) { _connections.value = next }
+            return
         }
-        if (gone.isNotEmpty()) scope.launch(Dispatchers.Main) { closeTerminals { t -> gone.any { it === t.host } } }
+        gone.forEach { it.disconnect() }
+        withContext(Dispatchers.Main) {
+            // A replacement address might belong to a different server, even with the same saved host ID.
+            val ids = gone.mapTo(HashSet()) { it.id }
+            closeTerminals { it.host in gone }
+            synchronized(homeShortcuts) {
+                homeShortcuts.forgetHosts(ids)
+                paneChats.forgetHosts(ids)
+                _connections.value = next
+            }
+        }
     }
 
     private fun onAlert(alert: Alert) {
-        if (alert.blockId == visibleBlockId && alert.kind == Alert.Kind.BELL) return
+        if (alert.kind == Alert.Kind.BELL && isVisible(alert)) return
         // A kind turned off in Settings still marks its tab unseen, but shows no banner and doesn't buzz.
         if (!settings.alertShown(alert.kind)) return
         // Away, a notification says it too; a bell isn't worth one.
         if (!foreground && settings.watchInBackground.value && alert.kind != Alert.Kind.BELL) notifyAway(alert)
         // The pane on screen already shows its question or result: no banner or buzz for it.
-        if (foreground && alert.blockId == visibleBlockId) return
+        if (foreground && isVisible(alert)) return
         _alerts.tryEmit(alert)
         if (foreground && settings.alertVibrate.value && alert.kind in setOf(Alert.Kind.BLOCKED, Alert.Kind.NOTIFICATION)) buzz()
     }
 
     /** The screen read under way for each pane's Needs you notification. A newer alert for the pane takes its place. */
-    private val promptReads = HashMap<String, Job>()
+    private val promptReads = HashMap<Triple<String, String, String>, Job>()
 
     /**
      * Post [alert] as a notification. When Claude Code needs the user, its screen is read first, so
@@ -477,15 +477,17 @@ class AppModel(
         val host = connection(alert.hostId)
         val label = host?.config?.label
         val claude = alert.kind == Alert.Kind.BLOCKED && host?.state?.value?.blocks?.get(alert.blockId).runsClaude()
+        val key = Triple(alert.hostId, alert.sessionId, alert.blockId)
         synchronized(promptReads) {
-            promptReads.remove(alert.blockId)?.cancel()
+            if (foreground) return
+            promptReads.remove(key)?.cancel()
             if (host == null || !claude) return notifier.post(alert, label)
-            promptReads[alert.blockId] = scope.launch {
+            promptReads[key] = scope.launch {
                 val prompt = prompts.read(host, alert.sessionId, alert.blockId)
                 synchronized(promptReads) {
-                    if (promptReads[alert.blockId] !== coroutineContext.job) return@launch
-                    promptReads.remove(alert.blockId)
-                    if (!foreground) notifier.post(alert, label, prompt)
+                    if (promptReads[key] !== coroutineContext.job) return@launch
+                    promptReads.remove(key)
+                    if (!foreground && connection(host.id) === host) notifier.post(alert, label, prompt)
                 }
             }
         }
@@ -506,7 +508,11 @@ class AppModel(
         foreground = true
         backgroundJob?.cancel()
         // What they said is on Home now, as each tab's dot.
-        notifier.cancelAll()
+        synchronized(promptReads) {
+            promptReads.values.forEach { it.cancel() }
+            promptReads.clear()
+            notifier.cancelAll()
+        }
         if (settings.watchInBackground.value) startWatching()
         val returned = SystemClock.elapsedRealtime()
         val away = leftAt?.let { returned - it }
@@ -517,13 +523,13 @@ class AppModel(
         // A stream still live is left alone: dropping it on every return showed "Reconnecting…" each time.
         // Of the paused ones only the terminal on screen streams again; the others wait until they are
         // opened, rather than load alongside it on a slow link.
-        val visible = visibleBlockId
+        val visible = visibleTerminal
         // Panes closed on the host stay closed, so there is nothing to stream or keep.
-        closeTerminals { it.streamState.value == StreamState.ENDED && it.blockId != visible }
+        closeTerminals { it.streamState.value == StreamState.ENDED && it !== visible }
         val kept = ArrayList<RemoteTerminal>()
         val watched = terminals.values.map { t ->
             when {
-                t.paused && t.blockId != visible -> Watch(t, "left paused until opened", watch = false)
+                t.paused && t !== visible -> Watch(t, "left paused until opened", watch = false)
                 t.paused -> Watch(t, "streamed again").also { t.resume() }
                 else -> {
                     // A phone-sized block may have gone to the desktop while away: take it back, as opening it does.

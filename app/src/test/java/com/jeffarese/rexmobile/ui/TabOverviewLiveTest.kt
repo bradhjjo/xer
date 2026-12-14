@@ -71,7 +71,7 @@ class TabOverviewLiveTest {
 
     @After
     fun tearDown() {
-        rule.runOnIdle { blocks.forEach(model::dropTerminal) }
+        rule.runOnIdle { blocks.forEach { model.dropTerminal(host, it) } }
         model.connections.value.forEach { it.disconnect() }
         model.scope.cancel()
     }

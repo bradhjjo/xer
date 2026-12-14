@@ -835,7 +835,7 @@ class ChatViewTest {
         val pane = PaneChatState().apply { shown = true; draft = "/mo" }
         val model = AppModel(ApplicationProvider.getApplicationContext<RexMobileApp>(), FakeRex())
         try {
-            val picker = ClaudePickerState(model, blockId = null)
+            val picker = ClaudePickerState(pane)
             lateinit var root: View
             rule.setContent { RexTheme {
                 val view = LocalView.current
@@ -1071,7 +1071,7 @@ class ChatViewTest {
         val pane = PaneChatState().apply { shown = true }
         val model = AppModel(ApplicationProvider.getApplicationContext<RexMobileApp>(), FakeRex())
         try {
-            val picker = ClaudePickerState(model, blockId = null)
+            val picker = ClaudePickerState(pane)
             val feed = Feed("claude")
             lateinit var root: View
             rule.setContent { RexTheme {

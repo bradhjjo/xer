@@ -62,7 +62,7 @@ internal class CommandsOverlay {
  */
 @Composable
 internal fun InputPanel(
-    blockId: String?,
+    pane: PaneChatState?,
     model: AppModel,
     controls: TerminalControls,
     info: State<ScreenInfo>,
@@ -77,20 +77,18 @@ internal fun InputPanel(
     shell: Boolean = false,
     composerFocus: FocusRequester? = null,
     onTyped: () -> Unit = {},
-    claudePicker: ClaudePickerState = rememberClaudePicker(model, blockId, info, isClaude),
+    claudePicker: ClaudePickerState = rememberClaudePicker(pane, info, isClaude),
     covered: Boolean = false,
     modeBounds: ChatModeBounds? = null,
 ) {
-    var draft by remember(blockId) {
-        val saved = blockId?.let { model.drafts[it] }.orEmpty()
+    var draft by remember(pane) {
+        val saved = pane?.terminalDraft.orEmpty()
         mutableStateOf(TextFieldValue(saved, TextRange(saved.length)))
     }
     fun updateDraft(v: TextFieldValue) {
         if (v.text != draft.text) onTyped()
         draft = v
-        if (blockId != null) {
-            if (v.text.isEmpty()) model.drafts.remove(blockId) else model.drafts[blockId] = v.text
-        }
+        pane?.terminalDraft = v.text
     }
     // While a menu is on screen its Enter (and Shift+Tab) answers it, so what would send them waits,
     // except when the highlighted option is one the user answers in words, such as "Type something.".
@@ -98,13 +96,13 @@ internal fun InputPanel(
         derivedStateOf { info.value.prompt?.let { it.kind == ScreenPrompt.Kind.MENU && !it.awaitsText() } == true }
     }
     // Keep Claude’s last permission mode while a dialog hides its footer.
-    var lastMode by remember(blockId) { mutableStateOf(blockId?.let { model.modes[it] }) }
-    LaunchedEffect(blockId, info) {
+    var lastMode by remember(pane) { mutableStateOf(pane?.claudeMode) }
+    LaunchedEffect(pane, info) {
         snapshotFlow { info.value }.collect { i ->
             if (i.prompt != null) return@collect
             i.claudeMode?.let { m ->
                 lastMode = m
-                if (blockId != null) model.modes[blockId] = m
+                pane?.claudeMode = m
             }
         }
     }
@@ -119,11 +117,11 @@ internal fun InputPanel(
     // A command that ends the conversation, or Claude itself, waiting for the user to confirm it, and
     // whether it was picked from what the box suggested, which empties the box once it is sent. One
     // picked from every command leaves a message being written where it is.
-    var confirming by remember(blockId) { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var confirming by remember(pane) { mutableStateOf<Pair<String, Boolean>?>(null) }
     val stripShown by model.settings.claudeStripShown.flow.collectOnMain()
     val stripItems by model.settings.stripItems.flow.collectOnMain()
     val strip = remember(stripItems) { stripItems?.filter { it in STRIP_IDS } ?: DEFAULT_STRIP }
-    var allCommands by remember(blockId) { mutableStateOf(false) }
+    var allCommands by remember(pane) { mutableStateOf(false) }
     val suggestions = if (isClaude && !directTyping) slashSuggestions(draft.text) else null
     // A command being typed brings its suggestions up even while the strip is hidden.
     val commandsShown = allCommands && isClaude && !directTyping && (stripShown || suggestions != null)

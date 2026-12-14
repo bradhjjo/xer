@@ -55,7 +55,7 @@ internal suspend fun renameSession(context: Context, conn: HostConnection, sessi
 internal suspend fun closeSession(context: Context, model: AppModel, feedback: ManagementFeedback, conn: HostConnection, sessionId: String) {
     val windows = conn.state.value.views[sessionId]?.windows
     if (attempt(context, conn, "close the session") { conn.destroySession(sessionId, undoable = true) } != null) {
-        windows.orEmpty().forEach { w -> w.terminalBlocks.forEach { model.dropTerminal(it.blockId) } }
+        windows.orEmpty().forEach { w -> w.terminalBlocks.forEach { model.dropTerminal(conn, it.blockId) } }
         // Rex can't undo destroying a session with no windows.
         feedback.showClose(context, "Session closed", undoOn = conn.takeUnless { windows?.isEmpty() == true })
     }

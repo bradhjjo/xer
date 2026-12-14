@@ -146,7 +146,7 @@ class HomeScreenTest {
         conn.connect()
         rule.waitUntil(10_000) { rule.onAllNodesWithText("Can't reach this host").fetchSemanticsNodes().isNotEmpty() }
         // What to check rather than OkHttp's words, which follow in small type.
-        rule.onNodeWithText("127.0.0.1 didn't answer", substring = true).assertExists()
+        rule.onNodeWithText("127.0.0.1:$port didn't answer", substring = true).assertExists()
         rule.onNodeWithText("Failed to connect", substring = true).assertExists()
         rule.onNodeWithText("Trying again…").assertExists()
         rule.onNodeWithText("Edit host").performClick()
@@ -165,10 +165,9 @@ class HomeScreenTest {
         val host = model.hostStore.add("Local", "127.0.0.1")
         val invalid = host.copy(url = "https://127.0.0.1:65536")
         model.hostStore.update(invalid)
-        var openedHosts = false
         rule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
-                RexTheme { HomeScreen(model, onOpen = {}, onHosts = { openedHosts = true }) }
+                RexTheme { HomeScreen(model, onOpen = {}, onHosts = {}) }
             }
         }
 
@@ -180,7 +179,8 @@ class HomeScreenTest {
         rule.onNodeWithText("Trying again…").assertDoesNotExist()
         rule.onNodeWithText("Retry").assertDoesNotExist()
         rule.onNodeWithText("Edit host").assertIsDisplayed().performClick()
-        assertEquals(true, openedHosts)
+        rule.onNodeWithText("Address").assertExists()
+        rule.onNodeWithText("127.0.0.1:65536").assertIsDisplayed()
     }
 
     @Test

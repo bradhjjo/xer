@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.os.Looper
 import com.jeffarese.rexmobile.WatchService
 import com.jeffarese.rexmobile.ui.importHosts
@@ -20,11 +21,14 @@ import kotlinx.serialization.json.putJsonObject
 import org.junit.Assert.assertEquals
 import androidx.test.core.app.ApplicationProvider
 import com.jeffarese.rexmobile.FakeRex
+import com.jeffarese.rexmobile.rex.TERMINAL_CREATOR
+import com.jeffarese.rexmobile.ui.ChatAttachment
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -34,7 +38,9 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowNetwork
 import org.robolectric.shadows.ShadowNetworkCapabilities
+import java.io.File
 import java.time.Duration
+import java.util.concurrent.atomic.AtomicInteger
 
 /** The app's terminals across returns to the app and changes to the hosts, against a fake server. */
 @RunWith(RobolectricTestRunner::class)
@@ -50,9 +56,11 @@ class AppModelTest {
 
     @After
     fun tearDown() {
-        model.dropTerminal("b1")
-        model.dropTerminal("b2")
-        model.connections.value.forEach { it.disconnect() }
+        model.connections.value.forEach {
+            model.dropTerminal(it, "b1")
+            model.dropTerminal(it, "b2")
+            it.disconnect()
+        }
         model.scope.cancel()
     }
 
@@ -61,21 +69,73 @@ class AppModelTest {
         return model.connection(config.id)!!
     }
 
+    private fun otherHost(): HostConnection {
+        val other = model.hostStore.add("other", "other.test")
+        waitFor("the second host") { model.connection(other.id) != null }
+        return checkNotNull(model.connection(other.id))
+    }
+
+    @Test
+    fun theSameBlockOnTwoHostsKeepsBothTerminals() {
+        val left = host()
+        val right = otherHost()
+        val a = model.terminal(left, "s1", "b1")
+        val b = model.terminal(right, "s1", "b1")
+
+        assertSame(a, model.cachedTerminal(left, "s1", "b1"))
+        assertSame(b, model.cachedTerminal(right, "s1", "b1"))
+
+        model.dropTerminal(left, "b1")
+        assertNull(model.cachedTerminal(left, "s1", "b1"))
+        assertSame(b, model.cachedTerminal(right, "s1", "b1"))
+    }
+
+    @Test
+    fun aReplacementAddressDoesNotInheritChatState() {
+        val old = host()
+        val camera = File(context.cacheDir, "Photo-draft.jpg").apply { writeText("photo") }
+        val oldPane = checkNotNull(model.paneChat(old, "b1")).apply {
+            draft = "for the original server"
+            terminalDraft = "private command"
+            claudeEffort = "high"
+            shown = true
+            attachments.add(ChatAttachment(Uri.fromFile(camera), camera.name, camera.length(), image = true, cameraFile = camera))
+        }
+        val other = otherHost()
+        val otherPane = checkNotNull(model.paneChat(other, "b1")).apply { draft = "for the other saved host" }
+        model.hostStore.update(config.copy(url = "https://replacement.test"))
+        waitFor("the replacement") { model.connection(old.id).let { it != null && it !== old } }
+
+        assertNull(model.paneChat(old, "b1"))
+        assertNull(model.paneChats.find(old.id, "b1"))
+        val replacement = checkNotNull(model.paneChat(checkNotNull(model.connection(old.id)), "b1"))
+        assertEquals("", replacement.draft)
+        assertEquals("", replacement.terminalDraft)
+        assertNull(replacement.claudeEffort)
+        assertFalse(replacement.shown)
+        assertTrue(replacement.attachments.files.isEmpty())
+        assertSame(otherPane, model.paneChat(other, "b1"))
+        assertTrue(camera in model.paneChats.retainedCameraFiles())
+        assertTrue(camera.exists())
+        assertEquals(camera, oldPane.attachments.files.single().cameraFile)
+    }
+
     @Test
     fun onReturnOnlyTheTerminalOnScreenStreamsAgain() {
         val host = host()
         val shown = model.terminal(host, "s1", "b1")
-        val other = model.terminal(host, "s1", "b2")
+        val remote = otherHost()
+        val other = model.terminal(remote, "s1", "b1")
         // As after "Stay connected after leaving" ran out.
         shown.pause()
         other.pause()
-        model.visibleBlockId = "b1"
+        model.visibleTerminal = shown
 
         model.onForeground()
         assertFalse(shown.paused)
         assertTrue("one not on screen waits until opened", other.paused)
 
-        assertSame(other, model.terminal(host, "s1", "b2"))
+        assertSame(other, model.terminal(remote, "s1", "b1"))
         assertFalse(other.paused)
     }
 
@@ -124,11 +184,29 @@ class AppModelTest {
     fun aRenamedHostKeepsItsConnectionAndTerminals() {
         val host = host()
         val t = model.terminal(host, "s1", "b1")
+        val pane = checkNotNull(model.paneChat(host, "b1")).apply { draft = "kept" }
         model.hostStore.update(config.copy(label = "renamed", icon = "desktop"))
         waitFor("the new name") { host.config.label == "renamed" }
         assertEquals("desktop", host.config.icon)
         assertSame(host, model.connection(config.id))
         assertSame(t, model.terminal(host, "s1", "b1"))
+        assertSame(pane, model.paneChat(host, "b1"))
+    }
+
+    @Test
+    fun anAlternatePortAndAReconnectKeepTheChatDraft() {
+        val host = host()
+        val pane = checkNotNull(model.paneChat(host, "b1")).apply { draft = "kept" }
+        rex.refuses = { it.port == 443 }
+        model.onForeground()
+        waitFor("Rex's alternate port") { host.config.url.endsWith(":7297") && host.state.value.status == ConnStatus.ONLINE }
+        assertSame(host, model.connection(host.id))
+        assertSame(pane, model.paneChat(host, "b1"))
+
+        val original = rex.controls.single()
+        original.drop()
+        waitFor("reconnect") { rex.controls.size == 2 && host.state.value.status == ConnStatus.ONLINE }
+        assertSame(pane, model.paneChat(host, "b1"))
     }
 
     @Test
@@ -137,9 +215,8 @@ class AppModelTest {
         val t = model.terminal(host, "s1", "b1")
         model.hostStore.update(config.copy(url = "https://other.test"))
         waitFor("the new connection") { model.connection(config.id).let { it != null && it !== host } }
-        // Forgotten, so asking again for the old connection's starts another. The model closes them on the main
-        // thread a moment after the new connection is in, which a busy machine can draw out.
-        waitFor("the old terminal forgotten") { model.terminal(host, "s1", "b1") !== t }
+        assertNull(model.cachedTerminal(host, "s1", "b1"))
+        assertTrue(model.terminal(checkNotNull(model.connection(host.id)), "s1", "b1") !== t)
     }
 
     @Test
@@ -175,22 +252,58 @@ class AppModelTest {
     fun aQuestionInThePaneOnScreenRaisesNoBanner() {
         model.onForeground()
         val host = host()
-        waitFor("online") { host.state.value.status == ConnStatus.ONLINE }
+        val other = otherHost()
+        waitFor("both hosts online") { listOf(host, other).all { it.state.value.status == ConnStatus.ONLINE } }
         val raised = java.util.concurrent.CopyOnWriteArrayList<Alert>()
         // Listening before the events go: an alert raised with no one listening is gone.
         val listening = model.scope.launch(start = CoroutineStart.UNDISPATCHED) { model.alerts.collect { raised += it } }
-        model.visibleBlockId = "b1"
-        fun blocked(bid: String) = rex.controls.last().blockEvent(bid, "program_status_changed", buildJsonObject {
-            putJsonObject("record") { put("id", "claude"); put("state", "blocked"); put("kind", "question") }
-        })
-
-        blocked("b1")
-        blocked("b2")
-        waitFor("the other pane's alert") { raised.isNotEmpty() }
-        pump(200)
-        assertEquals(listOf("b2"), raised.map { it.blockId })
+        model.visibleTerminal = model.terminal(host, "s1", "b1")
+        blocked("fake.test")
+        waitFor("the visible pane's event") { host.state.value.blocks["b1"]?.status?.state == "blocked" }
+        blocked("other.test")
+        waitFor("the other host's alert", timeoutMs = 5_000) { raised.isNotEmpty() }
+        assertEquals(listOf(other.id to "b1"), raised.map { it.hostId to it.blockId })
         listening.cancel()
     }
+
+    @Test
+    fun promptReadsForTheSameBlockOnDifferentHostsDoNotCancelEachOther() {
+        shadowOf(context as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        model.settings.watchInBackground.value = true
+        rex.block("b1").process = "claude"
+        rex.block("b1").screen = checkNotNull(javaClass.classLoader?.getResource("screens/claude-ask-colour-staged.vt")).readText()
+        val first = CompletableFuture<Unit>()
+        val second = CompletableFuture<Unit>()
+        val reads = AtomicInteger()
+        rex.handle = { method, payload ->
+            if (method == "$TERMINAL_CREATOR.format") {
+                (if (reads.incrementAndGet() == 1) first else second).thenCompose { rex.answer(method, payload) }
+            } else rex.answer(method, payload)
+        }
+        model.onForeground()
+        val left = host()
+        val right = otherHost()
+        waitFor("both online with Claude") { listOf(left, right).all { it.state.value.blocks["b1"].runsClaude() } }
+        model.onBackground()
+        blocked("fake.test", "On the left")
+        waitFor("the first prompt read", timeoutMs = 5_000) { reads.get() == 1 }
+        blocked("other.test", "On the right")
+        waitFor("the second prompt read", timeoutMs = 5_000) { reads.get() == 2 }
+
+        val notifications = shadowOf(context.getSystemService(NotificationManager::class.java))
+        fun posted(label: String) = notifications.allNotifications.any {
+            it.extras.getString(Notification.EXTRA_SUB_TEXT) == "Needs you · $label"
+        }
+        first.complete(Unit)
+        waitFor("the first prompt's notification", timeoutMs = 5_000) { posted("fake") }
+        second.complete(Unit)
+        waitFor("the second prompt's notification", timeoutMs = 5_000) { posted("other") }
+    }
+
+    private fun blocked(address: String, title: String = "Needs an answer") =
+        rex.controls.last { it.request().url.host == address }.blockEvent("b1", "program_status_changed", buildJsonObject {
+            putJsonObject("record") { put("id", "claude"); put("state", "blocked"); put("kind", "question"); put("title", title) }
+        })
 
     @Test
     fun withoutWatchingLeavingClosesTheConnectionsAndNothingIsNotified() {

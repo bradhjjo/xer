@@ -37,8 +37,10 @@ class AppModelTerminalsTest {
 
     @After
     fun tearDown() {
-        blocks.forEach(model::dropTerminal)
-        model.connections.value.forEach { it.disconnect() }
+        model.connections.value.forEach { host ->
+            blocks.forEach { model.dropTerminal(host, it) }
+            host.disconnect()
+        }
         model.scope.cancel()
     }
 
@@ -76,7 +78,7 @@ class AppModelTerminalsTest {
         network(ConnectivityManager.TYPE_WIFI)
         val host = host()
         val looked = (1..5).map { look(host, "b$it") }
-        model.visibleBlockId = "b5"
+        model.visibleTerminal = looked.last()
         // The sixth fills the room; the seventh takes the sixth's place, not that of one looked at.
         model.prewarm(host, "s1", "b6")
         model.prewarm(host, "s1", "b7")
@@ -99,22 +101,24 @@ class AppModelTerminalsTest {
         model.onForeground()
         val host = host()
         val onScreen = look(host, "b1")
-        val paused = look(host, "b2")
+        val other = model.hostStore.add("other", "other.test")
+        waitFor("the other host") { model.connection(other.id) != null }
+        val paused = look(checkNotNull(model.connection(other.id)), "b1")
         val streaming = look(host, "b3")
-        model.visibleBlockId = "b1"
+        model.visibleTerminal = onScreen
         onScreen.pause()
         paused.pause()
 
         // Out of sight, they only give back what they can.
         model.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
-        assertSame(paused, model.terminal(host, "s1", "b2"))
+        assertSame(paused, model.terminal(paused.host, "s1", "b1"))
         paused.pause()
 
         @Suppress("DEPRECATION")
         model.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
         assertSame(onScreen, model.terminal(host, "s1", "b1"))
         assertSame(streaming, model.terminal(host, "s1", "b3"))
-        assertNotSame(paused, model.terminal(host, "s1", "b2"))
+        assertNotSame(paused, model.terminal(paused.host, "s1", "b1"))
     }
 
     /** Robolectric runs the main looper only when told, so keep it going while real time passes. */

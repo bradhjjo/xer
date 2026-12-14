@@ -7,23 +7,39 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.io.File
+import java.util.WeakHashMap
 
 /** Lives as long as its AppModel. Closed panes are kept for undo and reentry. */
 internal class PaneChatStore {
     private val panes = mutableStateMapOf<Pair<String, String>, PaneChatState>()
+    // An outgoing composer or upload can still hold a forgotten pane. Keep its photos out of
+    // the cache scan until those users let go, without retaining the old draft ourselves.
+    private val outgoing = WeakHashMap<PaneChatState, Unit>()
 
     fun getOrCreate(hostId: String, blockId: String): PaneChatState =
         panes.getOrPut(hostId to blockId) { PaneChatState(this) }
 
     fun find(hostId: String, blockId: String): PaneChatState? = panes[hostId to blockId]
 
+    fun forgetHosts(hostIds: Set<String>) {
+        panes.entries.removeAll { (key, pane) ->
+            if (key.first !in hostIds) false
+            else {
+                outgoing[pane] = Unit
+                true
+            }
+        }
+    }
+
     /** Snapshot on main before an IO scan so photos retained by other panes aren't treated as orphans. */
     fun retainedCameraFiles(): Set<File> = buildSet {
-        for (pane in panes.values) {
+        fun retain(pane: PaneChatState) {
             val draft = pane.attachments
             for (attachment in draft.files) attachment.cameraFile?.let { add(it) }
             draft.pendingCamera?.let { add(it) }
         }
+        panes.values.forEach(::retain)
+        outgoing.keys.forEach(::retain)
     }
 }
 
@@ -38,6 +54,11 @@ internal class PaneChatState(val store: PaneChatStore? = null) {
         shown = !shown
     }
     var draft by mutableStateOf("")
+    // Terminal and chat have separate drafts but share Claude's last visible settings.
+    var terminalDraft = ""
+    var claudeMode: String? = null
+    var claudeModel: String? = null
+    var claudeEffort: String? = null
     val attachments = ChatAttachmentDraft()
     var error by mutableStateOf<String?>(null)
     var unsupportedFor by mutableStateOf<Pair<String?, String>?>(null)

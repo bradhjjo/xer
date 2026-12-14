@@ -74,7 +74,7 @@ fun AlertBanner(model: AppModel, onOpen: (Target) -> Unit) {
     LaunchedEffect(Unit) {
         model.alerts.collect { a ->
             // Nothing from the pane on screen needs a banner, a question included: it is in front of you.
-            if (a.blockId == model.visibleBlockId) return@collect
+            if (model.isVisible(a)) return@collect
             // Nor does an agent whose card is on screen on Home: the card shows it, moving to its group. A screen
             // reader still gets the banner, as the banner is what says it aloud.
             if ("${a.hostId}/${a.blockId}" in model.cardsOnScreen && screenReader?.isTouchExplorationEnabled != true) return@collect
@@ -90,7 +90,8 @@ fun AlertBanner(model: AppModel, onOpen: (Target) -> Unit) {
             // finished now needing you, gets its full time.
             when {
                 a.kind == Alert.Kind.BELL -> if (showing.kind == Alert.Kind.BELL) current = a
-                a.blockId == showing.blockId && a.kind == showing.kind -> current = a
+                a.hostId == showing.hostId && a.sessionId == showing.sessionId &&
+                    a.blockId == showing.blockId && a.kind == showing.kind -> current = a
                 else -> {
                     current = a
                     timer++
