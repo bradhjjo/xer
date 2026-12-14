@@ -260,7 +260,7 @@ internal fun ChatModeLayer(
             }
         }.then(if (shown) Modifier else Modifier.clearAndSetSemantics { }),
     ) {
-        Column(Modifier.fillMaxSize().padding(top = TERMINAL_BAR_HEIGHT).testTag("chat-surface")
+        Column(Modifier.fillMaxSize().padding(top = terminalBarHeight()).testTag("chat-surface")
             // Fade the backing and its content as one layer, leaving the terminal visible until the chat draws.
             .graphicsLayer { alpha = reveal.value }.background(ChatLook.outside)) {
             Box(Modifier.weight(1f).fillMaxSize()) {

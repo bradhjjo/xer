@@ -1,10 +1,12 @@
 package com.jeffarese.rexmobile.ui
 
+import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,16 +28,39 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 internal val TERMINAL_BAR_HEIGHT = 56.dp
+private val BarVerticalPadding = 4.dp
+private val BarTitleSize = 16.sp
+private val BarSessionSize = 12.sp
+private val ProgramIconSize = 28.dp
+private val ProgramIconGap = 8.dp
+private val OverviewChevronSize = 16.dp
+
+// A landscape keyboard may leave little more than the height of the header and the composer.
+@Composable
+private fun inlineBarLabels(): Boolean =
+    LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE && LocalDensity.current.fontScale > 1.2f
+
+@Composable
+internal fun terminalBarHeight(): Dp = with(LocalDensity.current) {
+    // Cover RexTheme's 1.38em line metrics, rounding each line separately.
+    val titleLine = (BarTitleSize.toDp() * 1.4f).roundToPx().toDp()
+    val sessionLine = (BarSessionSize.toDp() * 1.4f).roundToPx().toDp()
+    val labels = if (inlineBarLabels()) titleLine else titleLine + maxOf(sessionLine, OverviewChevronSize)
+    maxOf(TERMINAL_BAR_HEIGHT, labels + BarVerticalPadding * 2)
+}
 
 /**
  * Shared by the terminal, chat, and tab overview. The overview uses ✕ in place of ‹.
@@ -63,20 +88,21 @@ internal fun TerminalTopBar(
     chatModeBounds: ChatModeBounds? = null,
     menu: @Composable () -> Unit = {},
 ) {
+    val barHeight = terminalBarHeight()
     Row(
-        modifier.fillMaxWidth().height(TERMINAL_BAR_HEIGHT).background(Rex.bg).testTag("terminal-top-bar")
+        modifier.fillMaxWidth().height(barHeight).background(Rex.bg).testTag("terminal-top-bar")
             .then(if (onPalette != null) Modifier.pullForPalette(onOpen = onPalette) else Modifier)
             .padding(horizontal = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onBack) {
+        IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
             Box(Modifier.size(40.dp).background(Rex.surfaceHigh, CircleShape), contentAlignment = Alignment.Center) {
                 Icon(backIcon, backLabel, tint = Rex.text)
             }
         }
-        Row(
-            Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(12.dp)).background(Rex.bg)
+        BoxWithConstraints(
+            Modifier.weight(1f).height(barHeight - BarVerticalPadding * 2).clip(RoundedCornerShape(12.dp)).background(Rex.bg)
                 .clickable(role = Role.Button, onClickLabel = titleLabel, onClick = onOverview)
                 .semantics {
                     if (paneCount > 1) {
@@ -86,28 +112,53 @@ internal fun TerminalTopBar(
                     }
                 }
                 .padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            contentAlignment = Alignment.CenterStart,
         ) {
-            TopBarProgramIcon(program, paneCount)
-            Column(Modifier.weight(1f)) {
-                TitleText(
-                    title, color = Rex.text, fontWeight = FontWeight.SemiBold,
-                    fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            // Keep room for label glyphs and an ellipsis before spending width on decoration.
+            val inline = inlineBarLabels()
+            val labelWidth = with(LocalDensity.current) { BarTitleSize.toDp() * (if (inline) 6 else 3) }
+            val showChevron = maxWidth >= labelWidth + OverviewChevronSize
+            val showProgramIcon = maxWidth >= labelWidth + OverviewChevronSize + ProgramIconSize + ProgramIconGap
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(ProgramIconGap),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (showProgramIcon) {
+                    TopBarProgramIcon(program, paneCount)
+                }
+                val titleText: @Composable (Modifier) -> Unit = { space ->
                     TitleText(
-                        session, color = Rex.textDim, fontSize = 12.sp, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                        title, space, color = Rex.text, fontWeight = FontWeight.SemiBold,
+                        fontSize = BarTitleSize, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
-                    Icon(Icons.Outlined.ExpandMore, null, tint = Rex.textDim, modifier = Modifier.size(16.dp))
+                }
+                val sessionText: @Composable (Modifier) -> Unit = { space ->
+                    Row(space, verticalAlignment = Alignment.CenterVertically) {
+                        TitleText(
+                            session, color = Rex.textDim, fontSize = BarSessionSize, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (showChevron) {
+                            Icon(Icons.Outlined.ExpandMore, null, tint = Rex.textDim, modifier = Modifier.size(OverviewChevronSize))
+                        }
+                    }
+                }
+                if (inline) {
+                    titleText(Modifier.weight(1f, fill = false))
+                    sessionText(Modifier.weight(0.8f, fill = false))
+                } else {
+                    Column(Modifier.weight(1f)) {
+                        titleText(Modifier)
+                        sessionText(Modifier)
+                    }
                 }
             }
         }
         gauge?.let { UsageGaugeButton(it, onUsage) }
         if (chatToggle != null) ChatModeButton(chatToggle, chat, chatModeBounds, workingColor)
         Box {
-            IconButton(onClick = onMore, enabled = moreEnabled) {
+            IconButton(onClick = onMore, enabled = moreEnabled, modifier = Modifier.size(48.dp)) {
                 Box(Modifier.size(40.dp).background(Rex.surfaceHigh, CircleShape), contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.MoreHoriz, "More", tint = Rex.text)
                 }
@@ -120,7 +171,7 @@ internal fun TerminalTopBar(
 /** The backing cards peek into the row's existing spacing without moving the title. */
 @Composable
 internal fun TopBarProgramIcon(program: String, paneCount: Int) {
-    val size = 28.dp
+    val size = ProgramIconSize
     val layers = stackLayers(paneCount)
     val icon = Modifier.testTag("top-bar-program-$program")
     if (layers == 0) {

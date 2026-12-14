@@ -19,7 +19,6 @@ import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
-import android.content.Intent
 import android.os.SystemClock
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.fadeIn
@@ -35,9 +34,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.key
 import androidx.compose.animation.core.withInfiniteAnimationFrameMillis
-import android.speech.RecognizerIntent
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
@@ -52,12 +48,16 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Check
@@ -72,11 +72,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -943,13 +945,14 @@ internal fun ChatComposer(
     previewBottomInset: Dp = 0.dp,
     modifier: Modifier = Modifier,
     onReviewTerminal: (() -> Unit)? = null,
-) {
+) = key(pane) {
     val context = LocalContext.current
     val attachments = if (readOnly) pane.attachments else rememberChatAttachmentDraft(pane)
+    val (dictating, dictate) = if (readOnly) false to null else rememberChatDictation(pane, enabled)
     val scope = rememberCoroutineScope()
     val liveInput by rememberUpdatedState(input)
     val liveEnabled by rememberUpdatedState(enabled)
-    val editable = enabled && !attachments.uploading && !attachments.picking
+    val editable = enabled && !attachments.uploading && !attachments.picking && !dictating
     val canSubmit = editable && !attachments.submissionUnconfirmed
     val messageLabel = stringResource(R.string.chat_message_input)
     val compact = chatLandscape()
@@ -959,17 +962,17 @@ internal fun ChatComposer(
     // The row transition uses the destination, while the pill follows only the animated inset.
     val keyboardTarget = WindowInsets.imeAnimationTarget.getBottom(LocalDensity.current) > 0
     var fieldFocused by remember(pane) { mutableStateOf(false) }
-    val twoRows = picker != null && !compact && ((fieldFocused && keyboardTarget) ||
-        pane.draft.isNotEmpty() || attachments.files.isNotEmpty() || picker.sheetOpen)
-    // Keep the activity-result launchers registered when the plus moves between rows.
+    // Keep the result launchers registered while controls move or picker work disables the plus.
     val plus = remember(pane, attachments, readOnly) {
-        movableContentOf { enabled: Boolean ->
-            if (readOnly) ComposerCircle(Icons.Outlined.Add, "Add attachments", Color.Transparent,
-                Rex.textDim, enabled, onClick = null)
-            else AttachmentMenu(pane, attachments) {
-                ComposerCircle(Icons.Outlined.Add, "Add attachments", Color.Transparent,
-                    Rex.textDim, enabled, onClick = { attachments.menu = true })
+        movableContentOf { active: Boolean, clickable: Boolean ->
+            val count = attachments.files.size
+            val label = if (count == 0) "Add attachments" else "Attachments, $count of $MAX_CHAT_ATTACHMENTS added"
+            val button: @Composable () -> Unit = {
+                ComposerCircle(Icons.Outlined.Add, label, Color.Transparent, Rex.textDim, clickable,
+                    badge = count.takeIf { it > 0 }?.toString(),
+                    onClick = if (readOnly) null else ({ attachments.menu = true }))
             }
+            if (readOnly) button() else AttachmentMenu(pane, attachments, active, button)
         }
     }
     val fieldSize = 15.sp
@@ -986,12 +989,6 @@ internal fun ChatComposer(
         delay((sentAt + STOP_GUARD_MS - SystemClock.uptimeMillis()).coerceAtLeast(0))
         pane.clearStopGuardIfCurrent(sentAt)
     }
-    val voice = if (readOnly) null else rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val heard = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-        if (!heard.isNullOrBlank() && !attachments.uploading) {
-            pane.draft = if (pane.draft.isBlank()) heard else pane.draft.trimEnd() + " " + heard
-        }
-    }
     fun startSend(command: String? = null) {
         if (input == null || !canSubmit || !liveEnabled || liveInput?.samePane(input) != true) return
         attachments.launchSend(scope) {
@@ -1007,103 +1004,132 @@ internal fun ChatComposer(
     }
     val sendCommand: (String) -> Unit = { if (pickerEnabled) startSend(it) }
     ChatFontScope {
-        Column(modifier.fillMaxWidth()
+        BoxWithConstraints(modifier.fillMaxWidth()
             .then(if (readOnly) Modifier.padding(bottom = previewBottomInset)
                 else Modifier.windowInsetsPadding(bottomInsets).onSizeChanged { pane.preview.composerContentHeight = it.height })
             .padding(horizontal = 12.dp)
             .then(if (readOnly) Modifier else Modifier.keepTapsOffTerminal())) {
-            if (!readOnly && !compact) ChatSendFeedback(pane, enabled, onReviewTerminal)
+            val narrow = maxWidth < if (LocalDensity.current.fontScale > 1.4f) 430.dp else 340.dp
+            val inlineLandscape = compact && !narrow
+            val shortKeyboard = keyboardTarget && (compact || maxHeight < 250.dp)
+            val useCommandDialog = compact || shortKeyboard
+            val twoRows = !inlineLandscape && (narrow || (picker != null && ((fieldFocused && keyboardTarget) ||
+                pane.draft.isNotEmpty() || attachments.files.isNotEmpty() || picker.sheetOpen)))
+            val keyboard = LocalSoftwareKeyboardController.current
+            if (!readOnly) LaunchedEffect(picker?.sheetOpen) {
+                if (picker?.sheetOpen == true && (compact || narrow)) keyboard?.hide()
+            }
+            var showCommands by remember(enabled) { mutableStateOf(false) }
             val commands = if (isClaude && attachments.files.isEmpty()) slashSuggestions(pane.draft) else null
-            if (commands != null) ChatSlashMenu(commands, compact, editable, readOnly) { s ->
+            val pickCommand: (Suggestion) -> Unit = { s ->
                 pane.draft = s.text
                 pane.error = null
+                showCommands = false
             }
-            AttachmentChips(attachments, enabled, readOnly = readOnly)
-            val field: @Composable (Modifier) -> Unit = { modifier ->
-                Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-                    val suggested = suggestion?.takeIf { pane.draft.isEmpty() && attachments.files.isEmpty() }
-                    if (suggested != null) {
-                        Box(Modifier.size(48.dp)
-                            .then(if (readOnly) Modifier else Modifier.roundClickable("Use suggestion: $suggested", editable) {
-                                pane.draft = suggested; pane.error = null
-                            }), contentAlignment = Alignment.Center) {
-                            Box(Modifier.size(28.dp).background(Rex.working.copy(alpha = 0.16f), CircleShape),
-                                contentAlignment = Alignment.Center) {
-                                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                                    if (readOnly) null else "Use suggestion: $suggested", tint = Rex.working,
-                                    modifier = Modifier.size(20.dp))
+            val modelWidth = (maxWidth * 0.22f).coerceIn(64.dp, 148.dp)
+            val iconStatus = maxWidth < 520.dp
+            Column(Modifier.fillMaxWidth()) {
+                if (!readOnly && !inlineLandscape && !shortKeyboard) ChatSendFeedback(pane, enabled, onReviewTerminal)
+                if (commands != null && !useCommandDialog) ChatSlashMenu(commands, compact = false, editable, readOnly,
+                    maxMenuHeight = if (keyboardTarget) 132.dp else 300.dp, onPick = pickCommand)
+                if (!shortKeyboard && !compact) AttachmentChips(attachments, enabled, readOnly = readOnly)
+                val field: @Composable (Modifier) -> Unit = { modifier ->
+                    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+                        val suggested = suggestion?.takeIf { pane.draft.isEmpty() && attachments.files.isEmpty() }
+                        if (commands != null && useCommandDialog) {
+                            ComposerCircle(Icons.Outlined.Code, "Show Claude slash commands", Color.Transparent, Rex.textDim,
+                                editable, onClick = if (readOnly) null else ({ keyboard?.hide(); showCommands = true }))
+                        } else if (suggested != null) {
+                            Box(Modifier.size(48.dp)
+                                .then(if (readOnly) Modifier else Modifier.roundClickable("Use suggestion: $suggested", editable) {
+                                    pane.draft = suggested; pane.error = null
+                                }), contentAlignment = Alignment.Center) {
+                                Box(Modifier.size(28.dp).background(Rex.working.copy(alpha = 0.16f), CircleShape),
+                                    contentAlignment = Alignment.Center) {
+                                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                                        if (readOnly) null else "Use suggestion: $suggested", tint = Rex.working,
+                                        modifier = Modifier.size(20.dp))
+                                }
                             }
                         }
-                    }
-                    val fieldModifier = Modifier.weight(1f).padding(horizontal = 12.dp)
-                    if (readOnly) Text(
-                        pane.draft.ifEmpty { suggested ?: if (working) "Queue a message" else "Reply or hold to talk" },
-                        modifier = fieldModifier,
-                        style = ChatLook.body.copy(fontSize = fieldSize, lineHeight = fieldLine,
-                            color = if (pane.draft.isEmpty()) ChatLook.composerHint else ChatLook.text),
-                        maxLines = if (compact || pane.draft.isEmpty()) 1 else 5, overflow = TextOverflow.Ellipsis,
-                    ) else BasicTextField(
-                        value = pane.draft,
-                        onValueChange = { if (!attachments.uploading) { pane.draft = it; pane.error = null } },
-                        enabled = enabled, readOnly = attachments.uploading, maxLines = if (compact) 1 else 5,
-                        textStyle = ChatLook.body.copy(fontSize = fieldSize, lineHeight = fieldLine),
-                        cursorBrush = SolidColor(ChatLook.text),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
-                        modifier = fieldModifier.onFocusChanged { fieldFocused = it.isFocused }
-                            .semantics { contentDescription = messageLabel },
-                        decorationBox = { field ->
-                            Box {
-                                if (pane.draft.isEmpty()) Text(suggested ?: if (working) "Queue a message" else "Reply or hold to talk",
-                                    style = ChatLook.body.copy(fontSize = fieldSize,
-                                    lineHeight = fieldLine, color = ChatLook.composerHint), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                field()
-                            }
-                        },
-                    )
-                }
-            }
-            Column(
-                Modifier.fillMaxWidth().heightIn(min = if (compact) 48.dp else 52.dp)
-                    .glassComposerPill().testTag("chat-composer-pill")
-                    .padding(horizontal = if (compact) 2.dp else 4.dp),
-                verticalArrangement = Arrangement.Center,
-            ) {
-                val modelPill: @Composable (Modifier) -> Unit = { space ->
-                    if (picker != null) Box(space.padding(start = 8.dp, end = 8.dp)) {
-                        ModelPicker(picker, canSubmit && pickerEnabled, sendCommand, compact, readOnly)
+                        val fieldModifier = Modifier.weight(1f).padding(horizontal = if (inlineLandscape) 6.dp else 12.dp)
+                        val hint = suggested ?: if (working) "Queue a message" else "Reply"
+                        if (readOnly) Text(
+                            pane.draft.ifEmpty { hint },
+                            modifier = fieldModifier,
+                            style = ChatLook.body.copy(fontSize = fieldSize, lineHeight = fieldLine,
+                                color = if (pane.draft.isEmpty()) ChatLook.composerHint else ChatLook.text),
+                            maxLines = if (compact || pane.draft.isEmpty()) 1 else 5, overflow = TextOverflow.Ellipsis,
+                        ) else BasicTextField(
+                            value = pane.draft,
+                            onValueChange = { if (!attachments.uploading) { pane.draft = it; pane.error = null } },
+                            enabled = enabled, readOnly = attachments.uploading,
+                            maxLines = if (compact) 1 else if (keyboardTarget) 3 else 5,
+                            textStyle = ChatLook.body.copy(fontSize = fieldSize, lineHeight = fieldLine),
+                            cursorBrush = SolidColor(ChatLook.text),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
+                            modifier = fieldModifier.onFocusChanged { fieldFocused = it.isFocused }
+                                .semantics { contentDescription = messageLabel },
+                            decorationBox = { field ->
+                                Box {
+                                    if (pane.draft.isEmpty()) Text(hint,
+                                        style = ChatLook.body.copy(fontSize = fieldSize,
+                                        lineHeight = fieldLine, color = ChatLook.composerHint), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    field()
+                                }
+                            },
+                        )
                     }
                 }
-                val actions: @Composable () -> Unit = {
-                    ComposerCircle(Icons.Outlined.Mic, "Talk", Color.Transparent, Rex.textDim, editable,
-                        onClick = voice?.let { { runCatching {
-                            it.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
-                        }.onFailure { pane.error = "No voice input on this phone." } } })
-                    if (working && pane.draft.isBlank() && attachments.files.isEmpty()) {
-                        ComposerCircle(OutlinedStop, "Stop", Rex.surface, Rex.text,
-                            editable && stopEnabled, dimWhenDisabled = true, onClick = onStop.takeUnless { readOnly })
+                Column(
+                    Modifier.fillMaxWidth().heightIn(min = if (compact) 48.dp else 52.dp)
+                        .glassComposerPill().testTag("chat-composer-pill")
+                        .padding(horizontal = if (compact) 2.dp else 4.dp),
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    val modelPill: @Composable (Modifier) -> Unit = { space ->
+                        if (picker != null) Box(space.padding(start = 8.dp, end = 8.dp)) {
+                            ModelPicker(picker, canSubmit && pickerEnabled, sendCommand, compact, readOnly)
+                        }
+                    }
+                    val actions: @Composable () -> Unit = {
+                        if (!readOnly && !inlineLandscape && shortKeyboard) ChatSendFeedback(pane, enabled, onReviewTerminal,
+                            compactStatus = Modifier, concise = true)
+                        ComposerCircle(Icons.Outlined.Mic, "Dictate message", Color.Transparent, Rex.textDim, editable,
+                            onClick = if (readOnly) null else (dictate ?: {}))
+                        if (working && pane.draft.isBlank() && attachments.files.isEmpty()) {
+                            ComposerCircle(OutlinedStop, "Stop", Rex.surface, Rex.text,
+                                editable && stopEnabled, dimWhenDisabled = true, onClick = onStop.takeUnless { readOnly })
+                        } else {
+                            val canSend = canSubmit && (pane.draft.isNotBlank() || attachments.files.isNotEmpty())
+                            val fill by animateColorAsState(if (canSend) Rex.accent else Rex.surface, tween(120), label = "Send fill")
+                            val tint by animateColorAsState(if (canSend) Rex.onAccent else Rex.textFaint, tween(120), label = "Send arrow")
+                            ComposerCircle(Icons.Outlined.ArrowUpward, "Send chat message",
+                                fill, tint, canSend, onClick = if (readOnly) null else ({ startSend() }))
+                        }
+                    }
+                    if (inlineLandscape) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            plus(enabled, editable)
+                            modelPill(Modifier.widthIn(max = modelWidth))
+                            field(Modifier.weight(1f))
+                            if (!readOnly) ChatSendFeedback(pane, enabled, onReviewTerminal,
+                                compactStatus = if (iconStatus) Modifier else Modifier.widthIn(max = 168.dp), concise = iconStatus)
+                            actions()
+                        }
                     } else {
-                        val canSend = canSubmit && (pane.draft.isNotBlank() || attachments.files.isNotEmpty())
-                        val fill by animateColorAsState(if (canSend) Rex.accent else Rex.surface, tween(120), label = "Send fill")
-                        val tint by animateColorAsState(if (canSend) Rex.onAccent else Rex.textFaint, tween(120), label = "Send arrow")
-                        ComposerCircle(Icons.Outlined.ArrowUpward, "Send chat message",
-                            fill, tint, canSend, onClick = if (readOnly) null else ({ startSend() }))
+                        FoldingComposerRows(twoRows, narrow || (picker != null && pane.draft.isNotEmpty()),
+                            field, { plus(enabled, editable) }, modelPill, actions)
                     }
-                }
-                if (compact) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        plus(editable)
-                        modelPill(Modifier.widthIn(max = 148.dp))
-                        field(Modifier.weight(1f))
-                        if (!readOnly) ChatSendFeedback(pane, enabled, onReviewTerminal,
-                            compactStatus = Modifier.weight(1f, fill = false).padding(end = 8.dp))
-                        actions()
-                    }
-                } else {
-                    FoldingComposerRows(twoRows, picker != null && pane.draft.isNotEmpty(),
-                        field, { plus(editable) }, modelPill, actions)
                 }
             }
+            if (showCommands && commands != null && editable && !readOnly) AlertDialog(
+                onDismissRequest = { showCommands = false },
+                title = { Text("Claude slash commands") },
+                text = { ChatSlashMenu(commands, compact = true, enabled = true, readOnly = false,
+                    maxMenuHeight = 260.dp, onPick = pickCommand) },
+                confirmButton = { TextButton(onClick = { showCommands = false }) { Text("Close") } },
+            )
         }
     }
 }
@@ -1111,6 +1137,7 @@ internal fun ChatComposer(
 @Composable
 private fun ChatSendFeedback(
     pane: PaneChatState, enabled: Boolean, onReviewTerminal: (() -> Unit)?, compactStatus: Modifier? = null,
+    concise: Boolean = false,
 ) {
     val draft = pane.attachments
     val message = when {
@@ -1125,28 +1152,34 @@ private fun ChatSendFeedback(
         pane.error = null
     }
     if (compactStatus != null) {
-        if (draft.submissionUnconfirmed) {
-            var showDetails by remember(pane, enabled) { mutableStateOf(false) }
-            val title = stringResource(R.string.chat_delivery_unconfirmed)
-            TextButton(modifier = compactStatus.then(announce), enabled = enabled, onClick = { showDetails = true }) {
-                Text(title, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val uncertain = draft.submissionUnconfirmed
+        var showDetails by remember(pane, enabled, message) { mutableStateOf(false) }
+        val title = if (uncertain) stringResource(R.string.chat_delivery_unconfirmed) else "Chat status"
+        if (concise) {
+            val label = if (uncertain) title else message
+            Box(compactStatus.then(announce)) {
+                ComposerCircle(if (uncertain) Icons.Outlined.Warning else Icons.Outlined.Info,
+                    label, Color.Transparent, color, enabled,
+                    onClick = { showDetails = true })
             }
-            if (enabled && showDetails) AlertDialog(
-                onDismissRequest = { showDetails = false },
-                title = { Text(title) },
-                text = { Text(message) },
-                confirmButton = { TextButton(onClick = allowSending) {
-                    Text(stringResource(R.string.chat_allow_sending_again))
-                } },
-                dismissButton = { TextButton(onClick = {
-                    showDetails = false
-                    onReviewTerminal?.invoke()
-                }) { Text(stringResource(if (onReviewTerminal != null) R.string.chat_review_terminal else android.R.string.cancel)) } },
-            )
         } else {
-            Text(message, compactStatus.then(announce), color = color, fontSize = 13.sp,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(if (uncertain) title else message, compactStatus.then(announce)
+                .clickable(enabled = enabled, role = Role.Button, onClickLabel = "Show status details") { showDetails = true }
+                .heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 4.dp),
+                color = color, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        if (enabled && showDetails) AlertDialog(
+            onDismissRequest = { showDetails = false },
+            title = { Text(title) },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { showDetails = false; if (uncertain) allowSending() }) {
+                Text(if (uncertain) stringResource(R.string.chat_allow_sending_again) else "Close")
+            } },
+            dismissButton = { if (uncertain && onReviewTerminal != null) TextButton(onClick = {
+                showDetails = false
+                onReviewTerminal()
+            }) { Text(stringResource(R.string.chat_review_terminal)) } },
+        )
         return
     }
     Column(Modifier.padding(bottom = 6.dp).background(ChatLook.panel, RoundedCornerShape(8.dp))
@@ -1264,10 +1297,13 @@ private fun FoldingComposerRows(
  * field, with a space after one that takes arguments; Send runs it.
  */
 @Composable
-private fun ChatSlashMenu(commands: List<Suggestion>, compact: Boolean, enabled: Boolean, readOnly: Boolean, onPick: (Suggestion) -> Unit) {
+private fun ChatSlashMenu(
+    commands: List<Suggestion>, compact: Boolean, enabled: Boolean, readOnly: Boolean,
+    maxMenuHeight: Dp, onPick: (Suggestion) -> Unit,
+) {
     val shape = RoundedCornerShape(24.dp)
     Column(
-        Modifier.fillMaxWidth().padding(bottom = 8.dp).heightIn(max = if (compact) 120.dp else 300.dp)
+        Modifier.fillMaxWidth().padding(bottom = 8.dp).heightIn(max = maxMenuHeight)
             .clip(shape).background(Rex.surface).border(1.dp, Rex.divider, shape)
             .verticalScroll(rememberScrollState(), enabled = !readOnly).padding(vertical = 8.dp),
     ) {
@@ -1291,13 +1327,16 @@ private fun ChatSlashMenu(commands: List<Suggestion>, compact: Boolean, enabled:
 @Composable
 private fun ComposerCircle(
     icon: ImageVector, label: String, fill: Color, tint: Color, enabled: Boolean,
-    dimWhenDisabled: Boolean = false, onClick: (() -> Unit)?,
+    dimWhenDisabled: Boolean = false, badge: String? = null, onClick: (() -> Unit)?,
 ) {
     val circleAlpha = if (dimWhenDisabled && !enabled) 0.4f else 1f
     Box(Modifier.size(48.dp).then(if (onClick == null) Modifier else Modifier.roundClickable(label, enabled, onClick)),
         contentAlignment = Alignment.Center) {
         Box(Modifier.size(40.dp).alpha(circleAlpha).background(fill, CircleShape), contentAlignment = Alignment.Center) {
             Icon(icon, if (onClick == null) null else label, tint = tint, modifier = Modifier.size(20.dp))
+            if (badge != null) Text(badge, Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-2).dp)
+                .background(Rex.accent, CircleShape).padding(horizontal = 4.dp),
+                color = Rex.onAccent, fontSize = 10.sp, maxLines = 1)
         }
     }
 }

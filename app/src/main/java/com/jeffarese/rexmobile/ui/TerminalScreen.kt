@@ -543,7 +543,7 @@ internal fun TerminalScreen(
                 model = model, host = conn, sessionId = sid,
                 terminal = terminal, switch = paneSwitch, selectPane = selectPane,
                 active = active, paneOrder = paneIds, tabOrder = windows.map { it.windowId }, orderedTab = orderedTab && nextWindow != null,
-                modifier = Modifier.fillMaxSize().padding(top = TERMINAL_BAR_HEIGHT, bottom = handleHeight)
+                modifier = Modifier.fillMaxSize().padding(top = terminalBarHeight(), bottom = handleHeight)
                     .terminalCurtain(chatShown, chatPane?.modeBounds, viewport::imePaneOffset)
                     .then(if (chatShown) Modifier.clearAndSetSemantics { } else Modifier),
             )
@@ -579,14 +579,14 @@ internal fun TerminalScreen(
                     conn.ensureAlive(force = true)
                     terminal.reconnectNow()
                 } else null,
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = TERMINAL_BAR_HEIGHT),
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = terminalBarHeight()),
             )
             // Claude in fullscreen keeps no history here to scroll, so once scrolling it lags, say why.
             if (terminal != null && overlay == null && live && !syncing && isClaude && fullscreen && scrollLagged && lagNoteOn && !lagNoteDismissed) {
                 ScrollLagNote(
                     onDismiss = { settings.dismissLagNote(terminal.blockId) },
                     onNever = { settings.scrollLagNote.value = false },
-                    modifier = Modifier.align(Alignment.TopCenter).padding(top = TERMINAL_BAR_HEIGHT),
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = terminalBarHeight()),
                 )
             }
         }, input = {
@@ -729,7 +729,7 @@ internal fun TerminalScreen(
                 PaneMap(
                     panes = placedPanes,
                     selected = blockId,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(top = TERMINAL_BAR_HEIGHT, end = 12.dp),
+                    modifier = Modifier.align(Alignment.TopEnd).padding(top = terminalBarHeight(), end = 12.dp),
                 )
             }
         }, topBar = {

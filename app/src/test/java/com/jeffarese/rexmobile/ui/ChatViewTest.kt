@@ -1,16 +1,24 @@
 package com.jeffarese.rexmobile.ui
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.net.Uri
 import android.os.Looper
+import android.speech.RecognizerIntent
 import android.provider.Settings
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.inspector.WindowInspector
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.core.app.ActivityOptionsCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
@@ -61,6 +69,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -766,7 +775,7 @@ class ChatViewTest {
                         ChatView(ChatFeedState(ChatFeedStatus.Live, items = listOf(
                             ChatItem("reply", role = "assistant", text = "Transcript message"),
                         )), LazyListState(), false, {}, null,
-                            Modifier.fillMaxSize().padding(top = TERMINAL_BAR_HEIGHT), composerUnderlay = true)
+                            Modifier.fillMaxSize().padding(top = terminalBarHeight()), composerUnderlay = true)
                         TerminalTopBar("Permission safety", "Demo", "claude", {}, {}, null, {}, chat = true)
                     }
                     ChatComposer(pane, enabled = true, working = false,
@@ -794,6 +803,45 @@ class ChatViewTest {
     }
 
     @Test
+    @Config(sdk = [34], qualifiers = "w832dp-h384dp-land-xxhdpi")
+    fun landscapeCommandsAndModelPickerKeepTheDraftEditableWithImeInsets() {
+        val pane = PaneChatState().apply { shown = true; draft = "/mo" }
+        val model = AppModel(ApplicationProvider.getApplicationContext<RexMobileApp>(), FakeRex())
+        try {
+            val picker = ClaudePickerState(model, blockId = null)
+            lateinit var root: View
+            rule.setContent { RexTheme {
+                val view = LocalView.current
+                SideEffect { root = view }
+                val density = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
+                    Box(Modifier.height(210.dp)) {
+                        ChatComposer(pane, true, false, false, {}, suggestion = "Try the next step",
+                            picker = picker, pickerEnabled = true, isClaude = true)
+                    }
+                }
+            } }
+            val field = rule.onNode(hasSetTextAction())
+            field.performClick()
+            setComposerIme(root, true)
+            rule.onNodeWithContentDescription("Show Claude slash commands").assertIsDisplayed().performClick()
+            rule.onNodeWithText("Claude slash commands").assertIsDisplayed()
+            rule.onNodeWithText("/model").performClick()
+            rule.runOnIdle { assertTrue(pane.draft.startsWith("/model")) }
+            rule.onNodeWithText("Model").performClick()
+            rule.onNodeWithText("Select model").assertIsDisplayed()
+            rule.onNodeWithContentDescription("Close").performClick()
+            field.performTextReplacement("")
+            rule.onNodeWithContentDescription("Use suggestion: Try the next step").assertIsDisplayed().performClick()
+            rule.runOnIdle { assertEquals("Try the next step", pane.draft) }
+            field.performTextReplacement("Draft stays editable")
+            rule.runOnIdle { assertEquals("Draft stays editable", pane.draft) }
+        } finally {
+            model.scope.cancel()
+        }
+    }
+
+    @Test
     fun theSuggestedPromptShowsGreyAndItsArrowTypesItIn() {
         val pane = PaneChatState()
         rule.setContent { RexTheme {
@@ -803,6 +851,148 @@ class ChatViewTest {
         rule.onNodeWithContentDescription("Use suggestion: Commit the fix").performClick()
         rule.runOnIdle { assertEquals("Commit the fix", pane.draft) }
         rule.onNodeWithContentDescription("Use suggestion: Commit the fix").assertDoesNotExist()
+    }
+
+    @Test
+    fun dictationAppendsToAnEditableDraftAndIgnoresCanceledOrRetiredResults() {
+        val store = PaneChatStore()
+        val first = store.getOrCreate("demo", "first").apply { shown = true; draft = "First draft  " }
+        val second = store.getOrCreate("demo", "second").apply { shown = true; draft = "Second draft" }
+        var pane by mutableStateOf(first)
+        lateinit var root: View
+        rule.setContent { RexTheme {
+            val view = LocalView.current
+            SideEffect { root = view }
+            ChatComposer(pane, true, false, false, {})
+        } }
+        val mic = rule.onNodeWithContentDescription("Dictate message")
+        val send = rule.onNodeWithContentDescription("Send chat message")
+        fun launch(): Int {
+            mic.performClick()
+            send.assertIsNotEnabled()
+            return rule.runOnIdle {
+                val launched = shadowOf(root.context as Activity).nextStartedActivityForResult
+                assertEquals(RecognizerIntent.ACTION_RECOGNIZE_SPEECH, launched.intent.action)
+                launched.requestCode
+            }
+        }
+        fun result(request: Int, code: Int, text: String) = rule.runOnIdle {
+            (root.context as ComponentActivity).activityResultRegistry.dispatchResult(request, code, Intent()
+                .putStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS, arrayListOf(text)))
+        }
+        result(launch(), Activity.RESULT_CANCELED, "Must not appear")
+        rule.runOnIdle { assertEquals("First draft  ", first.draft) }
+        val retired = launch()
+        rule.runOnIdle { pane = second }
+        mic.assertIsEnabled()
+        val newer = launch()
+        result(retired, Activity.RESULT_OK, "Must not appear in either pane")
+        mic.assertIsNotEnabled()
+        result(newer, Activity.RESULT_CANCELED, "Must not appear")
+        rule.runOnIdle {
+            assertEquals("Second draft", second.draft)
+            pane = first
+        }
+        result(launch(), Activity.RESULT_OK, " spoken words ")
+        rule.onNodeWithText("First draft  spoken words").assertIsDisplayed()
+        send.assertIsEnabled()
+        rule.onNode(hasSetTextAction()).performTextReplacement("Edited dictation")
+        rule.runOnIdle { assertEquals("Edited dictation", first.draft) }
+    }
+
+    @Test
+    fun unavailableDictationShowsFeedbackAndLeavesTheDraftEditable() {
+        val pane = PaneChatState().apply { draft = "An unsent draft" }
+        val owner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I,
+                    options: ActivityOptionsCompat?) {
+                    throw ActivityNotFoundException()
+                }
+            }
+        }
+        rule.setContent { RexTheme {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                ChatComposer(pane, true, false, false, {})
+            }
+        } }
+        rule.onNodeWithContentDescription("Dictate message").performClick().assertIsEnabled()
+        rule.onNodeWithText("Dictation isn’t available on this device. You can still type your message.").assertIsDisplayed()
+        rule.onNodeWithText("An unsent draft").assertIsDisplayed()
+        rule.onNode(hasSetTextAction()).performTextReplacement("Still typing")
+        rule.runOnIdle { assertEquals("Still typing", pane.draft) }
+    }
+
+    @Test
+    fun attachmentManagerShowsFullNamesAndCountsAndRetiresAPickerAcrossPanes() {
+        val first = PaneChatState().apply { shown = true; draft = "Keep my draft" }
+        val second = PaneChatState().apply { shown = true }
+        val name = "A long synthetic attachment name with a distinct filename ending in appendix.txt"
+        val file = ChatAttachment(Uri.parse("content://test/one"), name, 10L, image = false)
+        val retained = ChatAttachment(Uri.parse("content://test/two"), "keep.txt", 20L, image = false)
+        first.attachments.add(file)
+        first.attachments.add(retained)
+        var pane by mutableStateOf(first)
+        lateinit var root: View
+        rule.setContent { RexTheme {
+            val view = LocalView.current
+            SideEffect { root = view }
+            ChatComposer(pane, true, false, false, {})
+        } }
+        rule.onNodeWithContentDescription("Attachments, 2 of 10 added").performClick()
+        rule.onNodeWithText("8 of 10 slots left · 25 MB each").assertIsDisplayed()
+        rule.onNodeWithText("Manage attachments (2)").performClick()
+        rule.onNodeWithText("Attachments (2/10)").assertIsDisplayed()
+        // Use the dialog's removal action, not the identically named action on the background chip.
+        val inDetails = hasAnyAncestor(hasAnyDescendant(hasText("Attachments (2/10)")))
+        rule.onNode(hasText(name) and inDetails).assertIsDisplayed()
+        rule.onNode(hasContentDescription("Remove $name") and inDetails).performClick()
+        rule.onNodeWithText("Attachments (1/10)").assertIsDisplayed()
+        rule.onNodeWithText("Done").performClick()
+        rule.onNodeWithContentDescription("Attachments, 1 of 10 added").performClick()
+        rule.onNodeWithText("Files").performClick()
+        fun requestCode() = rule.runOnIdle { shadowOf(root.context as Activity).nextStartedActivityForResult.requestCode }
+        val request = requestCode()
+        rule.runOnIdle { pane = second }
+        val add = rule.onNodeWithContentDescription("Add attachments")
+        add.assertIsEnabled().performClick()
+        rule.onNodeWithText("Files").performClick()
+        val newer = requestCode()
+        rule.runOnIdle {
+            (root.context as ComponentActivity).activityResultRegistry.dispatchResult(request, Activity.RESULT_OK,
+                Intent().setData(Uri.parse("content://test/stale")))
+        }
+        add.assertIsNotEnabled()
+        rule.runOnIdle {
+            (root.context as ComponentActivity).activityResultRegistry.dispatchResult(newer, Activity.RESULT_CANCELED, null)
+            assertTrue(second.attachments.files.isEmpty())
+            assertEquals(null, second.error)
+            pane = first
+        }
+        rule.onNodeWithText("Keep my draft").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Attachments, 1 of 10 added").assertIsEnabled()
+        rule.runOnIdle {
+            assertEquals(listOf(retained), first.attachments.files)
+            assertEquals(null, first.error)
+        }
+    }
+
+    @Test
+    fun narrowComposerAtLargeFontGivesTheDraftItsOwnRow() {
+        val pane = PaneChatState().apply { draft = "Keep editing on narrow windows" }
+        rule.setContent { RexTheme {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
+                Box(Modifier.width(280.dp)) { ChatComposer(pane, true, false, false, {}) }
+            }
+        } }
+        val field = rule.onNode(hasSetTextAction())
+        val send = rule.onNodeWithContentDescription("Send chat message")
+        val fieldBounds = field.getUnclippedBoundsInRoot()
+        assertTrue("draft width: $fieldBounds", fieldBounds.right - fieldBounds.left > 200.dp)
+        assertTrue(fieldBounds.bottom <= send.getUnclippedBoundsInRoot().top)
+        field.performTextReplacement("Still editable")
+        rule.runOnIdle { assertEquals("Still editable", pane.draft) }
     }
 
     @Test
@@ -1368,7 +1558,7 @@ class ChatViewTest {
         val spinner = "✶ Musing… (3s · thinking with high effort)\r\n\r\n❯ "
         val stop = rule.onNodeWithContentDescription("Stop")
         open("Chat view")
-        rule.onNodeWithText("Reply or hold to talk").assertIsDisplayed()
+        rule.onNodeWithText("Reply").assertIsDisplayed()
         stop.assertDoesNotExist()
         show(spinner)
         waitUntil { remote.screenInfo.value.interruptible }
@@ -1397,7 +1587,7 @@ class ChatViewTest {
         fixture.rex.refuses = { !it.encodedPath.endsWith("/api/control") }
         data.drop()
         waitUntil { remote.streamState.value != StreamState.LIVE }
-        rule.onNodeWithText("Reply or hold to talk").assertIsDisplayed()
+        rule.onNodeWithText("Reply").assertIsDisplayed()
         stop.assertDoesNotExist()
         rule.runOnIdle { staleTap() }
         assertEquals(listOf("press:$escape", "release:$escape"), events.toList())
@@ -1441,7 +1631,7 @@ class ChatViewTest {
         show("❯ ")
         waitUntil { !remote.screenInfo.value.interruptible }
         rule.onNodeWithContentDescription("Stop").assertDoesNotExist()
-        rule.onNodeWithText("Reply or hold to talk").assertIsDisplayed()
+        rule.onNodeWithText("Reply").assertIsDisplayed()
 
         // A later turn gets its own single Escape.
         show(spinner)

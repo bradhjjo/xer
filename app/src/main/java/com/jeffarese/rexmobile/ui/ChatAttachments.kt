@@ -36,7 +36,9 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.UploadFile
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
@@ -44,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -58,6 +61,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
@@ -159,6 +163,10 @@ internal class ChatAttachmentDraft {
     fun closeComposer() {
         job?.cancel()
         job = null
+        closePicker()
+    }
+
+    fun closePicker() {
         discardCamera(pendingCamera)
         pendingCamera = null
         menu = false
@@ -278,12 +286,36 @@ internal fun rememberChatAttachmentDraft(pane: PaneChatState): ChatAttachmentDra
 }
 
 @Composable
-internal fun AttachmentMenu(pane: PaneChatState, draft: ChatAttachmentDraft, button: @Composable () -> Unit) {
+internal fun AttachmentMenu(
+    pane: PaneChatState, draft: ChatAttachmentDraft, active: Boolean, button: @Composable () -> Unit,
+) = key(pane, pane.shown, active) {
+    if (active) ActiveAttachmentMenu(pane, draft, button) else button()
+}
+
+private class AttachmentPickerRequest {
+    var awaitingResult = false
+    var closed = false
+}
+
+@Composable
+private fun ActiveAttachmentMenu(pane: PaneChatState, draft: ChatAttachmentDraft, button: @Composable () -> Unit) {
+    val shown = pane.shown
+    val request = remember { AttachmentPickerRequest() }
+    var managing by remember { mutableStateOf(false) }
+    DisposableEffect(request) {
+        onDispose {
+            request.closed = true
+            draft.closePicker()
+        }
+    }
+    fun current() = !request.closed && pane.shown == shown
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val resolver = context.contentResolver
+    val keyboard = LocalSoftwareKeyboardController.current
     fun picked(uris: List<Uri>, camera: File? = null) {
-        if (!pane.shown || uris.isEmpty()) {
+        if (!current()) return
+        if (uris.isEmpty()) {
             discardCamera(camera)
             draft.picking = false
             return
@@ -299,7 +331,7 @@ internal fun AttachmentMenu(pane: PaneChatState, draft: ChatAttachmentDraft, but
                     }
                     try {
                         val file = runInterruptible(Dispatchers.IO) { readAttachment(resolver, uri, camera) }
-                        if (!pane.shown) break
+                        if (!current()) break
                         draft.add(file)?.let { pane.error = it }
                     } catch (e: CancellationException) {
                         throw e
@@ -309,13 +341,23 @@ internal fun AttachmentMenu(pane: PaneChatState, draft: ChatAttachmentDraft, but
                 }
             } finally {
                 if (camera != null && draft.files.none { it.cameraFile == camera }) discardCamera(camera)
-                draft.picking = false
+                if (current()) draft.picking = false
             }
         }
     }
-    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_CHAT_ATTACHMENTS)) { picked(it) }
-    val documents = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { picked(it) }
+    fun takeResult(): Boolean {
+        if (!current() || !request.awaitingResult) return false
+        request.awaitingResult = false
+        return true
+    }
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_CHAT_ATTACHMENTS)) {
+        if (takeResult()) picked(it)
+    }
+    val documents = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
+        if (takeResult()) picked(it)
+    }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        if (!takeResult()) return@rememberLauncherForActivityResult
         val file = draft.pendingCamera
         draft.pendingCamera = null
         if (ok && file != null) picked(listOf(cameraUri(context, file)), file)
@@ -323,6 +365,7 @@ internal fun AttachmentMenu(pane: PaneChatState, draft: ChatAttachmentDraft, but
     }
     fun launchPicker(action: suspend () -> Unit) {
         draft.menu = false
+        if (!current() || draft.uploading || draft.picking) return
         val problem = attachmentLimitProblem(draft.files.size, 0, "")
         if (problem != null) {
             pane.error = problem
@@ -335,17 +378,20 @@ internal fun AttachmentMenu(pane: PaneChatState, draft: ChatAttachmentDraft, but
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                discardCamera(draft.pendingCamera)
-                draft.pendingCamera = null
-                draft.picking = false
-                pane.error = "Couldn’t open the attachment picker."
+                if (current()) {
+                    request.awaitingResult = false
+                    draft.closePicker()
+                    pane.error = "Couldn’t open the attachment picker."
+                }
             }
         }
     }
     Box {
         button()
         if (draft.menu) AttachmentPopup(
+            count = draft.files.size,
             onDismiss = { draft.menu = false },
+            onManage = { draft.menu = false; keyboard?.hide(); managing = true },
             onCamera = {
                 launchPicker {
                     var created: File? = null
@@ -355,30 +401,43 @@ internal fun AttachmentMenu(pane: PaneChatState, draft: ChatAttachmentDraft, but
                             val directory = File(context.cacheDir, "chat-camera").apply { mkdirs() }
                             File.createTempFile("Photo-", ".jpg", directory).also { created = it }
                         }
-                        if (pane.shown) {
+                        if (current()) {
                             draft.pendingCamera = file
+                            request.awaitingResult = true
                             camera.launch(cameraUri(context, file))
                             launched = true
                         }
                     } finally {
                         if (!launched) {
                             discardCamera(created)
-                            draft.pendingCamera = null
-                            draft.picking = false
+                            if (current()) {
+                                draft.pendingCamera = null
+                                draft.picking = false
+                            }
                         }
                     }
                 }
             },
             onPhotos = {
-                launchPicker { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                launchPicker {
+                    request.awaitingResult = true
+                    photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                }
             },
-            onFiles = { launchPicker { documents.launch(arrayOf("*/*")) } },
+            onFiles = { launchPicker {
+                request.awaitingResult = true
+                documents.launch(arrayOf("*/*"))
+            } },
         )
     }
+    if (managing) AttachmentDetails(draft, onDismiss = { managing = false })
 }
 
 @Composable
-private fun AttachmentPopup(onDismiss: () -> Unit, onCamera: () -> Unit, onPhotos: () -> Unit, onFiles: () -> Unit) {
+private fun AttachmentPopup(
+    count: Int, onDismiss: () -> Unit, onManage: () -> Unit,
+    onCamera: () -> Unit, onPhotos: () -> Unit, onFiles: () -> Unit,
+) {
     // The activity handles Back when Android isn't routing it to the IME.
     BackHandler(onBack = onDismiss)
     val density = LocalDensity.current
@@ -414,19 +473,56 @@ private fun AttachmentPopup(onDismiss: () -> Unit, onCamera: () -> Unit, onPhoto
         Column(Modifier.width(212.dp).clip(shape).background(ChatLook.composer)
             .border(1.dp, ChatLook.composerEdge, shape).padding(vertical = 6.dp)
             .verticalScroll(rememberScrollState())) {
-            AttachmentMenuItem("Camera", Icons.Outlined.PhotoCamera, onCamera)
-            AttachmentMenuItem("Photos", Icons.Outlined.Image, onPhotos)
-            AttachmentMenuItem("Files", Icons.Outlined.UploadFile, onFiles)
+            if (count > 0) DropdownMenuItem(
+                text = { Text("Manage attachments ($count)", color = ChatLook.text) }, onClick = onManage,
+            )
+            Text("${MAX_CHAT_ATTACHMENTS - count} of $MAX_CHAT_ATTACHMENTS slots left · 25 MB each",
+                Modifier.padding(horizontal = 12.dp, vertical = 6.dp), color = ChatLook.muted)
+            val canAdd = count < MAX_CHAT_ATTACHMENTS
+            AttachmentMenuItem("Camera", Icons.Outlined.PhotoCamera, canAdd, onCamera)
+            AttachmentMenuItem("Photos", Icons.Outlined.Image, canAdd, onPhotos)
+            AttachmentMenuItem("Files", Icons.Outlined.UploadFile, canAdd, onFiles)
         }
     }
 }
 
 @Composable
-private fun AttachmentMenuItem(label: String, icon: ImageVector, onClick: () -> Unit) {
+private fun AttachmentMenuItem(label: String, icon: ImageVector, enabled: Boolean, onClick: () -> Unit) {
     DropdownMenuItem(
         text = { Text(label, style = ChatLook.body.copy(fontSize = 16.sp)) },
         leadingIcon = { Icon(icon, null, Modifier.size(20.dp), tint = ChatLook.text) },
-        onClick = onClick,
+        enabled = enabled, onClick = onClick,
+    )
+}
+
+@Composable
+private fun AttachmentDetails(draft: ChatAttachmentDraft, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Attachments (${draft.files.size}/$MAX_CHAT_ATTACHMENTS)") },
+        text = {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (draft.files.isEmpty()) Text("No attachments in this draft.")
+                draft.files.forEach { attachment ->
+                    key(attachment.chipKey) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(attachment.name)
+                                Text(Formatter.formatFileSize(context, attachment.size), color = ChatLook.muted)
+                            }
+                            Box(Modifier.size(48.dp).clickable(enabled = !draft.uploading && !draft.picking,
+                                onClickLabel = "Remove ${attachment.name}") { draft.remove(attachment) },
+                                contentAlignment = Alignment.Center) {
+                                Icon(Icons.Outlined.Close, "Remove ${attachment.name}", Modifier.size(20.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
     )
 }
 
