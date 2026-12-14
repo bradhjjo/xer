@@ -71,6 +71,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.UUID
 
 private sealed interface Screen {
     data object Welcome : Screen
@@ -78,7 +79,11 @@ private sealed interface Screen {
     data object Settings : Screen
     data object Hosts : Screen
     data object Usage : Screen
-    data class Terminal(val target: Target) : Screen
+    // A stack entry can navigate to a different tab. Only restore that tab when returning
+    // to this entry, never when opening the same target again from Home or a notification.
+    class Terminal(val target: Target) : Screen {
+        val stateKey: String = UUID.randomUUID().toString()
+    }
 }
 
 /** A pane to open, from a notification's tap. */
@@ -218,6 +223,7 @@ class MainActivity : ComponentActivity() {
                 }
                 val focus = LocalFocusManager.current
                 val keyboard = LocalSoftwareKeyboardController.current
+                val saved = rememberSaveableStateHolder()
                 fun clearInputFor(destination: Screen) {
                     if (destination is Screen.Terminal) return
                     // The outgoing screen stays composed during the slide. Close its input session now.
@@ -232,6 +238,7 @@ class MainActivity : ComponentActivity() {
                     // A double tap would push the same screen twice, so the first Back seemed to do nothing; a tap
                     // landing while the last move is still on its way (or sliding in) is as unmeant.
                     if (s == stack.last() || nav.isRunning || nav.currentState != stack.last()) return
+                    if (s is Screen.Terminal && (stack.last() as? Screen.Terminal)?.target == s.target) return
                     clearInputFor(s)
                     back = false
                     stack = stack + s
@@ -240,8 +247,14 @@ class MainActivity : ComponentActivity() {
                     back = true
                     if (stack.size > 1) {
                         clearInputFor(stack[stack.size - 2])
+                        (stack.last() as? Screen.Terminal)?.let { saved.removeState(it.stateKey) }
                         stack = stack.dropLast(1)
                     }
+                }
+                fun resetStack(target: Target? = null) {
+                    stack.filterIsInstance<Screen.Terminal>().forEach { saved.removeState(it.stateKey) }
+                    back = target == null
+                    stack = if (target == null) listOf(Screen.Home) else listOf(Screen.Home, Screen.Terminal(target))
                 }
                 // Back as Android 14 and later show it: a swipe peeks at the screen under this one. A press of
                 // a back button, or Back from a test, comes with no progress and goes back at once.
@@ -256,7 +269,6 @@ class MainActivity : ComponentActivity() {
                         throw e
                     }
                 }
-                val saved = rememberSaveableStateHolder()
                 val paneInputHistory = remember { PaneInputHistory() }
                 val shortcuts = remember { PaneShortcuts(this) }
                 LaunchedEffect(screen) {
@@ -306,11 +318,10 @@ class MainActivity : ComponentActivity() {
                             Screen.Welcome -> OnboardingScreen(model, onDone = {
                                 clearInputFor(Screen.Home)
                                 firstRun.markDone()
-                                back = true
-                                stack = listOf(Screen.Home)
+                                resetStack()
                             })
                             // Only the route on top owns a viewport; the outgoing one keeps its frame.
-                            is Screen.Terminal -> saved.SaveableStateProvider(s.toString()) {
+                            is Screen.Terminal -> saved.SaveableStateProvider(s.stateKey) {
                                 TerminalScreen(
                                     model, s.target, onBack = { if (stack.last() == s) pop() }, onOpen = { push(Screen.Terminal(it)) },
                                     onSettings = { push(Screen.Settings) }, onHosts = { push(Screen.Hosts) },
@@ -327,17 +338,11 @@ class MainActivity : ComponentActivity() {
                         Modifier.align(Alignment.BottomCenter).widthIn(max = 640.dp)
                             .navigationBarsPadding().imePadding().padding(start = 16.dp, end = 16.dp, bottom = 80.dp),
                     )
-                    AlertBanner(model, onOpen = { target ->
-                        back = false
-                        stack = listOf(Screen.Home, Screen.Terminal(target))
-                    })
+                    AlertBanner(model, onOpen = { target -> resetStack(target) })
                     paneRequest?.let { request ->
                         LaunchedEffect(request) {
                             val target = model.paneTarget(request.hostId, request.sessionId, request.blockId)
-                            if (target != null) {
-                                back = false
-                                stack = listOf(Screen.Home, Screen.Terminal(target))
-                            }
+                            if (target != null) resetStack(target)
                             paneRequest = null
                         }
                     }

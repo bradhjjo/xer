@@ -11,6 +11,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -71,6 +72,42 @@ class PredictiveBackTest {
         rule.waitForIdle()
         rule.onNodeWithText("Settings").assertDoesNotExist()
         rule.onNodeWithContentDescription("Show agents only").assertExists()
+    }
+
+    @Test
+    fun freshTerminalOpensTheSelectedTabWhileSettingsReturnsToTheCurrentTab() {
+        val model = (rule.activity.application as RexMobileApp).model
+        val host = model.hostStore.add("Studio", "127.0.0.1:1")
+        waitUntil { model.connection(host.id) != null }
+        val conn = checkNotNull(model.connection(host.id))
+        waitUntil { conn.state.value.status in listOf(ConnStatus.IDLE, ConnStatus.OFFLINE) }
+        fun tab(id: String, label: String) = WindowView(id, label = label,
+            layers = listOf(Layer(blocks = listOf(BlockInfo(id)))))
+        (conn.state as MutableStateFlow<HostState>).update { st ->
+            st.copy(status = ConnStatus.ONLINE, sessions = listOf(SessionSummary("s1", "Studio session")),
+                views = mapOf("s1" to SessionView(label = "Studio session",
+                    windows = listOf(tab("a", "First task"), tab("b", "Other task")))),
+                blocks = mapOf("a" to BlockMeta("s1", process = "bash"), "b" to BlockMeta("s1", process = "bash")))
+        }
+        fun goBack() {
+            rule.runOnUiThread { back.onBackPressed() }
+            rule.waitForIdle()
+        }
+        rule.onNodeWithText("First task").performClick()
+        rule.onNodeWithContentDescription("More").performClick()
+        rule.onNodeWithText("Other task").performClick()
+        rule.onNodeWithText("Other task").performTouchInput { swipe(center, center + Offset(0f, 110.dp.toPx())) }
+        rule.onNodeWithText("Search commands and places").performTextInput("Settings")
+        rule.onNode(hasText("Settings") and hasClickAction() and !hasSetTextAction()).performClick()
+        rule.onNodeWithText("Settings").assertIsDisplayed()
+        goBack()
+        rule.onNodeWithText("Other task").assertIsDisplayed()
+        goBack()
+        // The same target can also have a shortcut on Home.
+        rule.onAllNodesWithText("First task")[0].performClick()
+        rule.onAllNodesWithTag("terminal-viewport").assertCountEquals(1)
+        rule.onNodeWithText("First task").assertIsDisplayed()
+        rule.onNodeWithText("Other task").assertDoesNotExist()
     }
 
     @Test
