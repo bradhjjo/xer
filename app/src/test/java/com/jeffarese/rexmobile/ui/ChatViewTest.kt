@@ -70,6 +70,7 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -296,7 +297,33 @@ class ChatViewTest {
     }
 
     @Test
-    fun terminalPaneWithoutChatUrlDoesNotOpenFeed() = withTerminal(chatUrl = null) { fixture ->
+    fun terminalPaneWithoutChatUrlOnlyOpensFeedAfterExplicitSetup() = withTerminal(chatUrl = null) { fixture ->
+        val store = fixture.model.hostStore
+        val host = store.hosts.value.single { it.label == "Studio" }
+        rule.onNodeWithContentDescription("Set up chat").assertIsEnabled().performClick()
+        rule.onNodeWithText("Chat feed installation guide").assertExists()
+        rule.onNodeWithText("Chat feed address").performScrollTo().performTextInput("chat.test:8790")
+        rule.onNodeWithText("Cancel").performScrollTo().performClick()
+        rule.onNodeWithContentDescription("Set up chat").assertIsEnabled()
+        rule.runOnIdle {
+            assertEquals(host, store.hosts.value.single { it.id == host.id })
+            assertEquals(0, fixture.opens)
+        }
+        rule.onNodeWithContentDescription("More").performClick()
+        rule.onNodeWithText("Set up chat").performClick()
+        rule.onNodeWithText("Chat feed address").performScrollTo().performTextInput("chat.test:8790")
+        rule.onNodeWithText("Save").performScrollTo().performClick()
+        rule.onNodeWithContentDescription("Terminal view").assertIsEnabled()
+        rule.onNodeWithText("From the live feed").assertIsDisplayed()
+        rule.runOnIdle {
+            assertEquals(host.copy(chatFeedUrl = "https://chat.test:8790"), store.hosts.value.single { it.id == host.id })
+            assertEquals(1, fixture.opens)
+        }
+    }
+
+    @Test
+    fun terminalPaneWithoutChatUrlDoesNotOfferSetupForAShell() = withTerminal(program = "zsh", chatUrl = null) { fixture ->
+        rule.onNodeWithContentDescription("Set up chat").assertDoesNotExist()
         rule.onNodeWithContentDescription("Chat view").assertIsNotEnabled()
         rule.runOnIdle { assertEquals(0, fixture.opens) }
     }

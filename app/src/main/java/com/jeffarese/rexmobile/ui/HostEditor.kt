@@ -83,22 +83,25 @@ internal fun checkHostAddress(address: String, hosts: List<HostConfig>, editing:
 }
 
 @Composable
-internal fun EditHostDialog(model: AppModel, hostId: String, chatSetup: Boolean = false, onClose: () -> Unit) {
+internal fun EditHostDialog(
+    model: AppModel, hostId: String, chatSetup: Boolean = false,
+    onChatSaved: (HostConfig) -> Unit = {}, onClose: () -> Unit,
+) {
     val hosts by model.hostStore.hosts.collectOnMain()
     key(hostId) {
         val host = hosts.firstOrNull { it.id == hostId }
-        if (host != null) HostEditorDialog(model, host, chatSetup, onClose)
+        if (host != null) HostEditorDialog(model, host, onChatSaved.takeIf { chatSetup }, onClose)
         else LaunchedEffect(Unit) { onClose() }
     }
 }
 
 @Composable
 internal fun AddHostDialog(model: AppModel, onClose: () -> Unit) {
-    HostEditorDialog(model, null, false, onClose)
+    HostEditorDialog(model, null, null, onClose)
 }
 
 @Composable
-private fun HostEditorDialog(model: AppModel, host: HostConfig?, chatSetup: Boolean, onClose: () -> Unit) {
+private fun HostEditorDialog(model: AppModel, host: HostConfig?, onChatSaved: ((HostConfig) -> Unit)?, onClose: () -> Unit) {
     Dialog(
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -108,7 +111,7 @@ private fun HostEditorDialog(model: AppModel, host: HostConfig?, chatSetup: Bool
             shape = RoundedCornerShape(24.dp),
             color = Rex.surface,
         ) {
-            if (host != null && chatSetup) ChatOnlyEditor(model.hostStore, host, onClose)
+            if (host != null && onChatSaved != null) ChatOnlyEditor(model.hostStore, host, onChatSaved, onClose)
             else HostEditor(model, host = host, onSaved = onClose, onCancel = onClose)
         }
     }
@@ -359,7 +362,7 @@ internal fun HostEditor(
 
 /** Terminal changes only the feed on its current host, without probing or moving its control connection. */
 @Composable
-private fun ChatOnlyEditor(store: HostStore, host: HostConfig, onClose: () -> Unit) {
+private fun ChatOnlyEditor(store: HostStore, host: HostConfig, onSaved: (HostConfig) -> Unit, onClose: () -> Unit) {
     var draft by rememberSaveable { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
@@ -368,7 +371,9 @@ private fun ChatOnlyEditor(store: HostStore, host: HostConfig, onClose: () -> Un
         val feed = try { normalizeChatFeedAddress(draft ?: latest.chatFeedUrl.orEmpty()) }
         catch (_: IllegalArgumentException) { error = true; return }
         focus.clearFocus()
-        store.update(latest.copy(chatFeedUrl = feed))
+        val saved = latest.copy(chatFeedUrl = feed)
+        store.update(saved)
+        onSaved(saved)
         onClose()
     }
     Column(

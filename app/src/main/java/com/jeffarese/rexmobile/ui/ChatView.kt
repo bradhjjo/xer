@@ -321,12 +321,17 @@ internal fun ChatView(
                     },
             ) {
                 when (val status = state.status) {
-                    ChatFeedStatus.NotConfigured -> ChatExplanation("Chat isn’t configured for this host.", "Host settings", onHostSettings.takeUnless { readOnly })
+                    ChatFeedStatus.NotConfigured -> ChatExplanation("Chat isn’t configured for this host.", "Set up chat", onHostSettings.takeUnless { readOnly })
                     is ChatFeedStatus.Unsupported -> ChatExplanation(
                         status.reason.ifBlank { "No supported agent in this pane." }, "Terminal view", onTerminal.takeUnless { readOnly },
                     )
                     else -> {
+                        val offline = (status as? ChatFeedStatus.Offline)?.let {
+                            if (it.message.isBlank()) "Chat offline" else "Chat offline · ${it.message}"
+                        }
+                        val emptyFailure = offline != null && (!state.synced || state.items.isEmpty())
                         when {
+                            emptyFailure -> ChatExplanation(offline, "Edit chat feed", onHostSettings.takeUnless { readOnly })
                             state.synced && state.items.isNotEmpty() -> key(state.generation) {
                                 ChatTranscript(state, scroll, working, spin, awaitingApproval, underlay,
                                     backgroundTask, onTerminal, Modifier.fillMaxSize(), images, speech, speak, openingElapsed,
@@ -339,8 +344,8 @@ internal fun ChatView(
                             }
                             backgroundTask != null -> BackgroundTaskLabel(backgroundTask, onTerminal, Modifier.padding(16.dp), readOnly)
                         }
-                        if (status is ChatFeedStatus.Offline) Text(
-                            status.message.takeIf { it.isNotBlank() }?.let { "Chat offline · $it" } ?: "Chat offline",
+                        if (offline != null && !emptyFailure) Text(
+                            offline,
                             color = ChatLook.error, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.fillMaxWidth().padding(top = if (compact) 2.dp else 8.dp, start = 20.dp, end = 20.dp),
                         )
@@ -366,7 +371,8 @@ internal fun ChatView(
 
 @Composable
 private fun ChatExplanation(message: String, action: String = "", onAction: (() -> Unit)? = null) {
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = if (chatLandscape()) 2.dp else 20.dp),
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+        .padding(horizontal = 20.dp, vertical = if (chatLandscape()) 2.dp else 20.dp),
         Arrangement.Center, Alignment.CenterHorizontally) {
         Text(message, style = ChatLook.body.copy(color = ChatLook.muted))
         if (onAction != null) TextButton(onClick = onAction) { Text(action, color = ChatLook.chipText, fontSize = 16.sp) }
@@ -1351,15 +1357,18 @@ internal fun noteChatSupport(pane: PaneChatState?, status: ChatFeedStatus?, host
     }
 }
 
+internal fun canOfferChat(program: String, isClaude: Boolean): Boolean =
+    isClaude || program.isEmpty() || when (agentProgramOf(program)) {
+        AgentProgram.CODEX, AgentProgram.PI -> true
+        else -> false
+    }
+
 /** Why the palette's Chat view can't help in this pane, or null when it can. */
 internal fun chatUnavailable(pane: PaneChatState, host: HostConfig, program: String, isClaude: Boolean): String? = when {
     host.chatFeedUrl.isNullOrBlank() -> "Chat is not configured for this host"
     pane.unsupportedFor == (host.chatFeedUrl to program) -> "No supported agent in this pane"
     // The feed is authoritative; a shell or a wrapper can still host a supported agent.
-    program.isNotEmpty() && !isClaude -> when (agentProgramOf(program)) {
-        AgentProgram.CODEX, AgentProgram.PI -> null
-        else -> "No supported agent detected"
-    }
+    !canOfferChat(program, isClaude) -> "No supported agent detected"
     else -> null
 }
 

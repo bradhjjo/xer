@@ -449,18 +449,6 @@ internal fun TerminalScreen(
     val agentPane = meta.runsClaude() || meta?.statuses?.isNotEmpty() == true
     // The chat's decisions live outside this composable: it is at the size where one more local
     // makes the compiler hand ART code its verifier rejects.
-    val chat = blockId?.let {
-        observeChatFeed(conn.config, it, openChatFeed ?: model.chatFeeds::open,
-            shouldObserveChatFeed(active, chatPane, conn.config, programOf(meta), isClaude),
-            initial = paneSwitch.overviewCover?.preview?.takeIf { preview -> preview.id == it }?.chat?.state)
-    }
-    val speechOwner = remember(conn.id, sid, win?.windowId, blockId, chat?.generation) { Any() }
-    val speechEnabled = active && chatShown && chat != null &&
-        chat.status != ChatFeedStatus.NotConfigured && chat.status !is ChatFeedStatus.Unsupported
-    DisposableEffect(model, speechOwner, speechEnabled) {
-        onDispose { if (speechEnabled) model.readAloud.stop(speechOwner) }
-    }
-    if (chatShown) SideEffect { noteChatSupport(chatPane, chat?.status, conn.config, programOf(meta)) }
     val switchChat = {
         if (chatPane != null) {
             focus.clearFocus()
@@ -469,9 +457,19 @@ internal fun TerminalScreen(
             chatPane.toggleMode()
         }
     }
-    val chatToggle = chatPane?.let {
-        chatViewCommand(chatShown, chatUnavailable(it, conn.config, programOf(meta), isClaude), switchChat)
+    val chatControls = terminalChatControls(model, conn, chatPane, active, programOf(meta), isClaude, switchChat)
+    val chat = blockId?.let {
+        observeChatFeed(chatControls.host, it, openChatFeed ?: model.chatFeeds::open,
+            shouldObserveChatFeed(active, chatPane, chatControls.host, programOf(meta), isClaude),
+            initial = paneSwitch.overviewCover?.preview?.takeIf { preview -> preview.id == it }?.chat?.state)
     }
+    val speechOwner = remember(conn.id, sid, win?.windowId, blockId, chat?.generation) { Any() }
+    val speechEnabled = active && chatShown && chat != null &&
+        chat.status != ChatFeedStatus.NotConfigured && chat.status !is ChatFeedStatus.Unsupported
+    DisposableEffect(model, speechOwner, speechEnabled) {
+        onDispose { if (speechEnabled) model.readAloud.stop(speechOwner) }
+    }
+    if (chatShown) SideEffect { noteChatSupport(chatPane, chat?.status, chatControls.host, programOf(meta)) }
     val chatInput = ChatPaneInput(terminal, conn, chatPane, acceptsInput, paneSwitch, chat?.agent, controls)
 
     fun copy(text: String) {
@@ -647,12 +645,12 @@ internal fun TerminalScreen(
                             chat, chatPane.scroll, working = if (backgroundTaskLabel(live, isClaude, info.value, meta?.status) != null)
                                 working else meta?.status?.state == "working" && live,
                             backgroundTask = backgroundTaskLabel(live, isClaude, info.value, meta?.status),
-                            onTerminal = { if (chatPane.shown) switchChat() }, onHostSettings = onHosts,
+                            onTerminal = { if (chatPane.shown) switchChat() }, onHostSettings = chatControls.editFeed,
                             modifier = Modifier.fillMaxSize(),
                             screen = info,
                             awaitingApproval = placement.transcriptBlocked,
                             composerUnderlay = !cardBelow,
-                            images = model.chatFeeds.imagesFor(conn.config, blockId),
+                            images = model.chatFeeds.imagesFor(chatControls.host, blockId),
                             readAloud = model.readAloud.takeIf { speechEnabled }, speechOwner = speechOwner,
                             openingElapsed = openingElapsed,
                             preview = chatPane.preview,
@@ -746,7 +744,7 @@ internal fun TerminalScreen(
             val gauge = rememberAgentGauge(model, target.hostId, program)
             TerminalTopBar(
                 title = win?.let { windowTitle(it, meta ?: tabMeta) } ?: "Terminal",
-                session = sessionLabel?.takeIf { it.isNotBlank() } ?: sid,
+                session = chatControls.sessionLabel(sessionLabel?.takeIf { it.isNotBlank() } ?: sid),
                 program = program,
                 paneCount = blockIds.size,
                 workingColor = workingTitleColor(meta.takeIf {
@@ -763,17 +761,23 @@ internal fun TerminalScreen(
                     menu = true
                 },
                 chat = chatShown,
-                chatToggle = chatToggle,
+                chatToggle = chatControls.toggle,
                 chatModeBounds = chatPane?.modeBounds,
             ) {
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    chatToggle?.let { command ->
+                    chatControls.toggle?.let { command ->
                         DropdownMenuItem(text = {
                             Column {
                                 Text(command.title)
                                 command.subtitle?.let { Text(it, color = Rex.textDim, fontSize = 12.sp) }
                             }
                         }, onClick = { menu = false; command.run() })
+                    }
+                    if (chatShown && !chatControls.host.chatFeedUrl.isNullOrBlank()) {
+                        DropdownMenuItem(text = { Text("Edit chat feed") }, onClick = {
+                            menu = false
+                            chatControls.editFeed()
+                        })
                     }
                     DropdownMenuItem(text = { Text(addTab.title) }, enabled = opening == null, onClick = {
                         menu = false
@@ -838,7 +842,7 @@ internal fun TerminalScreen(
         current = Target(conn.id, sid, win?.windowId ?: target.windowId, blockId),
         actions = if (paletteShown) buildList {
             if (opening == null) addAll(listOfNotNull(addTab, splitRight, splitDown))
-            chatToggle?.let { add(it) }
+            chatControls.toggle?.let { add(it) }
             addAll(listOf(fit, copyScreen, copyAll, reconnect))
             if (win != null) add(renameTabCommand)
             if (blockId != null) add(closePane)
