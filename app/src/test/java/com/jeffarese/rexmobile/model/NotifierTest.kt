@@ -36,7 +36,11 @@ class NotifierTest {
 
     private fun alert(block: String, kind: Alert.Kind) = Alert("h1", "s1", block, kind, "Fix the tests", null)
 
-    private fun posted(block: String): Notification = shadowOf(system).getNotification(block, Notifier.ALERT_ID)
+    private fun findPosted(block: String): Notification? = system.activeNotifications.singleOrNull {
+        it.id == Notifier.ALERT_ID && shadowOf(it.notification.contentIntent).savedIntent.getStringExtra(Notifier.EXTRA_BLOCK) == block
+    }?.notification
+
+    private fun posted(block: String): Notification = checkNotNull(findPosted(block))
 
     /** Posted without a sound or pop-up of its own, as NotificationCompat silences one. */
     private val Notification.quiet get() = group == NotificationCompat.GROUP_KEY_SILENT
@@ -111,7 +115,7 @@ class NotifierTest {
 
         // As it does once the user has looked.
         now += 1_000
-        notifier.cancel("b1")
+        notifier.cancel("h1", "s1", "b1")
         notifier.post(alert("b1", Alert.Kind.BLOCKED), "mac")
         assertFalse(posted("b1").quiet)
     }
@@ -214,7 +218,7 @@ class NotifierTest {
         notifier.answered(tap, PanePrompts.Answer.ANSWERED)
         assertEquals("Answered: Yes", text("b1"))
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
-        assertNull(shadowOf(system).getNotification("b1", Notifier.ALERT_ID))
+        assertNull(findPosted("b1"))
 
         // Claude finishing meanwhile stays: its alert has taken the answer's place.
         notifier.post(alert("b1", Alert.Kind.BLOCKED), "mac", prompt)
@@ -226,6 +230,66 @@ class NotifierTest {
         // And how a late answer went leaves it be.
         notifier.answered(tap, PanePrompts.Answer.CHANGED)
         assertEquals("Finished", text("b1"))
+    }
+
+    @Test
+    fun sharedBlockIdsHaveIndependentNotificationsAndIntents() {
+        val notifier = notifier()
+        val screen = PanePrompts.screenOf(vt("claude-permission-bash-staged"), 46, 30).prompt!!
+        // Distinct hosts whose IDs hash alike, plus another session on the first host.
+        val panes = listOf(PanePrompt("Aa", "s1", "b1", screen, 42), PanePrompt("BB", "s1", "b1", screen, 42), PanePrompt("Aa", "s2", "b1", screen, 42))
+        fun post(p: PanePrompt, title: String, label: String): Notification {
+            notifier.post(Alert(p.hostId, p.sessionId, p.blockId, Alert.Kind.BLOCKED, title, null), label, p)
+            return checkNotNull(shadowOf(system).allNotifications.singleOrNull { it.extras.getString(Notification.EXTRA_TITLE) == title })
+        }
+        val posted = panes.mapIndexed { i, p -> post(p, "pane $i", "host $i") }
+        assertEquals(3, shadowOf(system).size())
+        assertTrue(posted.none { it.quiet })
+        assertEquals(3, posted.map { it.contentIntent }.toSet().size)
+        assertEquals(3, posted.map { it.actions.first().actionIntent }.toSet().size)
+
+        val renamed = post(panes.first(), "renamed pane", "renamed host")
+        assertTrue(renamed.quiet)
+        assertEquals(posted.first().contentIntent, renamed.contentIntent)
+        assertEquals(posted.first().actions.first().actionIntent, renamed.actions.first().actionIntent)
+        val taps = posted.zip(panes).map { (n, p) ->
+            val open = shadowOf(n.contentIntent).savedIntent
+            assertEquals(p.hostId, open.getStringExtra(Notifier.EXTRA_HOST))
+            assertEquals(p.sessionId, open.getStringExtra(Notifier.EXTRA_SESSION))
+            assertEquals(p.blockId, open.getStringExtra(Notifier.EXTRA_BLOCK))
+            val tap = Notifier.answerTap(shadowOf(n.actions.first().actionIntent).savedIntent)!!
+            assertEquals(Triple(p.hostId, p.sessionId, p.blockId), Triple(tap.prompt.hostId, tap.prompt.sessionId, tap.prompt.blockId))
+            tap
+        }
+        assertEquals("renamed host", taps.first().hostLabel)
+        assertEquals("renamed pane", taps.first().title)
+
+        // A fresh prompt must not rewrite an old button or be updated by its old answer.
+        val fresh = post(panes.first().copy(seenAt = 43), "fresh prompt", "renamed host")
+        assertEquals(42L, Notifier.answerTap(shadowOf(renamed.actions.first().actionIntent).savedIntent)!!.prompt.seenAt)
+        notifier.answered(taps.first(), PanePrompts.Answer.CHANGED)
+        assertEquals(fresh, shadowOf(system).allNotifications.single { it.extras.getString(Notification.EXTRA_TITLE) == "fresh prompt" })
+
+        notifier.answering(taps[1])
+        notifier.answered(taps[1], PanePrompts.Answer.ANSWERED)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
+        assertEquals(setOf("fresh prompt", "pane 2"), shadowOf(system).allNotifications.map { it.extras.getString(Notification.EXTRA_TITLE) }.toSet())
+        assertTrue(post(panes[2], "pane 2", "host 2").quiet)
+        assertFalse(post(panes[1], "pane 1", "host 1").quiet)
+
+        notifier.cancel(panes[0].hostId, panes[0].sessionId, panes[0].blockId)
+        assertEquals(setOf("pane 1", "pane 2"), shadowOf(system).allNotifications.map { it.extras.getString(Notification.EXTRA_TITLE) }.toSet())
+        assertFalse(post(panes[0], "pane 0", "host 0").quiet)
+        assertTrue(post(panes[1], "pane 1", "host 1").quiet)
+    }
+
+    @Test
+    fun anAlertDoesNotOfferAnswersForAnotherPane() {
+        val screen = PanePrompts.screenOf(vt("claude-permission-bash-staged"), 46, 30).prompt!!
+        notifier().post(alert("b1", Alert.Kind.BLOCKED), "mac", PanePrompt("h2", "s1", "b1", screen, seenAt = 0))
+        val posted = posted("b1")
+        assertEquals(0, posted.actions?.size ?: 0)
+        assertEquals("Needs you", text("b1"))
     }
 
     private fun text(block: String) = posted(block).extras.getCharSequence(Notification.EXTRA_TEXT).toString()

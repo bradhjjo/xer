@@ -9,7 +9,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import org.junit.After
@@ -52,7 +54,7 @@ class PanePromptsTest {
         scope.cancel()
     }
 
-    private fun online() {
+    private fun online(host: HostConnection = this.host) {
         host.connect()
         val until = System.currentTimeMillis() + 10_000
         while (host.state.value.status != ConnStatus.ONLINE) {
@@ -193,8 +195,57 @@ class PanePromptsTest {
     }
 
     @Test
+    fun anotherHostCanAnswerTheSameBlockWhileOneAnswerIsUnderWay() = runBlocking {
+        online()
+        val staged = vt("claude-permission-bash-staged")
+        show(staged)
+        val secondRex = FakeRex().apply {
+            columns = 46
+            rows = 30
+            block("b1").screen = staged
+        }
+        val secondHost = HostConnection(HostConfig(label = "second", url = "https://second.test"), secondRex, scope) {}
+        try {
+            online(secondHost)
+            val firstPrompt = prompts.read(host, "s1", "b1")!!
+            val secondPrompt = prompts.read(secondHost, "s1", "b1")!!
+            val held = CompletableFuture<JsonElement>()
+            pressKeys(reply = { held })
+            val first = async(Dispatchers.Default) { prompts.answer(host, firstPrompt, firstPrompt.answers.first()) }
+            try {
+                withTimeout(5_000) { while (pressed.isEmpty()) delay(10) }
+                assertEquals(PanePrompts.Answer.BUSY, prompts.answer(host, firstPrompt, firstPrompt.answers.last()))
+                secondRex.handle = { method, payload ->
+                    if (method == "block.event") secondRex.block("b1").screen = "\u001b[HDone."
+                    secondRex.answer(method, payload)
+                }
+                assertEquals(PanePrompts.Answer.ANSWERED, prompts.answer(secondHost, secondPrompt, secondPrompt.answers.last()))
+                assertEquals(2, secondRex.count("block.event"))
+            } finally {
+                show("\u001b[HDone.")
+                held.complete(JsonObject(emptyMap()))
+            }
+            assertEquals(PanePrompts.Answer.ANSWERED, first.await())
+        } finally {
+            secondHost.disconnect()
+        }
+    }
+
+    @Test
+    fun aMatchingPromptIsNotAnsweredThroughADifferentHost() {
+        online()
+        show(vt("claude-permission-bash-staged"))
+        val p = read()!!.copy(hostId = "different host")
+        pressKeys(onPress = { show("\u001b[HDone.") })
+        val reads = rex.count("$TERMINAL_CREATOR.format")
+        assertEquals(PanePrompts.Answer.UNREACHABLE, runBlocking { prompts.answer(host, p, p.answers.first()) })
+        assertEquals(reads, rex.count("$TERMINAL_CREATOR.format"))
+        assertEquals(emptyList<String>(), pressed)
+    }
+
+    @Test
     fun aHostThatIsntConnectedCantBeAnswered() {
-        val asked = PanePrompt("fake", "s1", "b1", PanePrompts.screenOf(vt("claude-permission-bash-staged"), 46, 30).prompt!!, 0)
+        val asked = PanePrompt(host.id, "s1", "b1", PanePrompts.screenOf(vt("claude-permission-bash-staged"), 46, 30).prompt!!, 0)
         assertEquals(PanePrompts.Answer.UNREACHABLE, runBlocking { prompts.answer(host, asked, asked.answers.first()) })
         assertNull(read(timeoutMs = 1_000))
     }

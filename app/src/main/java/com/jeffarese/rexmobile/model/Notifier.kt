@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -93,8 +94,11 @@ class Notifier(private val context: Context, now: () -> Long = SystemClock::elap
             Alert.Kind.BELL -> "Bell"
             Alert.Kind.NOTIFICATION -> "Notification"
         }
+        val pane = paneUri(alert.hostId, alert.sessionId, alert.blockId)
+        val tag = pane.toString()
         val body = alert.body?.takeIf { it.isNotBlank() }
-        val asks = prompt?.prompt
+        val matchingPrompt = prompt?.takeIf { it.hostId == alert.hostId && it.sessionId == alert.sessionId && it.blockId == alert.blockId }
+        val asks = matchingPrompt?.prompt
         val builder = NotificationCompat.Builder(context, channelOf(alert.kind))
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(alert.title)
@@ -106,12 +110,12 @@ class Notifier(private val context: Context, now: () -> Long = SystemClock::elap
             .setAutoCancel(true)
             .setContentIntent(openPane(alert.hostId, alert.sessionId, alert.blockId))
             // An agent flipping between states updates its notification without buzzing each time.
-            .setSilent(!pacer.alerts(alert.blockId, alert.kind))
-        if (prompt != null) {
-            offered(prompt).forEach { builder.addAction(answerAction(prompt, it, alert.title, hostLabel)) }
-            builder.addExtras(bundleOf(EXTRA_SEEN_AT to prompt.seenAt))
+            .setSilent(!pacer.alerts(tag, alert.kind))
+        if (matchingPrompt != null) {
+            offered(matchingPrompt).forEach { builder.addAction(answerAction(pane, matchingPrompt, it, alert.title, hostLabel)) }
+            builder.addExtras(bundleOf(EXTRA_SEEN_AT to matchingPrompt.seenAt))
         }
-        publish(ALERT_ID, alert.blockId) { builder.build() }
+        publish(ALERT_ID, tag) { builder.build() }
     }
 
     /** Say [tap]'s answer is on its way, in place of the buttons, so a second tap can't send another. */
@@ -123,12 +127,13 @@ class Notifier(private val context: Context, now: () -> Long = SystemClock::elap
         when (result) {
             PanePrompts.Answer.ANSWERED -> {
                 // Claude asking again soon after is news, not an agent flipping between states.
-                pacer.forget(tap.prompt.blockId)
+                val tag = tagOf(tap.prompt)
+                pacer.forget(tag)
                 update(tap, "Answered: ${tap.option.label}")
                 // Gone after a moment, unless a newer alert for the pane has taken its place, such as Claude
                 // finishing soon after. Android's own timeout would take that away too: it cancels whatever
                 // the pane's notification is by then.
-                main.postDelayed({ if (showing(tap.prompt)) manager.cancel(tap.prompt.blockId, ALERT_ID) }, ANSWERED_SHOWN_MS)
+                main.postDelayed({ if (showing(tap.prompt, tag)) manager.cancel(tag, ALERT_ID) }, ANSWERED_SHOWN_MS)
             }
             PanePrompts.Answer.UNCONFIRMED -> update(tap, "Sent ${tap.option.label}, but Claude didn't seem to take it. Tap to check.")
             PanePrompts.Answer.CHANGED -> update(tap, "Not answered: the screen has changed since. Tap to open it.")
@@ -144,7 +149,8 @@ class Notifier(private val context: Context, now: () -> Long = SystemClock::elap
      */
     private fun update(tap: AnswerTap, text: String) {
         val p = tap.prompt
-        if (!showing(p)) return
+        val tag = tagOf(p)
+        if (!showing(p, tag)) return
         val notification = NotificationCompat.Builder(context, CHANNEL_NEEDS_YOU)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(tap.title)
@@ -156,17 +162,18 @@ class Notifier(private val context: Context, now: () -> Long = SystemClock::elap
             .setContentIntent(openPane(p.hostId, p.sessionId, p.blockId))
             .addExtras(bundleOf(EXTRA_SEEN_AT to p.seenAt))
             .build()
-        publish(ALERT_ID, p.blockId) { notification }
+        publish(ALERT_ID, tag) { notification }
     }
 
     /** Whether the pane's notification is still the one that offered [p], or what an answer to it made of it. */
-    private fun showing(p: PanePrompt) = runCatching { manager.activeNotifications }.getOrDefault(emptyList())
-        .any { it.tag == p.blockId && it.id == ALERT_ID && it.notification.extras.getLong(EXTRA_SEEN_AT) == p.seenAt }
+    private fun showing(p: PanePrompt, tag: String) = runCatching { manager.activeNotifications }.getOrDefault(emptyList())
+        .any { it.tag == tag && it.id == ALERT_ID && it.notification.extras.getLong(EXTRA_SEEN_AT, -1) == p.seenAt }
 
     /** The pane's notification, once the user has seen the pane. */
-    fun cancel(blockId: String) {
-        pacer.forget(blockId)
-        manager.cancel(blockId, ALERT_ID)
+    fun cancel(hostId: String, sessionId: String, blockId: String) {
+        val tag = paneUri(hostId, sessionId, blockId).toString()
+        pacer.forget(tag)
+        manager.cancel(tag, ALERT_ID)
     }
 
     fun cancelAll() {
@@ -233,7 +240,7 @@ class Notifier(private val context: Context, now: () -> Long = SystemClock::elap
     private fun openPane(hostId: String, sessionId: String, blockId: String): PendingIntent =
         // One per pane, so each opens its own.
         PendingIntent.getActivity(
-            context, blockId.hashCode(), paneIntent(context, hostId, sessionId, blockId),
+            context, 0, paneIntent(context, hostId, sessionId, blockId),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
@@ -242,10 +249,12 @@ class Notifier(private val context: Context, now: () -> Long = SystemClock::elap
      * answer is checked against; typing into a terminal waits for the phone to be unlocked (before
      * Android 12, [AnswerReceiver] opens the pane from the lock screen instead).
      */
-    private fun answerAction(prompt: PanePrompt, option: PromptOption, title: String, hostLabel: String?): NotificationCompat.Action {
+    private fun answerAction(pane: Uri, prompt: PanePrompt, option: PromptOption, title: String, hostLabel: String?): NotificationCompat.Action {
         val index = prompt.prompt.options.indexOf(option)
         val intent = Intent(context, AnswerReceiver::class.java)
             .setAction(ACTION_ANSWER)
+            .setData(pane.buildUpon().appendQueryParameter(EXTRA_SEEN_AT, prompt.seenAt.toString())
+                .appendQueryParameter(EXTRA_OPTION, index.toString()).build())
             .putExtra(EXTRA_HOST, prompt.hostId)
             .putExtra(EXTRA_SESSION, prompt.sessionId)
             .putExtra(EXTRA_BLOCK, prompt.blockId)
@@ -257,9 +266,9 @@ class Notifier(private val context: Context, now: () -> Long = SystemClock::elap
             .putExtra(EXTRA_OPTION, index)
             .putExtra(EXTRA_TITLE, title)
             .putExtra(EXTRA_HOST_LABEL, hostLabel)
-        // One per pane and option, so each button carries its own.
+        // Extras aren't part of PendingIntent identity. A new prompt must not rewrite an old button.
         val pending = PendingIntent.getBroadcast(
-            context, "${prompt.blockId}#$index".hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         return NotificationCompat.Action.Builder(0, option.label, pending)
             .setAuthenticationRequired(true)
@@ -300,10 +309,21 @@ class Notifier(private val context: Context, now: () -> Long = SystemClock::elap
         /** How long "Answered" shows before the notification goes. */
         private const val ANSWERED_SHOWN_MS = 4_000L
 
+        // Use only stable IDs, not a host URL or display label. Encoding each field keeps tuples distinct.
+        private fun paneUri(hostId: String, sessionId: String, blockId: String): Uri = Uri.Builder()
+            .scheme("rexmobile").authority("notification")
+            .appendQueryParameter(EXTRA_HOST, hostId)
+            .appendQueryParameter(EXTRA_SESSION, sessionId)
+            .appendQueryParameter(EXTRA_BLOCK, blockId)
+            .build()
+
+        private fun tagOf(p: PanePrompt) = paneUri(p.hostId, p.sessionId, p.blockId).toString()
+
         /** Opens the pane, as a tap on its notification does. */
         fun paneIntent(context: Context, hostId: String, sessionId: String, blockId: String): Intent =
             Intent(context, MainActivity::class.java)
                 .setAction(ACTION_OPEN_PANE)
+                .setData(paneUri(hostId, sessionId, blockId))
                 .putExtra(EXTRA_HOST, hostId)
                 .putExtra(EXTRA_SESSION, sessionId)
                 .putExtra(EXTRA_BLOCK, blockId)
@@ -367,21 +387,21 @@ internal class AlertPacer(private val now: () -> Long, private val quietMs: Long
     /** When each pane last alerted at each urgency, by the pane and the urgency. */
     private val alertedAt = HashMap<Pair<String, Int>, Long>()
 
-    /** True if a post of [kind] for [blockId] alerts now, which then counts as its last alert at that urgency. */
+    /** True if a post of [kind] for [paneTag] alerts now, which then counts as its last alert at that urgency. */
     @Synchronized
-    fun alerts(blockId: String, kind: Alert.Kind): Boolean {
+    fun alerts(paneTag: String, kind: Alert.Kind): Boolean {
         val t = now()
         val urgency = urgencyOf(kind)
-        val said = (urgency..MOST_URGENT).any { u -> alertedAt[blockId to u]?.let { t - it < quietMs } == true }
+        val said = (urgency..MOST_URGENT).any { u -> alertedAt[paneTag to u]?.let { t - it < quietMs } == true }
         if (said) return false
-        alertedAt[blockId to urgency] = t
+        alertedAt[paneTag to urgency] = t
         return true
     }
 
     /** The pane's next post alerts, as after the user has seen it. */
     @Synchronized
-    fun forget(blockId: String) {
-        alertedAt.keys.removeAll { it.first == blockId }
+    fun forget(paneTag: String) {
+        alertedAt.keys.removeAll { it.first == paneTag }
     }
 
     @Synchronized

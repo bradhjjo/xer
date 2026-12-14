@@ -79,7 +79,7 @@ class PanePrompts {
     }
 
     /** Panes an answer is being pressed in, one at a time each, so a double tap can't answer twice. */
-    private val answering = HashSet<String>()
+    private val answering = HashSet<Triple<String, String, String>>()
 
     /**
      * The prompt a pane shows, if it is one that a press answers; null if it shows another, or none,
@@ -103,9 +103,11 @@ class PanePrompts {
      * only just now waits for that. Then the screen is watched for the prompt to go.
      */
     suspend fun answer(host: HostConnection, asked: PanePrompt, option: PromptOption): Answer {
+        if (host.id != asked.hostId) return Answer.UNREACHABLE
         val index = asked.prompt.options.indexOf(option)
         if (index < 0) return Answer.CHANGED
-        if (!synchronized(answering) { answering.add(asked.blockId) }) return Answer.BUSY
+        val pane = Triple(asked.hostId, asked.sessionId, asked.blockId)
+        if (!synchronized(answering) { answering.add(pane) }) return Answer.BUSY
         try {
             val now = withTimeoutOrNull(READ_MS) { screen(host, asked.sessionId, asked.blockId) } ?: return Answer.UNREACHABLE
             val current = now.prompt?.takeIf { it.sameAs(asked.prompt) && answerable(it) } ?: return Answer.CHANGED
@@ -123,7 +125,7 @@ class PanePrompts {
             }
             return if (gone != null) Answer.ANSWERED else Answer.UNCONFIRMED
         } finally {
-            synchronized(answering) { answering.remove(asked.blockId) }
+            synchronized(answering) { answering.remove(pane) }
         }
     }
 

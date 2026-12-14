@@ -21,6 +21,9 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.WebSocketListener
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -49,7 +52,15 @@ class AnswerReceiverTest {
         shadowOf(it).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         it.getSharedPreferences("hosts", Context.MODE_PRIVATE).edit().putString("list", "[]").commit()
     }
-    private val model = AppModel(context, rex)
+    private val secondRex = FakeRex("b1").apply {
+        columns = 46
+        rows = 30
+        block("b1").screen = vt("claude-permission-bash-staged")
+    }
+    private val model = AppModel(context, object : OkHttpClient() {
+        override fun newWebSocket(request: Request, listener: WebSocketListener) =
+            (if (request.url.host == "second.test") secondRex else rex).newWebSocket(request, listener)
+    })
     private val config = model.hostStore.add("fake", "fake.test")
     private val notifications = shadowOf(context.getSystemService(NotificationManager::class.java))
     /** The keys pressed in the pane, as "digit_4 press". */
@@ -115,6 +126,46 @@ class AnswerReceiverTest {
         waitFor("the answer") { text() == "Not answered: couldn't reach mac. Tap to open it." }
     }
 
+    @Test
+    fun aTapAfterAnotherHostPostsTheSameBlockStillAnswersItsOwnHost() {
+        val second = model.hostStore.add("second", "second.test")
+        model.onForeground()
+        waitFor("both hosts online") {
+            listOf(config.id, second.id).all { model.connection(it)?.state?.value?.status == ConnStatus.ONLINE }
+        }
+        val screen = PanePrompts.screenOf(vt("claude-permission-bash-staged"), 46, 30).prompt!!
+        fun post(hostId: String, sessionId: String, title: String) = model.notifier.post(
+            Alert(hostId, sessionId, "b1", Alert.Kind.BLOCKED, title, null), title,
+            PanePrompt(hostId, sessionId, "b1", screen, seenAt = 0),
+        )
+        post(config.id, "s1", "first host")
+        val first = notifications.allNotifications.single()
+        post(second.id, "s2", "second host")
+        pressKeys { rex.block("b1").screen = "\u001b[HDone." }
+
+        runBlocking { AnswerReceiver.answer(context, model, tap(first, "No")) }
+        assertEquals(listOf("digit_4 press", "digit_4 release"), pressed)
+        assertEquals(0, secondRex.count("block.event"))
+        val bodies = notifications.allNotifications.associate {
+            it.extras.getString(Notification.EXTRA_TITLE) to it.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+        }
+        assertEquals(mapOf("first host" to "Answered: No", "second host" to "Do you want to proceed?"), bodies)
+
+        val secondPosted = notifications.allNotifications.single { it.extras.getString(Notification.EXTRA_TITLE) == "second host" }
+        val secondEvents = CopyOnWriteArrayList<Triple<String?, String?, String?>>()
+        secondRex.handle = { method, payload ->
+            if (method == "block.event") {
+                val key = payload.obj("event")?.obj("payload")?.str("key")
+                secondEvents += Triple(payload.str("session_id"), payload.str("block_id"), key)
+                secondRex.block("b1").screen = "\u001b[HDone."
+            }
+            secondRex.answer(method, payload)
+        }
+        runBlocking { AnswerReceiver.answer(context, model, tap(secondPosted, "Yes")) }
+        assertEquals(List(2) { Triple("s2", "b1", "digit_1") }, secondEvents)
+        assertEquals(listOf("digit_4 press", "digit_4 release"), pressed)
+    }
+
     /** Leave the app watching, then have Claude Code in b1 say it needs the user; the notification posted. */
     private fun awayWhileClaudeAsks(): Notification {
         model.settings.watchInBackground.value = true
@@ -142,7 +193,9 @@ class AnswerReceiverTest {
         return model.connection(config.id)!!
     }
 
-    private fun notification(): Notification = notifications.getNotification("b1", Notifier.ALERT_ID)
+    private fun notification(): Notification = notifications.allNotifications.single {
+        it.channelId == Notifier.CHANNEL_NEEDS_YOU
+    }
 
     private fun text() = notification().extras.getCharSequence(Notification.EXTRA_TEXT).toString()
 
