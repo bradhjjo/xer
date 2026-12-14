@@ -21,7 +21,9 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.jeffarese.rexmobile.model.HostConfig
 import com.jeffarese.rexmobile.model.HostStore
-import com.jeffarese.rexmobile.model.isPrivateHost
+import com.jeffarese.rexmobile.model.duplicateHost
+import com.jeffarese.rexmobile.model.normalizeRexAddress
+import com.jeffarese.rexmobile.chat.normalizeChatFeedAddress
 import com.jeffarese.rexmobile.rex.ControlConnection
 import com.jeffarese.rexmobile.rex.ControlListener
 import com.jeffarese.rexmobile.rex.SessionList
@@ -75,15 +77,11 @@ sealed interface AddressCheck {
  */
 fun checkAddress(input: String): AddressCheck {
     if (input.isBlank()) return AddressCheck.Invalid("Enter your Rex server's address")
-    val url = runCatching { ControlConnection.normalizeHostUrl(input) }.getOrNull()
-        ?: return AddressCheck.Invalid("That isn't an address. Use an address like studio-rex.tail1234.ts.net")
-    if (!url.startsWith("https://", ignoreCase = true) && !url.startsWith("http://", ignoreCase = true)) {
-        return AddressCheck.Invalid("Use an https:// address, such as https://studio-rex.tail1234.ts.net")
+    return try {
+        AddressCheck.Ok(normalizeRexAddress(input))
+    } catch (e: IllegalArgumentException) {
+        AddressCheck.Invalid(e.message ?: "Enter a valid Rex server address.")
     }
-    if (url.startsWith("http://", ignoreCase = true) && !isPrivateHost(hostOf(url))) {
-        return AddressCheck.Invalid("Plain http:// works only for a Tailscale or local address. Use https:// for this one.")
-    }
-    return AddressCheck.Ok(url)
 }
 
 /** The host of a normalized URL, without an IPv6 address's brackets. */
@@ -274,15 +272,17 @@ fun classify(reason: String?): Problem {
 
 /** What to tell the user, in terms of what they can change on the phone or the Mac. */
 fun hint(problem: Problem, url: String, reason: String?): String {
-    val host = url.substringAfter("://").substringBefore(':')
+    val host = url.substringAfter("://")
+    val tailnet = isTailnetAddress(url)
     return when (problem) {
-        Problem.NOT_FOUND -> "Can't find $host. Check the address, and that Tailscale is connected on this phone and includes xer."
-        Problem.NO_ANSWER -> "$host didn't answer. Check that Tailscale is connected on this phone, and that your Rex server is serving over Tailscale."
-        Problem.TURNED_AWAY -> "Rex turned this phone away. Sign in to Tailscale here with the server's account, " +
-            "or turn off Limit access to your Tailscale account in Rex's Server settings."
-        Problem.NOT_SECURE ->
-            if ('.' !in host) "Use the full address, ending in .ts.net."
-            else "Couldn't make a secure connection. If you just turned on serving, Rex may still be getting its certificate: try again in a minute."
+        Problem.NOT_FOUND -> if (tailnet) "Can't find $host. Check the address and make sure Tailscale is connected and includes xer."
+            else "Can't find $host. Check the server address and that this phone is on a network that can reach it."
+        Problem.NO_ANSWER -> if (tailnet) "$host didn't answer. Make sure Tailscale is connected and Rex is serving on your tailnet."
+            else "$host didn't answer. Make sure Rex is running and serving at this address, and check your phone's network."
+        Problem.TURNED_AWAY -> if (tailnet) "Rex turned this phone away. Check your Tailscale account and the access rules in Rex's Server settings."
+            else "Rex turned this phone away. Check the access rules in Rex's Server settings."
+        Problem.NOT_SECURE -> if (tailnet) "Couldn't make a secure connection. Use the full .ts.net address. If you just turned on serving, try again in a minute."
+            else "Couldn't make a secure connection. Check the address and its certificate. If Rex serves plain HTTP on your local network, include http://."
         Problem.NOT_REX -> "Something answered at $host" + (httpStatus(reason)?.let { " ($it)" } ?: "") +
             ", but it isn't a Rex server. Check the address."
         Problem.PROXY_ERROR -> "$host answered ${httpStatus(reason)} from in front of Rex. Check that Rex is running on the server, " +
@@ -338,19 +338,27 @@ class AddHostStep(
     private val tailscale: () -> Tailscale = { Tailscale.ON },
     private val test: suspend (url: String) -> Probe,
 ) {
-    suspend fun connect(address: String, label: String): Probe {
+    suspend fun connect(address: String, label: String, chatFeedUrl: String? = null): Probe {
         val url = when (val check = checkAddress(address)) {
             is AddressCheck.Invalid -> return Probe.Invalid(check.message)
             is AddressCheck.Ok -> check.url
         }
-        val tried = candidates(url)
-        store.hosts.value.firstOrNull { h -> tried.any { it.equals(h.url, ignoreCase = true) } }
-            ?.let { return Probe.Invalid("Already added as ${it.label}") }
-        if (isTailnetAddress(url)) tailscale().takeIf { it != Tailscale.ON }?.let { return Probe.NeedsTailscale(url, it) }
-        return when (val result = firstToAnswer(candidates(url))) {
-            is Probe.Connected -> result.copy(host = store.add(label.trim(), result.host.url))
+        duplicateHost(url, store.hosts.value)?.let { return Probe.Invalid("Already added as ${it.label}") }
+        val feed = try { normalizeChatFeedAddress(chatFeedUrl.orEmpty()) }
+        catch (_: IllegalArgumentException) { return Probe.Invalid("Enter a valid chat feed base address.") }
+        return when (val result = verify(url)) {
+            is Probe.Connected -> try {
+                result.copy(host = store.add(label.trim(), result.host.url, chatFeedUrl = feed))
+            } catch (e: IllegalArgumentException) {
+                Probe.Invalid(e.message ?: "Couldn't save this host.")
+            }
             else -> result
         }
+    }
+
+    internal suspend fun verify(url: String): Probe {
+        if (isTailnetAddress(url)) tailscale().takeIf { it != Tailscale.ON }?.let { return Probe.NeedsTailscale(url, it) }
+        return firstToAnswer(candidates(url))
     }
 
     /**
@@ -377,8 +385,11 @@ class AddHostStep(
             ?: probes.firstOrNull { (it as? Probe.Failed)?.problem != Problem.NO_ANSWER } ?: probes[0]!!
     }
 
-    fun addAnyway(address: String, label: String): HostConfig? =
-        (checkAddress(address) as? AddressCheck.Ok)?.let { store.add(label.trim(), it.url) }
+    fun addAnyway(address: String, label: String, chatFeedUrl: String? = null): HostConfig? {
+        val url = (checkAddress(address) as? AddressCheck.Ok)?.url ?: return null
+        return try { store.add(label.trim(), url, chatFeedUrl = chatFeedUrl) }
+        catch (_: IllegalArgumentException) { null }
+    }
 
     companion object {
         fun candidates(url: String): List<String> = ControlConnection.urlsToTry(url)

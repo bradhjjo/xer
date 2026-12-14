@@ -2,10 +2,17 @@ package com.jeffarese.rexmobile.ui
 
 import android.content.Context
 import android.os.Looper
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.unit.Density
 import androidx.test.core.app.ApplicationProvider
 import com.jeffarese.rexmobile.FakeRex
 import com.jeffarese.rexmobile.RexMobileApp
@@ -90,7 +97,70 @@ class HostsScreenTest {
         }
     }
 
-    // The dialog itself isn't driven here: under Robolectric an AlertDialog with a text field never goes idle.
+    @Test
+    @Config(qualifiers = "w640dp-h300dp-land")
+    fun terminalChatEditorValidatesAndSavesOnlyTheFeedAtLargeFont() {
+        val initial = store.add("Studio", "http://127.0.0.1:7297")
+        var closed = false
+        rule.setContent {
+            val density = LocalDensity.current.density
+            CompositionLocalProvider(LocalDensity provides Density(density, fontScale = 1.8f)) {
+                RexTheme { EditHostDialog(model, initial.id, chatSetup = true, onClose = { closed = true }) }
+            }
+        }
+        rule.onNodeWithText("Set up chat").assertExists()
+        rule.onNodeWithText(initial.url).assertExists()
+        rule.onNodeWithText("Chat feed installation guide").assertExists()
+        rule.onNode(hasSetTextAction() and hasText("Address")).assertDoesNotExist()
+        val chat = rule.onNode(hasSetTextAction() and hasText("Chat feed address"))
+        chat.performScrollTo().performTextReplacement("https://who@studio.test:8790")
+        rule.onNodeWithText("Save").performScrollTo().performClick()
+        assertEquals(listOf(initial), store.hosts.value)
+        assertTrue(!closed)
+        chat.performScrollTo().performTextReplacement(" http://127.0.0.1:8790/ ")
+        rule.onNodeWithText("Save").performScrollTo().performClick()
+        assertEquals(listOf(initial.copy(chatFeedUrl = "http://127.0.0.1:8790")), store.hosts.value)
+        assertTrue(closed)
+    }
+
+    @Test
+    fun collapsedChatDraftIsNotSavedAndOrdinaryEditsDoNotNeedAnOnlineHost() {
+        val initial = store.add("Studio", "http://127.0.0.1:1")
+        rule.setContent { RexTheme { EditHostDialog(model, initial.id, onClose = {}) } }
+        rule.onNode(hasSetTextAction() and hasText("Name (optional)")).performScrollTo().performTextReplacement("Renamed")
+        rule.onNodeWithText("Add a chat feed (optional)").performScrollTo().performClick()
+        val feed = rule.onNode(hasSetTextAction() and hasText("Chat feed address"))
+        feed.performScrollTo().performTextReplacement("https://feed.test:8790/")
+        rule.onNodeWithText("Hide chat feed settings").performScrollTo().performClick()
+        rule.onNodeWithText("Add a chat feed (optional)").performScrollTo().performClick()
+        rule.onNodeWithText("https://feed.test:8790/").assertExists()
+        rule.onNodeWithText("Hide chat feed settings").performScrollTo().performClick()
+        rule.onNodeWithText("Save").performScrollTo().performClick()
+        assertEquals(listOf(initial.copy(label = "Renamed")), store.hosts.value)
+    }
+
+    @Test
+    fun movingAHostRequiresFeedReviewAndProbesTheNewEndpoint() {
+        val rex = FakeRex()
+        val testModel = AppModel(ApplicationProvider.getApplicationContext(), rex)
+        val store = testModel.hostStore
+        val initial = store.add("Studio", "old.test:8000", chatFeedUrl = "feed.test:8790")
+        val address = rule.onNode(hasSetTextAction() and hasText("Address"))
+        try {
+            rule.setContent { RexTheme { EditHostDialog(testModel, initial.id, onClose = {}) } }
+            address.performScrollTo().performTextReplacement("new.test:8000")
+            rule.onNodeWithText("Save").performScrollTo().performClick()
+            rule.onNodeWithText("Keep current chat feed").assertExists()
+            assertEquals(initial, store.hosts.value.single())
+            rule.onNodeWithText("Remove chat feed").performScrollTo().performClick()
+            rule.onNodeWithText("Save").performScrollTo().performClick()
+            rule.waitUntil(5_000) { store.hosts.value.single().url == "https://new.test:8000" }
+            assertEquals(initial.copy(url = "https://new.test:8000", chatFeedUrl = null), store.hosts.value.single())
+        } finally {
+            testModel.connections.value.forEach { it.disconnect() }
+            testModel.scope.cancel()
+        }
+    }
 
     private val studio = HostConfig(label = "Studio", url = "https://studio-rex.tail1234.ts.net")
     private val laptop = HostConfig(label = "Laptop", url = "https://laptop-rex.tail1234.ts.net")

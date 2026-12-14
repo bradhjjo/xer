@@ -5,6 +5,8 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -50,6 +52,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jeffarese.rexmobile.model.ConnStatus
+import com.jeffarese.rexmobile.model.HostConfig
 import com.jeffarese.rexmobile.model.HostConnection
 import com.jeffarese.rexmobile.model.HostState
 import com.jeffarese.rexmobile.model.INVALID_HOST_ADDRESS
@@ -87,29 +90,35 @@ internal suspend fun refreshHosts(connections: List<HostConnection>, timeoutMs: 
 }
 
 @Composable
-internal fun HostHeader(conn: HostConnection, state: HostState, stale: Boolean) {
+internal fun HostHeader(
+    conn: HostConnection, config: HostConfig, state: HostState, stale: Boolean, address: String?, onEditHost: (String) -> Unit,
+) {
     var menu by remember { mutableStateOf(false) }
     var newSession by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Outlined.DesktopWindows, null, tint = Rex.textDim, modifier = Modifier.size(22.dp))
             Spacer(Modifier.width(12.dp))
-            Text(
-                conn.config.label, style = MaterialTheme.typography.titleMedium, color = Rex.text,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-            )
+            Column(Modifier.weight(1f)) {
+                Text(config.label, style = MaterialTheme.typography.titleMedium, color = Rex.text,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                address?.let { Text(it, color = Rex.textDim, fontSize = 12.sp) }
+            }
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreHoriz, "Host menu", tint = Rex.textDim) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text("New session") }, onClick = { menu = false; newSession = true })
-                    DropdownMenuItem(text = { Text("Reconnect") }, onClick = { menu = false; conn.connect(); conn.ensureAlive(force = true) })
+                    DropdownMenuItem(text = { Text("Edit host") }, onClick = { menu = false; onEditHost(config.id) })
+                    if (!state.invalidAddress) {
+                        DropdownMenuItem(text = { Text("Reconnect") }, onClick = { menu = false; retryHost(conn) })
+                    }
                 }
             }
         }
         AnimatedContent(
             state.takeIf { stale }, contentKey = { it != null }, transitionSpec = { Motion.crossFade() }, label = "stale host",
         ) { displayed ->
-            if (displayed != null) StaleLine(conn, displayed)
+            if (displayed != null) StaleLine(conn, config, displayed, onEditHost)
         }
     }
     if (newSession) NewSessionDialog(conn, onClose = { newSession = false })
@@ -117,30 +126,32 @@ internal fun HostHeader(conn: HostConnection, state: HostState, stale: Boolean) 
 
 /** Under an unreachable host's name: that its sessions below are as last seen, and why. */
 @Composable
-private fun StaleLine(conn: HostConnection, state: HostState) {
+private fun StaleLine(conn: HostConnection, config: HostConfig, state: HostState, onEditHost: (String) -> Unit) {
     Column(Modifier.padding(start = 34.dp, end = 12.dp, bottom = 2.dp)) {
         AnimatedContent(
-            state, contentKey = { Pair(it.status == ConnStatus.IDLE, it.error != null) },
+            state, contentKey = { Triple(it.status == ConnStatus.IDLE, it.error != null, it.invalidAddress) },
             transitionSpec = { Motion.crossFade() }, label = "stale host detail",
         ) { displayed ->
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (displayed.status != ConnStatus.IDLE) {
+                    if (displayed.status != ConnStatus.IDLE && !displayed.invalidAddress) {
                         CircularProgressIndicator(Modifier.size(10.dp), strokeWidth = 1.5.dp, color = Rex.textDim)
                         Spacer(Modifier.width(6.dp))
                     }
                     Text(
                         when {
+                            displayed.invalidAddress -> "Invalid host address"
                             displayed.status == ConnStatus.IDLE -> "Not connected"
                             displayed.error != null -> "Offline · trying again…"
                             else -> "Reconnecting…"
                         },
-                        color = Rex.textDim, fontSize = 13.sp, maxLines = 1,
+                        color = Rex.textDim, fontSize = 13.sp,
                     )
                 }
-                displayed.error?.let {
-                    Text(hint(classify(it), conn.config.url, it), color = Rex.textFaint, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                displayed.error?.takeUnless { displayed.invalidAddress }?.let {
+                    Text(hint(classify(it), config.url, it), color = Rex.textDim, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
+                HostRecovery(conn, config.id, displayed, onEditHost)
             }
         }
     }
@@ -233,7 +244,7 @@ private fun hostBodyKind(state: HostState): HostBody = when {
 
 /** In place of the sessions of a host that has none to show. */
 @Composable
-internal fun HostStatusCard(conn: HostConnection, state: HostState) {
+internal fun HostStatusCard(conn: HostConnection, config: HostConfig, state: HostState, onEditHost: (String) -> Unit) {
     Column(
         Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth()
             .clip(RoundedCornerShape(16.dp)).background(Rex.surface).padding(16.dp),
@@ -250,26 +261,47 @@ internal fun HostStatusCard(conn: HostConnection, state: HostState) {
                     displayed.status == ConnStatus.OFFLINE || (displayed.status == ConnStatus.CONNECTING && error != null) -> {
                         Text("Can't reach this host", color = Rex.text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                         Spacer(Modifier.height(4.dp))
-                        if (error != null) HostProblem(error, conn.config.url)
-                        else Text("Is Tailscale on, and Rex running there?", color = Rex.textDim, fontSize = 14.sp)
-                        // An address that can't be opened isn't tried again, and a retry would fail the same way.
-                        if (error?.startsWith(INVALID_HOST_ADDRESS) != true) {
-                            Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        when {
+                            displayed.invalidAddress -> Text("The saved host address is invalid.", color = Rex.textDim, fontSize = 14.sp)
+                            error != null -> HostProblem(error, config.url)
+                            else -> Text("Check that Rex is running and your phone can reach this server.", color = Rex.textDim, fontSize = 14.sp)
+                        }
+                        if (!displayed.invalidAddress) {
+                            Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                                 CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = Rex.textFaint)
                                 Spacer(Modifier.width(8.dp))
-                                Text("Trying again…", color = Rex.textFaint, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                                TextButton(onClick = { conn.connect(); conn.ensureAlive(force = true) }) { Text("Retry", color = Rex.accent) }
+                                Text("Trying again…", color = Rex.textDim, fontSize = 13.sp)
                             }
                         }
+                        HostRecovery(conn, config.id, displayed, onEditHost)
                     }
                     displayed.status == ConnStatus.CONNECTING -> Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = Rex.textDim)
                         Spacer(Modifier.width(8.dp))
                         Text("Connecting…", color = Rex.textDim, fontSize = 14.sp)
                     }
-                    else -> Text("Not connected", color = Rex.textDim, fontSize = 14.sp)
+                    else -> {
+                        Text("Not connected", color = Rex.textDim, fontSize = 14.sp)
+                        HostRecovery(conn, config.id, displayed, onEditHost)
+                    }
                 }
             }
         }
+    }
+}
+
+private val HostState.invalidAddress get() = error?.startsWith(INVALID_HOST_ADDRESS) == true
+
+private fun retryHost(conn: HostConnection) {
+    conn.connect()
+    conn.ensureAlive(force = true)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HostRecovery(conn: HostConnection, hostId: String, state: HostState, onEditHost: (String) -> Unit) {
+    FlowRow {
+        if (!state.invalidAddress) TextButton(onClick = { retryHost(conn) }) { Text("Retry", color = Rex.accent) }
+        TextButton(onClick = { onEditHost(hostId) }) { Text("Edit host", color = Rex.accent) }
     }
 }

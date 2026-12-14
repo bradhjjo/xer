@@ -24,10 +24,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -48,6 +50,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -61,6 +64,8 @@ import androidx.compose.ui.unit.sp
 import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.BlockMeta
 import com.jeffarese.rexmobile.model.HostConnection
+import com.jeffarese.rexmobile.model.HomePane
+import com.jeffarese.rexmobile.model.HomeTab
 import com.jeffarese.rexmobile.model.Target
 import com.jeffarese.rexmobile.model.programOf
 import com.jeffarese.rexmobile.model.statusRank
@@ -148,6 +153,8 @@ internal fun WindowGroup(
     windows: List<WindowView>,
     metas: Map<String, BlockMeta>,
     live: Boolean,
+    canPin: Boolean,
+    pinned: Set<HomeTab>,
     onOpen: (Target) -> Unit,
 ) {
     if (windows.isEmpty()) return
@@ -175,11 +182,24 @@ internal fun WindowGroup(
             .clip(RoundedCornerShape(18.dp)).background(Rex.surface),
     ) { w, active, last ->
         Column {
-                var menu by remember { mutableStateOf(false) }
-                val isClosing = w.windowId in closing
-                Box {
+            var menu by remember { mutableStateOf(false) }
+            val isClosing = w.windowId in closing
+            val tab = HomeTab(conn.id, sessionId, w.windowId)
+            val isPinned = tab in pinned
+            val canToggle = active && !isClosing && (isPinned || canPin && shownBlock(w) != null)
+            val pinLabel = if (isPinned) "Unpin tab" else "Pin tab"
+            fun togglePin() {
+                if (isPinned) model.homeShortcuts.unpin(tab)
+                else {
+                    // Resolve against current focus and layout, not the rendered row's snapshot.
+                    val window = conn.state.value.views[sessionId]?.windows?.firstOrNull { it.windowId == tab.windowId }
+                    window?.let(::shownBlock)?.let { bid -> model.pinOnHome(conn, HomePane(tab, bid)) }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) {
                     HomeWindowRow(
-                        w, metas, live = live && active, closing = isClosing,
+                        w, metas, live = live && active, closing = isClosing, showArrow = !canToggle,
                         modifier = Modifier.testTag("window:${w.windowId}").combinedClickable(
                             enabled = active && !isClosing,
                             onClick = { onOpen(Target(conn.id, sessionId, w.windowId, null)) },
@@ -188,10 +208,22 @@ internal fun WindowGroup(
                         ),
                     )
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        if (canToggle) DropdownMenuItem(text = { Text(pinLabel) }, onClick = { menu = false; togglePin() })
                         DropdownMenuItem(text = { Text("Rename tab") }, onClick = { menu = false; tabToRename = w })
                         DropdownMenuItem(text = { Text("Close tab", color = Rex.error) }, onClick = { menu = false; confirmClose = w })
                     }
                 }
+                if (canToggle) {
+                    val title = windowTitle(w, representativeBlock(w, metas)?.let { metas[it] })
+                    IconButton(onClick = ::togglePin) {
+                        Icon(
+                            if (isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                            "${if (isPinned) "Unpin" else "Pin"} $title",
+                            Modifier.size(18.dp), tint = if (isPinned) Rex.accent else Rex.textDim,
+                        )
+                    }
+                }
+            }
             if (!last) HorizontalDivider(color = Rex.divider, thickness = 0.5.dp, modifier = Modifier.padding(start = 52.dp))
         }
     }
@@ -229,7 +261,9 @@ internal fun tabOrder(w: WindowView, metas: Map<String, BlockMeta>, live: Boolea
 
 /** One tab. [live] is false while its host is unreachable, when a working agent may well have stopped. */
 @Composable
-private fun HomeWindowRow(w: WindowView, metas: Map<String, BlockMeta>, live: Boolean, closing: Boolean, modifier: Modifier = Modifier) {
+private fun HomeWindowRow(
+    w: WindowView, metas: Map<String, BlockMeta>, live: Boolean, closing: Boolean, showArrow: Boolean, modifier: Modifier = Modifier,
+) {
     val bid = representativeBlock(w, metas)
     val meta = bid?.let { metas[it] }
     val title = windowTitle(w, meta)
@@ -273,19 +307,19 @@ private fun HomeWindowRow(w: WindowView, metas: Map<String, BlockMeta>, live: Bo
             }
         }
         Spacer(Modifier.width(12.dp))
-        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-            AnimatedContent(
-                title, Modifier.weight(1f, fill = false), contentKey = ::titleAnimationKey,
-                transitionSpec = { Motion.crossFade() }, label = "tab title",
-            ) { name ->
-                TitleText(
-                    name, color = if (meta?.exited == true) Rex.textDim else Rex.text, fontSize = 16.sp, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+        val stacked = LocalDensity.current.fontScale >= 1.5f
+        if (stacked) {
+            Column(Modifier.weight(1f)) {
+                WindowTitle(title, meta?.exited == true)
+                if (path != null) WindowPath(path)
             }
-            if (path != null) {
-                Spacer(Modifier.width(6.dp))
-                Text(path, color = Rex.textFaint, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        } else {
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                WindowTitle(title, meta?.exited == true, Modifier.weight(1f, fill = false))
+                if (path != null) {
+                    Spacer(Modifier.width(6.dp))
+                    WindowPath(path, Modifier.weight(1f, fill = false))
+                }
             }
         }
         Spacer(Modifier.width(8.dp))
@@ -296,8 +330,23 @@ private fun HomeWindowRow(w: WindowView, metas: Map<String, BlockMeta>, live: Bo
                 Box(Modifier.clearAndSetSemantics {}) { StatusBadge(result, false) }
             }
         }
-        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Rex.textFaint, modifier = Modifier.size(20.dp))
+        if (showArrow) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Rex.textFaint, modifier = Modifier.size(20.dp))
     }
+}
+
+@Composable
+private fun WindowTitle(title: String, exited: Boolean, modifier: Modifier = Modifier) {
+    AnimatedContent(
+        title, modifier, contentKey = ::titleAnimationKey,
+        transitionSpec = { Motion.crossFade() }, label = "tab title",
+    ) { name ->
+        TitleText(name, color = if (exited) Rex.textDim else Rex.text, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun WindowPath(path: String, modifier: Modifier = Modifier) {
+    Text(path, color = Rex.textFaint, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
 }
 
 /** What a screen reader says of a tab after its name: "Working", "Needs you", "Failed" or "Done", and "new" if unseen. */

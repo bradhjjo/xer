@@ -2,12 +2,14 @@ package com.jeffarese.rexmobile.model
 
 import android.content.Context
 import com.jeffarese.rexmobile.BuildConfig
+import com.jeffarese.rexmobile.chat.normalizeChatFeedAddress
 import com.jeffarese.rexmobile.rex.ControlConnection
 import com.jeffarese.rexmobile.rex.RexJson
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
+import java.net.URI
 import java.util.UUID
 
 @Serializable
@@ -44,12 +46,11 @@ class HostStore(context: Context) {
         _hosts.value = list
     }
 
-    fun add(label: String, address: String, icon: String? = null): HostConfig {
-        val url = ControlConnection.normalizeHostUrl(address)
-        // Also a host kept at the address it answered on instead, such as its :7297.
-        val existing = _hosts.value.firstOrNull { h -> ControlConnection.urlsToTry(url).any { h.url.equals(it, ignoreCase = true) } }
-        if (existing != null) return existing
-        val host = HostConfig(label = label.ifBlank { hostLabelFrom(url) }, url = url, icon = icon)
+    fun add(label: String, address: String, icon: String? = null, chatFeedUrl: String? = null): HostConfig {
+        val url = normalizeRexAddress(address)
+        val feed = normalizeChatFeedAddress(chatFeedUrl.orEmpty())
+        duplicateHost(url, _hosts.value)?.let { throw IllegalArgumentException("Already added as ${it.label}") }
+        val host = HostConfig(label = label.ifBlank { hostLabelFrom(url) }, url = url, icon = icon, chatFeedUrl = feed)
         save(_hosts.value + host)
         return host
     }
@@ -75,7 +76,38 @@ class HostStore(context: Context) {
 
     companion object {
         /** "studio-rex.tail1234.ts.net" → "studio-rex". */
-        fun hostLabelFrom(url: String): String =
-            url.substringAfter("://").substringBefore('.').substringBefore(':')
+        fun hostLabelFrom(url: String): String {
+            val uri = runCatching { URI(ControlConnection.normalizeHostUrl(url)) }.getOrNull()
+            val host = uri?.host ?: return url
+            val label = if (':' in host || host.all { it.isDigit() || it == '.' }) host else host.substringBefore('.')
+            return if (uri.port == -1) label else "$label:${uri.port}"
+        }
     }
+}
+
+/** A portless address and its possible :7297 fallback are aliases, in either order. */
+internal fun duplicateHost(url: String, hosts: List<HostConfig>, exceptId: String? = null): HostConfig? {
+    val candidates = ControlConnection.urlsToTry(url)
+    return hosts.firstOrNull { host ->
+        host.id != exceptId && (candidates.any { it.equals(host.url, ignoreCase = true) } ||
+            ControlConnection.urlsToTry(host.url).any { it.equals(url, ignoreCase = true) })
+    }
+}
+
+internal fun normalizeRexAddress(address: String): String {
+    val text = address.trim()
+    val uri = runCatching { URI(if ("://" in text) text else "https://$text") }.getOrNull()
+    require(uri?.host != null) { "Enter a valid server address, such as studio-rex.tail1234.ts.net or http://192.168.1.4:7297." }
+    require(uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null && uri.rawPath.all { it == '/' }) {
+        "Enter the server's base address, without a path, query, or credentials."
+    }
+    val url = ControlConnection.normalizeHostUrl(text)
+    val normalized = URI(url)
+    require(normalized.scheme.equals("https", true) || normalized.scheme.equals("http", true)) {
+        "Use an https:// address, or http:// for a local or tailnet address."
+    }
+    require(!normalized.scheme.equals("http", true) || isPrivateHost(normalized.host.removeSurrounding("[", "]").lowercase())) {
+        "Plain http:// works only for a Tailscale or local address. Use https:// for this one."
+    }
+    return url
 }

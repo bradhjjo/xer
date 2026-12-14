@@ -77,6 +77,7 @@ import com.jeffarese.rexmobile.model.ConnStatus
 import com.jeffarese.rexmobile.model.HostConfig
 import com.jeffarese.rexmobile.model.HostConnection
 import com.jeffarese.rexmobile.model.Target
+import com.jeffarese.rexmobile.model.hasHomePane
 import com.jeffarese.rexmobile.model.programOf
 import com.jeffarese.rexmobile.model.runsClaude
 import com.jeffarese.rexmobile.rex.StreamState
@@ -137,7 +138,8 @@ internal fun TerminalScreen(
     var resolvedWindow by rememberSaveable { mutableStateOf(false) }
     var closingTab by remember { mutableStateOf<WindowView?>(null) }
     val windows = view?.windows.orEmpty()
-    val sessionGone = view == null && state.status == ConnStatus.ONLINE && state.sessions.none { it.sessionId == sid }
+    val routeGone = if (!resolvedWindow && target.blockId != null) initialHomePaneGone(target, state)
+        else view == null && state.status == ConnStatus.ONLINE && state.sessions.none { it.sessionId == sid }
     val requested = pendingTarget?.takeIf { it.hostId == conn.id && it.sessionId == sid }
     val external = pendingTarget?.takeUnless { it == requested }
     val externalState = external?.let { model.connection(it.hostId)?.state?.collectOnMain()?.value }
@@ -155,15 +157,20 @@ internal fun TerminalScreen(
     }
     val currentWindow = windows.firstOrNull { it.windowId == windowId }
     val waitingForTab = requested != null && nextWindow == null && currentWindow == null
-    val win = closingTab ?: nextWindow ?: currentWindow ?: when {
-        view?.windows == null || waitingForTab -> lastWindow
-        windowId.isEmpty() -> windows.firstOrNull { it.windowId == view.activeWindowId } ?: windows.firstOrNull()
-        resolvedWindow -> windows.firstOrNull()
-        else -> null
+    val win = when {
+        // Before the first successful open, an explicit pane must never land on a sibling.
+        !resolvedWindow && target.blockId != null && nextWindow == null ->
+            currentWindow?.takeIf { state.status == ConnStatus.ONLINE && it.hasHomePane(target.blockId) }
+        else -> closingTab ?: nextWindow ?: currentWindow ?: when {
+            view?.windows == null || waitingForTab -> lastWindow
+            windowId.isEmpty() -> windows.firstOrNull { it.windowId == view.activeWindowId } ?: windows.firstOrNull()
+            resolvedWindow -> windows.firstOrNull()
+            else -> null
+        }
     }
     val selectedBlock = if (nextWindow != null) requested.blockId else chosenBlock.takeIf { win?.windowId == windowId }
     SideEffect {
-        if (routeActive && closingTab == null && !sessionGone && win != null && !waitingForTab) {
+        if (routeActive && closingTab == null && !routeGone && win != null && !waitingForTab) {
             lastWindow = win
             resolvedWindow = true
             windowId = win.windowId
@@ -189,9 +196,9 @@ internal fun TerminalScreen(
     var closingPane by remember { mutableStateOf<String?>(null) }
     val paneClosing = closingPane != null && closingPane == blockId
     LaunchedEffect(blockId) { if (closingPane != blockId) closingPane = null }
-    val active = routeActive && !sessionGone && closingTab == null && !paneClosing && !waitingForTab
-    LaunchedEffect(routeActive, sessionGone, closingTab) {
-        if (routeActive && sessionGone && closingTab == null) onBack()
+    val active = routeActive && !routeGone && closingTab == null && !paneClosing && !waitingForTab
+    LaunchedEffect(routeActive, routeGone, closingTab) {
+        if (routeActive && routeGone && closingTab == null) onBack()
     }
 
     val settings = model.settings
@@ -300,6 +307,7 @@ internal fun TerminalScreen(
             }
             model.visibleBlockId = terminal.blockId
             conn.markSeen(terminal.blockId)
+            win?.let { model.viewedOnHome(conn, sid, it.windowId, terminal.blockId) }
         }
         onDispose {
             if (active && terminal != null) {

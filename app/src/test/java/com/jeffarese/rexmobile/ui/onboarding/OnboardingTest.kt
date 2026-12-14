@@ -68,7 +68,9 @@ class OnboardingTest {
     fun launchWithNoHostsOpensTheWelcomeAndSkipLandsOnHome() {
         ActivityScenario.launch(MainActivity::class.java).use {
             shadowOf(Looper.getMainLooper()).idle()
-            compose.onNodeWithText("Get started").assertExists()
+            compose.onNodeWithText("Scan pairing code").assertExists()
+            compose.onNodeWithText("Enter address").assertExists()
+            compose.onNodeWithText("Set up Rex on your computer").assertExists()
             compose.onNodeWithText("Skip").performClick()
             compose.onNodeWithText("Connect to a Rex server").assertExists()
             assertTrue(FirstRun(context).done)
@@ -80,12 +82,15 @@ class OnboardingTest {
         val port = ServerSocket(0).use { it.localPort }
         ActivityScenario.launch(MainActivity::class.java).use {
             shadowOf(Looper.getMainLooper()).idle()
-            compose.onNodeWithText("Get started").performClick()
-            compose.onNodeWithText("I've done this").performClick()
+            compose.onNodeWithText("Enter address").performClick()
             compose.onNode(hasSetTextAction() and hasText("Address")).performTextInput("http://127.0.0.1:$port")
-            compose.onNodeWithText("Connect").performClick()
-            compose.waitUntil(10_000) { compose.onAllNodesWithText("Add it anyway").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText("Add it anyway").performScrollTo().performClick()
+            compose.onNodeWithText("Add a chat feed (optional)").performScrollTo().performClick()
+            compose.onNode(hasSetTextAction() and hasText("Chat feed address")).performScrollTo().performTextInput("http://127.0.0.1:8790/")
+            compose.onNodeWithText("Connect").performScrollTo().performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("Save offline").fetchSemanticsNodes().isNotEmpty() }
+            assertTrue(HostStore(context).hosts.value.isEmpty())
+            compose.onNodeWithText("Save offline").performScrollTo().performClick()
+            assertEquals("http://127.0.0.1:8790", HostStore(context).hosts.value.single().chatFeedUrl)
             compose.onNodeWithText("Notify me").assertExists()
             compose.onNodeWithText("Not now").performScrollTo().performClick()
             compose.onNodeWithText("Notify me").assertDoesNotExist()
@@ -97,13 +102,14 @@ class OnboardingTest {
     fun stepTransitionKeepsOutgoingStepComposedMidTransition() {
         ActivityScenario.launch(MainActivity::class.java).use {
             shadowOf(Looper.getMainLooper()).idle()
+            val guide = compose.onNodeWithText("Set up Rex on your computer").performScrollTo()
             compose.mainClock.autoAdvance = false
-            compose.onNodeWithText("Get started").performClick()
+            guide.performClick()
             compose.mainClock.advanceTimeBy(Motion.FADE_MS / 2L)
-            compose.onNodeWithText("Get started").assertExists()
+            compose.onNodeWithText("Set up Rex on your computer").assertExists()
             compose.onNodeWithText("I've done this").assertExists()
             compose.mainClock.advanceTimeBy(Motion.PUSH_MS.toLong())
-            compose.onNodeWithText("Get started").assertDoesNotExist()
+            compose.onNodeWithText("Set up Rex on your computer").assertDoesNotExist()
             compose.onNodeWithText("I've done this").assertExists()
         }
     }
@@ -117,6 +123,7 @@ class OnboardingTest {
         assertTrue(checkAddress("my mac") is AddressCheck.Invalid)
         // java.net.URI drops such a host instead of failing: it used to become https://null.
         assertTrue(checkAddress("my_mac.ts.net") is AddressCheck.Invalid)
+        assertTrue(checkAddress("https://alice:pw@studio.ts.net/path") is AddressCheck.Invalid)
     }
 
     @Test
@@ -226,7 +233,9 @@ class OnboardingTest {
         assertEquals(Problem.NOT_SECURE, classify("java.security.cert.CertPathValidatorException: Trust anchor for certification path not found."))
         assertEquals(Problem.NO_ANSWER, classify("failed to connect to mac-rex.tail1234.ts.net/100.64.0.1 (port 443) after 10000ms"))
         assertEquals(Problem.OTHER, classify(null))
-        assertEquals("Use the full address, ending in .ts.net.", hint(Problem.NOT_SECURE, "https://mac-rex", null))
+        assertTrue(hint(Problem.NOT_SECURE, "https://mac-rex.ts.net", null).contains("full .ts.net address"))
+        assertFalse(hint(Problem.NOT_SECURE, "https://192.168.1.4:7297", null).contains("Tailscale"))
+        assertTrue(hint(Problem.NO_ANSWER, "http://[fd00::1]:7297", null).startsWith("[fd00::1]:7297 didn't answer"))
     }
 
     @Test
@@ -249,8 +258,12 @@ class OnboardingTest {
         val store = HostStore(context)
         val step = AddHostStep(store) { url -> Probe.Connected(HostConfig(label = "x", url = url), "0.0.1", 2) }
 
-        val named = step.connect("mac-rex.tail1234.ts.net", " Studio ") as Probe.Connected
+        val invalid = step.connect("mac-rex.tail1234.ts.net", "Studio", "https://user@studio.ts.net:8790")
+        assertTrue(invalid is Probe.Invalid)
+        assertTrue(store.hosts.value.isEmpty())
+        val named = step.connect("mac-rex.tail1234.ts.net", " Studio ", " studio.ts.net:8790/ ") as Probe.Connected
         assertEquals("Studio", named.host.label)
+        assertEquals("https://studio.ts.net:8790", named.host.chatFeedUrl)
         val unnamed = step.connect("laptop-rex.tail1234.ts.net", "") as Probe.Connected
         assertEquals("laptop-rex", unnamed.host.label)
         assertEquals(listOf("https://mac-rex.tail1234.ts.net", "https://laptop-rex.tail1234.ts.net"), store.hosts.value.map { it.url })

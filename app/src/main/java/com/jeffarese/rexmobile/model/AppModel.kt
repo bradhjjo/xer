@@ -95,6 +95,24 @@ class AppModel(
     /** Small UI preferences, such as the terminal size mode. */
     val prefs = context.getSharedPreferences("ui", Context.MODE_PRIVATE)
 
+    internal val homeShortcuts = HomeShortcuts(prefs)
+
+    /** Record the terminal actually attached to the active viewport, not a requested or prewarmed pane. */
+    internal fun viewedOnHome(conn: HostConnection, sessionId: String, windowId: String, blockId: String) {
+        val pane = HomePane(HomeTab(conn.id, sessionId, windowId), blockId)
+        synchronized(homeShortcuts) {
+            if (connection(conn.id) === conn && pane.windowIn(conn.state.value)?.hasHomePane(blockId) == true) {
+                homeShortcuts.viewed(pane)
+            }
+        }
+    }
+
+    internal fun pinOnHome(conn: HostConnection, pane: HomePane) {
+        synchronized(homeShortcuts) {
+            if (connection(conn.id) === conn && pane.liveWindow(conn.state.value) != null) homeShortcuts.pin(pane)
+        }
+    }
+
     /** Which finished and failed agents have been looked at, per host and block: see [Reviewed]. */
     private val reviewedPrefs = context.getSharedPreferences("reviewed", Context.MODE_PRIVATE)
 
@@ -428,8 +446,11 @@ class AppModel(
         }
         val gone = current.values.filter { c -> next.none { it === c } }
         gone.forEach { it.disconnect() }
-        _connections.value = next
-        // Their terminals would stream from a connection gone for good. An edited host's open again on its new one.
+        synchronized(homeShortcuts) {
+            // A replacement address might belong to a different server, even with the same saved host ID.
+            if (gone.isNotEmpty()) homeShortcuts.forgetHosts(gone.mapTo(HashSet()) { it.id })
+            _connections.value = next
+        }
         if (gone.isNotEmpty()) scope.launch(Dispatchers.Main) { closeTerminals { t -> gone.any { it === t.host } } }
     }
 

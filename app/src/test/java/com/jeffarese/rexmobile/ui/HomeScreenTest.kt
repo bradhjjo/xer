@@ -4,16 +4,19 @@ import android.content.Context
 import android.os.Looper
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
@@ -136,7 +139,8 @@ class HomeScreenTest {
         clearHosts()
         val port = ServerSocket(0).use { it.localPort }
         val host = model.hostStore.add("Studio", "127.0.0.1:$port")
-        show()
+        var edited: String? = null
+        rule.setContent { RexTheme { HomeScreen(model, onOpen = {}, onHosts = {}, onEditHost = { edited = it }) } }
         rule.waitUntil(5_000) { model.connection(host.id) != null }
         val conn = model.connection(host.id)!!
         conn.connect()
@@ -145,6 +149,8 @@ class HomeScreenTest {
         rule.onNodeWithText("127.0.0.1 didn't answer", substring = true).assertExists()
         rule.onNodeWithText("Failed to connect", substring = true).assertExists()
         rule.onNodeWithText("Trying again…").assertExists()
+        rule.onNodeWithText("Edit host").performClick()
+        assertEquals(host.id, edited)
         rule.onNodeWithText("Retry").assertExists().performClick()
         // The same card while it tries again, not a bare "Connecting…".
         rule.onNodeWithText("Can't reach this host").assertExists()
@@ -153,20 +159,28 @@ class HomeScreenTest {
     }
 
     @Test
-    fun anInvalidSavedAddressAsksForAnEdit() {
+    @Config(qualifiers = "w320dp-h740dp")
+    fun anInvalidSavedAddressAsksForAnEditAtDoubleFontScale() {
         clearHosts()
         val host = model.hostStore.add("Local", "127.0.0.1")
         val invalid = host.copy(url = "https://127.0.0.1:65536")
         model.hostStore.update(invalid)
-        show()
+        var openedHosts = false
+        rule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                RexTheme { HomeScreen(model, onOpen = {}, onHosts = { openedHosts = true }) }
+            }
+        }
 
         rule.waitUntil(5_000) { model.connection(host.id)?.config == invalid }
         model.connection(host.id)!!.connect()
         rule.waitUntil(5_000) {
-            rule.onAllNodesWithText("Edit it in Hosts.", substring = true).fetchSemanticsNodes().isNotEmpty()
+            rule.onAllNodesWithText("The saved host address is invalid.").fetchSemanticsNodes().isNotEmpty()
         }
         rule.onNodeWithText("Trying again…").assertDoesNotExist()
         rule.onNodeWithText("Retry").assertDoesNotExist()
+        rule.onNodeWithText("Edit host").assertIsDisplayed().performClick()
+        assertEquals(true, openedHosts)
     }
 
     @Test

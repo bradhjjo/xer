@@ -80,13 +80,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jeffarese.rexmobile.model.AppModel
-import com.jeffarese.rexmobile.model.BlockMeta
 import com.jeffarese.rexmobile.model.ConnStatus
+import com.jeffarese.rexmobile.model.HomePane
 import com.jeffarese.rexmobile.model.HostConnection
 import com.jeffarese.rexmobile.model.HostState
 import com.jeffarese.rexmobile.model.PanePrompt
 import com.jeffarese.rexmobile.model.PanePrompts
 import com.jeffarese.rexmobile.model.Target
+import com.jeffarese.rexmobile.rex.ControlConnection
 import com.jeffarese.rexmobile.rex.SessionSummary
 import com.jeffarese.rexmobile.rex.WindowView
 import com.jeffarese.rexmobile.terminal.PromptOption
@@ -101,11 +102,30 @@ private const val STALE_AFTER_MS = 1000L
 /** How wide Home's content grows: on a tablet, an unfolded phone or in landscape, a column in the middle. */
 private val MAX_CONTENT_WIDTH = 640.dp
 
+@Composable
+private fun rememberHomeHostEditor(model: AppModel): (String) -> Unit {
+    var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    editing?.let { id -> EditHostDialog(model, id) { editing = null } }
+    return { editing = it }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(model: AppModel, onOpen: (Target) -> Unit, onHosts: () -> Unit, onSettings: () -> Unit = onHosts) {
+fun HomeScreen(
+    model: AppModel,
+    onOpen: (Target) -> Unit,
+    onHosts: () -> Unit,
+    onSettings: () -> Unit = onHosts,
+    onEditHost: (String) -> Unit = rememberHomeHostEditor(model),
+) {
     // Current from the first frame, so a restored scroll position isn't lost to an empty list.
     val hosts by model.hostStates.collectOnMain()
+    // Label and icon edits can reuse a connection without emitting a new HostState.
+    val configs by model.hostStore.hosts.collectOnMain()
+    val addresses = remember(configs) { homeHostAddresses(configs) }
+    val configured = remember(configs) { configs.associateBy { it.id } }
+    val shortcuts by model.homeShortcuts.state.collectOnMain()
+    val pinned = remember(shortcuts.favorites) { shortcuts.favorites.mapTo(HashSet()) { it.tab } }
     // A preference, not just screen state: it stays as the user left it across launches.
     val watchOnly by model.settings.watchOnly.flow.collectOnMain()
     var searching by rememberSaveable { mutableStateOf(false) }
@@ -201,8 +221,28 @@ fun HomeScreen(model: AppModel, onOpen: (Target) -> Unit, onHosts: () -> Unit, o
 
     val stale = rememberStaleHosts(hosts)
     // What an unreachable host last said may no longer be true, so it isn't counted or offered as waiting.
-    val live = hosts.filter { it.first.id !in stale }
-    val board = remember(live) { agentBoard(live.map { (c, st) -> c.config to st }) }
+    val snapshots = remember(hosts, configured) {
+        hosts.mapNotNull { (c, st) ->
+            configured[c.id]?.takeIf { c.matchesHomeAddress(it.url) }?.let { it to st }
+        }
+    }
+    val board = remember(snapshots, stale, addresses) {
+        agentBoard(snapshots.filter { it.first.id !in stale }, addresses)
+    }
+    val work = remember(snapshots, shortcuts, addresses, query, watchOnly) {
+        homeWork(shortcuts, snapshots, addresses) { window, metas -> homeTabMatches(window, metas, query, watchOnly) }
+    }
+
+    fun openWork(pane: HomePane) {
+        // A shortcut can still be on screen when the host or layout has changed.
+        val conn = model.connection(pane.tab.hostId)
+        val config = model.hostStore.hosts.value.firstOrNull { it.id == pane.tab.hostId }
+        if (conn != null && config != null && conn.matchesHomeAddress(config.url) && pane.liveWindow(conn.state.value) != null) {
+            onOpen(pane.target())
+        } else {
+            scope.launch { snackbar.showSnackbar("This pane is no longer available.", duration = SnackbarDuration.Short) }
+        }
+    }
     // A search hides the board, and with it the answers.
     if (query.isBlank()) {
         prompts.ReadScreens(model, board, online = hosts.filter { it.second.status == ConnStatus.ONLINE }.map { it.first.id }.toSet())
@@ -219,8 +259,7 @@ fun HomeScreen(model: AppModel, onOpen: (Target) -> Unit, onHosts: () -> Unit, o
         hosts.map { (conn, state) ->
             ShownHost(conn, state, state.sessions.map { s ->
                 s to state.views[s.sessionId]?.windows.orEmpty().filter { w ->
-                    matches(w, state.blocks, query) &&
-                        (!watchOnly || w.blocks.any { state.blocks[it.blockId]?.statuses?.isNotEmpty() == true })
+                    homeTabMatches(w, state.blocks, query, watchOnly)
                 }
             })
         }
@@ -256,7 +295,7 @@ fun HomeScreen(model: AppModel, onOpen: (Target) -> Unit, onHosts: () -> Unit, o
                 }
                 // Prompts that need a person come first; their tabs are still in their sessions.
                 if (board.isNotEmpty() && query.isBlank()) {
-                    val multiHost = live.size > 1
+                    val multiHost = configs.size > 1
                     item("board-needs-you") { BoardHeader(board.size, Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade())) }
                     itemsIndexed(board, key = { _, e -> "agent-${e.key}" }) { i, e ->
                         AgentCard(
@@ -267,15 +306,31 @@ fun HomeScreen(model: AppModel, onOpen: (Target) -> Unit, onHosts: () -> Unit, o
                     }
                     item("board-end") { Spacer(Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade()).height(6.dp)) }
                 }
+                if (work.favorites.isNotEmpty() || work.recent.isNotEmpty()) {
+                    item("home-work") {
+                        Box(Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade())) {
+                            HomeWorkSection(work, ::openWork, model.homeShortcuts::unpin)
+                        }
+                    }
+                }
                 item("empty") { HomeRowVisibility(shown.isEmpty()) { EmptyState(onHosts) } }
                 item("no-match") {
                     HomeRowVisibility(nothingShown) { NothingShown(query, watchOnly, onShowAll = { setWatchOnly(false) }) }
                 }
                 shown.forEach { (conn, state, sessions) ->
                     val isStale = conn.id in stale
-                    item("host-${conn.id}") { Box(Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade())) { HostHeader(conn, state, isStale) } }
+                    val config = configured[conn.id] ?: conn.config
+                    item("host-${conn.id}") {
+                        Box(Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade())) {
+                            HostHeader(conn, config, state, isStale, addresses[conn.id], onEditHost)
+                        }
+                    }
                     if (state.sessions.isEmpty()) {
-                        item("host-status-${conn.id}") { Box(Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade())) { HostStatusCard(conn, state) } }
+                        item("host-status-${conn.id}") {
+                            Box(Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade())) {
+                                HostStatusCard(conn, config, state, onEditHost)
+                            }
+                        }
                     }
                     sessions.forEach session@{ (s, windows) ->
                         if (filtering && windows.isEmpty()) return@session
@@ -304,7 +359,8 @@ fun HomeScreen(model: AppModel, onOpen: (Target) -> Unit, onHosts: () -> Unit, o
                                     label = "session tabs",
                                 ) { tabs ->
                                     if (tabs.windows.isEmpty()) EmptySession(tabs.loaded)
-                                    else WindowGroup(model, feedback, conn, s.sessionId, tabs.windows, state.blocks, live = !isStale, onOpen)
+                                    else WindowGroup(model, feedback, conn, s.sessionId, tabs.windows, state.blocks,
+                                        live = !isStale, canPin = state.status == ConnStatus.ONLINE, pinned = pinned, onOpen = onOpen)
                                 }
                             }
                         }
@@ -369,6 +425,12 @@ fun HomeScreen(model: AppModel, onOpen: (Target) -> Unit, onHosts: () -> Unit, o
 
 private data class SessionManagementTarget(val conn: HostConnection, val sessionId: String, val label: String)
 
+/** Also accept the alternate port AppModel keeps on the same connection. */
+private fun HostConnection.matchesHomeAddress(saved: String): Boolean {
+    val url = config.url
+    return url.equals(saved, ignoreCase = true) || ControlConnection.urlsToTry(url).any { it.equals(saved, ignoreCase = true) }
+}
+
 /**
  * The hosts whose sessions are shown but which aren't online, so what Home shows of them is out of date.
  * A host joins only after [STALE_AFTER_MS] away, so a quick reconnect on coming back to the app doesn't
@@ -396,15 +458,6 @@ private fun Modifier.dimmed(on: Boolean): Modifier {
 }
 
 private data class ShownHost(val conn: HostConnection, val state: HostState, val sessions: List<Pair<SessionSummary, List<WindowView>>>)
-
-private fun matches(w: WindowView, metas: Map<String, BlockMeta>, q: String): Boolean {
-    if (q.isBlank()) return true
-    val needle = q.trim().lowercase()
-    return (w.label?.lowercase()?.contains(needle) == true) || w.blocks.any { b ->
-        val m = metas[b.blockId] ?: return@any false
-        listOfNotNull(m.title, m.taskTitle, m.process, prettyPath(m.pwd), displayProgram(m)).any { it.lowercase().contains(needle) }
-    }
-}
 
 /** The search box; it takes the focus (and brings the keyboard up) when [autoFocus] is set, then calls [onFocused]. */
 @Composable

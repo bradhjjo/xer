@@ -80,12 +80,16 @@ internal data class BoardEntry(
     val window: WindowView,
     val blockId: String,
     val meta: BlockMeta,
+    val hostAddress: String? = null,
 ) {
     val key get() = "$hostId/$blockId"
 }
 
 /** Blocked agents and unhandled bells or notifications, longest waiting first. */
-internal fun agentBoard(hosts: List<Pair<HostConfig, HostState>>): List<BoardEntry> = buildList {
+internal fun agentBoard(
+    hosts: List<Pair<HostConfig, HostState>>,
+    addresses: Map<String, String> = homeHostAddresses(hosts.map { it.first }),
+): List<BoardEntry> = buildList {
     for ((host, state) in hosts) {
         for (view in state.views.values) {
             for (window in view.windows.orEmpty()) {
@@ -93,7 +97,7 @@ internal fun agentBoard(hosts: List<Pair<HostConfig, HostState>>): List<BoardEnt
                     val meta = state.blocks[block.blockId] ?: continue
                     val status = meta.status
                     if (status?.state == "blocked" || status == null && meta.unseen) {
-                        add(BoardEntry(host.id, host.label, view.sessionId ?: meta.sessionId, view.label, window, block.blockId, meta))
+                        add(BoardEntry(host.id, host.label, view.sessionId ?: meta.sessionId, view.label, window, block.blockId, meta, addresses[host.id]))
                     }
                 }
             }
@@ -212,12 +216,13 @@ internal fun AgentCard(
                         }
                         // Where it runs. The title and message come from the program, so this is what tells a real
                         // agent from a program dressed up as one in another terminal, as OSC 7501 asks.
-                        val source = agentSource(e, title, showHost)
+                        val source = agentSource(e, title, showHost || e.hostAddress != null)
                         AnimatedContent(
                             source, contentKey = { it != null }, transitionSpec = { Motion.crossFade() }, label = "agent source",
                         ) { line ->
                             if (line != null) Text(line, color = Rex.textFaint, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
+                        e.hostAddress?.let { Text(it, color = Rex.textDim, fontSize = 12.sp) }
                     }
                     Spacer(Modifier.width(10.dp))
                     // Spoken in the card's state, in words rather than as "4m".

@@ -9,7 +9,13 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import com.jeffarese.rexmobile.model.ConnStatus
+import com.jeffarese.rexmobile.model.HostState
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -51,6 +57,24 @@ class HomeStateTest {
         goToSettingsAndBack()
 
         rule.onNodeWithText("Mac 12").assertIsDisplayed()
+    }
+
+    @Test
+    fun editOnAnOfflineCardOpensThatHostAndSavesWithoutLeavingHome() {
+        val model = (rule.activity.application as RexMobileApp).model
+        val host = model.hostStore.add("Office", "http://127.0.0.1:1")
+        rule.waitUntil(5_000) { model.connection(host.id) != null }
+        val conn = checkNotNull(model.connection(host.id))
+        conn.disconnect()
+        (conn.state as MutableStateFlow<HostState>).value = HostState(status = ConnStatus.OFFLINE, error = "Connection refused")
+        rule.onNodeWithText("Edit host").performClick()
+        rule.onNodeWithText("Address").assertExists()
+        rule.onNodeWithText("Name (optional)").performScrollTo().performTextReplacement("Lab")
+        rule.onNodeWithText("Save").performScrollTo().performClick()
+        rule.onNodeWithText("Lab").assertIsDisplayed()
+        rule.onNodeWithText("Retry").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Search").assertIsDisplayed()
+        assertEquals(host.copy(label = "Lab"), model.hostStore.hosts.value.single { it.id == host.id })
     }
 
     @Test
