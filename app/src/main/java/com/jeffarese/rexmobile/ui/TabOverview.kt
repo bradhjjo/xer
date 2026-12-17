@@ -113,6 +113,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
+private const val COVER_IN_MS = 60
+
 /** An overlay over the live terminal. Removing it cancels its page's reads. */
 @Composable
 internal fun TabOverview(
@@ -147,6 +149,8 @@ internal fun TabOverview(
     } else null
     val currentTitle = currentWindow?.let { windowTitle(it, currentMeta) } ?: blockTitle(currentMeta)
     val progress = remember { Animatable(0f) }
+    // The opaque chat preview fades over the live glass only while both are in the same place, so no text doubles.
+    val cover = remember { Animatable(0f) }
     var overlayBounds by remember { mutableStateOf<Rect?>(null) }
     var currentPreview by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var zoom by remember { mutableStateOf<OverviewZoom?>(null) }
@@ -179,7 +183,11 @@ internal fun TabOverview(
                 activeCard = !selecting || leaving.target == current,
             )
         }
-        progress.animateTo(if (leaving == null) 1f else 0f, tween(280, easing = FastOutSlowInEasing))
+        val overGlass = zoom?.let { it.chat != null && it.activeCard && !it.selecting } == true
+        if (overGlass) launch { cover.animateTo(1f, tween(COVER_IN_MS)) } else cover.snapTo(1f)
+        progress.animateTo(if (leaving == null) 1f else 0f, tween(280,
+            delayMillis = if (overGlass && leaving == null) COVER_IN_MS else 0, easing = FastOutSlowInEasing))
+        if (overGlass && leaving != null) cover.animateTo(0f, Motion.fade())
         if (leaving == null) {
             zoom = null
             entered = true
@@ -205,7 +213,7 @@ internal fun TabOverview(
             if (flight?.chat != null && flight.activeCard) {
                 // Chat zoom excludes the header. Leave the live header visible at the full endpoint.
                 drawRect(Rex.bg, alpha = fraction)
-                drawRect(Rex.bg, flight.full.topLeft, flight.full.size)
+                drawRect(Rex.bg, flight.full.topLeft, flight.full.size, alpha = cover.value)
             } else {
                 drawRect(Rex.bg, alpha = if (selecting || flight?.snapshot != null || flight?.chat != null) 1f else fraction)
             }
@@ -414,7 +422,7 @@ internal fun TabOverview(
                 }
             }
         }
-        zoom?.let { OverviewZoomLayer(it, cardGrid) { progress.value } }
+        zoom?.let { OverviewZoomLayer(it, cardGrid, cover = { cover.value }) { progress.value } }
     }
 }
 
@@ -507,7 +515,7 @@ internal fun overviewZoomScale(source: Size, frame: Size): Float =
     maxOf(frame.width / source.width, frame.height / source.height)
 
 @Composable
-internal fun OverviewZoomLayer(zoom: OverviewZoom, grid: TerminalGrid, progress: () -> Float) {
+internal fun OverviewZoomLayer(zoom: OverviewZoom, grid: TerminalGrid, cover: () -> Float = { 1f }, progress: () -> Float) {
     val base = if (zoom.selecting) zoom.card ?: zoom.full else zoom.full
     val small = zoom.card ?: Rect(
         zoom.full.center - Offset(zoom.full.width, zoom.full.height) * 0.35f,
@@ -527,7 +535,7 @@ internal fun OverviewZoomLayer(zoom: OverviewZoom, grid: TerminalGrid, progress:
         }.testTag("overview-zoom").graphicsLayer {
             clip = true
             shape = RoundedCornerShape(20.dp * progress())
-            alpha = if (!zoom.selecting && zoom.card == null) 1f - progress() else 1f
+            alpha = (if (!zoom.selecting && zoom.card == null) 1f - progress() else 1f) * cover()
         }.background(Rex.surface),
         content = {
             if (zoom.chat != null) Box {

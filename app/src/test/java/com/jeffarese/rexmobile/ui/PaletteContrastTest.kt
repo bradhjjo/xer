@@ -55,6 +55,19 @@ class PaletteContrastTest {
     }
 
     @Test
+    fun chatTextReadsOverTheTerminalBehindTheGlass() {
+        for ((name, p) in palettes) {
+            val scrim = ChatLook.glassScrimAlpha(p, blurred = true)
+            // The terminal has to stay visible, too.
+            assertTrue("$name's scrim is $scrim", scrim in 0.36f..0.75f)
+            val ink = if (p.dark) Color.White else Color.Black
+            val glass = p.bg.copy(alpha = scrim).compositeOver(ink.copy(alpha = 0.35f).compositeOver(p.bg))
+            assertReadable("$name's chat text", Palette.contrast(p.text, glass))
+            assertReadable("$name's dim chat text", Palette.contrast(p.textDim, glass))
+        }
+    }
+
+    @Test
     fun statusesAccentAndTerminalColorsAreReadable() {
         for ((name, p) in palettes) {
             for ((what, c) in listOf("working" to p.working, "needs you" to p.blocked, "done" to p.done, "failed" to p.error)) {

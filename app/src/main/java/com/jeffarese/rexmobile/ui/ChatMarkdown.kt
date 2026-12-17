@@ -80,12 +80,15 @@ internal object ChatLook {
     const val glassBubbleAlpha = 0.76f
     const val glassCodeAlpha = 0.76f
     const val glassComposerAlpha = 0.72f
+    /** The densest blurred rows of terminal text measured 27% of their ink; leave room for Hangul and bold. */
+    private const val BLURRED_INK = 0.35f
 
     fun glassScrimAlpha(palette: Palette, blurred: Boolean): Float {
         val minimum = if (blurred) 0.36f else 0.72f
         val darkInk = palette.textDim.luminance() < palette.bg.luminance()
-        // A filled terminal cell can retain its original colour even after the blur.
-        val worst = if (darkInk) Color.Black else Color.White
+        // Blurred terminal text spreads its ink over the gaps around it. Sharp text keeps all of it.
+        val ink = if (darkInk) Color.Black else Color.White
+        val worst = if (blurred) ink.copy(alpha = BLURRED_INK).compositeOver(palette.bg) else ink
         var lower = minimum
         var upper = 1f
         fun readable(alpha: Float): Boolean {
