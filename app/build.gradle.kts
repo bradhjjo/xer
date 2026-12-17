@@ -119,6 +119,10 @@ android {
         unitTests.isReturnDefaultValues = true
         unitTests.isIncludeAndroidResources = true
         unitTests.all { test ->
+            // A Compose test that never goes idle makes every later one in its process time out
+            // (AppNotIdleException), so each class gets its own, a few at a time.
+            test.setForkEvery(1)
+            test.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4)
             // The terminal engine built for this machine, a Mac or x86_64 Linux (scripts/build-libghostty.sh).
             test.systemProperty("java.library.path", rootProject.file("terminal/native/host").path)
             listOf("REX_LIVE_HOST", "REX_LIVE_READONLY_HOST").forEach { name ->
