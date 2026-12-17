@@ -1,27 +1,24 @@
 package com.jeffarese.rexmobile.ui
 
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.view.View
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -42,12 +39,15 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w411dp-h914dp-xxhdpi")
+@OptIn(ExperimentalTestApi::class)
 class ChatModeTransitionTest {
-    @get:Rule val rule = createComposeRule()
+    private val durationScale = mutableFloatStateOf(1f)
+    @get:Rule val rule = createComposeRule(effectContext = object : MotionDurationScale {
+        override val scaleFactor get() = durationScale.floatValue
+    })
 
     private val chatShown = mutableStateOf(false)
     private val inputFocus = FocusRequester()
@@ -107,31 +107,71 @@ class ChatModeTransitionTest {
     }
 
     @Test
-    @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun morphDoesNotCoverTheTerminalBeforeChatIsVisible() {
-        lateinit var root: View
+    fun focusPullReversesFromItsCurrentProgressAndSettlesAtBothEnds() {
+        lateinit var mode: ChatModeMotion
         rule.setContent {
-            val view = LocalView.current
-            SideEffect { root = view }
-            Box(Modifier.fillMaxSize().background(Color.Green)) {
-                val bounds = remember { ChatModeBounds().apply { anchor = Rect(0f, 0f, 48f, 48f) } }
-                ChatModeLayer(chatShown.value, bounds) { Box(Modifier.fillMaxSize().background(Color.Blue)) }
-            }
-        }
-        fun center(): Color = rule.runOnIdle {
-            val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
-            root.draw(Canvas(bitmap))
-            Color(bitmap.getPixel(bitmap.width / 2, bitmap.height / 2)).also { bitmap.recycle() }
+            val motion = rememberChatModeMotion(chatShown.value, false)
+            SideEffect { mode = motion }
+            Box(Modifier.fillMaxSize().terminalControlsFade(motion.progress))
         }
         rule.mainClock.autoAdvance = false
+        fun progress() = rule.runOnIdle { mode.progress.value }
+        fun toggle(shown: Boolean) = rule.runOnIdle {
+            chatShown.value = shown
+            Snapshot.sendApplyNotifications()
+        }
+        fun advanceFrames(count: Int) {
+            repeat(count) {
+                rule.mainClock.advanceTimeByFrame()
+                rule.waitForIdle()
+            }
+        }
+
+        assertEquals(0f, progress())
+        toggle(true)
+        advanceFrames(10)
+        val opening = progress()
+        assertTrue("Opening progress was $opening", opening > 0f && opening < 1f)
+
+        toggle(false)
+        advanceFrames(2)
+        assertEquals(opening, progress(), 0.12f)
+        advanceFrames(9)
+        val closing = progress()
+        assertTrue("Closing progress was $closing after opening to $opening", closing > 0f && closing < opening)
+
+        toggle(true)
+        advanceFrames(2)
+        assertEquals(closing, progress(), 0.12f)
+        advanceFrames(Motion.CHAT_OPEN_MS / 16 + 6)
+        assertEquals(1f, progress())
+
+        toggle(false)
+        advanceFrames(Motion.CHAT_CLOSE_MS / 16 + 6)
+        assertEquals(0f, progress())
+        assertTrue(rule.runOnIdle { !mode.mounted })
+    }
+
+    @Test
+    fun disabledAnimationsSwitchWithoutIntermediateProgress() {
+        durationScale.floatValue = 0f
+        lateinit var mode: ChatModeMotion
+        rule.setContent {
+            val motion = rememberChatModeMotion(chatShown.value, false)
+            SideEffect { mode = motion }
+            Box(Modifier.fillMaxSize().terminalControlsFade(motion.progress))
+        }
         rule.runOnIdle { chatShown.value = true }
-        rule.mainClock.advanceTimeBy(128)
-        assertTrue("Terminal remains visible while the curtain expands", center().green > 0.35f)
-        rule.mainClock.advanceTimeBy(480)
-        assertEquals(Color.Blue, center())
+        rule.runOnIdle {
+            assertEquals(1f, mode.progress.value)
+            assertEquals(1f, mode.reveal.value)
+        }
         rule.runOnIdle { chatShown.value = false }
-        rule.mainClock.advanceTimeBy(224)
-        assertTrue("Terminal is visible once the chat fades out", center().green > 0.35f)
+        rule.runOnIdle {
+            assertEquals(0f, mode.progress.value)
+            assertEquals(0f, mode.reveal.value)
+            assertTrue(!mode.mounted)
+        }
     }
 
     private fun setContent() {
@@ -144,7 +184,7 @@ class ChatModeTransitionTest {
         }
         rule.setContent {
             RexTheme {
-                val bounds = remember { ChatModeBounds().apply { anchor = Rect(0f, 0f, 48f, 48f) } }
+                val bounds = remember { ChatModeBounds() }
                 val controls = remember { TerminalControls(sink, StickyModifiers()) }
                 ChatCurtainLayout(chatShown.value, terminal = {
                     Box(Modifier.fillMaxSize().testTag("terminal-area"))

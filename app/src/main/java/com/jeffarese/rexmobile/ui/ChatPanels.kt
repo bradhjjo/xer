@@ -1,6 +1,5 @@
 package com.jeffarese.rexmobile.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
@@ -26,12 +25,11 @@ internal fun ChatBottom(
         composerCovered = composerCovered, screen.claudeSuggestion.takeIf { !working }, picker, pickerEnabled, input.isClaude)
     SideEffect { pane.preview.composer = preview }
     // Keep the covered terminal's rows stable: resizing it would redraw the live menu we answer.
-    Box(Modifier.onSizeChanged { pane.preview.composerHeight = it.height }
-        .then(if (composerCovered) Modifier.background(ChatLook.panel) else Modifier)) {
+    Box(Modifier.onSizeChanged { pane.preview.composerHeight = it.height }) {
         Box(if (composerCovered) Modifier.alpha(0f).clearAndSetSemantics { } else Modifier) {
             ChatComposer(pane, preview.enabled, working, preview.stopEnabled, input::stop, input,
                 suggestion = preview.suggestion, picker = picker, pickerEnabled = pickerEnabled,
-                onReviewTerminal = onReviewTerminal)
+                onReviewTerminal = onReviewTerminal, glass = true)
         }
     }
 }

@@ -64,14 +64,13 @@ class ChatModeButtonTest {
     private fun checkSharedBar() {
         val chat = mutableStateOf(false)
         val gauge = AgentGauge(40, 20, "40", out = false, pool = false, "Usage gauge")
-        val anchor = ChatModeBounds()
         lateinit var root: View
         rule.setContent {
             val view = LocalView.current
             SideEffect { root = view }
             RexTheme {
                 TerminalTopBar("Title", "Session", "claude", {}, {}, null, {},
-                    chat = chat.value, gauge = gauge, chatModeBounds = anchor,
+                    chat = chat.value, gauge = gauge,
                     chatToggle = chatViewCommand(chat.value, null) { chat.value = !chat.value })
             }
         }
@@ -102,14 +101,14 @@ class ChatModeButtonTest {
 
         bar.assertHeightIsEqualTo(56.dp)
         val terminalBounds = bounds("Chat view")
-        val circle = checkNotNull(anchor.anchor)
+        val circle = glyphBounds()
         val terminalFrame = pixels(barBounds)
         val terminalGlyph = pixels(circle).toList()
         rule.runOnIdle { chat.value = true }
         rule.mainClock.advanceTimeBy(Motion.CHAT_ICON_MS.toLong() + 64)
         bar.assertHeightIsEqualTo(56.dp)
         assertEquals(terminalBounds, bounds("Terminal view"))
-        assertEquals(circle, anchor.anchor)
+        assertEquals(circle, glyphBounds())
         assertNotEquals(terminalGlyph, pixels(circle).toList())
 
         val chatFrame = pixels(barBounds)
@@ -124,12 +123,14 @@ class ChatModeButtonTest {
         assertTrue("Only pixels inside the mode button circle may change", untouched)
     }
 
+    private fun glyphBounds() =
+        rule.onNodeWithTag("chat-mode-glyph", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+
     private fun checkOrbit(chat: Boolean) {
         val diameterDp = 40
         val workingColor = mutableStateOf<Color?>(null)
         val subtitle = mutableStateOf<String?>(null)
         val present = mutableStateOf(true)
-        val modeBounds = ChatModeBounds()
         lateinit var root: View
         rule.mainClock.autoAdvance = false
         rule.setContent {
@@ -141,13 +142,12 @@ class ChatModeButtonTest {
                     onBack = {}, onOverview = {}, onPalette = null, onMore = {},
                     workingColor = workingColor.value, chat = chat,
                     chatToggle = if (present.value) PaletteCommand("mode", "Switch mode", subtitle.value) {} else null,
-                    chatModeBounds = modeBounds,
                 )
             }
         }
         val button = rule.onNodeWithContentDescription("Switch mode")
         val idleBounds = button.fetchSemanticsNode().boundsInRoot
-        val circle = checkNotNull(modeBounds.anchor)
+        val circle = glyphBounds()
         val density = root.resources.displayMetrics.density
         val diameter = diameterDp * density
         assertEquals(diameter.roundToInt().toFloat(), circle.width)
@@ -194,7 +194,7 @@ class ChatModeButtonTest {
         advance()
         button.assert(working)
         assertEquals(idleBounds, button.fetchSemanticsNode().boundsInRoot)
-        assertEquals(circle, modeBounds.anchor)
+        assertEquals(circle, glyphBounds())
         val redOrbit = pixels()
         assertTrue("The orbit should use the supplied red", hasRed(redOrbit))
         assertOrbitFits(redOrbit)

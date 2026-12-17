@@ -31,22 +31,25 @@ internal object Motion {
     const val ZOOM_MS = 280
 
     const val CHAT_OPEN_MS = 520
-    const val CHAT_CLOSE_MS = 360
+    const val CHAT_CLOSE_MS = 460
     const val CHAT_REVEAL_MS = 160
     const val CHAT_ROW_MS = 160
     const val CHAT_STAGGER_MS = 40
     const val CHAT_STAGGER_ROWS = 6
+    const val CHAT_DISMISS_MS = 200
     const val CHAT_ICON_MS = 200
 
     private val emphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
-    private val emphasizedAccelerate = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
+    private val chatFocusEasing = CubicBezierEasing(0.4f, 0f, 0.15f, 1f)
 
-    fun chatMorph(open: Boolean) = if (open) tween<Float>(CHAT_OPEN_MS, easing = emphasizedDecelerate)
-        else tween(CHAT_CLOSE_MS, easing = emphasizedAccelerate)
+    fun chatFocus(open: Boolean) = tween<Float>(if (open) CHAT_OPEN_MS else CHAT_CLOSE_MS, easing = chatFocusEasing)
 
     fun chatClock() = tween<Float>(CHAT_OPEN_MS, easing = LinearEasing)
 
-    fun <T> chatReveal() = tween<T>(CHAT_ROW_MS, delayMillis = CHAT_REVEAL_MS, easing = emphasizedDecelerate)
+    fun chatReveal(fromHidden: Boolean) =
+        tween<Float>(CHAT_ROW_MS, delayMillis = if (fromHidden) CHAT_REVEAL_MS else 0, easing = emphasizedDecelerate)
+
+    fun chatDismiss() = tween<Float>(CHAT_DISMISS_MS, easing = FastOutSlowInEasing)
 
     fun chatRowProgress(elapsed: Float, index: Int): Float {
         val delay = CHAT_REVEAL_MS + CHAT_STAGGER_MS * index.coerceAtMost(CHAT_STAGGER_ROWS - 1)

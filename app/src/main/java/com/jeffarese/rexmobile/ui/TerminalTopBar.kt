@@ -24,6 +24,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
+import androidx.compose.runtime.State
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -85,12 +87,15 @@ internal fun TerminalTopBar(
     onUsage: () -> Unit = {},
     paneCount: Int = 1,
     chatToggle: PaletteCommand? = null,
-    chatModeBounds: ChatModeBounds? = null,
+    chatProgress: State<Float>? = null,
     menu: @Composable () -> Unit = {},
 ) {
     val barHeight = terminalBarHeight()
+    val bg = Rex.bg
     Row(
-        modifier.fillMaxWidth().height(barHeight).background(Rex.bg).testTag("terminal-top-bar")
+        modifier.fillMaxWidth().height(barHeight).drawBehind {
+            drawRect(bg, alpha = 1f - (chatProgress?.value ?: 0f))
+        }.testTag("terminal-top-bar")
             .then(if (onPalette != null) Modifier.pullForPalette(onOpen = onPalette) else Modifier)
             .padding(horizontal = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -102,7 +107,7 @@ internal fun TerminalTopBar(
             }
         }
         BoxWithConstraints(
-            Modifier.weight(1f).height(barHeight - BarVerticalPadding * 2).clip(RoundedCornerShape(12.dp)).background(Rex.bg)
+            Modifier.weight(1f).height(barHeight - BarVerticalPadding * 2).clip(RoundedCornerShape(12.dp))
                 .clickable(role = Role.Button, onClickLabel = titleLabel, onClick = onOverview)
                 .semantics {
                     if (paneCount > 1) {
@@ -156,7 +161,7 @@ internal fun TerminalTopBar(
             }
         }
         gauge?.let { UsageGaugeButton(it, onUsage) }
-        if (chatToggle != null) ChatModeButton(chatToggle, chat, chatModeBounds, workingColor)
+        if (chatToggle != null) ChatModeButton(chatToggle, chat, workingColor)
         Box {
             IconButton(onClick = onMore, enabled = moreEnabled, modifier = Modifier.size(48.dp)) {
                 Box(Modifier.size(40.dp).background(Rex.surfaceHigh, CircleShape), contentAlignment = Alignment.Center) {

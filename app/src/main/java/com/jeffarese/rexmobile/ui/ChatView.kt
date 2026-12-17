@@ -128,8 +128,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
@@ -281,6 +283,7 @@ internal fun ChatView(
     preview: ChatPreviewState? = null,
     previewInputs: ChatPreviewInputs? = null,
     workingPaint: ChatWorkingPaint? = null,
+    glass: Boolean = false,
 ) {
     var previousGeneration by remember(scroll) { mutableStateOf(state.generation) }
     if (!readOnly) DisposableEffect(scroll, state.generation, state.synced) {
@@ -304,12 +307,14 @@ internal fun ChatView(
     val hasComposerSlot = state.status != ChatFeedStatus.NotConfigured && state.status !is ChatFeedStatus.Unsupported
     val compact = chatLandscape()
     val underlay = if (composerUnderlay && hasComposerSlot && !compact) 112.dp else 0.dp
+    val glassTranscript = glass && !readOnly
     ChatFontScope {
-        Box(modifier.background(ChatLook.outside).then(if (readOnly) Modifier else Modifier.keepTapsOffTerminal())) {
+        Box(modifier.then(if (glassTranscript) Modifier else Modifier.background(ChatLook.outside))
+            .then(if (readOnly) Modifier else Modifier.keepTapsOffTerminal())) {
             val panelShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
             Box(
                 // Clipped while drawing, not as a layer: a clipping layer also clips touches to its outline.
-                Modifier.fillMaxSize().drawWithContent {
+                Modifier.fillMaxSize().then(if (glassTranscript) Modifier else Modifier.drawWithContent {
                         val panelSize = Size(size.width, size.height + underlay.toPx())
                         val outline = panelShape.createOutline(panelSize, layoutDirection, this)
                         val path = Path().apply { addOutline(outline) }
@@ -318,7 +323,7 @@ internal fun ChatView(
                         clipRect(bottom = 26.dp.toPx()) {
                             drawPath(path, ChatLook.panelEdge, style = Stroke(width = 1.dp.toPx()))
                         }
-                    },
+                    }),
             ) {
                 when (val status = state.status) {
                     ChatFeedStatus.NotConfigured -> ChatExplanation("Chat isn’t configured for this host.", "Set up chat", onHostSettings.takeUnless { readOnly })
@@ -335,7 +340,7 @@ internal fun ChatView(
                             state.synced && state.items.isNotEmpty() -> key(state.generation) {
                                 ChatTranscript(state, scroll, working, spin, awaitingApproval, underlay,
                                     backgroundTask, onTerminal, Modifier.fillMaxSize(), images, speech, speak, openingElapsed,
-                                    readOnly, showReadAloud, preview, workingPaint)
+                                    readOnly, showReadAloud, preview, workingPaint, glassTranscript)
                             }
                             status == ChatFeedStatus.Connecting -> ChatExplanation("Connecting to chat…")
                             working -> Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.TopStart) {
@@ -352,7 +357,7 @@ internal fun ChatView(
                     }
                 }
                 // Shade content as it scrolls behind the lip without covering it with a touch target.
-                Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(10.dp)
+                if (!glassTranscript) Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(10.dp)
                     .background(Brush.verticalGradient(listOf(ChatLook.panel, ChatLook.panel.copy(alpha = 0f)))))
                 if (speech?.active == true) {
                     val stopModifier = Modifier.align(Alignment.TopEnd).background(ChatLook.panel, RoundedCornerShape(16.dp))
@@ -626,6 +631,21 @@ private fun ChatDone(label: String, modifier: Modifier) {
     }
 }
 
+/** Fade transcript pixels at the viewport edges without painting over the terminal. */
+private fun Modifier.transcriptFade(): Modifier =
+    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithCache {
+        val edge = 10.dp.toPx().coerceAtMost(size.height / 2f)
+        val top = Brush.verticalGradient(listOf(Color.Transparent, Color.Black), endY = edge)
+        val bottom = Brush.verticalGradient(listOf(Color.Black, Color.Transparent), startY = size.height - edge, endY = size.height)
+        onDrawWithContent {
+            drawContent()
+            if (edge > 0f) {
+                clipRect(bottom = edge) { drawRect(top, blendMode = BlendMode.DstIn) }
+                clipRect(top = size.height - edge) { drawRect(bottom, blendMode = BlendMode.DstIn) }
+            }
+        }
+    }
+
 /** Room under the conversation for the floating composer, so the last message can scroll clear of it. */
 private val COMPOSER_CLEARANCE = 11.dp
 
@@ -634,7 +654,7 @@ private fun ChatTranscript(
     state: ChatFeedState, scroll: LazyListState, working: Boolean, spin: ClaudeSpin?, awaitingApproval: Boolean,
     underlay: Dp, backgroundTask: String?, onTerminal: () -> Unit, modifier: Modifier,
     images: ChatImageSource?, speech: SpeechState?, speak: ((ChatItem) -> Unit)?, openingElapsed: State<Float>?,
-    readOnly: Boolean, showReadAloud: Boolean, preview: ChatPreviewState?, workingPaint: ChatWorkingPaint?,
+    readOnly: Boolean, showReadAloud: Boolean, preview: ChatPreviewState?, workingPaint: ChatWorkingPaint?, glass: Boolean,
 ) {
     val compact = chatLandscape()
     val cramped = compact && WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -668,7 +688,7 @@ private fun ChatTranscript(
     Box(modifier) {
         LazyColumn(
             state = scroll, reverseLayout = true, verticalArrangement = Arrangement.Top, userScrollEnabled = !readOnly,
-            modifier = Modifier.fillMaxSize().layout { measurable, constraints ->
+            modifier = Modifier.fillMaxSize().then(if (glass) Modifier.transcriptFade() else Modifier).layout { measurable, constraints ->
                 val viewport = constraints.maxHeight
                 val extended = viewport + underlay.roundToPx()
                 val list = measurable.measure(constraints.copy(minHeight = extended, maxHeight = extended))
@@ -703,7 +723,7 @@ private fun ChatTranscript(
                     answers != null -> ChatQuestionsCard(answers, modifier)
                     first.role == "tool" && first.tool != null -> ChatToolRow(row.mapNotNull { it.tool }, modifier, readOnly)
                     else -> ChatEntry(first, !cramped && first.id in turnEnds, modifier, images,
-                        speech?.takeIf { it.answer.id == first.id }, speak, readOnly, showReadAloud) { openImage = it }
+                        speech?.takeIf { it.answer.id == first.id }, speak, readOnly, showReadAloud, glass) { openImage = it }
                 }
             }
         }
@@ -754,7 +774,7 @@ private fun entryGap(previous: ChatItem, item: ChatItem) = when {
 @Composable
 private fun ChatEntry(
     item: ChatItem, turnEnd: Boolean, modifier: Modifier, images: ChatImageSource?,
-    speech: SpeechState?, speak: ((ChatItem) -> Unit)?, readOnly: Boolean, showReadAloud: Boolean, onImage: (ChatImage) -> Unit,
+    speech: SpeechState?, speak: ((ChatItem) -> Unit)?, readOnly: Boolean, showReadAloud: Boolean, glass: Boolean, onImage: (ChatImage) -> Unit,
 ) {
     when (item.role) {
         "user" -> Column(
@@ -770,14 +790,15 @@ private fun ChatEntry(
             val text = userText(item)
             if (text.isNotBlank() || item.images.isEmpty()) {
                 val bubble = Modifier.testTag("chat-user-bubble").clip(RoundedCornerShape(18.dp))
-                    .background(Rex.surfaceHigh).padding(horizontal = 14.dp, vertical = 10.dp)
+                    .background(Rex.surfaceHigh.copy(alpha = if (glass) ChatLook.glassBubbleAlpha else 1f))
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
                 // Prompts preserve what the user typed, including Markdown markers and line breaks.
                 val content: @Composable () -> Unit = { Text(text, style = ChatLook.body) }
                 if (readOnly) Box(bubble) { content() } else SelectionContainer(bubble, content)
             }
         }
         "assistant" -> Column(modifier.fillMaxWidth()) {
-            ChatMarkdown(item.text, Modifier.fillMaxWidth(), readOnly = readOnly)
+            ChatMarkdown(item.text, Modifier.fillMaxWidth(), readOnly = readOnly, glass = glass)
             if (turnEnd) ChatActions(item.text, speech, speak?.let { { it(item) } }, readOnly, showReadAloud)
         }
         "notice" -> ChatNotice(item, modifier)
@@ -947,6 +968,7 @@ internal fun ChatComposer(
     picker: ClaudePickerState? = null,
     pickerEnabled: Boolean = false,
     readOnly: Boolean = false,
+    glass: Boolean = false,
     isClaude: Boolean = input?.isClaude == true,
     previewBottomInset: Dp = 0.dp,
     modifier: Modifier = Modifier,
@@ -1089,7 +1111,7 @@ internal fun ChatComposer(
                 }
                 Column(
                     Modifier.fillMaxWidth().heightIn(min = if (compact) 48.dp else 52.dp)
-                        .glassComposerPill().testTag("chat-composer-pill")
+                        .glassComposerPill(glass && !readOnly).testTag("chat-composer-pill")
                         .padding(horizontal = if (compact) 2.dp else 4.dp),
                     verticalArrangement = Arrangement.Center,
                 ) {
@@ -1201,10 +1223,10 @@ private fun ChatSendFeedback(
 }
 
 @Composable
-private fun Modifier.glassComposerPill(): Modifier {
+private fun Modifier.glassComposerPill(glass: Boolean): Modifier {
     val radius = 22.dp
     val shape = RoundedCornerShape(radius)
-    val surface = Rex.surfaceHigh.copy(alpha = 0.92f)
+    val surface = Rex.surfaceHigh.copy(alpha = if (glass) ChatLook.glassComposerAlpha else 0.92f)
     val dark = Rex.palette.dark
     val highlight = if (dark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.06f)
     val shadowColor = Color.Black.copy(alpha = if (dark) 0.45f else 0.18f)

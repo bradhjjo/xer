@@ -1,0 +1,320 @@
+package com.jeffarese.rexmobile.ui
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.View
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
+import androidx.test.platform.app.InstrumentationRegistry
+import com.jeffarese.rexmobile.chat.ChatFeedState
+import com.jeffarese.rexmobile.chat.ChatFeedStatus
+import com.jeffarese.rexmobile.chat.ChatItem
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+@SdkSuppress(minSdkVersion = 31)
+class GlassChatTest {
+    private val test = InstrumentationRegistry.getInstrumentation()
+    // Opt in to captures of individual frames in addition to the live transition test.
+    private val captureFrames = InstrumentationRegistry.getArguments().getString("captureGlassFrames") == "true"
+    private val shown = mutableStateOf(false)
+    private val pausedFrame = mutableStateOf<ChatModeMotion?>(null)
+    private val original = Rex.palette
+    private lateinit var activity: ComponentActivity
+    private lateinit var terminal: FakeTerminal
+    private lateinit var motion: ChatModeMotion
+
+    @Test
+    fun liveAndroidViewStaysInPlaceAndReceivesNoChatTaps() {
+        val context = test.targetContext
+        activity = test.startActivitySync(Intent(context, ComponentActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as ComponentActivity
+        try {
+            test.runOnMainSync { mount() }
+            await { terminal.width > 0 }
+            val width = onMain { terminal.width }
+            val height = onMain { terminal.height }
+            val position = onMain { IntArray(2).also(terminal::getLocationOnScreen) }
+            val x = position[0] + width / 2
+            val y = position[1] + height / 14
+            val xEdge = position[0] + width / 2 - 1
+            val taps = onMain { terminal.taps }
+            val atRest = captureWhen { it.getPixel(xEdge, y) == Palette.Default.text.toArgb() }
+            save(atRest, "terminal-rest")
+            assertEquals(0f, onMain { motion.progress.value })
+            tap(x, y)
+            assertEquals(taps + 1, onMain { terminal.taps })
+
+            onMain { shown.value = true }
+            await { motion.progress.value == 1f }
+            presentFrame()
+            val chat = capture("chat-dark")
+            assertNotEquals(atRest.getPixel(xEdge, y), chat.getPixel(xEdge, y))
+            assertTrue("The AndroidView must still supply pixels to the glass",
+                chat.getPixel(xEdge, y) != Palette.Default.bg.toArgb())
+
+            tap(x, y)
+            assertEquals(taps + 1, onMain { terminal.taps })
+            onMain { terminal.updated = true }
+            await { terminal.renderedUpdate }
+            val update = captureWhen { it.getPixel(xEdge, y) != chat.getPixel(xEdge, y) }
+            assertNotEquals("New terminal output must reach the screen under the glass",
+                chat.getPixel(xEdge, y), update.getPixel(xEdge, y))
+            update.recycle()
+            onMain { terminal.updated = false }
+            await { !terminal.renderedUpdate }
+            assertEquals(width to height, onMain { terminal.width to terminal.height })
+            assertTrue(position.contentEquals(onMain { IntArray(2).also(terminal::getLocationOnScreen) }))
+
+            onMain { shown.value = false }
+            await { !motion.mounted }
+            val restored = captureWhen { it.getPixel(xEdge, y) == atRest.getPixel(xEdge, y) }
+            assertEquals("The sharp edge must be restored at rest",
+                atRest.getPixel(xEdge, y), restored.getPixel(xEdge, y))
+            assertEquals(width to height, onMain { terminal.width to terminal.height })
+            chat.recycle()
+            atRest.recycle()
+            restored.recycle()
+
+            onMain {
+                Rex.wear(lightPalette)
+                activity.enableEdgeToEdge(SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT))
+                shown.value = true
+            }
+            await { motion.progress.value == 1f }
+            presentFrame()
+            capture("chat-light").recycle()
+            if (captureFrames) {
+                onMain {
+                    Rex.wear(Palette.Default)
+                    activity.enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
+                }
+                captureFrame("mid-enter", opening = true, elapsed = 235)
+                captureFrame("mid-exit", opening = false, elapsed = 120)
+            }
+        } finally {
+            onMain {
+                Rex.wear(original)
+                activity.finish()
+            }
+        }
+    }
+
+    private fun mount() {
+        Rex.wear(Palette.Default)
+        activity.enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
+        activity.setContent {
+            RexTheme {
+                val bounds = remember { ChatModeBounds() }
+                val pane = remember { PaneChatState() }
+                val liveMotion = rememberChatModeMotion(shown.value, false, bounds)
+                val mode = pausedFrame.value ?: liveMotion
+                val bg = Rex.bg
+                val ink = Rex.text
+                SideEffect { motion = mode }
+                ChatCurtainLayout(shown.value, Modifier.fillMaxSize().background(bg).statusBarsPadding(), mode = mode,
+                    terminal = {
+                        AndroidView(
+                            factory = { FakeTerminal(it).also { view -> terminal = view } },
+                            modifier = Modifier.fillMaxSize().padding(top = terminalBarHeight()).terminalCurtain(shown.value, bounds),
+                            update = { it.bg = bg.toArgb(); it.ink = ink.toArgb(); it.invalidate() },
+                        )
+                    },
+                    input = {
+                        Box(Modifier.fillMaxWidth().height(112.dp).background(Rex.surface).padding(16.dp)) {
+                            Text("Esc     Tab     Ctrl     ↑     ↓", color = Rex.text)
+                        }
+                    },
+                    curtain = {
+                        ChatModeLayer(shown.value, bounds, mode = mode, composer = {
+                            ChatComposer(pane, enabled = true, working = false, stopEnabled = false, onStop = {}, glass = true)
+                        }) {
+                            ChatView(feed, rememberLazyListState(), working = false, onTerminal = { shown.value = false },
+                                onHostSettings = {}, modifier = Modifier.fillMaxSize(), glass = true, openingElapsed = it)
+                        }
+                    },
+                    topBar = {
+                        TerminalTopBar("xer · main", "Local demo", "claude", {}, {}, null, {},
+                            chat = shown.value, chatProgress = mode.progress.asState(),
+                            chatToggle = chatViewCommand(shown.value, null) { shown.value = !shown.value })
+                    },
+                )
+            }
+        }
+    }
+
+    private fun captureFrame(name: String, opening: Boolean, elapsed: Int) {
+        // Evaluate the production tweens at a fixed frame so a slow emulator can't miss it.
+        val frame = ChatModeMotion(true)
+        val focus = Motion.chatFocus(opening)
+        val fade = if (opening) Motion.chatReveal(true) else Motion.chatDismiss()
+        val progress = focus.easing.transform(elapsed.toFloat() / focus.durationMillis)
+        val fadeDelay = if (opening) Motion.CHAT_REVEAL_MS else 0
+        val fadeFraction = ((elapsed - fadeDelay).toFloat() / fade.durationMillis).coerceIn(0f, 1f)
+        val reveal = fade.easing.transform(fadeFraction)
+        runBlocking {
+            frame.progress.snapTo(if (opening) progress else 1f - progress)
+            frame.reveal.snapTo(if (opening) reveal else 1f - reveal)
+            frame.elapsed.snapTo(if (opening) elapsed.toFloat() else Motion.CHAT_OPEN_MS.toFloat())
+        }
+        onMain {
+            pausedFrame.value = frame
+            shown.value = opening
+        }
+        await { motion === frame }
+        presentFrame()
+        presentFrame()
+        capture(name).recycle()
+    }
+
+    private fun presentFrame() {
+        val committed = CountDownLatch(1)
+        onMain {
+            val decor = activity.window.decorView
+            decor.viewTreeObserver.registerFrameCommitCallback { committed.countDown() }
+            decor.postInvalidateOnAnimation()
+        }
+        assertTrue("The window must submit a frame", committed.await(5, TimeUnit.SECONDS))
+    }
+
+    private fun captureWhen(condition: (Bitmap) -> Boolean): Bitmap {
+        repeat(12) {
+            presentFrame()
+            val screenshot = capture()
+            if (condition(screenshot)) return screenshot
+            screenshot.recycle()
+        }
+        error("The expected terminal pixels never reached the display")
+    }
+
+    private fun capture(name: String? = null): Bitmap =
+        checkNotNull(test.uiAutomation.takeScreenshot()).also { if (name != null) save(it, name) }
+
+    private fun save(screenshot: Bitmap, name: String) {
+        val dir = checkNotNull(test.targetContext.getExternalFilesDir("glass-chat"))
+        dir.resolve("$name.png").outputStream().use { screenshot.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private fun tap(x: Int, y: Int) {
+        val down = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x.toFloat(), y.toFloat(), 0)
+            try {
+                test.sendPointerSync(event)
+            } finally {
+                event.recycle()
+            }
+        }
+        test.waitForIdleSync()
+    }
+
+    private fun await(condition: () -> Boolean) {
+        val deadline = SystemClock.uptimeMillis() + 5000
+        while (SystemClock.uptimeMillis() < deadline) {
+            if (onMain { ::terminal.isInitialized && ::motion.isInitialized && condition() }) return
+            SystemClock.sleep(5)
+        }
+        error("Timed out waiting for the frame (progress ${onMain { motion.progress.value }})")
+    }
+
+    private fun <T> onMain(block: () -> T): T {
+        var result: Result<T>? = null
+        test.runOnMainSync { result = runCatching(block) }
+        return checkNotNull(result).getOrThrow()
+    }
+
+    private class FakeTerminal(context: Context) : View(context) {
+        var bg = 0
+        var ink = 0
+        var taps = 0
+        var renderedUpdate = false
+        var updated = false
+            set(value) { field = value; invalidate() }
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.MONOSPACE
+            textSize = 11f * resources.displayMetrics.density
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            canvas.drawColor(bg)
+            val line = paint.textSize * 1.6f
+            repeat((height / line).toInt()) { row ->
+                paint.color = if (row % 4 == 0) Color(0xFF64B890).toArgb() else ink
+                canvas.drawText(lines[row % lines.size], paint.textSize, line * (row + 1), paint)
+            }
+            // A high-contrast edge makes blur and live invalidation measurable in real GPU output.
+            paint.color = if (updated) android.graphics.Color.RED else ink
+            canvas.drawRect(width / 2f - 5, height / 20f, width * 0.78f, height / 10f, paint)
+            renderedUpdate = updated
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (event.action == MotionEvent.ACTION_UP) performClick()
+            return true
+        }
+
+        override fun performClick(): Boolean {
+            super.performClick()
+            taps++
+            return true
+        }
+    }
+
+    private companion object {
+        val lines = listOf(
+            "❯ ./gradlew :app:assembleDebug", "> Task :app:compileDebugKotlin", "  Resolving pane state…",
+            "  Found 4 active panes", "  1  main  claude  running", "  2  build terminal ready",
+            "  Terminal frame received", "  git status --short", " M app/src/main/java/ChatView.kt",
+            "  Working tree ready", "❯ git diff --stat", "  4 files changed, 52 insertions(+)",
+        )
+        val feed = ChatFeedState(status = ChatFeedStatus.Live, agent = "claude", items = listOf(
+            ChatItem("1", role = "user", text = "Keep the terminal visible behind chat.", turn = "1"),
+            ChatItem("2", role = "assistant", text = """
+                The same terminal stays in place as you switch views. Its output keeps updating while you're reading.
+
+                The foreground fades away when you go back to the terminal.
+
+                ```text
+                terminal → glass → terminal
+                ```
+            """.trimIndent(), turn = "1"),
+        ))
+        val lightPalette = Palette.Default.copy(dark = false, bg = Color(0xFFF5F4F0),
+            surface = Color(0xFFE8E6E0), surfaceHigh = Color(0xFFDAD8D2), divider = Color(0xFFB6B4AC),
+            text = Color(0xFF252424), textDim = Color(0xFF4F4D48), textFaint = Color(0xFF626059))
+    }
+}

@@ -44,6 +44,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -73,6 +75,33 @@ import com.jeffarese.rexmobile.chat.markdownBlocks
  * code under a header with the language, highlighted and wrapped rather than scrolled sideways.
  */
 internal object ChatLook {
+    val terminalBlurRadius = 6.5.dp
+    val exitBlurRadius = 2.dp
+    const val glassBubbleAlpha = 0.76f
+    const val glassCodeAlpha = 0.76f
+    const val glassComposerAlpha = 0.72f
+
+    fun glassScrimAlpha(palette: Palette, blurred: Boolean): Float {
+        val minimum = if (blurred) 0.36f else 0.72f
+        val darkInk = palette.textDim.luminance() < palette.bg.luminance()
+        // A filled terminal cell can retain its original colour even after the blur.
+        val worst = if (darkInk) Color.Black else Color.White
+        var lower = minimum
+        var upper = 1f
+        fun readable(alpha: Float): Boolean {
+            val bg = palette.bg.copy(alpha = alpha).compositeOver(worst)
+            return Palette.contrast(palette.text, bg) >= Palette.READABLE &&
+                Palette.contrast(palette.textDim, bg) >= Palette.READABLE &&
+                (bg.luminance() > palette.textDim.luminance()) == darkInk
+        }
+        if (readable(minimum)) return minimum
+        repeat(12) {
+            val middle = (lower + upper) / 2f
+            if (readable(middle)) upper = middle else lower = middle
+        }
+        return upper
+    }
+
     val outside get() = Rex.bg
     val panel get() = Rex.bg
     val panelEdge get() = Rex.divider
@@ -114,16 +143,20 @@ internal fun ChatFontScope(content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalTextStyle provides LocalTextStyle.current.merge(TextStyle(fontFamily = ChatLook.font)), content = content)
 }
 
+private val LocalGlassMarkdown = staticCompositionLocalOf { false }
 private val LocalReadOnlyMarkdown = staticCompositionLocalOf { false }
 
 @Composable
 internal fun ChatMarkdown(
     text: String, modifier: Modifier = Modifier, style: TextStyle = ChatLook.body, readOnly: Boolean = false,
+    glass: Boolean = false,
 ) {
     val blocks = remember(text) { markdownBlocks(text) }
     if (readOnly) CompositionLocalProvider(LocalReadOnlyMarkdown provides true) {
         Box(modifier) { MarkdownBlocks(blocks, style) }
-    } else SelectionContainer(modifier) { MarkdownBlocks(blocks, style) }
+    } else CompositionLocalProvider(LocalGlassMarkdown provides glass) {
+        SelectionContainer(modifier) { MarkdownBlocks(blocks, style) }
+    }
 }
 
 private val headingScales = listOf(1.55f, 1.35f, 1.2f, 1.1f, 1f, 0.95f)
@@ -321,9 +354,13 @@ internal fun ChatCodeBlock(language: String, text: String, modifier: Modifier = 
     val readOnly = LocalReadOnlyMarkdown.current
     var wide by remember(raw) { mutableStateOf(raw) }
     val highlighted = remember(text, raw, Rex.palette) { if (raw) AnnotatedString(text) else highlightCode(text) }
-    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(ChatLook.codeBody)) {
+    val glass = LocalGlassMarkdown.current
+    val bodyColor = ChatLook.codeBody
+    val headerColor = ChatLook.codeHeader
+    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+        .then(if (glass) Modifier else Modifier.background(bodyColor))) {
         Row(
-            Modifier.fillMaxWidth().background(ChatLook.codeHeader).height(48.dp).padding(start = 16.dp, end = 8.dp),
+            Modifier.fillMaxWidth().background(headerColor.copy(alpha = if (glass) ChatLook.glassCodeAlpha else 1f)).height(48.dp).padding(start = 16.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(language.ifBlank { "Text" }.replaceFirstChar { it.uppercase() }, Modifier.weight(1f),
@@ -331,9 +368,12 @@ internal fun ChatCodeBlock(language: String, text: String, modifier: Modifier = 
             CodeHeaderIcon(Icons.Outlined.ContentCopy, "Copy code", if (readOnly) null else { { copyText(context, text) } })
             CodeHeaderIcon(Icons.Outlined.OpenInFull, if (wide) "Wrap lines" else "Show long lines", if (readOnly) null else { { wide = !wide } })
         }
-        val body = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 15.dp)
-        if (wide) Text(highlighted, Modifier.horizontalScroll(rememberScrollState(), enabled = !readOnly).then(body), style = ChatLook.code, softWrap = false)
-        else Text(highlighted, body, style = ChatLook.code)
+        Box(if (glass) Modifier.fillMaxWidth().background(bodyColor.copy(alpha = ChatLook.glassCodeAlpha)) else Modifier) {
+            val padding = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 15.dp)
+            if (wide) Text(highlighted, Modifier.horizontalScroll(rememberScrollState(), enabled = !readOnly).then(padding),
+                style = ChatLook.code, softWrap = false)
+            else Text(highlighted, padding, style = ChatLook.code)
+        }
     }
 }
 

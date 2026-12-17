@@ -1447,7 +1447,9 @@ class ChatViewTest {
         waitUntil { fixture.terminal.screenInfo.value.prompt != null }
         fun switchTo(view: String) {
             rule.onNodeWithContentDescription("More").performClick()
+            rule.mainClock.advanceTimeByFrame()
             rule.onNodeWithText(view).performClick()
+            rule.mainClock.advanceTimeByFrame()
         }
         switchTo("Chat view")
         rule.mainClock.advanceTimeBy(550)
@@ -1456,12 +1458,18 @@ class ChatViewTest {
         waitUntil { events.size >= 2 }
         assertEquals(listOf("press:$digit", "release:$digit"), events.toList())
 
-        // The fake server deliberately leaves the menu on screen. The other overlay must not re-arm it.
-        switchTo("Terminal view")
-        rule.onNodeWithText("No").assertDoesNotExist()
-        switchTo("Chat view")
-        rule.onNodeWithText("Deny").assertIsNotEnabled()
-        assertEquals(2, events.size)
+        // Switch back and forth within the retry window while the server leaves the menu on screen.
+        rule.mainClock.autoAdvance = false
+        try {
+            switchTo("Terminal view")
+            rule.onNodeWithText("No").assertDoesNotExist()
+            switchTo("Chat view")
+            rule.mainClock.advanceTimeBy(320)
+            rule.onNodeWithText("Deny").assertIsNotEnabled()
+            assertEquals(2, events.size)
+        } finally {
+            rule.mainClock.autoAdvance = true
+        }
 
     }
 

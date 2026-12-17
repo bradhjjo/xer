@@ -1,11 +1,9 @@
 package com.jeffarese.rexmobile.ui
 
+import android.os.Build
+
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.rememberTransition
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.background
@@ -37,25 +35,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.lerp
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.HorizontalAlignmentLine
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -65,13 +58,13 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
 internal class ChatModeBounds {
     var curtainVisible by mutableStateOf(false)
-    var anchor by mutableStateOf<Rect?>(null)
 }
 
 @Composable
@@ -83,7 +76,6 @@ internal fun chatModeIconProgress(chat: Boolean): State<Float> = animateFloatAsS
 internal fun ChatModeButton(
     command: PaletteCommand,
     chat: Boolean,
-    bounds: ChatModeBounds?,
     workingColor: Color?,
 ) {
     val progress = chatModeIconProgress(chat)
@@ -99,9 +91,7 @@ internal fun ChatModeButton(
         },
     ) {
         Box(
-            Modifier.size(circleSize).background(Rex.surfaceHigh, CircleShape).then(orbit).onGloballyPositioned {
-                bounds?.anchor = Rect(it.localToRoot(Offset.Zero), Size(it.size.width.toFloat(), it.size.height.toFloat()))
-            },
+            Modifier.size(circleSize).background(Rex.surfaceHigh, CircleShape).then(orbit).testTag("chat-mode-glyph"),
             contentAlignment = Alignment.Center,
         ) {
             val color = if (enabled) Rex.text else Rex.text.copy(alpha = 0.38f)
@@ -179,6 +169,7 @@ private val ChatComposerTop = HorizontalAlignmentLine { a, b -> minOf(a, b) }
 internal fun ChatCurtainLayout(
     chatShown: Boolean,
     modifier: Modifier = Modifier.fillMaxSize(),
+    mode: ChatModeMotion? = null,
     terminal: @Composable BoxScope.() -> Unit,
     input: @Composable () -> Unit,
     curtain: @Composable () -> Unit,
@@ -186,8 +177,10 @@ internal fun ChatCurtainLayout(
     topBar: @Composable () -> Unit = {},
 ) {
     Layout(modifier = modifier, content = {
-        Box(content = terminal)
-        Box { input() }
+        Box(Modifier.terminalBackdrop(mode?.progress).then(if (mode != null && chatShown) {
+            Modifier.focusProperties { canFocus = false }.clearAndSetSemantics { }
+        } else Modifier), content = terminal)
+        Box(Modifier.terminalControlsFade(mode?.progress)) { input() }
         Box { curtain() }
         Box(content = foreground)
         Box { topBar() }
@@ -214,58 +207,79 @@ internal fun ChatCurtainLayout(
     }
 }
 
-/** One draw clip for the transcript and its composer. */
+internal class ChatModeMotion(initiallyShown: Boolean) {
+    val progress = Animatable(if (initiallyShown) 1f else 0f)
+    val reveal = Animatable(if (initiallyShown) 1f else 0f)
+    val elapsed = Animatable(if (initiallyShown) Motion.CHAT_OPEN_MS.toFloat() else 0f)
+    var mounted by mutableStateOf(initiallyShown)
+}
+
+@Composable
+internal fun rememberChatModeMotion(shown: Boolean, startSettled: Boolean, bounds: ChatModeBounds? = null): ChatModeMotion {
+    val mode = remember(bounds) { ChatModeMotion(shown && startSettled) }
+    val visible = shown || mode.mounted
+    SideEffect { bounds?.curtainVisible = visible }
+    DisposableEffect(bounds) {
+        onDispose { bounds?.curtainVisible = false }
+    }
+    LaunchedEffect(mode, shown) {
+        if (shown) mode.mounted = true
+        val target = if (shown) 1f else 0f
+        launch {
+            if (mode.reveal.value != target) {
+                mode.reveal.animateTo(target, if (shown) Motion.chatReveal(mode.reveal.value == 0f) else Motion.chatDismiss())
+            }
+        }
+        if (mode.progress.value != target) mode.progress.animateTo(target, Motion.chatFocus(shown))
+        if (!shown) {
+            mode.mounted = false
+            mode.elapsed.snapTo(0f)
+        }
+    }
+    // Keep the row clock running through a reversal so a partially revealed row never jumps.
+    LaunchedEffect(mode, visible) {
+        if (visible && mode.elapsed.value < Motion.CHAT_OPEN_MS) {
+            mode.elapsed.animateTo(Motion.CHAT_OPEN_MS.toFloat(), Motion.chatClock())
+        }
+    }
+    return mode
+}
+
+internal fun Modifier.terminalBackdrop(progress: Animatable<Float, *>?): Modifier =
+    if (progress == null || Build.VERSION.SDK_INT < 31) this else graphicsLayer {
+        val radius = ChatLook.terminalBlurRadius.toPx() * progress.value
+        renderEffect = if (radius > 0f) BlurEffect(radius, radius, TileMode.Decal) else null
+    }
+
+internal fun Modifier.terminalControlsFade(progress: Animatable<Float, *>?): Modifier =
+    if (progress == null) this else graphicsLayer { alpha = 1f - progress.value }
+
 @Composable
 internal fun ChatModeLayer(
     shown: Boolean, bounds: ChatModeBounds, fromOverview: Boolean = false,
     modifier: Modifier = Modifier,
+    mode: ChatModeMotion = rememberChatModeMotion(shown, fromOverview, bounds),
     composer: @Composable () -> Unit = {},
     content: @Composable (State<Float>?) -> Unit,
 ) {
-    // An overview zoom already performed the entrance; don't replay the mode morph on hand-off.
-    val state = remember { MutableTransitionState(shown && fromOverview) }
-    state.targetState = shown
-    val transition = rememberTransition(state, label = "Terminal ↔ chat")
-    val morph = transition.animateFloat(transitionSpec = { Motion.chatMorph(targetState) }, label = "Chat container") {
-        if (it) 1f else 0f
-    }
-    val reveal = transition.animateFloat(
-        transitionSpec = { if (targetState) Motion.chatReveal() else Motion.fade() }, label = "Chat content",
-    ) { if (it) 1f else 0f }
-    // A shared, scaled clock keeps lazy rows in sync even if they aren't composed on the first frame.
-    val elapsed = transition.animateFloat(
-        transitionSpec = { if (targetState) Motion.chatClock() else snap() }, label = "Chat stagger clock",
-    ) { if (it) Motion.CHAT_OPEN_MS.toFloat() else 0f }
-    val visible = transition.currentState || transition.targetState || transition.isRunning
-    SideEffect { bounds.curtainVisible = visible }
-    DisposableEffect(bounds) {
-        onDispose { bounds.curtainVisible = false }
-    }
-    if (!visible) return
-
-    var origin by remember { mutableStateOf(Offset.Zero) }
+    if (!shown && !mode.mounted) return
+    val palette = Rex.palette
+    val scrim = remember(palette) { ChatLook.glassScrimAlpha(palette, Build.VERSION.SDK_INT >= 31) }
     Box(
-        modifier.fillMaxSize().onGloballyPositioned { origin = it.localToRoot(Offset.Zero) }.drawWithContent {
-            val fraction = morph.value
-            drawRect(Color.Black, alpha = 0.48f * fraction)
-            if (fraction == 0f) return@drawWithContent
-            val anchor = bounds.anchor
-            if (fraction == 1f || anchor == null) {
-                drawContent()
-            } else {
-                val rect = lerp(anchor.translate(-origin), Rect(Offset.Zero, size), fraction)
-                val radius = minOf(anchor.width, anchor.height) / 2f * (1f - fraction)
-                val path = Path().apply { addRoundRect(RoundRect(rect, CornerRadius(radius))) }
-                clipPath(path) { this@drawWithContent.drawContent() }
-            }
-        }.then(if (shown) Modifier else Modifier.clearAndSetSemantics { }),
+        modifier.fillMaxSize().keepTapsOffTerminal().drawBehind {
+            val opacity = mode.progress.value * scrim
+            if (opacity > 0f) drawRect(palette.bg, alpha = opacity)
+        }.then(if (shown) Modifier else Modifier.focusProperties { canFocus = false }.clearAndSetSemantics { }),
     ) {
         Column(Modifier.fillMaxSize().padding(top = terminalBarHeight()).testTag("chat-surface")
-            // Fade the backing and its content as one layer, leaving the terminal visible until the chat draws.
-            .graphicsLayer { alpha = reveal.value }.background(ChatLook.outside)) {
-            Box(Modifier.weight(1f).fillMaxSize()) {
-                content(elapsed.takeIf { shown && !transition.currentState })
-            }
+            .graphicsLayer {
+                alpha = mode.reveal.value
+                if (Build.VERSION.SDK_INT >= 31) {
+                    val radius = ChatLook.exitBlurRadius.toPx() * (1f - alpha)
+                    renderEffect = if (alpha > 0f && radius > 0f) BlurEffect(radius, radius, TileMode.Decal) else null
+                }
+            }) {
+            Box(Modifier.weight(1f).fillMaxSize()) { content(mode.elapsed.asState()) }
             Box(Modifier.fillMaxWidth().layout { measurable, constraints ->
                 val panel = measurable.measure(constraints)
                 layout(panel.width, panel.height, mapOf(ChatComposerTop to 0)) { panel.placeRelative(0, 0) }

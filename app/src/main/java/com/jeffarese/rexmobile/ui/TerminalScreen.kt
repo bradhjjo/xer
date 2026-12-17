@@ -9,8 +9,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -66,7 +64,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -541,7 +538,9 @@ internal fun TerminalScreen(
         val claudePicker = rememberClaudePicker(chatPane, info,
             chat?.agent?.takeIf { chatShown }?.let { it == "claude" } ?: isClaude,
             chat?.items?.takeIf { chatShown })
-        ChatCurtainLayout(chatShown, Modifier.weight(1f).fillMaxWidth(), terminal = {
+        // A newly selected pane or overview handoff already owns its mode. Only toggles in the same pane pull focus.
+        val chatMotion = rememberChatModeMotion(chatShown, startSettled = true, bounds = chatPane?.modeBounds)
+        ChatCurtainLayout(chatShown, Modifier.weight(1f).fillMaxWidth(), mode = chatMotion, terminal = {
             // Keep the first and last terminal rows clear of the floating controls.
             PaneSwipe(
                 viewport = viewport, windowId = win?.windowId, blockId = blockId,
@@ -550,8 +549,7 @@ internal fun TerminalScreen(
                 terminal = terminal, switch = paneSwitch, selectPane = selectPane,
                 active = active, paneOrder = paneIds, tabOrder = windows.map { it.windowId }, orderedTab = orderedTab && nextWindow != null,
                 modifier = Modifier.fillMaxSize().padding(top = terminalBarHeight(), bottom = handleHeight)
-                    .terminalCurtain(chatShown, chatPane?.modeBounds, viewport::imePaneOffset)
-                    .then(if (chatShown) Modifier.clearAndSetSemantics { } else Modifier),
+                    .terminalCurtain(chatShown, chatPane?.modeBounds, viewport::imePaneOffset),
             )
             // The last screen stays while it reconnects, faded so it doesn't pass for current. Not at
             // once: a stream resumed on return reconnects in a few dozen milliseconds, which would flicker.
@@ -585,15 +583,45 @@ internal fun TerminalScreen(
                     conn.ensureAlive(force = true)
                     terminal.reconnectNow()
                 } else null,
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = terminalBarHeight()),
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = terminalBarHeight())
+                    .terminalControlsFade(chatMotion.progress),
             )
             // Claude in fullscreen keeps no history here to scroll, so once scrolling it lags, say why.
             if (terminal != null && overlay == null && live && !syncing && isClaude && fullscreen && scrollLagged && lagNoteOn && !lagNoteDismissed) {
                 ScrollLagNote(
                     onDismiss = { settings.dismissLagNote(terminal.blockId) },
                     onNever = { settings.scrollLagNote.value = false },
-                    modifier = Modifier.align(Alignment.TopCenter).padding(top = terminalBarHeight()),
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = terminalBarHeight())
+                        .terminalControlsFade(chatMotion.progress),
                 )
+            }
+            Box(Modifier.matchParentSize().terminalControlsFade(chatMotion.progress)) {
+                if (handleShown) Box(Modifier.align(Alignment.BottomCenter).height(handleHeight).clipToBounds()) {
+                    PaneHandle(
+                        panes = paneIds,
+                        selected = blockId,
+                        metas = state.blocks,
+                        onSelect = selectPane,
+                        onSplit = { splitRight?.run() },
+                        canSplit = active && opening == null && splitRight != null,
+                        windowId = win?.windowId,
+                        workers = workers,
+                        workersEnabled = { handleVisible },
+                        animateWorkers = { handleVisible && !overviewShown },
+                        onWorkers = {
+                            val blocked = workers.firstOrNull { it.blocked }
+                            if (blocked != null) openTarget(blocked.target) else showTabOverview()
+                        },
+                    )
+                }
+                if (!chatShown) PullUpGauge(sideChat.progress, Modifier.align(Alignment.BottomCenter).padding(bottom = handleHeight + 12.dp))
+                key(win?.windowId) {
+                    PaneMap(
+                        panes = placedPanes,
+                        selected = blockId,
+                        modifier = Modifier.align(Alignment.TopEnd).padding(top = terminalBarHeight(), end = 12.dp),
+                    )
+                }
             }
         }, input = {
             InputPanel(
@@ -616,7 +644,7 @@ internal fun TerminalScreen(
                 },
                 onToggleTyping = { directTyping = !directTyping },
                 overlay = commandsOverlay,
-                waiting = if (chatShown) "Chat view is open" else waiting,
+                waiting = waiting,
                 shell = !agentPane && !isClaude,
                 composerFocus = composerFocus,
                 onTyped = touched,
@@ -626,7 +654,7 @@ internal fun TerminalScreen(
         }, curtain = {
             if (chatPane != null && chat != null) key(chatPane) {
                 ChatModeLayer(
-                    chatShown, chatPane.modeBounds, fromOverview = paneSwitch.overviewCover?.preview?.chat != null,
+                    chatShown, chatPane.modeBounds, mode = chatMotion,
                     composer = {
                         if (placement.hasComposerSlot) {
                             ChatBottom(chatPane, chatInput, chatShown && acceptsInput,
@@ -653,7 +681,7 @@ internal fun TerminalScreen(
                             images = model.chatFeeds.imagesFor(chatControls.host, blockId),
                             readAloud = model.readAloud.takeIf { speechEnabled }, speechOwner = speechOwner,
                             openingElapsed = openingElapsed,
-                            preview = chatPane.preview,
+                            preview = chatPane.preview, glass = true,
                         )
                     }, card = {
                         if (placement.chatLowerOverlay != null) {
@@ -708,36 +736,6 @@ internal fun TerminalScreen(
             commandsOverlay.content?.takeUnless { chatShown }?.let { panel ->
                 Box(Modifier.align(Alignment.BottomCenter).padding(bottom = handleHeight).keepTapsOffTerminal()) { panel() }
             }
-            androidx.compose.animation.AnimatedVisibility(
-                // In Chat the dock owns pane switching; the handle is for Terminal.
-                handleVisible, Modifier.align(Alignment.BottomCenter).height(handleHeight).clipToBounds(),
-                enter = fadeIn(Motion.fade()), exit = fadeOut(Motion.fade()),
-            ) {
-                PaneHandle(
-                    panes = paneIds,
-                    selected = blockId,
-                    metas = state.blocks,
-                    onSelect = selectPane,
-                    onSplit = { splitRight?.run() },
-                    canSplit = active && opening == null && splitRight != null,
-                    windowId = win?.windowId,
-                    workers = workers,
-                    workersEnabled = { handleVisible },
-                    animateWorkers = { handleVisible && !overviewShown },
-                    onWorkers = {
-                        val blocked = workers.firstOrNull { it.blocked }
-                        if (blocked != null) openTarget(blocked.target) else showTabOverview()
-                    },
-                )
-            }
-            if (!chatShown) PullUpGauge(sideChat.progress, Modifier.align(Alignment.BottomCenter).padding(bottom = handleHeight + 12.dp))
-            key(win?.windowId) {
-                PaneMap(
-                    panes = placedPanes,
-                    selected = blockId,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(top = terminalBarHeight(), end = 12.dp),
-                )
-            }
         }, topBar = {
             KeepUsageFresh(model, routeActive)
             val program = programOf(meta ?: tabMeta)
@@ -762,7 +760,7 @@ internal fun TerminalScreen(
                 },
                 chat = chatShown,
                 chatToggle = chatControls.toggle,
-                chatModeBounds = chatPane?.modeBounds,
+                chatProgress = chatMotion.progress.asState(),
             ) {
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     chatControls.toggle?.let { command ->
