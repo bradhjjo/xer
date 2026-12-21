@@ -72,6 +72,8 @@ sealed interface ChatFeedStatus {
     /** The host has no chat feed address in its settings. */
     data object NotConfigured : ChatFeedStatus
     data object Connecting : ChatFeedStatus
+    /** Codex is running, but has not published a transcript we can read yet. */
+    data class WaitingForCodex(val reason: String) : ChatFeedStatus
     /** Streaming: [ChatFeedState.items] holds the whole conversation so far. */
     data object Live : ChatFeedStatus
     /** The feed answered but has no supported agent in this pane, such as a plain shell. */

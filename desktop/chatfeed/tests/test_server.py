@@ -15,7 +15,7 @@ from zlib import compress, crc32
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from chatfeed.resolver import SessionFile, Unsupported
+from chatfeed.resolver import SessionFile, Unsupported, WaitingForCodex
 from chatfeed.server import MAX_EVENT_BYTES, MAX_HISTORY_BYTES, Pane, Server, authorized, listen_address, node_login, parse_since, sse
 
 
@@ -96,6 +96,20 @@ class PaneTest(unittest.TestCase):
                 item["tool"] = {key: row["tool"][key] for key in ("name", "status", "input")}
             projected.append(item)
         self.assertEqual(projected, expected)
+
+    def test_codex_waiting_stream_becomes_live_without_reconnecting(self):
+        with patch.object(self.resolver, "resolve", side_effect=WaitingForCodex("Send a message")):
+            rows, cursor, announced, reason = self.read()
+            self.assertEqual(rows, [("unsupported", {"reason": "Send a message", "waiting": True})])
+            self.assertFalse(announced)
+            self.assertEqual(self.read(cursor, reason=reason)[0], [])
+        self.resolver.session = SessionFile("codex", "s1", self.path)
+        self.pane.checked = float("-inf")
+        rows, _, announced, reason = self.read(cursor, reason=reason)
+        self.assertEqual([name for name, _ in rows], ["hello", "reset", "synced"])
+        self.assertEqual(rows[0][1]["agent"], "codex")
+        self.assertTrue(announced)
+        self.assertIsNone(reason)
 
     def test_initial_backlog_and_resume(self):
         rows, first, _, _ = self.read()

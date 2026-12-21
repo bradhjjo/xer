@@ -1518,9 +1518,12 @@ class ChatViewTest {
     }
 
     @Test
-    fun codexChatSendsOnlyFromAnEmptyDesktopComposer() = withTerminal(agent = "codex") { fixture ->
+    fun codexChatCanSendFirstMessageOnlyFromAnEmptyDesktopComposer() = withTerminal(agent = "codex") { fixture ->
+        val waiting = "Send a message to start the Codex transcript."
+        fixture.feed.state.value = ChatFeedState(ChatFeedStatus.WaitingForCodex(waiting), agent = "codex")
         fun drawEditor(content: String) {
-            val frame = "\u001b[2J\u001b[H\u001b[1m›\u001b[0m $content\r\n\r\n  ? for shortcuts\u001b[1;3H\u001b[?25h"
+            val border = "─".repeat(24)
+            val frame = "\u001b[2J\u001b[H$border\r\n\u001b[1m›\u001b[0m $content\r\n$border\r\n  Context 0% used\u001b[2;3H\u001b[?25h"
             fixture.rex.datas.last().output(frame.toByteArray())
         }
         fun showEditor(content: String, draft: String) {
@@ -1532,6 +1535,7 @@ class ChatViewTest {
         showEditor("draft on desktop", "draft on desktop")
         rule.onNodeWithContentDescription("More").performClick()
         rule.onNodeWithText("Chat view").performClick()
+        rule.onNodeWithText(waiting).assertIsDisplayed()
         rule.onNode(hasSetTextAction()).performTextInput("Explain your next step")
         val send = rule.onNodeWithContentDescription("Send chat message")
         send.performClick()
@@ -1545,6 +1549,10 @@ class ChatViewTest {
         rule.onNodeWithText("Explain your next step").assertIsDisplayed()
         enterReply.complete(kotlinx.serialization.json.JsonObject(emptyMap()))
         waitUntil { rule.onAllNodesWithText("Explain your next step").fetchSemanticsNodes().isEmpty() }
+        fixture.feed.state.value = ChatFeedState(ChatFeedStatus.Live, agent = "codex", generation = 1,
+            items = listOf(ChatItem("u", role = "user", text = "Explain your next step")))
+        waitUntil { rule.onAllNodesWithText(waiting).fetchSemanticsNodes().isEmpty() }
+        rule.onNodeWithText("Explain your next step").assertIsDisplayed()
     }
 
     @Test

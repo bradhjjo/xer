@@ -600,6 +600,24 @@ class ScreenReaderTest {
     }
 
     @Test
+    fun codexFramedInputAcceptsWrappedFooterButNotMenusOrDraftsBelowCursor() {
+        val rule = "─".repeat(54)
+        val footer = "  main · Context 1% used · 5h 90% left · GPT-6.2-Sol\r\n  medium\r\n  ← for agents · ? for shortcuts"
+        val hint = "\u001b[2mAsk Codex to do anything\u001b[0m"
+        fun input(text: String, cursorRow: Int = 2, frame: String = rule, allowMultiline: Boolean = false): String? {
+            val session = TestSession(columns = 54, rows = 10)
+            session.print("$frame\r\n\u001b[1m›\u001b[0m $text\r\n$rule\r\n$footer\u001b[$cursorRow;3H\u001b[?25h")
+            return ScreenReader.codexChatInput(session.emulator, allowMultiline)
+        }
+
+        assertEquals("", input(hint))
+        assertEquals("draft", input("draft"))
+        assertEquals("draft\nsecond line", input("draft\r\n  second line", cursorRow = 3, allowMultiline = true))
+        assertNull(input("draft\r\n  second line"))
+        assertNull(input(hint, frame = "  Pick an agent"))
+    }
+
+    @Test
     fun codexMultilineDraftCanStartBelowATrimmedPromptRow() {
         val session = TestSession(columns = 60, rows = 8)
         session.print("• Done.\r\n\u001b[1m›\u001b[0m \r\n  check this\r\n\r\n  ? for shortcuts\u001b[3;13H\u001b[?25h")

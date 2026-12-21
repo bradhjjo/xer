@@ -49,14 +49,21 @@ object ScreenReader {
         val lines = visibleLines(emulator)
         val cursor = emulator.cursorRow
         val last = lines.indexOfLast { it.isNotBlank() }
-        // Only read through the cursor at the end of the editor: there's a blank separator and
-        // then the footer, not another draft line that the cursor has moved above.
-        if (last - cursor !in 2..4 || lines[cursor + 1].isNotBlank() ||
-            lines.subList(cursor + 2, last + 1).any { it.isNotBlank() && !codexFooter.matches(it.trim()) }
+        // The editor ends at the cursor row, not at a draft line below it. Older Codex
+        // uses a blank separator; newer releases frame the editor with horizontal rules.
+        if (last - cursor < 2) return null
+        val framed = codexRule.matches(lines[cursor + 1])
+        val footer = lines.subList(cursor + 2, last + 1)
+        if (framed) {
+            if (footer.any { it.isNotBlank() && !it.startsWith("  ") } ||
+                footer.none { codexContext.containsMatchIn(it) || codexShortcuts.matches(it.trim()) }
+            ) return null
+        } else if (last - cursor > 4 || lines[cursor + 1].isNotBlank() ||
+            footer.any { it.isNotBlank() && !codexContext.matchesAt(it.trim(), 0) && !codexShortcuts.matches(it.trim()) }
         ) return null
         val first = (cursor downTo if (allowMultiline) maxOf(0, cursor - 40) else cursor)
             .firstOrNull { lines[it] == "›" || lines[it].startsWith("› ") } ?: return null
-        if (dimAt(emulator, first, 0)) return null
+        if (dimAt(emulator, first, 0) || framed && (first == 0 || lines[first - 1] != lines[cursor + 1])) return null
         val line = lines[first]
         val text = line.drop(2)
         if (first != cursor) {
@@ -69,7 +76,9 @@ object ScreenReader {
         return if (hint && emulator.cursorCol == 2) "" else text
     }
 
-    private val codexFooter = Regex("""(?:Context \d+(?:\.\d+)?% (?:used|left).*|(?:← for agents · )?\? for shortcuts.*)""")
+    private val codexRule = Regex("─{3,}")
+    private val codexContext = Regex("""\bContext \d+(?:\.\d+)?% (?:used|left)\b""")
+    private val codexShortcuts = Regex("""(?:← for agents · )?\? for shortcuts.*""")
 
     private fun dimAt(emulator: TerminalEmulator, row: Int, index: Int): Boolean =
         TextStyle.decodeEffect(styleAt(emulator, row, index)) and TextStyle.CHARACTER_ATTRIBUTE_DIM != 0

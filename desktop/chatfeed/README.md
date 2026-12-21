@@ -58,6 +58,12 @@ or multiple plausible files show an unsupported reason until the mapping becomes
 Sessions running on another host need the feed on that host. Pi tree changes are visible once
 the session log contains a new entry on the selected branch.
 
+For recent Codex versions that restrict process inspection, use a Rex version that supports
+`block call … program_resume_records`. A new pane can show an empty chat until the first message
+starts the rollout; the composer still works. If the pane uses a custom `CODEX_HOME` that the
+feed cannot read from the process, set the same absolute `CODEX_HOME` in the feed service's
+environment. After updating an installed feed, restart `xer-chatfeed.service`.
+
 See [PROTOCOL.md](PROTOCOL.md) for the HTTP contract.
 
 ## Subscription usage

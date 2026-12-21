@@ -10,7 +10,7 @@ internal sealed interface ChatEvent {
     data class Item(val item: ChatItem) : ChatEvent
     data object OversizedItem : ChatEvent
     @Serializable data class Synced(val generation: Long, val seq: Long) : ChatEvent
-    @Serializable data class Unsupported(val reason: String) : ChatEvent
+    @Serializable data class Unsupported(val reason: String, val waiting: Boolean = false) : ChatEvent
 }
 
 private val chatJson = Json { ignoreUnknownKeys = true }
@@ -139,8 +139,9 @@ internal class ChatTimeline private constructor(
             is ChatEvent.Unsupported -> {
                 reset(generation)
                 seq = null
-                agent = null
-                status = ChatFeedStatus.Unsupported(event.reason)
+                agent = if (event.waiting) "codex" else null
+                status = if (event.waiting) ChatFeedStatus.WaitingForCodex(event.reason)
+                    else ChatFeedStatus.Unsupported(event.reason)
             }
         }
         return ChatTimeline(ChatFeedState(status, agent, generation, editedItems ?: items, synced), seq,

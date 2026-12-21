@@ -17,6 +17,23 @@ class ChatReducerTest {
     @Serializable
     private data class LegacyItem(val id: String, val role: String, val text: String, val seq: Long)
 
+    @Serializable
+    private data class LegacyUnsupported(val reason: String)
+
+    @Test fun `Codex can wait for its first rollout and then start streaming`() {
+        val before = ChatTimeline().reduce(listOf(ChatEvent.Hello("claude", 1), item("old", 1), ChatEvent.Synced(1, 1)))
+        val frame = """{"reason":"Send a message","waiting":true}"""
+        assertEquals(LegacyUnsupported("Send a message"), Json { ignoreUnknownKeys = true }.decodeFromString<LegacyUnsupported>(frame))
+        val waiting = before.reduce(ChatSseEvent("unsupported", frame).decode()!!)
+        assertEquals(ChatFeedStatus.WaitingForCodex("Send a message"), waiting.state.status)
+        assertEquals("codex", waiting.state.agent)
+        assertTrue(waiting.state.items.isEmpty())
+        assertNull(waiting.cursor)
+        val live = waiting.reduce(listOf(ChatEvent.Hello("codex", 2), item("new", 1), ChatEvent.Synced(2, 1)))
+        assertEquals(ChatFeedStatus.Live, live.state.status)
+        assertEquals(listOf("new"), live.state.items.map { it.id })
+    }
+
     @Test fun `old app ignores new image metadata while new app reads it`() {
         val frame = """{"id":"u","role":"user","text":"Two views","seq":1,"imageCount":2,"images":[
             {"id":"one","mediaType":"image/png","width":800,"height":600},

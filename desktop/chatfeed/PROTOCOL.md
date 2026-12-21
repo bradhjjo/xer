@@ -66,7 +66,7 @@ Response: `text/event-stream` (Server-Sent Events, UTF-8). Each event has an `ev
 | `reset` | `{"generation"}` | Drop every item you have: a new session (such as `/clear`) or a resume that can't continue from `since`. Items of the new generation follow. |
 | `item` | a chat item (below) | Add it, or replace the item with the same `id`. |
 | `synced` | `{"generation","seq"}` | The backlog has been sent; later items are live. |
-| `unsupported` | `{"reason"}` | No supported agent in the pane (or the pane is gone). The service keeps checking about every 2 s and sends `hello` when one appears. |
+| `unsupported` | `{"reason", "waiting"?}` | No matching transcript. If `waiting` is true, Codex is running but its transcript is not ready; the composer can still send the first message. The service keeps checking about every 2 s and sends `hello` when a session appears. |
 
 A comment line `: ping` is sent every 15 s so dead connections are noticed.
 

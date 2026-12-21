@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from .detail import utf8_prefix
 from .images import open_log, read_image
 from .parsers import Parser
-from .resolver import Resolver, Unsupported, run_json
+from .resolver import Resolver, Unsupported, WaitingForCodex, run_json
 from .usage import UsageCache, usage
 
 
@@ -115,6 +115,7 @@ class Pane:
         self.lock = Lock()
         self.checked = float("-inf")
         self.reason = None
+        self.waiting_for_codex = False
         self.session = None
         self.generation = None
         self.identity = None
@@ -185,8 +186,9 @@ class Pane:
             self.checked = now
             try:
                 session = self.resolver.resolve(self.pane)
-            except Unsupported as exc:
+            except (Unsupported, WaitingForCodex) as exc:
                 self.reason = str(exc)
+                self.waiting_for_codex = isinstance(exc, WaitingForCodex)
                 self.session = None
                 self.parser = None
                 self.history.clear()
@@ -196,6 +198,7 @@ class Pane:
             if session != self.session:
                 carried = self.switch_session(session)
             self.reason = None
+            self.waiting_for_codex = False
         if self.session is None:
             return
 
@@ -258,8 +261,11 @@ class Pane:
         with self.lock:
             self.refresh(time.monotonic())
             if self.session is None:
-                events = [] if self.reason == previous_reason else [("unsupported", {"reason": self.reason})]
-                return events, cursor, False, self.reason
+                notice = {"reason": self.reason}
+                if self.waiting_for_codex:
+                    notice["waiting"] = True
+                events = [] if notice == previous_reason else [("unsupported", notice)]
+                return events, cursor, False, notice
 
             events = []
             size = self.seq

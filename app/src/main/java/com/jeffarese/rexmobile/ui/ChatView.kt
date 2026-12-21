@@ -226,7 +226,9 @@ internal fun observeChatFeed(
         // or reset its scroll before the new subscription finishes its first sync.
         var waitingForInitialSync = initial?.synced == true
         opened.state.collect {
-            if (it.synced || it.status is ChatFeedStatus.Unsupported || it.status == ChatFeedStatus.NotConfigured) waitingForInitialSync = false
+            if (it.synced || it.status is ChatFeedStatus.Unsupported || it.status is ChatFeedStatus.WaitingForCodex ||
+                it.status == ChatFeedStatus.NotConfigured
+            ) waitingForInitialSync = false
             if (!waitingForInitialSync) snapshot = it
         }
     }
@@ -327,6 +329,7 @@ internal fun ChatView(
             ) {
                 when (val status = state.status) {
                     ChatFeedStatus.NotConfigured -> ChatExplanation("Chat isn’t configured for this host.", "Set up chat", onHostSettings.takeUnless { readOnly })
+                    is ChatFeedStatus.WaitingForCodex -> ChatExplanation(status.reason)
                     is ChatFeedStatus.Unsupported -> ChatExplanation(
                         status.reason.ifBlank { "No supported agent in this pane." }, "Terminal view", onTerminal.takeUnless { readOnly },
                     )
@@ -1374,7 +1377,7 @@ internal fun noteChatSupport(pane: PaneChatState?, status: ChatFeedStatus?, host
     if (pane == null) return
     when (status) {
         is ChatFeedStatus.Unsupported -> pane.unsupportedFor = host.chatFeedUrl to program
-        ChatFeedStatus.Live -> pane.unsupportedFor = null
+        ChatFeedStatus.Live, is ChatFeedStatus.WaitingForCodex -> pane.unsupportedFor = null
         else -> Unit
     }
 }

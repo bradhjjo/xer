@@ -1,5 +1,7 @@
 """Resolve Rex foreground processes to local, unambiguous session files."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 from datetime import datetime
 import json
@@ -15,15 +17,20 @@ class Unsupported(Exception):
     pass
 
 
+class WaitingForCodex(Exception):
+    """The foreground Codex is known, but its rollout is not available yet."""
+
+
 @dataclass(frozen=True)
 class Process:
     pid: int
-    cwd: Path
+    cwd: Path | None
     ticks: int
     started: float
     argv: tuple
     env: dict
-    executable: Path
+    executable: Path | None
+    env_readable: bool = True
 
     @property
     def agent(self):
@@ -87,13 +94,21 @@ class Proc:
         try:
             pairs = (root / "environ").read_bytes().split(b"\0")
         except PermissionError:
-            pairs = ()
-        env = dict(os.fsdecode(pair).split("=", 1) for pair in pairs if b"=" in pair)
-        cwd = Path(os.readlink(root / "cwd"))
-        executable = Path(os.readlink(root / "exe"))
+            pairs = None
+        env = dict(os.fsdecode(pair).split("=", 1) for pair in pairs or () if b"=" in pair)
+        try:
+            cwd = Path(os.readlink(root / "cwd"))
+            executable = Path(os.readlink(root / "exe"))
+        except PermissionError:
+            # Recent Codex builds restrict these links. Keep only the same-user process
+            # identity; use its Rex resume record rather than guessing a working directory.
+            if Path(argv[0]).name != "codex":
+                raise
+            cwd = executable = None
         if self.ticks(pid) != ticks:
             raise ProcessLookupError
-        return Process(pid, cwd, ticks, self.boot + ticks / self.hz, argv, env, executable)
+        return Process(pid, cwd, ticks, self.boot + ticks / self.hz, argv, env, executable,
+                       env_readable=pairs is not None)
 
     def children(self, pid):
         for task in (self.directory(pid) / "task").glob("*"):
@@ -197,7 +212,7 @@ class Resolver:
             process = self.proc.process(pid)
         except (OSError, ValueError, IndexError):
             raise Unsupported("Foreground process is unavailable on this host") from None
-        if foreground.get("cwd") and Path(foreground["cwd"]) != process.cwd:
+        if process.cwd is not None and foreground.get("cwd") and Path(foreground["cwd"]) != process.cwd:
             raise Unsupported("Rex foreground process changed")
 
         # Rex can identify a foreground tool; its agent may be an ancestor in this pane.
@@ -217,7 +232,7 @@ class Resolver:
             raise Unsupported("No supported agent in Rex pane")
 
         try:
-            result = getattr(self, agent.agent)(agent)
+            result = self.codex(agent, pane) if agent.agent == "codex" else getattr(self, agent.agent)(agent)
             if self.proc.ticks(agent.pid) != agent.ticks:
                 raise Unsupported("Agent process changed")
         except (OSError, ValueError, IndexError):
@@ -254,7 +269,33 @@ class Resolver:
             raise Unsupported("No Claude transcript matches the process start")
         return SessionFile("claude", path.stem, path)
 
-    def codex(self, process):
+    def codex_resume(self, process, pane):
+        try:
+            info = self.command([self.rex, "block", "call", "-s", pane, "-b", pane, "program_resume_records"])
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return False, None  # Older Rex versions don't expose resume records.
+        if not isinstance(info, dict) or not isinstance(rows := info.get("records"), list):
+            return False, None
+
+        def chosen():
+            for row in rows:
+                if not isinstance(row, dict) or row.get("program") != "codex" or row.get("chosen") is not True:
+                    continue
+                owner, command, cwd = row.get("owner"), row.get("command"), row.get("cwd")
+                if not isinstance(owner, dict) or owner.get("pid") != process.pid:
+                    continue
+                if epoch(row.get("reported_at")) + 1 < process.started:
+                    continue
+                if (not isinstance(command, list) or len(command) != 3
+                        or not isinstance(command[0], str) or Path(command[0]).name != "codex"
+                        or command[1] != "resume" or not safe_id(command[2])
+                        or not isinstance(cwd, str) or not Path(cwd).is_absolute()):
+                    continue
+                yield command[2], cwd
+
+        return True, unique(chosen(), "Codex", "Rex resume record")
+
+    def codex(self, process, pane):
         def read_rollout(path):
             record = head(path)
             meta = record.get("payload")
@@ -263,6 +304,9 @@ class Resolver:
                 if safe_id(session):
                     return SessionFile("codex", session, path), meta
             return None, {}
+
+        if process.option("--remote") is not None:
+            raise Unsupported("Remote Codex has no local rollout")
 
         fds = {path for child in self.tree(process.pid)
                for path in self.proc.fds(child.pid)
@@ -273,13 +317,34 @@ class Resolver:
             if session is None:
                 raise Unsupported("Open Codex rollout has no session metadata yet")
             return session
-        if process.option("--remote") is not None:
-            raise Unsupported("Remote Codex has no local rollout")
-        base = process.directory(process.env.get("CODEX_HOME") or process.home / ".codex")
+        has_resume_records, resume = self.codex_resume(process, pane)
+        configured_home = (process.env if process.env_readable else os.environ).get("CODEX_HOME")
+        home = Path(configured_home or process.home / ".codex").expanduser()
+        if not home.is_absolute():
+            if process.cwd is None:
+                raise Unsupported("Chat feed needs an absolute CODEX_HOME")
+            home = process.directory(home)
+        if resume is not None:
+            ident, cwd = resume
+            # The Rex command is metadata, never executed. Verify the log header against it.
+            def exact_rollouts():
+                for path in (home / "sessions").rglob(f"rollout-*-{ident}.jsonl"):
+                    session, meta = read_rollout(path)
+                    if session is not None and session.session == ident and meta.get("cwd") == cwd:
+                        yield session
+
+            session = unique(exact_rollouts(), "Codex", "session file")
+            if session is None:
+                raise WaitingForCodex("Waiting for the Codex transcript. Check CODEX_HOME if chat stays empty.")
+            return session
+        if process.cwd is None:
+            if has_resume_records:
+                raise WaitingForCodex("Send a message to start the Codex transcript.")
+            raise Unsupported("This Codex version needs Rex resume records to find its transcript")
         cwd = process.directory(process.option("--cd", "-C") or process.cwd)
 
         def fallbacks():
-            for path in (base / "sessions").rglob("rollout-*.jsonl"):
+            for path in (home / "sessions").rglob("rollout-*.jsonl"):
                 if mtime(path) < process.started:
                     continue
                 session, meta = read_rollout(path)
@@ -289,6 +354,8 @@ class Resolver:
 
         session = unique(fallbacks(), "Codex")
         if session is None:
+            if has_resume_records:
+                raise WaitingForCodex("Send a message to start the Codex transcript.")
             raise Unsupported("No Codex rollout matches the working directory and process start")
         return session
 

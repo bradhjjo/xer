@@ -1,13 +1,16 @@
 from dataclasses import replace
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from chatfeed.resolver import Process, Resolver, SessionFile, Unsupported
+from chatfeed.resolver import Process, Resolver, SessionFile, Unsupported, WaitingForCodex
 
 
 class FakeProc:
@@ -40,6 +43,7 @@ class ResolverTest(unittest.TestCase):
         self.cwd.mkdir()
         self.shell = self.process(1, "bash")
         self.registry = []
+        self.resume_records = None
         self.proc = FakeProc(self.shell)
         self.resolver = Resolver("/test/rex", self.proc, self.command)
         self.pane = "block:example"
@@ -50,7 +54,12 @@ class ResolverTest(unittest.TestCase):
 
     def command(self, args, env=None):
         if args[0] == "/test/rex":
-            self.assertEqual(args, ["/test/rex", "block", "call", "-s", self.pane, "-b", self.pane, "process"])
+            self.assertEqual(args[:-1], ["/test/rex", "block", "call", "-s", self.pane, "-b", self.pane])
+            if args[-1] == "program_resume_records":
+                if self.resume_records is None:
+                    raise subprocess.CalledProcessError(1, args)
+                return {"records": self.resume_records}
+            self.assertEqual(args[-1], "process")
             return {"foreground": {"pid": 1, "cwd": str(self.cwd)}}
         self.assertEqual(args[-2:], ["agents", "--json"])
         return self.registry
@@ -115,10 +124,34 @@ class ResolverTest(unittest.TestCase):
         self.rollout("wrong-dir", self.home)
         self.rollout("too-old", stamp="1970-01-01T00:00:00Z")
         path = self.rollout("match")
-        self.assertEqual(self.resolver.resolve(self.pane).path, path)
+        with patch.dict(os.environ, {"CODEX_HOME": str(self.home / "service-account")}):
+            self.assertEqual(self.resolver.resolve(self.pane).path, path)
         self.rollout("duplicate")
         with self.assertRaisesRegex(Unsupported, "Ambiguous Codex session file"):
             self.resolver.resolve(self.pane)
+
+    def test_restricted_codex_waits_for_its_own_exact_resume_record(self):
+        agent = self.launch("/bin/codex")
+        self.proc.processes[agent.pid] = replace(agent, cwd=None, executable=None)
+        record = dict(program="codex", chosen=True, owner={"pid": agent.pid}, cwd=str(self.cwd),
+                      command=["/bin/codex", "resume", "session-1"], reported_at="2026-01-01T00:00:00Z")
+        self.resume_records = [{**record, "owner": {"pid": 9}},
+                               {**record, "reported_at": "1970-01-01T00:00:00Z"},
+                               {**record, "reported_at": {"invalid": True}}]
+        with self.assertRaisesRegex(WaitingForCodex, "Send a message"):
+            self.resolver.resolve(self.pane)
+        self.resume_records.append(record)
+        directory = ".codex/sessions/2026/01/01"
+        self.file(f"{directory}/rollout-two-session-1.jsonl", {
+            "type": "session_meta", "payload": {"id": "other", "cwd": str(self.cwd)},
+        })
+        with self.assertRaisesRegex(WaitingForCodex, "Waiting for the Codex transcript"):
+            self.resolver.resolve(self.pane)
+        path = self.file(f"{directory}/rollout-one-session-1.jsonl", {
+            "type": "session_meta", "payload": {"id": "session-1", "cwd": str(self.cwd),
+                                               "timestamp": "1970-01-01T00:00:00Z"},
+        })
+        self.assertEqual(self.resolver.resolve(self.pane), SessionFile("codex", "session-1", path))
 
     def test_pi_argv_precedes_environment_and_rejects_ambiguity(self):
         agent = self.launch("node", "/usr/lib/pi.js", "--session-dir", "picked",
