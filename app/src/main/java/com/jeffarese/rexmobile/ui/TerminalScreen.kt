@@ -304,7 +304,6 @@ internal fun TerminalScreen(
             }
             model.visibleTerminal = terminal
             terminal.host.markSeen(terminal.blockId)
-            win?.let { model.viewedOnHome(conn, sid, it.windowId, terminal.blockId) }
         }
         onDispose {
             if (active && terminal != null) {

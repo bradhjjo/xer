@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -34,7 +33,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jeffarese.rexmobile.model.BlockMeta
-import com.jeffarese.rexmobile.model.HOME_RECENT_LIMIT
 import com.jeffarese.rexmobile.model.HostConfig
 import com.jeffarese.rexmobile.model.HostState
 import com.jeffarese.rexmobile.model.HomePane
@@ -90,14 +88,13 @@ internal data class HomeWorkRow(
     val program: String,
 )
 
-internal data class HomeWork(val favorites: List<HomeWorkRow>, val recent: List<HomeWorkRow>)
-
-internal fun homeWork(
+/** The pinned tabs that can be opened now. */
+internal fun homeFavorites(
     shortcuts: HomeShortcutState,
     hosts: List<Pair<HostConfig, HostState>>,
     addresses: Map<String, String>,
     matches: (WindowView, Map<String, BlockMeta>) -> Boolean,
-): HomeWork {
+): List<HomeWorkRow> {
     val byId = hosts.associateBy { it.first.id }
     fun resolve(pane: HomePane): HomeWorkRow? {
         val (cfg, state) = byId[pane.tab.hostId] ?: return null
@@ -109,33 +106,26 @@ internal fun homeWork(
         val source = listOfNotNull(cfg.label, session?.takeUnless { it.isBlank() || it.equals(title, true) }).joinToString(" · ")
         return HomeWorkRow(pane, title, source, addresses[cfg.id], programOf(block))
     }
-    val favorites = shortcuts.favorites.mapNotNull(::resolve)
-    // Keep one shortcut per tab; if a pinned pane is unavailable, the pin should not hide an exact, live recent.
-    val pinned = favorites.mapTo(HashSet()) { it.pane.tab }
-    val recent = shortcuts.recent.asSequence().filterNot { it.tab in pinned }.mapNotNull(::resolve).take(HOME_RECENT_LIMIT).toList()
-    return HomeWork(favorites, recent)
+    return shortcuts.favorites.mapNotNull(::resolve)
 }
 
 private const val COLLAPSED_FAVORITES = 3
 
 @Composable
-internal fun HomeWorkSection(work: HomeWork, onOpen: (HomePane) -> Unit, onUnpin: (HomeTab) -> Unit) {
+internal fun HomeFavorites(favorites: List<HomeWorkRow>, onOpen: (HomePane) -> Unit, onUnpin: (HomeTab) -> Unit) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     Column {
-        if (work.favorites.isNotEmpty()) {
-            WorkGroup("Favorites", if (expanded) work.favorites else work.favorites.take(COLLAPSED_FAVORITES), onOpen, onUnpin)
-            if (work.favorites.size > COLLAPSED_FAVORITES) {
-                TextButton(onClick = { expanded = !expanded }, modifier = Modifier.padding(start = 12.dp)) {
-                    Text(if (expanded) "Show fewer favorites" else "Show all favorites (${work.favorites.size})", color = Rex.accent)
-                }
+        WorkGroup("Favorites", if (expanded) favorites else favorites.take(COLLAPSED_FAVORITES), onOpen, onUnpin)
+        if (favorites.size > COLLAPSED_FAVORITES) {
+            TextButton(onClick = { expanded = !expanded }, modifier = Modifier.padding(start = 12.dp)) {
+                Text(if (expanded) "Show fewer favorites" else "Show all favorites (${favorites.size})", color = Rex.accent)
             }
         }
-        if (work.recent.isNotEmpty()) WorkGroup("Recently opened", work.recent, onOpen)
     }
 }
 
 @Composable
-private fun WorkGroup(title: String, rows: List<HomeWorkRow>, onOpen: (HomePane) -> Unit, onUnpin: ((HomeTab) -> Unit)? = null) {
+private fun WorkGroup(title: String, rows: List<HomeWorkRow>, onOpen: (HomePane) -> Unit, onUnpin: (HomeTab) -> Unit) {
     Text(title, Modifier.padding(start = 20.dp, top = 10.dp, bottom = 4.dp).semantics { heading() },
         color = Rex.textDim, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Rex.surface)) {
@@ -154,12 +144,9 @@ private fun WorkGroup(title: String, rows: List<HomeWorkRow>, onOpen: (HomePane)
                             Text(row.source, color = Rex.textDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             row.address?.let { Text(it, color = Rex.textDim, fontSize = 12.sp) }
                         }
-                        if (onUnpin == null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(20.dp), tint = Rex.textFaint)
                     }
-                    if (onUnpin != null) {
-                        IconButton(onClick = { onUnpin(row.pane.tab) }) {
-                            Icon(Icons.Filled.PushPin, "Unpin ${row.title}", Modifier.size(18.dp), tint = Rex.accent)
-                        }
+                    IconButton(onClick = { onUnpin(row.pane.tab) }) {
+                        Icon(Icons.Filled.PushPin, "Unpin ${row.title}", Modifier.size(18.dp), tint = Rex.accent)
                     }
                 }
             }

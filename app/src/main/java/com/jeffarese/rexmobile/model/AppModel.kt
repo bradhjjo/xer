@@ -101,16 +101,6 @@ class AppModel(
 
     internal val homeShortcuts = HomeShortcuts(prefs)
 
-    /** Record the terminal actually attached to the active viewport, not a requested or prewarmed pane. */
-    internal fun viewedOnHome(conn: HostConnection, sessionId: String, windowId: String, blockId: String) {
-        val pane = HomePane(HomeTab(conn.id, sessionId, windowId), blockId)
-        synchronized(homeShortcuts) {
-            if (connection(conn.id) === conn && pane.windowIn(conn.state.value)?.hasHomePane(blockId) == true) {
-                homeShortcuts.viewed(pane)
-            }
-        }
-    }
-
     internal fun pinOnHome(conn: HostConnection, pane: HomePane) {
         synchronized(homeShortcuts) {
             if (connection(conn.id) === conn && pane.liveWindow(conn.state.value) != null) homeShortcuts.pin(pane)

@@ -1,6 +1,7 @@
 package com.jeffarese.rexmobile.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -8,6 +9,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,6 +34,8 @@ import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -41,8 +45,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,6 +67,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -74,6 +77,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -229,8 +233,8 @@ fun HomeScreen(
     val board = remember(snapshots, stale, addresses) {
         agentBoard(snapshots.filter { it.first.id !in stale }, addresses)
     }
-    val work = remember(snapshots, shortcuts, addresses, query, watchOnly) {
-        homeWork(shortcuts, snapshots, addresses) { window, metas -> homeTabMatches(window, metas, query, watchOnly) }
+    val favorites = remember(snapshots, shortcuts, addresses, query, watchOnly) {
+        homeFavorites(shortcuts, snapshots, addresses) { window, metas -> homeTabMatches(window, metas, query, watchOnly) }
     }
 
     fun openWork(pane: HomePane) {
@@ -306,10 +310,10 @@ fun HomeScreen(
                     }
                     item("board-end") { Spacer(Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade()).height(6.dp)) }
                 }
-                if (work.favorites.isNotEmpty() || work.recent.isNotEmpty()) {
+                if (favorites.isNotEmpty()) {
                     item("home-work") {
                         Box(Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade())) {
-                            HomeWorkSection(work, ::openWork, model.homeShortcuts::unpin)
+                            HomeFavorites(favorites, ::openWork, model.homeShortcuts::unpin)
                         }
                     }
                 }
@@ -360,7 +364,7 @@ fun HomeScreen(
                                 ) { tabs ->
                                     if (tabs.windows.isEmpty()) EmptySession(tabs.loaded)
                                     else WindowGroup(model, feedback, conn, s.sessionId, tabs.windows, state.blocks,
-                                        live = !isStale, canPin = state.status == ConnStatus.ONLINE, pinned = pinned, onOpen = onOpen)
+                                        live = !isStale, canPin = state.status == ConnStatus.ONLINE, pinned = pinned, now = now, onOpen = onOpen)
                                 }
                             }
                         }
@@ -386,7 +390,7 @@ fun HomeScreen(
             hasUnseen = board.isNotEmpty() || hosts.any { (_, state) -> state.blocks.values.any { it.unseen } },
             updatePending = updatePending(model.updater),
             onSettings = onSettings,
-            onWatch = { setWatchOnly(!watchOnly) },
+            onWatch = ::setWatchOnly,
             onSearch = {
                 searching = !searching
                 if (searching) {
@@ -560,7 +564,7 @@ private fun BottomBar(
     hasUnseen: Boolean,
     updatePending: Boolean,
     onSettings: () -> Unit,
-    onWatch: () -> Unit,
+    onWatch: (Boolean) -> Unit,
     onSearch: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -573,23 +577,30 @@ private fun BottomBar(
             IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, "Settings", tint = Rex.text) }
             if (updatePending) Box(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 9.dp).size(8.dp).background(Rex.accent, CircleShape))
         }
-        Spacer(Modifier.weight(1f))
-        Box(Modifier.floatingControl().padding(horizontal = 4.dp)) {
+        Box(Modifier.weight(1f).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+            Row(Modifier.floatingControl().selectableGroup()) {
+                FilterSegment("All", selected = !watchOnly) { onWatch(false) }
+                FilterSegment("Agents", selected = watchOnly, unseen = hasUnseen) { onWatch(true) }
+            }
+        }
+        Box(Modifier.floatingControl()) {
             IconButton(onClick = onSearch) {
                 Icon(if (searching) Icons.Outlined.Close else Icons.Outlined.Search, "Search", tint = if (searching) Rex.accent else Rex.text)
             }
         }
-        Spacer(Modifier.width(10.dp))
-        Box(Modifier.floatingControl()) {
-            IconButton(onClick = onWatch) {
-                Icon(
-                    if (watchOnly) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                    if (watchOnly) "Show all tabs" else "Show agents only",
-                    tint = if (watchOnly) Rex.accent else Rex.text,
-                )
-            }
-            if (hasUnseen) Box(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 9.dp).size(8.dp).background(Rex.unseen, CircleShape))
+    }
+}
+
+/** One side of the bottom bar's filter, a finger tall; [unseen] marks it with a dot. */
+@Composable
+private fun FilterSegment(label: String, selected: Boolean, unseen: Boolean = false, onClick: () -> Unit) {
+    val fill by animateColorAsState(if (selected) Rex.divider else Color.Transparent, Motion.fade(), label = "filter fill")
+    val color by animateColorAsState(if (selected) Rex.text else Rex.textDim, Motion.fade(), label = "filter text")
+    Box(Modifier.height(48.dp).clip(CircleShape).selectable(selected, role = Role.RadioButton, onClick = onClick)) {
+        Box(Modifier.fillMaxHeight().padding(4.dp).clip(CircleShape).background(fill).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+            Text(label, color = color, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)
         }
+        if (unseen) Box(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 10.dp).size(8.dp).background(Rex.unseen, CircleShape))
     }
 }
 

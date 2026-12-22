@@ -25,11 +25,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -50,7 +47,6 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -328,7 +324,7 @@ private fun Subtasks(meta: BlockMeta, top: ProgramStatus?, title: String) {
     }
 }
 
-private fun statusColor(state: String) = when (state) {
+internal fun statusColor(state: String) = when (state) {
     "blocked" -> Rex.blocked
     "error" -> Rex.error
     "done" -> Rex.done
@@ -406,23 +402,6 @@ internal fun <T> AnimatedHomeRows(
                 if (i < current.size) next += placeable.height
             }
         }
-    }
-}
-
-@Composable
-fun StatusBadge(status: ProgramStatus?, unseen: Boolean) {
-    when (status?.state) {
-        "working" -> WorkingDots(Modifier.padding(end = 6.dp))
-        "blocked" -> Box(
-            Modifier.padding(end = 6.dp).clip(RoundedCornerShape(50)).background(Rex.blocked.copy(alpha = 0.16f)).padding(horizontal = 8.dp, vertical = 3.dp),
-        ) { Text("Needs you", color = Rex.blocked, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
-        "done" -> Icon(Icons.Outlined.Check, "Done", tint = Rex.done, modifier = Modifier.padding(end = 6.dp).size(18.dp))
-        "error" -> Box(
-            Modifier.padding(end = 6.dp).size(18.dp).clip(CircleShape).background(Rex.error.copy(alpha = 0.2f))
-                .clearAndSetSemantics { contentDescription = "Failed" },
-            contentAlignment = Alignment.Center,
-        ) { Text("!", color = Rex.error, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
-        else -> if (unseen) Box(Modifier.padding(end = 6.dp).size(8.dp).clip(CircleShape).background(Rex.unseen))
     }
 }
 

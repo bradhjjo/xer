@@ -23,13 +23,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.MoreHoriz
-import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -50,7 +47,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -155,6 +151,7 @@ internal fun WindowGroup(
     live: Boolean,
     canPin: Boolean,
     pinned: Set<HomeTab>,
+    now: Long,
     onOpen: (Target) -> Unit,
 ) {
     if (windows.isEmpty()) return
@@ -196,35 +193,23 @@ internal fun WindowGroup(
                     window?.let(::shownBlock)?.let { bid -> model.pinOnHome(conn, HomePane(tab, bid)) }
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) {
-                    HomeWindowRow(
-                        w, metas, live = live && active, closing = isClosing, showArrow = !canToggle,
-                        modifier = Modifier.testTag("window:${w.windowId}").combinedClickable(
-                            enabled = active && !isClosing,
-                            onClick = { onOpen(Target(conn.id, sessionId, w.windowId, null)) },
-                            onLongClickLabel = "Tab menu",
-                            onLongClick = { menu = true },
-                        ),
-                    )
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        if (canToggle) DropdownMenuItem(text = { Text(pinLabel) }, onClick = { menu = false; togglePin() })
-                        DropdownMenuItem(text = { Text("Rename tab") }, onClick = { menu = false; tabToRename = w })
-                        DropdownMenuItem(text = { Text("Close tab", color = Rex.error) }, onClick = { menu = false; confirmClose = w })
-                    }
-                }
-                if (canToggle) {
-                    val title = windowTitle(w, representativeBlock(w, metas)?.let { metas[it] })
-                    IconButton(onClick = ::togglePin) {
-                        Icon(
-                            if (isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
-                            "${if (isPinned) "Unpin" else "Pin"} $title",
-                            Modifier.size(18.dp), tint = if (isPinned) Rex.accent else Rex.textDim,
-                        )
-                    }
+            Box {
+                HomeWindowRow(
+                    w, metas, live = live && active, closing = isClosing, now = now,
+                    modifier = Modifier.testTag("window:${w.windowId}").combinedClickable(
+                        enabled = active && !isClosing,
+                        onClick = { onOpen(Target(conn.id, sessionId, w.windowId, null)) },
+                        onLongClickLabel = "Tab menu",
+                        onLongClick = { menu = true },
+                    ),
+                )
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    if (canToggle) DropdownMenuItem(text = { Text(pinLabel) }, onClick = { menu = false; togglePin() })
+                    DropdownMenuItem(text = { Text("Rename tab") }, onClick = { menu = false; tabToRename = w })
+                    DropdownMenuItem(text = { Text("Close tab", color = Rex.error) }, onClick = { menu = false; confirmClose = w })
                 }
             }
-            if (!last) HorizontalDivider(color = Rex.divider, thickness = 0.5.dp, modifier = Modifier.padding(start = 52.dp))
+            if (!last) HorizontalDivider(color = Rex.divider, thickness = 0.5.dp, modifier = Modifier.padding(start = 56.dp))
         }
     }
     tabToRename?.let { w ->
@@ -244,30 +229,41 @@ internal fun WindowGroup(
  * working ones, then the rest, and finished ones last. Any pane counts; work isn't claimed on an offline host.
  * The sort is stable, so tabs in the same state keep the host's order.
  */
-internal fun tabOrder(w: WindowView, metas: Map<String, BlockMeta>, live: Boolean): Int {
-    val highest = w.blocks.asSequence()
-        .flatMap { metas[it.blockId]?.statuses.orEmpty() }
-        .map { it.state }
-        .filter { live || it != "working" }
-        .maxByOrNull(::statusRank)
-    return when (highest) {
+internal fun tabOrder(w: WindowView, metas: Map<String, BlockMeta>, live: Boolean): Int =
+    when (tabStatus(w, metas, live)?.second?.state) {
         "blocked" -> 0
         "error" -> 1
         "working" -> 2
         "done" -> 4
         else -> 3
     }
+
+/** The status a tab shows, the most urgent of its panes', with the pane it's from; null if none has anything to say. */
+internal fun tabStatus(w: WindowView, metas: Map<String, BlockMeta>, live: Boolean): Pair<BlockMeta, ProgramStatus>? =
+    w.blocks.asSequence()
+        .mapNotNull { metas[it.blockId] }
+        .flatMap { meta -> meta.statuses.asSequence().map { meta to it } }
+        .filter { (_, s) -> statusRank(s.state) > 0 && (live || s.state != "working") }
+        .maxByOrNull { (_, s) -> statusRank(s.state) }
+
+/** What a tab's second line says after its state: what the agent last said, or else the folder, unless that's the title. */
+internal fun tabDetail(shown: Pair<BlockMeta, ProgramStatus>?, title: String, path: String?): String? {
+    val said = shown?.let { (meta, status) ->
+        if (status == meta.status) agentDetail(meta, title) else status.msg?.takeIf { it.isNotBlank() }
+    }
+    return (said ?: path)?.takeUnless { it.equals(title, ignoreCase = true) }
 }
 
-/** One tab. [live] is false while its host is unreachable, when a working agent may well have stopped. */
+/** One tab: its name, then its state, what it last said and when. [live] is false while its host is unreachable, when a working agent may well have stopped. */
 @Composable
 private fun HomeWindowRow(
-    w: WindowView, metas: Map<String, BlockMeta>, live: Boolean, closing: Boolean, showArrow: Boolean, modifier: Modifier = Modifier,
+    w: WindowView, metas: Map<String, BlockMeta>, live: Boolean, closing: Boolean, now: Long, modifier: Modifier = Modifier,
 ) {
     val bid = representativeBlock(w, metas)
     val meta = bid?.let { metas[it] }
     val title = windowTitle(w, meta)
-    val path = prettyPath(meta?.pwd)
+    val shown = tabStatus(w, metas, live)
+    val detail = tabDetail(shown, title, prettyPath(meta?.pwd))
     // A split tab can have work and a result in different panes. Don't claim work on an offline host.
     var unseen = false
     var work: ProgramStatus? = null
@@ -287,7 +283,7 @@ private fun HomeWindowRow(
     val status = result ?: meta?.status?.takeIf { it.state == "blocked" }
     val rowAlpha by animateFloatAsState(if (closing) 0.5f else 1f, Motion.fade(), label = "closing-alpha")
     Row(
-        modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 14.dp, end = 12.dp, top = 6.dp, bottom = 6.dp)
+        modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 10.dp)
             .graphicsLayer { alpha = rowAlpha }
             .semantics {
                 val state = if (working != null && status != null) "Working, ${tabState(status, unseen)}"
@@ -297,8 +293,8 @@ private fun HomeWindowRow(
             },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box {
-            ProgramIcon(programOf(meta), size = 26.dp)
+        Box(Modifier.align(Alignment.Top).padding(top = 4.dp)) {
+            ProgramIcon(programOf(meta), size = 30.dp)
             if (unseen) {
                 Box(
                     Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-3).dp).size(10.dp)
@@ -307,30 +303,37 @@ private fun HomeWindowRow(
             }
         }
         Spacer(Modifier.width(12.dp))
-        val stacked = LocalDensity.current.fontScale >= 1.5f
-        if (stacked) {
-            Column(Modifier.weight(1f)) {
-                WindowTitle(title, meta?.exited == true)
-                if (path != null) WindowPath(path)
-            }
-        } else {
-            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                WindowTitle(title, meta?.exited == true, Modifier.weight(1f, fill = false))
-                if (path != null) {
-                    Spacer(Modifier.width(6.dp))
-                    WindowPath(path, Modifier.weight(1f, fill = false))
+        Column(Modifier.weight(1f)) {
+            WindowTitle(title, meta?.exited == true)
+            if (shown != null || detail != null) {
+                Row {
+                    if (shown != null) {
+                        // The row's state description says this, with "new" when it is.
+                        Text(
+                            tabState(shown.second, unseen = false).orEmpty(), color = statusColor(shown.second.state),
+                            fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+                            modifier = Modifier.alignByBaseline().clearAndSetSemantics {},
+                        )
+                        if (detail != null) Spacer(Modifier.width(7.dp))
+                    }
+                    if (detail != null) {
+                        Text(detail, Modifier.alignByBaseline(), color = Rex.textDim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
         }
-        Spacer(Modifier.width(8.dp))
         if (closing) {
-            CircularProgressIndicator(Modifier.padding(end = 6.dp).size(14.dp), strokeWidth = 1.5.dp, color = Rex.textDim)
+            CircularProgressIndicator(Modifier.padding(start = 10.dp).size(14.dp), strokeWidth = 1.5.dp, color = Rex.textDim)
         } else {
-            if (result != null) {
-                Box(Modifier.clearAndSetSemantics {}) { StatusBadge(result, false) }
+            since(shown?.second?.updatedAt, now)?.let { ago ->
+                val spoken = spokenSince(shown?.second?.updatedAt, now).orEmpty()
+                Text(
+                    ago, color = Rex.textFaint, fontSize = 13.sp, maxLines = 1,
+                    modifier = Modifier.align(Alignment.Top).padding(start = 10.dp, top = 2.dp)
+                        .clearAndSetSemantics { contentDescription = spoken },
+                )
             }
         }
-        if (showArrow) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Rex.textFaint, modifier = Modifier.size(20.dp))
     }
 }
 
@@ -340,13 +343,8 @@ private fun WindowTitle(title: String, exited: Boolean, modifier: Modifier = Mod
         title, modifier, contentKey = ::titleAnimationKey,
         transitionSpec = { Motion.crossFade() }, label = "tab title",
     ) { name ->
-        TitleText(name, color = if (exited) Rex.textDim else Rex.text, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        TitleText(name, color = if (exited) Rex.textDim else Rex.text, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
-}
-
-@Composable
-private fun WindowPath(path: String, modifier: Modifier = Modifier) {
-    Text(path, color = Rex.textFaint, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
 }
 
 /** What a screen reader says of a tab after its name: "Working", "Needs you", "Failed" or "Done", and "new" if unseen. */

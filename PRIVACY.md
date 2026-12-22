@@ -80,8 +80,8 @@ uninstall xer. The optional model and any partially downloaded files stay in pri
 storage. You can remove them in Settings → Read aloud. The accepted model license revision is saved
 locally in Settings.
 
-For Home shortcuts, xer saves the host, session, tab and pane IDs of your favorites and up to
-12 recently opened tabs in private preferences. Titles and working directories come from the
+For Home shortcuts, xer saves the host, session, tab and pane IDs of your favorites in private
+preferences. Titles and working directories come from the
 connected server. Unpinning removes a favorite. Removing a host clears its Home shortcuts.
 
 Chat history from the feed, unsent chat drafts, downloaded chat images (including cached

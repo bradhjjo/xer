@@ -2,6 +2,7 @@ package com.jeffarese.rexmobile
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasScrollToKeyAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -33,15 +34,15 @@ class HomeStateTest {
 
     @Test
     fun agentsOnlyFilterSurvivesNavigation() {
-        rule.onNodeWithContentDescription("Show agents only").performClick()
-        rule.onNodeWithContentDescription("Show all tabs").assertExists()
+        rule.onNodeWithText("Agents").performClick()
+        rule.onNodeWithText("Agents").assertIsSelected()
 
         rule.onNodeWithContentDescription("Settings").performClick()
         rule.waitForIdle()
         rule.onNodeWithContentDescription("Back").performClick()
         rule.waitForIdle()
 
-        rule.onNodeWithContentDescription("Show all tabs").assertExists()
+        rule.onNodeWithText("Agents").assertIsSelected()
         val prefs = rule.activity.getSharedPreferences("ui", Context.MODE_PRIVATE)
         assertTrue(prefs.getBoolean("watch_only", false))
     }
@@ -91,7 +92,7 @@ class HomeStateTest {
         rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
         rule.waitForIdle()
         rule.onNodeWithText("Settings").assertDoesNotExist()
-        rule.onNodeWithContentDescription("Show agents only").assertExists()
+        rule.onNodeWithText("Agents").assertExists()
     }
 
     @Test

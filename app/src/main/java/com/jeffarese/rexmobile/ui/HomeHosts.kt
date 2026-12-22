@@ -19,7 +19,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -27,7 +26,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -97,10 +95,8 @@ internal fun HostHeader(
     var newSession by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.DesktopWindows, null, tint = Rex.textDim, modifier = Modifier.size(22.dp))
-            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(config.label, style = MaterialTheme.typography.titleMedium, color = Rex.text,
+                Text(config.label, color = Rex.text, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 address?.let { Text(it, color = Rex.textDim, fontSize = 12.sp) }
             }
@@ -127,7 +123,7 @@ internal fun HostHeader(
 /** Under an unreachable host's name: that its sessions below are as last seen, and why. */
 @Composable
 private fun StaleLine(conn: HostConnection, config: HostConfig, state: HostState, onEditHost: (String) -> Unit) {
-    Column(Modifier.padding(start = 34.dp, end = 12.dp, bottom = 2.dp)) {
+    Column(Modifier.padding(end = 12.dp, bottom = 2.dp)) {
         AnimatedContent(
             state, contentKey = { Triple(it.status == ConnStatus.IDLE, it.error != null, it.invalidAddress) },
             transitionSpec = { Motion.crossFade() }, label = "stale host detail",

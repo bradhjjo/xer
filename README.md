@@ -74,20 +74,20 @@ sign-ins from Codex, Pi, and OMP, plus Antigravity quota status from local logs.
 
 A phone is a poor place to type into a terminal and a good place to keep an eye on work. Home
 puts agents that need you first: permission requests, questions, passwords, and unhandled bells or
-notifications. Pin a tab with the pin beside its name or from its long-press menu. **Favorites**
-and up to three **Recently opened** tabs appear below **Needs you**. These shortcuts open the
-specific pane on its own server and appear only when that pane is available. Search and the
-agents-only filter apply to both groups.
+notifications. Pin a tab from its long-press menu and it appears in **Favorites**, below **Needs
+you**. A favorite opens the specific pane on its own server and appears only when that pane is
+available. Search and the agents-only filter apply to it too.
 
-Each host lists its sessions and each session groups its tabs. Tabs show
-animated dots while an agent works, a check for a finished agent, and an exclamation mark for a failure.
+Each host lists its sessions and each session groups its tabs. Under its
+name, a tab says whether its agent is working, done, failed or needs you, what it last said, and how
+long ago.
 Tap the session chevron to fold its tabs; long-press it or a tab to rename or close it.
 
 Tapping a card opens its exact pane. When Claude Code asks for permission or asks a
 question, its card offers the answers its notification would, three at most, so one tap answers
 it from Home.
-The floating search button finds tabs by name, program or folder, and the eye switches between all
-tabs and agent tabs only.
+The floating search button finds tabs by name, program or folder, and **All** and **Agents** switch between
+all tabs and agent tabs only.
 
 The board follows the [OSC 7501 program status protocol](https://www.superlogical.com/rex/docs/build/program-status)
 rather than guessing from the screen:

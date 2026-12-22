@@ -36,13 +36,9 @@ internal fun WindowView.hasHomePane(blockId: String): Boolean = layers.orEmpty()
     layer.blocks.orEmpty().any { it.blockId == blockId && it.isTerminal }
 }
 
-internal const val HOME_RECENT_LIMIT = 3
-private const val RECENT_HISTORY_LIMIT = 12
-
 @Serializable
 internal data class HomeShortcutState(
     val favorites: List<HomePane> = emptyList(),
-    val recent: List<HomePane> = emptyList(),
 )
 
 internal class HomeShortcuts(private val prefs: SharedPreferences) {
@@ -58,20 +54,8 @@ internal class HomeShortcuts(private val prefs: SharedPreferences) {
 
     fun unpin(tab: HomeTab) = update { old -> old.copy(favorites = old.favorites.filterNot { it.tab == tab }) }
 
-    fun viewed(pane: HomePane) = update { old ->
-        if (old.recent.firstOrNull() == pane) old
-        else old.copy(recent = buildList {
-            add(pane)
-            for (previous in old.recent) {
-                if (size == RECENT_HISTORY_LIMIT) break
-                if (previous.tab != pane.tab) add(previous)
-            }
-        })
-    }
-
     fun forgetHosts(ids: Set<String>) = update { old ->
-        old.copy(favorites = old.favorites.filterNot { it.tab.hostId in ids },
-            recent = old.recent.filterNot { it.tab.hostId in ids })
+        old.copy(favorites = old.favorites.filterNot { it.tab.hostId in ids })
     }
 
     @Synchronized

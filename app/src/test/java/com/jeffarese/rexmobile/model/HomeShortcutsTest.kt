@@ -26,35 +26,25 @@ class HomeShortcutsTest {
     private val right = left.copy(tab = left.tab.copy(hostId = "right"))
 
     @Test
-    fun pinsPersistIndependentlyOfCollidingRemoteIdsAndRecentFocus() {
+    fun pinsPersistIndependentlyOfCollidingRemoteIds() {
         val store = HomeShortcuts(prefs)
-        val secondPane = left.copy(blockId = "b2")
         store.pin(left)
         store.pin(right)
-        store.viewed(left)
-        store.viewed(right)
-        store.viewed(secondPane)
 
         val reloaded = HomeShortcuts(prefs)
         assertEquals(listOf(left, right), reloaded.state.value.favorites)
-        assertEquals(listOf(secondPane.target(), right.target()), reloaded.state.value.recent.map { it.target() })
         reloaded.unpin(left.tab)
         assertEquals(listOf(right), HomeShortcuts(prefs).state.value.favorites)
         reloaded.forgetHosts(setOf("right"))
-        assertEquals(HomeShortcutState(recent = listOf(secondPane)), HomeShortcuts(prefs).state.value)
+        assertEquals(HomeShortcutState(), HomeShortcuts(prefs).state.value)
     }
 
+    /** Versions up to 0.4.64 also kept the recently opened tabs. */
     @Test
-    fun recentHistoryKeepsNewestTabsByHostAndSessionRatherThanEachPane() {
-        val store = HomeShortcuts(prefs)
-        val tabs = (1..24).map { left.copy(tab = left.tab.copy(sessionId = "s$it")) }
-        tabs.forEach(store::viewed)
-        val revisited = tabs[19].copy(blockId = "b2")
-        store.viewed(revisited)
-        val restored = HomeShortcuts(prefs).state.value.recent
-        assertEquals(listOf(revisited, tabs[23], tabs[22]), restored.take(HOME_RECENT_LIMIT))
-        assertFalse(tabs.first() in restored)
-        assertFalse(tabs[19] in restored)
+    fun pinsSavedBesideRecentTabsAreKept() {
+        val pane = """{"tab":{"hostId":"left","sessionId":"s1","windowId":"w1"},"blockId":"b1"}"""
+        prefs.edit().putString("homeShortcuts", """{"favorites":[$pane],"recent":[$pane]}""").commit()
+        assertEquals(HomeShortcutState(listOf(left)), HomeShortcuts(prefs).state.value)
     }
 
     @Test

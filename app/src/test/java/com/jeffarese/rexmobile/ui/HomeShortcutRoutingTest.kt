@@ -80,44 +80,36 @@ class HomeShortcutRoutingTest {
     private fun HostConnection.publish(state: HostState) { (this.state as MutableStateFlow<HostState>).value = state }
 
     @Test
-    fun pinAndRecentDeduplicateOnlyTheSameTabAndRespectHomeFilters() {
+    fun pinnedTabOpensItsOwnPaneAndRespectsHomeFilters() {
         val left = model.hostStore.add("Studio", "left.test")
         val right = model.hostStore.add("Studio", "right.test:8443")
         val a = connected(left.id)
-        val b = connected(right.id)
+        connected(right.id)
         val opened = mutableListOf<Target>()
         rule.setContent { RexTheme { HomeScreen(model, onOpen = { opened += it }, onHosts = {}) } }
         waitUntil { rule.onAllNodesWithTag("window:w1").fetchSemanticsNodes().size == 2 }
         rule.onNodeWithContentDescription("Search").assertIsDisplayed()
         rule.onAllNodesWithTag("window:w1")[0].performTouchInput { longClick() }
         rule.onNodeWithText("Pin tab").performClick()
-        rule.runOnIdle {
-            model.viewedOnHome(a, "s1", "w1", "b2")
-            model.viewedOnHome(b, "s1", "w1", "b2")
-        }
         rule.onNodeWithText("Favorites").assertIsDisplayed()
-        rule.onNodeWithText("Recently opened").assertIsDisplayed()
-        val favorite = rule.onNode(hasClickAction() and hasText("left.test"))
-        val recent = rule.onNode(hasClickAction() and hasText("right.test:8443"))
-        assertTrue(favorite.getUnclippedBoundsInRoot().bottom <= recent.getUnclippedBoundsInRoot().top)
-        favorite.performTouchInput { click() }
-        recent.performTouchInput { click() }
-        assertEquals(listOf(Target(left.id, "s1", "w1", "b1"), Target(right.id, "s1", "w1", "b2")), opened)
-
-        rule.onNodeWithContentDescription("Show agents only").performClick()
-        rule.onNodeWithText("Favorites").assertDoesNotExist()
         rule.onNodeWithText("Recently opened").assertDoesNotExist()
-        rule.onNodeWithContentDescription("Show all tabs").performClick()
+        val favorite = rule.onNode(hasClickAction() and hasText("left.test"))
+        favorite.performTouchInput { click() }
+        assertEquals(listOf(Target(left.id, "s1", "w1", "b1")), opened)
+
+        rule.onNodeWithText("Agents").performClick()
+        rule.onNodeWithText("Favorites").assertDoesNotExist()
+        rule.onNodeWithText("All").performClick()
         rule.onNodeWithContentDescription("Search").performClick()
         rule.onNode(hasSetTextAction()).performTextInput("not found")
-        rule.onNodeWithText("Recently opened").assertDoesNotExist()
+        rule.onNodeWithText("Favorites").assertDoesNotExist()
         rule.onNodeWithContentDescription("Clear").performClick()
-        rule.onNodeWithText("Recently opened").assertIsDisplayed()
+        rule.onNodeWithText("Favorites").assertIsDisplayed()
 
-        rule.runOnIdle { model.hostStore.update(right.copy(label = "Renamed Studio")) }
+        rule.runOnIdle { model.hostStore.update(left.copy(label = "Renamed Studio")) }
         waitUntil { rule.onAllNodesWithText("Renamed Studio · one").fetchSemanticsNodes().isNotEmpty() }
-        assertSame(b, model.connection(right.id))
-        rule.onNodeWithText("right.test:8443").assertDoesNotExist()
+        assertSame(a, model.connection(left.id))
+        rule.onNodeWithText("left.test").assertDoesNotExist()
         rule.onNodeWithContentDescription("Search").performClick()
         val state = a.state.value
         val block = state.blocks.getValue("b1").copy(statuses = listOf(ProgramStatus(state = "blocked", title = "Pending")))
@@ -188,8 +180,6 @@ class HomeShortcutRoutingTest {
         waitUntil { !right.state.value.blocks.getValue("b1").unseen }
         rule.runOnIdle {
             assertSame(right, model.visibleTerminal?.host)
-            assertEquals(listOf(route.value, Target(left.id, "s1", "w1", "b1")),
-                model.homeShortcuts.state.value.recent.map { it.target() })
         }
     }
 
@@ -207,7 +197,6 @@ class HomeShortcutRoutingTest {
             assertTrue(backed)
             assertNull(model.visibleTerminal)
             assertTrue(conn.state.value.blocks.getValue("b1").unseen)
-            assertTrue(model.homeShortcuts.state.value.recent.isEmpty())
         }
     }
 
@@ -237,7 +226,6 @@ class HomeShortcutRoutingTest {
         }
         rule.runOnIdle {
             assertEquals("b2", model.visibleTerminal?.blockId)
-            assertEquals(target, model.homeShortcuts.state.value.recent.single().target())
             conn.publish(live.copy(views = mapOf("s1" to session.copy(windows = listOf(sibling)))))
         }
         rule.runOnIdle {

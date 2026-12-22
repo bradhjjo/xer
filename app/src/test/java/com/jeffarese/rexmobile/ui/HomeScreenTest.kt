@@ -200,13 +200,13 @@ class HomeScreenTest {
         val card = rule.onNodeWithText("Connect to a Rex server").getUnclippedBoundsInRoot()
         // 640dp wide in the middle of 1000dp, and the card's own 16dp margin and 20dp padding inside that.
         assertEquals(180.dp + 36.dp, card.left)
-        val eye = rule.onNodeWithContentDescription("Show agents only").getUnclippedBoundsInRoot()
+        val agents = rule.onNodeWithText("Agents").getUnclippedBoundsInRoot()
         val search = rule.onNodeWithContentDescription("Search").getUnclippedBoundsInRoot()
         val settings = rule.onNodeWithContentDescription("Settings").getUnclippedBoundsInRoot()
         // IconButton semantics may inset the visible target from the floating control's edge.
-        assertEquals((1000.dp - 180.dp - 18.dp).value, eye.right.value, 8f)
+        assertEquals((1000.dp - 180.dp - 18.dp).value, search.right.value, 8f)
         assertEquals((180.dp + 18.dp).value, settings.left.value, 8f)
-        assertEquals(true, settings.right < search.left && search.right < eye.left)
+        assertEquals(true, settings.right < agents.left && agents.right < search.left)
     }
 
     @Test
