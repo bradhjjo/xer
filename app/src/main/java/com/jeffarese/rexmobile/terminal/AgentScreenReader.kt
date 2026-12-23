@@ -16,6 +16,7 @@ internal object AgentScreenReader {
         "Plan mode: research & plan only",
         "Accept-edits mode: file edits auto-approved",
     )
+    private val hyphenBreak = Regex("""[\p{L}\p{N}]-$""")
     private val codexPlaceholder = "Ask Codex to do anything"
     private val codexWorking = Regex("""• Working \(\d+s • esc to interrupt\)""")
     private val rowOption = Regex("""\s*([›>])?\s*(\d+)\. (.+)""")
@@ -164,7 +165,7 @@ internal object AgentScreenReader {
         val first = rows.indexOfFirst { rowOption.matches(it) }
         if (command < 2 || first <= command || !rows[1].startsWith("Environment: ") ||
             command > 2 && !rows[2].startsWith("Reason: ")) return null
-        val options = numbered(rows.drop(first)) ?: return null
+        val options = numbered(rows.drop(first), hyphenWraps = true) ?: return null
         if (options.size != 3 || options[0].label != "Yes, proceed (y)" ||
             !options[1].label.matches(Regex("""Yes, and don't ask again for commands that start with `.+` \(p\)""")) ||
             options[2].label != "No, and tell Codex what to do differently (esc)") return null
@@ -214,7 +215,8 @@ internal object AgentScreenReader {
         }
     }
 
-    private fun numbered(rows: List<String>): List<PromptOption>? {
+    /** [hyphenWraps]: Codex also wraps a long word after its hyphen, so no space belongs there. */
+    private fun numbered(rows: List<String>, hyphenWraps: Boolean = false): List<PromptOption>? {
         val options = mutableListOf<PromptOption>()
         for (row in rows.filter(String::isNotBlank)) {
             val match = rowOption.matchEntire(row)
@@ -224,7 +226,8 @@ internal object AgentScreenReader {
                 options += PromptOption(number.toInt(), label, selected = focus.isNotEmpty())
             } else {
                 val previous = options.lastOrNull() ?: return null
-                options[options.lastIndex] = previous.copy(label = "${previous.label} $row")
+                val gap = if (hyphenWraps && hyphenBreak.containsMatchIn(previous.label)) "" else " "
+                options[options.lastIndex] = previous.copy(label = previous.label + gap + row)
             }
         }
         return options.takeIf { it.size >= 2 && it.count(PromptOption::selected) == 1 }

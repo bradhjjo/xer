@@ -119,8 +119,7 @@ private fun agentChatApproval(prompt: ScreenPrompt): ChatApproval? {
             .replaceFirstChar(Char::uppercase) + " (Always allow)", "Deny")
         ScreenPrompt.AgentMenu.OMP_APPROVAL -> listOf("Allow once", "Always allow for this session", "Deny")
         ScreenPrompt.AgentMenu.AGY_APPROVAL -> if (tool == "Create file") listOf("Allow once", "Deny") else listOf(
-            "Allow once", "Always allow for this session",
-            raw[2].removePrefix("Yes, and ").replaceFirstChar(Char::uppercase), "Deny",
+            "Allow once", raw[1].agyScope(), raw[2].agyScope(), "Deny",
         )
         else -> return null
     }
@@ -134,6 +133,9 @@ private fun agentChatApproval(prompt: ScreenPrompt): ChatApproval? {
         ChatApproval.Action(label, option, primary = i == 0)
     }, prompt.context.drop(2).joinToString("\n").ifBlank { null }, prompt.question)
 }
+
+/** Agy states what each rule covers, such as a command prefix, so keep its own words. */
+private fun String.agyScope() = removePrefix("Yes, and ").replaceFirstChar(Char::uppercase)
 
 private fun String.isElided() = '…' in this || "..." in this
 private fun PromptOption.meaning() = label.trim().replace('’', '\'').replace(Regex("\\s+"), " ").lowercase()
