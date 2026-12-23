@@ -106,8 +106,16 @@ class AgentScreenReaderTest {
         }
         assertTrue(chatApproval(codex, null)!!.actions[1].label.contains("curl -sI"))
         assertEquals("Always allow for this session", chatApproval(omp, null)!!.actions[1].label)
-        assertEquals("Always allow for this session", chatApproval(agy, null)!!.actions[1].label)
-        assertTrue(chatApproval(agy, null)!!.actions[2].label.contains("Persist to settings.json"))
+        assertEquals(
+            listOf(
+                "Allow once",
+                "Always allow in this conversation for commands that start with 'echo'",
+                "Always allow for commands that start with 'echo' (Persist to settings.json)",
+                "Deny",
+            ),
+            chatApproval(agy, null)!!.actions.map { it.label },
+        )
+        assertEquals(agy.options, chatApproval(agy, null)!!.actions.map { it.option })
         for (agent in listOf("omp", "antigravity")) {
             val approval = chatApproval(read(agent, "09_edit_approval").prompt!!, null)!!
             assertTrue(approval.subject.contains(".txt"))
@@ -137,6 +145,9 @@ class AgentScreenReaderTest {
         assertEquals("echo xer-approval-probe", approval.subject)
         assertEquals(listOf("Bash command", "echo xer-approval-probe", "Environment: local"), prompt.context)
         assertEquals("Allow once", approval.actions.first().label)
+        // The wrap after the hyphen must not put a space into the prefix being allowed.
+        assertEquals("For commands that start with `echo xer-approval-probe` (Always allow)", approval.actions[1].label)
+        assertEquals(2, approval.actions[1].option.number)
         assertEquals(ScreenPrompt.AgentMenu.UNVERIFIED, AgentScreenReader.prompt(rows.filterNot { "Environment:" in it }, null)?.agentMenu)
     }
 
@@ -202,6 +213,42 @@ class AgentScreenReaderTest {
             assertEquals(listOf("arrow_down"), keys(shown) {
                 if (it.isEmpty()) shown else if (readsAfterMove++ == 0) moved else wrong
             })
+        }
+    }
+
+    /** A 300-character, two-line, part-Korean message goes out whole, and Enter waits for all of it. */
+    @Test fun longMultilineKoreanMessageIsNeverSubmittedPartly() = runBlocking {
+        val message = ("Run one bash tool that sleeps for 12 seconds then echoes xer-chat-proof.\n" +
+            "한글 메시지도 끝까지 가야 해. ").padEnd(299, '가') + "끝"
+        assertEquals(300, message.length)
+        for (agent in agents) {
+            for (echoed in listOf(message, message.take(47))) {
+                val terminal = TestSession(60, 45)
+                fun show(input: String) {
+                    val (prefix, footer) = when (agent) {
+                        "codex" -> "›" to "  Context 2% used"
+                        "omp" -> "❯" to " π · ⬢ GPT-6.2 Sol · ◒ high"
+                        else -> ">" to "? for shortcuts        auto · Gemini Neon · medium"
+                    }
+                    val rows = input.split('\n').flatMap { it.chunked(25).ifEmpty { listOf("") } }
+                    val rule = "─".repeat(58)
+                    val body = rows.mapIndexed { i, row -> if (i == 0) "$prefix $row" else "  $row" }
+                    terminal.print("\u001b[2J\u001b[H" + (listOf(rule) + body + rule + footer).joinToString("\r\n"))
+                    // The cursor stays on the last input row; only its being there matters.
+                    terminal.print("\u001b[${rows.size + 1};3H")
+                }
+                show("")
+                val pasted = mutableListOf<String>()
+                var entered = 0
+                val result = runCatching {
+                    sendChatSequence(chatPasteSteps(emptyList(), message, agent),
+                        read = { AgentScreenReader.editor(terminal.emulator, agent)?.text },
+                        onProgress = {}, paste = { pasted += it; show(echoed) }, enter = { entered++ },
+                        confirmationMs = 200)
+                }
+                assertEquals(agent, listOf(message), pasted)
+                assertEquals("$agent ${echoed.length}: $result", if (echoed == message) 1 else 0, entered)
+            }
         }
     }
 
