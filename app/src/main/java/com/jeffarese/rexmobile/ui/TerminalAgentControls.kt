@@ -116,7 +116,10 @@ private val modelArg = Regex("[a-zA-Z0-9][a-zA-Z0-9._-]*")
 private val providerArg = Regex("[a-zA-Z0-9][a-zA-Z0-9._-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*")
 private val gptName = Regex("""(?i)gpt-(\d+(?:\.\d+)?)[- ](sol|astra|terra|luna)""")
 private val geminiName = Regex("""gemini-(\d+)-(helium|hydrogen|carbon|neon)(?:-(low|medium|high|xhigh))?""")
-private val codexFooter = Regex(""" · (GPT-[^·]+?) (low|medium|high|xhigh|max|ultra)(?: · |$)""", RegexOption.IGNORE_CASE)
+private val codexFooter = Regex(
+    """ · (GPT-[^·\r\n]+?) (low|medium|high|xhigh|max|ultra)(?: · |$)""",
+    setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE),
+)
 private val codexConfirmation = Regex("""• Model changed to (\S+) (low|medium|high|xhigh|max|ultra)(?: for this session only)?""")
 internal fun agentModelLabel(id: String): String {
     val raw = id.substringAfterLast('/')
@@ -168,7 +171,7 @@ private class TerminalAgentControls(
         return if (agent == "codex" && mode != "plan") lastPermissions else modes.firstOrNull { it.id == mode }
     }
     private fun codexCurrent(editor: AgentScreenReader.Editor? = editor()) = editor?.let { editor ->
-        codexFooter.find(editor.footer)?.destructured?.let { (model, effort) -> model.replace(' ', '-').lowercase() to effort.lowercase() }
+        codexFooterModel(editor.footer)
             ?: screenLines().take(editor.top).takeLast(3).firstNotNullOfOrNull { line ->
                 codexConfirmation.matchEntire(line.trim())?.destructured?.let { (model, effort) -> model to effort }
             }
@@ -241,7 +244,7 @@ private class TerminalAgentControls(
 
     override suspend fun setMode(option: AgentOption): Boolean = change {
         if (modes.none { it.id == option.id }) return@change false
-        if (agent == "codex" && option.id != "plan") return@change permissions(option)
+        if (agent == "codex" && option.id != "plan") return@change terminal.withCodexPermissions { permissions(option) }
         var before = editor()?.mode ?: return@change false
         if (before == option.id) return@change true
         if (agent == "omp") return@change command("/plan") && waitFor { editor()?.mode == option.id }
@@ -265,12 +268,16 @@ private class TerminalAgentControls(
     private fun recent(editor: AgentScreenReader.Editor) = screenLines().take(editor.top).filter(String::isNotBlank).takeLast(2).map(String::trim)
 
     private suspend fun permissions(option: AgentOption): Boolean {
+        if (editor()?.mode == "plan") {
+            if (!key(RemoteKey.SHIFT_TAB) { freshIdle() && editor()?.mode == "plan" }) return false
+            if (!waitFor { editor()?.let { it.text == "" && it.mode == "default" } == true }) return false
+        }
         if (!command("/permissions")) return false
         val first = permissionMenu() ?: return false
         val row = first.options.singleOrNull { it.label == option.label } ?: return false
         if (row.detail == "current") {
             lastPermissions = option
-            return closePermissions(first)
+            return closePermissions(first) && editor()?.mode == "default"
         }
         if (terminal.choose(first, row)?.await() != AnswerDelivery.SENT || !waitFor(::idle)) return false
         // Codex does not display the permissions preset on its regular footer. Reopen the same menu
@@ -279,7 +286,7 @@ private class TerminalAgentControls(
         val confirmed = permissionMenu() ?: return false
         if (confirmed.options.singleOrNull { it.detail == "current" }?.label != option.label) return false
         lastPermissions = option
-        return closePermissions(confirmed)
+        return closePermissions(confirmed) && editor()?.mode == "default"
     }
 
     private suspend fun permissionMenu(): ScreenPrompt? {
@@ -326,3 +333,8 @@ private class TerminalAgentControls(
         return try { freshIdle() && block() } finally { mutex.unlock() }
     }
 }
+
+internal fun codexFooterModel(footer: String): Pair<String, String>? =
+    codexFooter.find(footer)?.destructured?.let { (model, effort) ->
+        model.replace(' ', '-').lowercase() to effort.lowercase()
+    }

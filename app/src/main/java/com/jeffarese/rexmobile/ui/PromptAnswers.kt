@@ -73,7 +73,7 @@ internal class PromptAnswers(private val now: () -> Long = SystemClock::uptimeMi
                 if (pending === answer) pending = null
                 return
             }
-            AnswerDelivery.UNKNOWN -> return
+            AnswerDelivery.UNKNOWN -> if (answer.prompt.agentMenu == null) return
             AnswerDelivery.SENT -> Unit
         }
         delay(1500L) // Start the retry delay only once delivery has finished.
@@ -87,7 +87,8 @@ internal class PromptAnswers(private val now: () -> Long = SystemClock::uptimeMi
                     return
                 }
             }
-        } else if (pending === answer) pending = null
+        }
+        if ((refresh == null || answer.prompt.agentMenu != null) && pending === answer) pending = null
     }
 }
 

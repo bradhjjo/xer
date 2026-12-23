@@ -9,6 +9,7 @@ internal object AgentScreenReader {
     private val ompStatus = Regex("""\s*(π|[\u2800-\u28ff] \d+[smh](?:\d+[sm])?) · ⬢ (.+?) · (\S+(?: \w+)?)(?: · (.*))?""")
     private val agyStatus = Regex("""(?:(auto|plan|accept-edits) · )?([^·]+) · (none|low|medium|high|xhigh|max)(?: · ⚑ .*)?$""")
     private val agyQueue = Regex("""▸ .+ \(alt\+m to send immediately\)""")
+    private val agyForegroundTool = Regex("""\s*● \[\d{2}:\d{2}:\d{2}\] .+ running""")
     private val spinner = Regex("""[\u2800-\u28ff] .+""")
     private val media = Regex("""\s*▸ 📎 (\d+) media attached \(file, .+, image/[\w.+-]+\).*""")
     private val agyPlaceholders = listOf(
@@ -24,6 +25,9 @@ internal object AgentScreenReader {
     private val ompPasteCount = Regex("""╰ [─ ]*((?:\d+ chars|\+\d+ lines))[─ ]*╯""")
     private val codexApproval = "Would you like to run the following command?"
     private val permissionNames = listOf("Ask for approval", "Approve for me", "Full Access", "Read Only")
+    private val bareSlash = Regex("""/[\w:-]+""")
+    private val slashChoice = Regex("""[/]([\w:-]+)(?=\s|$).*""")
+    private val ompSlashChoice = Regex("""\S+\s+([\w:-]+)\s{2,}.*""")
 
     data class Editor(
         val text: String?,
@@ -52,7 +56,11 @@ internal object AgentScreenReader {
                 rule.matches(lines[row]) && lines.subList(row + 1, last + 1).all { it.isBlank() || it.startsWith("  ") } &&
                     lines.subList(row + 1, last + 1).any { context.containsMatchIn(it) || it.contains("? for shortcuts") || it.contains("Plan mode") }
             } ?: return null
-        } else (last - 1).takeIf { rule.matches(lines[it]) } ?: return null
+        } else {
+            val toolStatus = agent == "antigravity" && footer.startsWith("esc to cancel") &&
+                last >= 4 && rule.matches(lines[last - 1]) && agyForegroundTool.matches(lines[last - 2])
+            (last - if (toolStatus) 3 else 1).takeIf { rule.matches(lines[it]) } ?: return null
+        }
         val first = (bottom - 1 downTo 1).firstOrNull { lines[it] == prefix || lines[it].startsWith("$prefix ") } ?: return null
         var top = first - 1
         // Agy sometimes splits the upper rule across two rows. Omp can put its activity badge on it.
@@ -117,6 +125,38 @@ internal object AgentScreenReader {
         val full = "$message (shift+tab to cycle)"
         text.startsWith("$message (shift+") || text.endsWith("...") &&
             text.length > message.indexOf(':') + 4 && full.startsWith(text.dropLast(3))
+    }
+
+    /** A completion popup can consume Enter instead of submitting the editor's text. */
+    fun submissionInput(emulator: TerminalEmulator, agent: String, lines: List<String>, editor: Editor?): String? {
+        if (!emulator.isCursorEnabled || emulator.isAlternateBufferActive) return null
+        val cursor = emulator.cursorRow
+        val last = lines.indexOfLast(String::isNotBlank)
+        val prefix = when (agent) { "codex" -> "›"; "omp" -> "❯"; else -> ">" }
+        val draft = lines.getOrNull(cursor)?.takeIf { it.startsWith("$prefix ") }?.drop(2)
+        if (draft == null || !bareSlash.matches(draft) || !rule.matches(lines.getOrNull(cursor - 1).orEmpty()) ||
+            !rule.matches(lines.getOrNull(cursor + 1).orEmpty()) || emulator.cursorCol != draft.length + 2) {
+            return editor?.text
+        }
+        val choice = when (agent) {
+            "antigravity" -> {
+                if (last <= cursor + 2 || !lines[last].trimStart().startsWith("esc to cancel") ||
+                    lines[last - 1].trim() != "↑/↓ Navigate · enter Select · tab Complete") return editor?.text
+                lines.subList(cursor + 2, last - 1).singleOrNull { it.startsWith("> ") }
+                    ?.removePrefix("> ")?.let(slashChoice::matchEntire)
+            }
+            "omp" -> {
+                if (editor != null) return editor.text
+                lines.subList(cursor + 2, last + 1).singleOrNull { it.startsWith("❯ ") }
+                    ?.removePrefix("❯ ")?.let(ompSlashChoice::matchEntire)
+            }
+            else -> {
+                val popup = lines.take(cursor - 1).takeLastWhile(String::isNotBlank)
+                if (popup.none { it.startsWith("› /") }) return editor?.text
+                popup.singleOrNull { it.startsWith("› /") }?.removePrefix("› ")?.let(slashChoice::matchEntire)
+            }
+        }
+        return draft.takeIf { choice?.groupValues?.get(1) == draft.drop(1) }
     }
 
     fun prompt(lines: List<String>, editor: Editor?): ScreenPrompt? {
@@ -196,9 +236,13 @@ internal object AgentScreenReader {
         return when (rows[0]) {
             "Command" -> {
                 if (!hint.contains("tab Amend") || rows.getOrNull(2) != "Requesting permission for:" || question != "Run this command?" ||
-                    labels.size != 4 || labels[0] != "Yes, run command" || !labels[1].startsWith("Yes, and always allow in this conversation ") ||
+                    labels.size !in setOf(4, 6) || labels[0] != "Yes, run command" || !labels[1].startsWith("Yes, and always allow in this conversation ") ||
                     !labels[2].startsWith("Yes, and always allow for ") || !labels[2].endsWith(" (Persist to settings.json)") ||
                     labels[3] != "No, cancel") return null
+                if (labels.size == 6 && (
+                    !labels[4].startsWith("No, and always deny ") || !labels[4].endsWith(" in this conversation") ||
+                    !labels[5].startsWith("No, and always deny ") || !labels[5].endsWith(" (Persist to settings.json)")
+                )) return null
                 menu(question, listOf("Bash command", rows.subList(3, first - 1).joinToString("\n")), options, ScreenPrompt.AgentMenu.AGY_APPROVAL)
             }
             "Create file" -> {

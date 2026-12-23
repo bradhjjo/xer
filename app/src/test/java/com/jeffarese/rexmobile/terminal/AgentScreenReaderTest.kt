@@ -5,6 +5,7 @@ import com.jeffarese.rexmobile.terminal.view.TestSession
 import com.jeffarese.rexmobile.ui.agentModelLabel
 import com.jeffarese.rexmobile.ui.chatApproval
 import com.jeffarese.rexmobile.ui.chatPasteSteps
+import com.jeffarese.rexmobile.ui.codexFooterModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -34,6 +35,75 @@ class AgentScreenReaderTest {
     @Test fun codexFrames() = drafts("codex", "01_idle_empty", "Ask Codex to do anything")
     @Test fun ompFrames() = drafts("omp", "01_idle_empty", null)
     @Test fun antigravityFrames() = drafts("antigravity", "01_idle_clean", "Auto mode:")
+
+    @Test fun agyForegroundToolStatusBetweenEditorAndFooterIsInterruptible() {
+        val terminal = TestSession(60, 45).apply {
+            print(checkNotNull(javaClass.classLoader?.getResource("agent-screens/agy/foreground_tool.vt"))
+                .readText().trimEnd('\n').replace("\n", "\r\n"))
+        }
+        val screen = ScreenReader.read(terminal.emulator, "antigravity")
+        assertTrue(screen.interruptible)
+        assertNull(screen.prompt)
+    }
+
+    private fun capture(agent: String, name: String, columns: Int = 60): ScreenInfo {
+        val folder = if (agent == "antigravity") "agy" else agent
+        val terminal = TestSession(columns, 45).apply {
+            print(checkNotNull(AgentScreenReaderTest::class.java.getResource("/agent-screens/$folder/$name.capture"))
+                .readText().trimEnd('\n').replace("\n", "\r\n"))
+        }
+        return ScreenReader.read(terminal.emulator, agent)
+    }
+
+    @Test fun slashPopupsOnlyConfirmTheExactHighlightedCommand() {
+        assertEquals("/clear", capture("antigravity", "slash_clear").agentInput)
+        assertNull(capture("antigravity", "slash_mismatch").agentInput)
+        assertEquals("", capture("antigravity", "after_clear").agentInput)
+        assertEquals("/new", capture("codex", "slash_new").agentInput)
+        assertNull(capture("codex", "slash_mismatch").agentInput)
+        assertEquals("/plan", capture("omp", "slash_plan", columns = 80).agentInput)
+    }
+
+    @Test fun codexReadsModelAndEffortOnTheFirstOfTwoFooterLines() {
+        val footer = checkNotNull(capture("codex", "model_footer").agentFooter)
+        assertEquals("gpt-6.2-sol" to "medium", codexFooterModel(footer))
+    }
+
+    @Test fun agyDenialUsesTheFourthOptionInBothVerifiedLayouts() {
+        val four = checkNotNull(capture("antigravity", "approval_four").prompt)
+        assertEquals(listOf(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.ENTER), four.menuKeys(3))
+        val rows = listOf(
+            "Command", "────", "", "Requesting permission for:", "echo xer-deny", "", "Run this command?",
+            "> 1. Yes, run command",
+            "  2. Yes, and always allow in this conversation for commands that start with 'echo'",
+            "  3. Yes, and always allow for commands that start with 'echo' (Persist to settings.json)",
+            "  4. No, cancel",
+            "  5. No, and always deny commands that start with 'echo' in this conversation",
+            "  6. No, and always deny commands that start with 'echo' (Persist to settings.json)",
+            "  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command", "esc to cancel",
+        )
+        val six = checkNotNull(AgentScreenReader.prompt(rows, null))
+        val card = checkNotNull(chatApproval(six, null))
+        assertEquals(four.menuKeys(3), six.menuKeys(3))
+        assertEquals(
+            listOf("Deny", "Always deny commands that start with 'echo' in this conversation",
+                "Always deny commands that start with 'echo' (Persist to settings.json)"),
+            card.actions.drop(3).map { it.label },
+        )
+        assertEquals(listOf(4, 5, 6), card.actions.drop(3).map { it.option.number })
+        val unknown = checkNotNull(AgentScreenReader.prompt(rows.dropLast(3) + listOf("  6. No, some other scope") + rows.takeLast(2), null))
+        assertEquals(ScreenPrompt.AgentMenu.UNVERIFIED, unknown.agentMenu)
+        assertNull(unknown.menuKeys(3))
+    }
+
+    @Test fun agyDenyReleasesEachArrowBeforeMovingToTheNextRow() = runBlocking {
+        val prompt = checkNotNull(capture("antigravity", "approval_four").prompt)
+        val delivered = keys(prompt, choice = 3) { sent ->
+            val selected = sent.count { it == "arrow_down" }
+            prompt.copy(options = prompt.options.mapIndexed { index, option -> option.copy(selected = index == selected) })
+        }
+        assertEquals(listOf("arrow_down", "arrow_down", "arrow_down", "enter"), delivered)
+    }
 
     private fun drafts(agent: String, idle: String, placeholder: String?) {
         val empty = checkNotNull(editor(agent, idle))
@@ -252,11 +322,17 @@ class AgentScreenReaderTest {
         }
     }
 
-    private suspend fun keys(shown: ScreenPrompt, screen: (List<String>) -> ScreenPrompt?): List<String> =
+    private suspend fun keys(shown: ScreenPrompt, choice: Int = 1, screen: (List<String>) -> ScreenPrompt?): List<String> =
         kotlinx.coroutines.coroutineScope {
             val sent = mutableListOf<String>()
+            val held = mutableSetOf<String>()
             val wire = object : InputQueue.AnswerLink {
-                override suspend fun event(type: String, payload: JsonObject) { sent += payload.getValue("key").toString().trim('"') }
+                override suspend fun event(type: String, payload: JsonObject) {
+                    val key = payload.getValue("key").toString().trim('"')
+                    if (payload.getValue("action").toString() == "\"press\"") {
+                        if (held.add(key)) sent += key
+                    } else held.remove(key)
+                }
                 override suspend fun write(text: String) = error("Approval must not type text")
             }
             val queue = InputQueue(object : InputQueue.Link {
@@ -270,7 +346,7 @@ class AgentScreenReaderTest {
             val pump = launch { queue.run() }
             try {
                 queue.offerAnswer(read = { InputQueue.AnswerFrame(screen(sent)) }, prepare = { now ->
-                    now.takeIf { it.sameAnswerMenu(shown) }?.menuKeys(1)?.map { InputQueue.AnswerStep.Key(it) }
+                    now.takeIf { it.sameAnswerMenu(shown) }?.menuKeys(choice)?.map { InputQueue.AnswerStep.Key(it) }
                 })!!.await()
                 sent
             } finally { pump.cancelAndJoin() }
