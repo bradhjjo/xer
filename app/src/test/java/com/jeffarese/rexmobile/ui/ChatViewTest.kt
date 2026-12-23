@@ -1791,10 +1791,25 @@ class ChatViewTest {
         rule.onNodeWithText("Chat view").performClick()
         rule.onNode(hasSetTextAction()).performTextInput("Explain your next step")
         val send = rule.onNodeWithContentDescription("Send chat message")
+        val pill = rule.onNodeWithTag("chat-composer-pill")
+        val pane = checkNotNull(fixture.model.paneChats.find(fixture.terminal.host.id, "b1"))
+        val attachment = ChatAttachment(Uri.parse("content://test/notes"), "notes.txt", 32, false)
+        rule.runOnIdle {
+            pane.attachments.add(attachment)
+            pane.queueChatMessage(fixture.feed.state.value, "Earlier queued message", false)
+        }
+        val bottom = pill.getUnclippedBoundsInRoot().bottom
+        val staleSend = checkNotNull(send.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
         fixture.rex.datas.last().output("\u001b[2J\u001b[HAllow this action? [y/N]".toByteArray())
         waitUntil { fixture.terminal.screenInfo.value.prompt != null }
         rule.onNodeWithText("Allow this action?").assertIsDisplayed()
+        rule.onNodeWithText("Review in Terminal").assertIsDisplayed()
+        val card = rule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Allow this action?"))
+        assertEquals(bottom, card.getUnclippedBoundsInRoot().bottom)
+        pill.assertDoesNotExist()
         send.assertDoesNotExist()
+        rule.onNodeWithText("Earlier queued message").assertIsDisplayed()
+        rule.runOnIdle { staleSend() }
         assertEquals(emptyList<String>(), events.toList())
 
         fun showEditor(draft: String) {
@@ -1803,6 +1818,10 @@ class ChatViewTest {
         }
         showEditor("draft on desktop")
         rule.onNodeWithText("Explain your next step").assertIsDisplayed()
+        rule.onNodeWithText("notes.txt").assertIsDisplayed()
+        rule.onNodeWithText("Earlier queued message").assertIsDisplayed()
+        assertEquals(bottom, pill.getUnclippedBoundsInRoot().bottom)
+        rule.runOnIdle { pane.attachments.remove(attachment) }
         rule.onNodeWithContentDescription("Stop").assertDoesNotExist()
         send.performClick()
         rule.onNodeWithText("Clear the draft in Terminal view before sending.").assertIsDisplayed()

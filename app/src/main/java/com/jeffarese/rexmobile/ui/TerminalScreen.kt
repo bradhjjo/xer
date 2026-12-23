@@ -672,12 +672,14 @@ internal fun TerminalScreen(
             )
         }, curtain = {
             if (chatPane != null && chat != null) key(chatPane) {
+                val approvalInComposerSlot = placement.hasComposerSlot && placement.composerCovered(info.value.prompt)
                 ChatModeLayer(
                     chatShown, chatPane.modeBounds, mode = chatMotion, blurredChat = blurredChat,
                     composer = {
-                        if (placement.hasComposerSlot) {
+                        if (approvalInComposerSlot) {
+                            ChatApprovalBottomSpace(chatPane)
+                        } else if (placement.hasComposerSlot) {
                             ChatBottom(chatPane, chatInput, chatShown && acceptsInput,
-                                composerCovered = placement.composerCovered(info.value.prompt),
                                 working = working, screen = info.value,
                                 controls = composerControls, feed = chat, slashCommands = composerCommands,
                                 connectorCommand = "/mcp".takeIf { useClaudeControls || agentControls != null },
@@ -711,7 +713,7 @@ internal fun TerminalScreen(
                                 info = info,
                                 live = placement.chatLowerLive,
                                 blocked = null, scrolledBack = { false }, onJump = {}, onChoose = controls::choose,
-                                modifier = Modifier.padding(bottom = 8.dp),
+                                modifier = if (approvalInComposerSlot) Modifier else Modifier.padding(bottom = 8.dp),
                                 mode = placement.chatLowerOverlay,
                                 answers = controls.promptAnswers, onReviewInTerminal = switchChat,
                                 claudeApprovals = useClaudeControls,

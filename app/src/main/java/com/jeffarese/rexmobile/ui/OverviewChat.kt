@@ -77,7 +77,6 @@ internal data class ChatComposerPreview(
     val enabled: Boolean,
     val working: Boolean,
     val stopEnabled: Boolean,
-    val composerCovered: Boolean,
     val suggestion: String?,
     val isClaude: Boolean,
     val slashCommands: List<SlashCommand> = emptyList(),
@@ -173,12 +172,11 @@ private fun OverviewChatSurface(chat: OverviewChat) {
                     readOnly = true, workingDirectory = it.workingDirectory) }
             }
         })
-        if (chat.state.status == ChatFeedStatus.NotConfigured || chat.state.status is ChatFeedStatus.Unsupported) {
+        if (chat.approval != null || chat.state.status == ChatFeedStatus.NotConfigured || chat.state.status is ChatFeedStatus.Unsupported) {
             Spacer(Modifier.height(with(density) { (chat.composerHeight ?: 0).toDp() }))
         } else {
             val composer = chat.composer
-            Box(Modifier.fillMaxWidth().then(chat.composerHeight?.let { with(density) { Modifier.height(it.toDp()) } } ?: Modifier)
-                .then(if (composer?.composerCovered == true) Modifier.background(ChatLook.panel) else Modifier)) {
+            Box(Modifier.fillMaxWidth().then(chat.composerHeight?.let { with(density) { Modifier.height(it.toDp()) } } ?: Modifier)) {
                 ChatComposer(
                     pane, composer?.enabled ?: true, composer?.working ?: chat.inputs.working,
                     composer?.stopEnabled ?: false, {}, suggestion = composer?.suggestion,
