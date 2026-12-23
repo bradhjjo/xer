@@ -23,6 +23,10 @@ class WaitingForCodex(Exception):
     """The foreground Codex is known, but its rollout is not available yet."""
 
 
+class WaitingForClaude(Exception):
+    """A local Claude pane has not published its active transcript yet."""
+
+
 @dataclass(frozen=True)
 class Process:
     pid: int
@@ -114,6 +118,10 @@ class Proc:
             raise ProcessLookupError
         return Process(pid, cwd, ticks, self.boot + ticks / self.hz, argv, env, executable,
                        env_readable=pairs is not None)
+
+    def local_namespaces(self, pid):
+        return all(os.path.samefile(self.directory(pid) / "ns" / name, Path("/proc/self/ns") / name)
+                   for name in ("pid", "mnt"))
 
     def children(self, pid):
         for task in (self.directory(pid) / "task").glob("*"):
@@ -292,42 +300,71 @@ class Resolver:
             raise Unsupported("No supported agent in Rex pane")
 
         try:
-            result = self.codex(agent, pane) if agent.agent == "codex" else getattr(self, agent.agent)(agent)
+            if agent.agent == "codex":
+                result = self.codex(agent, pane)
+            elif agent.agent == "claude":
+                result = self.claude(agent, pane)
+            else:
+                result = getattr(self, agent.agent)(agent)
             if self.proc.ticks(agent.pid) != agent.ticks:
                 raise Unsupported("Agent process changed")
         except (OSError, ValueError, IndexError):
             raise Unsupported(f"{agent.agent} process or session became unavailable") from None
         return result
 
-    def claude(self, process):
+    def claude(self, process, pane):
+        if not self.proc.local_namespaces(process.pid) or not process.env_readable:
+            raise Unsupported("Claude process is not available in the feed's local environment")
+        args = process.argv[1:]
+        if any(arg.partition("=")[0] in {"--remote", "--cloud", "--teleport"} for arg in args):
+            raise Unsupported("Remote Claude has no local transcript")
+        if args and args[0] == "attach":
+            # The attach client is not the background agent, and can leave or switch
+            # that view without changing its argv. An ID or name on argv is not proof.
+            raise Unsupported("Claude attach does not identify the active background transcript")
+
         config = process.directory(process.env.get("CLAUDE_CONFIG_DIR") or process.home / ".claude")
-        project = config / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(process.cwd))
-        binary = str(process.executable) if process.executable.name == "claude" else "claude"
-        try:
-            registry = self.command([binary, "agents", "--json"],
-                                    env={**os.environ, "CLAUDE_CONFIG_DIR": str(config)})
-        except (OSError, ValueError, subprocess.SubprocessError):
-            registry = []
-        if not isinstance(registry, list):
-            registry = []
-        # startedAt records CLI initialization, shortly after the kernel starts the PID.
-        session = unique({
-            row["sessionId"] for row in registry if isinstance(row, dict)
-            and row.get("kind") == "interactive" and row.get("pid") == process.pid
-            and row.get("cwd") == str(process.cwd) and isinstance(row.get("startedAt"), (int, float))
-            and -1 <= row["startedAt"] / 1000 - process.started <= 10
-            and safe_id(row.get("sessionId"))
-        }, "Claude", "registry entry")
+        presence = head(config / "sessions" / f"{process.pid}.json")
+        # procStart is Linux's /proc/<pid>/stat start tick, not the time when
+        # onboarding completed. The current ID can change on /resume or /clear.
+        session = presence.get("sessionId")
+        if not (presence.get("kind") == "interactive" and presence.get("pid") == process.pid
+                and presence.get("procStart") == str(process.ticks)
+                and presence.get("cwd") == str(process.cwd) and safe_id(session)):
+            session = self.claude_resume_record(process, pane)
         if session is not None:
+            project = config / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(process.cwd))
             path = project / (session + ".jsonl")
-            if not path.is_file():
-                raise Unsupported("Claude session transcript is not available yet")
-            return SessionFile("claude", session, path)
-        path = unique((path for path in project.glob("*.jsonl") if mtime(path) >= process.started),
-                      "Claude")
-        if path is None:
-            raise Unsupported("No Claude transcript matches the process start")
-        return SessionFile("claude", path.stem, path)
+            if path.is_file() and not path.is_symlink():
+                return SessionFile("claude", session, path)
+        raise WaitingForClaude(
+            "Rex has not identified the active Claude transcript. You can send a message to start it."
+        )
+
+    def claude_resume_record(self, process, pane):
+        try:
+            info = self.command([self.rex, "block", "call", "-s", pane, "-b", pane, "program_resume_records"])
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
+        if not isinstance(info, dict) or not isinstance(rows := info.get("records"), list):
+            return None
+
+        def chosen():
+            for row in rows:
+                if (not isinstance(row, dict) or row.get("program") != "claude"
+                        or row.get("chosen") is not True or row.get("trusted") is not True):
+                    continue
+                owner, command = row.get("owner"), row.get("command")
+                if (not isinstance(owner, dict) or owner.get("pid") != process.pid
+                        or epoch(row.get("reported_at")) + 1 < process.started
+                        or row.get("cwd") != str(process.cwd)):
+                    continue
+                if (isinstance(command, list) and len(command) == 3
+                        and isinstance(command[0], str) and Path(command[0]).name == "claude"
+                        and command[1] == "--resume" and safe_id(command[2])):
+                    yield command[2]
+
+        return unique(chosen(), "Claude", "Rex resume record")
 
     def codex_resume(self, process, pane):
         try:

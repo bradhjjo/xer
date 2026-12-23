@@ -10,7 +10,9 @@ internal sealed interface ChatEvent {
     data class Item(val item: ChatItem) : ChatEvent
     data object OversizedItem : ChatEvent
     @Serializable data class Synced(val generation: Long, val seq: Long) : ChatEvent
-    @Serializable data class Unsupported(val reason: String, val waiting: Boolean = false) : ChatEvent
+    @Serializable data class Unsupported(
+        val reason: String, val waiting: Boolean = false, val waitingAgent: String? = null,
+    ) : ChatEvent
 }
 
 private val chatJson = Json { ignoreUnknownKeys = true }
@@ -146,13 +148,16 @@ internal class ChatTimeline private constructor(
                 seq = null
                 val waitingForAntigravity = event.reason == "No Antigravity transcript is owned by the pane process"
                 val waitingForOmp = event.reason == "No OMP session matches the process"
+                val waitingForClaude = event.waitingAgent == "claude"
                 agent = when {
+                    waitingForClaude -> "claude"
                     event.waiting -> "codex"
                     waitingForAntigravity -> "antigravity"
                     waitingForOmp -> "omp"
                     else -> null
                 }
                 status = when {
+                    waitingForClaude -> ChatFeedStatus.WaitingForClaude(event.reason)
                     event.waiting -> ChatFeedStatus.WaitingForCodex(event.reason)
                     waitingForAntigravity -> ChatFeedStatus.WaitingForAntigravity("Send a message to start the Antigravity conversation.")
                     waitingForOmp -> ChatFeedStatus.WaitingForOmp("Send a message to start the oh-my-pi conversation.")

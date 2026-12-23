@@ -1516,6 +1516,32 @@ class ChatViewTest {
     }
 
     @Test
+    fun idleClaudeOffersComposerAndPickersUntilItsTranscriptArrives() = withTerminal { fixture ->
+        val waiting = "Rex has not identified the active Claude transcript. You can send a message to start it."
+        fixture.feed.state.value = ChatFeedState(ChatFeedStatus.WaitingForClaude(waiting), agent = "claude")
+        rule.onNodeWithContentDescription("More").performClick()
+        rule.onNodeWithText("Chat view").performClick()
+        rule.onNodeWithText(waiting).assertIsDisplayed()
+        rule.onNode(hasSetTextAction()).assertIsDisplayed()
+
+        rule.onNodeWithContentDescription("Model and effort").performClick()
+        rule.onNodeWithText("Opus").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Close").performClick()
+        rule.onNodeWithContentDescription("Permission mode:", substring = true).performClick()
+        rule.onNodeWithText("Select mode").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Close").performClick()
+        rule.onNode(hasSetTextAction()).performTextInput("/cle")
+        rule.onNodeWithText("/clear").assertIsDisplayed()
+
+        fixture.feed.state.value = ChatFeedState(ChatFeedStatus.Live, agent = "claude", generation = 1,
+            items = listOf(ChatItem("u", role = "user", text = "First fixture message")))
+        waitUntil { rule.onAllNodesWithText(waiting).fetchSemanticsNodes().isEmpty() }
+        rule.onNodeWithText("First fixture message").assertIsDisplayed()
+        rule.onNode(hasSetTextAction()).assertIsDisplayed()
+        assertEquals(1, fixture.opens)
+    }
+
+    @Test
     fun codexChatCanSendFirstMessageOnlyFromAnEmptyDesktopComposer() = withTerminal(agent = "codex") { fixture ->
         val waiting = "Send a message to start the Codex transcript."
         fixture.feed.state.value = ChatFeedState(ChatFeedStatus.WaitingForCodex(waiting), agent = "codex")

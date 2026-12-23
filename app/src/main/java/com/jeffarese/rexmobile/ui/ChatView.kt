@@ -196,7 +196,8 @@ internal fun observeChatFeed(
         var waitingForInitialSync = initial?.synced == true
         opened.state.collect {
             if (it.synced || it.status is ChatFeedStatus.Unsupported || it.status is ChatFeedStatus.WaitingForCodex ||
-                it.status is ChatFeedStatus.WaitingForAntigravity || it.status is ChatFeedStatus.WaitingForOmp ||
+                it.status is ChatFeedStatus.WaitingForClaude || it.status is ChatFeedStatus.WaitingForAntigravity ||
+                it.status is ChatFeedStatus.WaitingForOmp ||
                 it.status == ChatFeedStatus.NotConfigured
             ) waitingForInitialSync = false
             if (!waitingForInitialSync) snapshot = it
@@ -315,6 +316,7 @@ internal fun ChatView(
             ) {
                 when (val status = state.status) {
                     ChatFeedStatus.NotConfigured -> ChatExplanation("Chat isn’t configured for this host.", "Set up chat", onHostSettings.takeUnless { readOnly })
+                    is ChatFeedStatus.WaitingForClaude -> ChatExplanation(status.reason)
                     is ChatFeedStatus.WaitingForCodex -> ChatExplanation(status.reason)
                     is ChatFeedStatus.WaitingForAntigravity -> ChatExplanation(status.reason)
                     is ChatFeedStatus.WaitingForOmp -> ChatExplanation(status.reason)
@@ -1240,7 +1242,8 @@ internal fun noteChatSupport(pane: PaneChatState?, status: ChatFeedStatus?, host
     if (pane == null) return
     when (status) {
         is ChatFeedStatus.Unsupported -> pane.unsupportedFor = host.chatFeedUrl to program
-        ChatFeedStatus.Live, is ChatFeedStatus.WaitingForCodex, is ChatFeedStatus.WaitingForAntigravity,
+        ChatFeedStatus.Live, is ChatFeedStatus.WaitingForClaude, is ChatFeedStatus.WaitingForCodex,
+        is ChatFeedStatus.WaitingForAntigravity,
         is ChatFeedStatus.WaitingForOmp -> pane.unsupportedFor = null
         else -> Unit
     }
