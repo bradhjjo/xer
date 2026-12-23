@@ -2,7 +2,6 @@ package com.jeffarese.rexmobile.ui
 
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.HorizontalDivider
 import android.content.ContentResolver
 import android.net.Uri
@@ -23,6 +22,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
@@ -503,7 +503,7 @@ private fun AttachmentPopup(
     }
     Popup(popupPositionProvider = position, onDismissRequest = onDismiss, properties = properties) {
         val shape = RoundedCornerShape(20.dp)
-        val menuWidth = if (density.fontScale >= 1.4f) 300.dp else 248.dp
+        val menuWidth = if (density.fontScale >= 1.4f) 300.dp else 230.dp
         Column(Modifier.widthIn(max = with(density) { safe.width.coerceAtLeast(1).toDp() }).width(menuWidth)
             .heightIn(max = with(density) { safe.height.coerceAtLeast(1).toDp() })
             .clip(shape).background(ChatLook.menu)
@@ -519,20 +519,11 @@ private fun AttachmentPopup(
             AttachmentMenuItem("Photos", Icons.Outlined.Image, canAdd, onPhotos)
             AttachmentMenuItem("Files", Icons.Outlined.UploadFile, canAdd, onFiles)
             if (connector != null || permission != null) {
-                HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = ChatLook.panelEdge)
+                HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), color = ChatLook.icon.copy(alpha = 0.3f))
                 if (connector != null) AttachmentMenuItem("Connectors", Icons.Outlined.Extension, connectorEnabled, connector)
-                if (permission != null) DropdownMenuItem(
-                    text = {
-                        Column {
-                            Text("Permission", color = ChatLook.text)
-                            permissionLabel?.let { Text(it, color = ChatLook.muted, fontSize = 12.sp) }
-                        }
-                    },
-                    leadingIcon = {
-                        Icon(if (permissionWarning) Icons.Outlined.WarningAmber else Icons.Outlined.Shield, null,
-                            Modifier.size(20.dp), tint = if (permissionWarning) ChatLook.warning else ChatLook.text)
-                    },
-                    onClick = permission,
+                if (permission != null) AttachmentMenuItem(
+                    "Permission", if (permissionWarning) ChatWarning else Icons.Outlined.Shield,
+                    enabled = true, onClick = permission, subtitle = permissionLabel,
                 )
             }
         }
@@ -551,10 +542,20 @@ internal fun attachmentMenuOffset(
 }
 
 @Composable
-private fun AttachmentMenuItem(label: String, icon: ImageVector, enabled: Boolean, onClick: () -> Unit) {
+private fun AttachmentMenuItem(
+    label: String, icon: ImageVector, enabled: Boolean, onClick: () -> Unit, subtitle: String? = null,
+) {
     DropdownMenuItem(
-        text = { Text(label, style = ChatLook.body.copy(fontSize = 16.sp)) },
-        leadingIcon = { Icon(icon, null, Modifier.size(20.dp), tint = ChatLook.text) },
+        text = {
+            Row(horizontalArrangement = Arrangement.spacedBy(11.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(icon, null, Modifier.size(18.dp), tint = ChatLook.text)
+                Column {
+                    Text(label, style = ChatLook.body.copy(fontSize = 16.sp))
+                    subtitle?.let { Text(it, color = ChatLook.muted, fontSize = 12.sp, lineHeight = 15.sp) }
+                }
+            }
+        },
+        contentPadding = PaddingValues(horizontal = 16.dp),
         enabled = enabled, onClick = onClick,
     )
 }

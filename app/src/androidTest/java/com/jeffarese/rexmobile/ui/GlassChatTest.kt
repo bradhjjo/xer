@@ -164,6 +164,13 @@ class GlassChatTest {
         val host = HostConfig(label = "Fixture", url = "http://127.0.0.1:47390", chatFeedUrl = "http://127.0.0.1:47390")
         val scenario = mutableStateOf("idle")
         val settingsPage = mutableStateOf<AgentPage?>(null)
+        val manualMode = mutableStateOf(false)
+        val navigationErrors = mutableListOf<String>()
+        val manualScreen = com.jeffarese.rexmobile.terminal.ScreenReader.read(listOf(
+            "──────────────────────────────────────────", "❯",
+            "──────────────────────────────────────────", "  Local │ Haiku 5.5@medium │ 0%",
+        ), cursorRow = 1)
+        val manual = checkNotNull(claudeModeOption(manualScreen))
         val fixturePane = PaneChatState().apply { shown = true }
         val sources = listOf("idle", "thinking", "running", "mixed", "notice", "code", "approval", "queued", "working", "questions")
             .associateWith { feeds.open(host, it) }
@@ -190,7 +197,7 @@ class GlassChatTest {
                             claudeSpinnerStatus = if (name == "thinking") "(7s · thinking)" else null,
                         )) }
                         val working = name in listOf("thinking", "running", "mixed", "approval", "queued", "working", "questions")
-                        val options = remember { CaptureAgentControls() }
+                        val options = remember { CaptureAgentControls { manual.takeIf { manualMode.value } } }
                         val queued = if (name == "queued") listOf(QueuedChatMessage(1, feed.generation,
                             feed.items.mapTo(mutableSetOf()) { it.id }, "테스트 결과도 같이 알려 줘.", false)) else emptyList()
                         val bg = Rex.bg
@@ -225,7 +232,7 @@ class GlassChatTest {
                                                 ChatApproval.Action("Deny", PromptOption(3, "No")),
                                             ))
                                             ChatApprovalCard(approval, approval, {},
-                                                modifier = Modifier.background(ChatLook.panel).padding(bottom = 8.dp),
+                                                modifier = Modifier.padding(bottom = 8.dp),
                                                 onReviewInTerminal = {})
                                         }
                                     })
@@ -274,9 +281,18 @@ class GlassChatTest {
                 test.waitForIdleSync()
                 onMain { settingsPage.value = page }
                 waitForFixtureLabel(page.title)
-                capture(name).recycle()
+                navigationErrors += checkChatSheetNavigation(name, ChatLook.sheet.toArgb(), dark = true)
             }
-            onMain { settingsPage.value = null }
+            onMain {
+                manualMode.value = true
+                settingsPage.value = AgentPage.MODE
+            }
+            waitForFixtureLabel("Manual")
+            capture("manual-mode").recycle()
+            onMain {
+                manualMode.value = false
+                settingsPage.value = null
+            }
             test.waitForIdleSync()
             SystemClock.sleep(550)
             onMain { fixturePane.attachments.menu = true }
@@ -315,7 +331,11 @@ class GlassChatTest {
             }
             SystemClock.sleep(350)
             capture("light-theme").recycle()
+            onMain { settingsPage.value = AgentPage.MODE }
+            waitForFixtureLabel("Select mode")
+            navigationErrors += checkChatSheetNavigation("light-mode-sheet", ChatLook.sheet.toArgb(), dark = false)
             onMain {
+                settingsPage.value = null
                 Rex.wear(Palette.Default)
                 activity.enableEdgeToEdge(
                     SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -331,8 +351,9 @@ class GlassChatTest {
             tapFixture(mixed, bounds?.centerX()?.toFloat()?.div(mixed.width) ?: 0.20f,
                 bounds?.centerY()?.toFloat()?.div(mixed.height) ?: 0.482f)
             waitForFixtureLabel("Read 3 files, ran 2 commands")
-            capture("sheet").recycle()
+            navigationErrors += checkChatSheetNavigation("sheet", ChatLook.sheet.toArgb(), dark = true)
             mixed.recycle()
+            assertTrue(navigationErrors.joinToString("\n"), navigationErrors.isEmpty())
         } finally {
             scope.cancel()
             speechScope.cancel()
@@ -340,6 +361,27 @@ class GlassChatTest {
                 Rex.wear(original)
                 activity.finish()
             }
+        }
+    }
+
+    private fun checkChatSheetNavigation(name: String, color: Int, dark: Boolean): List<String> {
+        val shot = capture(name)
+        return try {
+            val errors = mutableListOf<String>()
+            val navigationY = shot.height - 16
+            val background = shot.getPixel(shot.width / 2, navigationY)
+            if (background != color) errors += "Navigation background in $name was %08x, expected %08x".format(background, color)
+            val center = shot.width / 2
+            val iconFound = (shot.height - 105 until shot.height - 25).any { y ->
+                (center - 28..center + 28).any { x ->
+                    val pixel = shot.getPixel(x, y)
+                    if (dark) android.graphics.Color.red(pixel) > 180 else android.graphics.Color.red(pixel) < 80
+                }
+            }
+            if (!iconFound) errors += "Navigation icon appearance in $name"
+            errors
+        } finally {
+            shot.recycle()
         }
     }
 
@@ -556,16 +598,16 @@ class GlassChatTest {
     }
 }
 
-private class CaptureAgentControls : AgentControls {
+private class CaptureAgentControls(private val observedMode: () -> AgentOption?) : AgentControls {
     override val agentName = "Claude"
     override val modes = listOf(
         AgentOption("manual", "Manual", "Always ask before making changes"),
-        AgentOption("accept edits", "Accept edits", "Automatically accept file edits"),
+        AgentOption("accept edits", "Accept edits", "Automatically accept all file edits"),
         AgentOption("plan", "Plan", "Create a plan before making changes"),
         AgentOption("auto", "Auto", "Claude handles permission decisions"),
         AgentOption("bypass permissions", "Bypass checks", "Claude never pauses, even for unsafe actions.", warning = true),
     )
-    override val currentMode = modes.last()
+    override val currentMode get() = observedMode() ?: modes.last()
     override val models = listOf(
         AgentOption("opus", "Opus 5.6", "For complex work and everyday tasks"),
         AgentOption("sonnet", "Sonnet 5.6", "Most efficient for simpler tasks"),

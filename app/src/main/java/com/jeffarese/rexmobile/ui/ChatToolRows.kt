@@ -15,7 +15,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
@@ -108,8 +110,9 @@ internal fun ChatToolRow(
 
 @Composable
 internal fun ToolChevron() {
-    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null,
-        Modifier.padding(start = 3.dp).size(13.dp), tint = ChatLook.icon)
+    val direction = LocalLayoutDirection.current
+    Icon(ChatChevron, null, Modifier.padding(start = 6.dp).size(6.dp, 11.dp)
+        .scale(scaleX = if (direction == LayoutDirection.Ltr) 1f else -1f, scaleY = 1f), tint = ChatLook.icon)
 }
 
 internal fun toolRowLabel(tools: List<ChatTool>, @Suppress("UNUSED_PARAMETER") working: Boolean = false): String? {
@@ -143,7 +146,7 @@ internal fun toolRowLabel(tools: List<ChatTool>, @Suppress("UNUSED_PARAMETER") w
 
 internal val CommandGlyph = ImageVector.Builder("Command", 24.dp, 24.dp, 24f, 24f).apply {
     addPath(
-        pathData = PathParser().parsePathString("M4 6l6 6-6 6M12 18h8").toNodes(),
+        pathData = PathParser().parsePathString("M1.2 5l7 7-7 7M11 19h11.8").toNodes(),
         stroke = SolidColor(androidx.compose.ui.graphics.Color.White), strokeLineWidth = 1.8f,
     )
 }.build()

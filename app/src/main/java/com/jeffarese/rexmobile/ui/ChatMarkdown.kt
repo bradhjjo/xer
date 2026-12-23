@@ -23,7 +23,6 @@ import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -124,13 +123,21 @@ internal object ChatLook {
     val composer get() = if (defaultDark) Color(0xFF1F1F1F) else Rex.surfaceHigh
     val composerEdge get() = panelEdge
     val composerHint get() = muted
-    val composerButton get() = if (defaultDark) Color(0xFF303030) else headerCell
+    val composerButton get() = when {
+        defaultDark -> Color(0xFF303030)
+        Rex.palette.dark -> headerCell
+        else -> lerp(composer, text, 0.12f)
+    }
     val menu get() = if (defaultDark) Color(0xFF2F2F2F) else Rex.surfaceHigh
     val sheet get() = panel
     val sheetCard get() = composer
     val actionFill get() = if (Rex.palette.dark) text else Color(0xFF242424)
     val actionInk get() = if (Rex.palette.dark) Color(0xFF242424) else Color.White
-    val warning get() = if (defaultDark) Color(0xFFD39F4C) else Rex.blocked
+    val warning get() = when {
+        defaultDark -> Color(0xFFD39F4C)
+        Rex.palette.dark -> Rex.blocked
+        else -> Color(0xFF805000)
+    }
     val success get() = Rex.done
     val commentColor get() = if (defaultDark) Color(0xFF9399A4) else muted
     val typeColor get() = if (defaultDark) Color(0xFFEEAD6C) else warning
@@ -391,7 +398,7 @@ internal fun ChatCodeBlock(language: String, text: String, modifier: Modifier = 
         ) {
             Text(language.ifBlank { "Text" }.replaceFirstChar { it.uppercase() }, Modifier.weight(1f),
                 color = ChatLook.icon, fontSize = 14.sp)
-            CodeHeaderIcon(Icons.Outlined.ContentCopy, "Copy code", if (readOnly) null else { { copyText(context, text) } })
+            CodeHeaderIcon(ChatCopy, "Copy code", if (readOnly) null else { { copyText(context, text) } })
             CodeHeaderIcon(Icons.Outlined.OpenInFull, if (wide) "Wrap lines" else "Show long lines", if (readOnly) null else { { wide = !wide } })
         }
         Box(if (glass) Modifier.fillMaxWidth().background(bodyColor.copy(alpha = ChatLook.glassCodeAlpha)) else Modifier) {
@@ -405,9 +412,9 @@ internal fun ChatCodeBlock(language: String, text: String, modifier: Modifier = 
 
 @Composable
 private fun CodeHeaderIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: (() -> Unit)?) {
-    Box(Modifier.size(48.dp).then(if (onClick == null) Modifier else Modifier.roundClickable(label, onClick = onClick)),
+    Box(Modifier.size(34.dp, 48.dp).then(if (onClick == null) Modifier else Modifier.roundClickable(label, onClick = onClick)),
         contentAlignment = Alignment.Center) {
-        Icon(icon, label.takeIf { onClick != null }, tint = ChatLook.icon, modifier = Modifier.size(15.dp))
+        Icon(icon, label.takeIf { onClick != null }, tint = ChatLook.icon, modifier = Modifier.size(17.dp))
     }
 }
 

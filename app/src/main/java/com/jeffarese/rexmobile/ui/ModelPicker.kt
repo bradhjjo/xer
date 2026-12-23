@@ -110,7 +110,7 @@ private val claudeOlderModels = listOf(
 
 private val claudeModes = listOf(
     AgentOption("manual", "Manual", "Always ask before making changes"),
-    AgentOption("accept edits", "Accept edits", "Automatically accept file edits"),
+    AgentOption("accept edits", "Accept edits", "Automatically accept all file edits"),
     AgentOption("plan", "Plan", "Create a plan before making changes"),
     AgentOption("auto", "Auto", "Claude handles permission decisions"),
     AgentOption("bypass permissions", "Bypass checks", "Claude never pauses, even for unsafe actions.", warning = true),
@@ -119,6 +119,7 @@ private val claudeModes = listOf(
 internal fun claudeModeOption(screen: ScreenInfo): AgentOption? {
     val id = when (val mode = screen.claudeMode) {
         "bypass checks" -> "bypass permissions"
+        "manual mode", "plan mode", "auto mode" -> mode.removeSuffix(" mode")
         else -> mode
     }
     return claudeModes.firstOrNull { it.id == id }

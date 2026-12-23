@@ -126,12 +126,14 @@ internal fun UsageGaugeButton(gauge: AgentGauge, onClick: () -> Unit, size: Dp =
             Modifier.size(size, if (segmented) 44.dp else size).background(background, shape).semantics { contentDescription = gauge.description },
             contentAlignment = Alignment.Center,
         ) {
-            if (segmented) HeaderGaugeRing(gauge, Modifier.size(32.dp))
+            if (segmented) HeaderGaugeRing(gauge, Modifier.size(24.dp))
             else GaugeRings(gauge, Modifier.size(size - 6.dp))
             val redCenter = gauge.out || (!gauge.pool && (gauge.center.toIntOrNull() ?: 0) >= USAGE_RED_PERCENT)
             Text(
                 gauge.center, color = if (redCenter) Rex.error else Rex.text,
-                fontSize = if (gauge.center.length > 2) 9.sp else 11.sp, fontFamily = Rex.mono, fontWeight = FontWeight.SemiBold,
+                fontSize = if (!segmented && gauge.center.length > 2) 9.sp else 11.sp,
+                fontFamily = if (segmented) ChatLook.font else Rex.mono,
+                fontWeight = if (segmented) FontWeight.Medium else FontWeight.SemiBold,
                 maxLines = 1,
             )
         }
@@ -165,6 +167,6 @@ private fun HeaderGaugeRing(gauge: AgentGauge, modifier: Modifier) {
         else -> ChatLook.activityLink
     }
     Canvas(modifier) {
-        drawUsageRing(fraction, color, ChatLook.icon.copy(alpha = 0.38f), 1.5.dp.toPx(), 0f)
+        drawUsageRing(fraction, color, ChatLook.icon.copy(alpha = 0.38f), 2.5.dp.toPx(), 0f)
     }
 }

@@ -46,12 +46,9 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Warning
-import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.MicNone
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -693,7 +690,11 @@ private fun ChatTranscript(
             }
             if (!cramped && (working && runningRow == null || backgroundTask != null || footerDone != null)) item(key = 0) {
                 val footer = Modifier.padding(
-                    top = if (!compact && !working && backgroundTask != null) 36.dp else 16.dp,
+                    top = when {
+                        !compact && working -> 20.dp
+                        !compact && backgroundTask != null -> 36.dp
+                        else -> 16.dp
+                    },
                     bottom = if (compact || backgroundTask == null) 0.dp else if (working) 16.dp else 31.dp,
                 ).then(if (laidOut && !readOnly) Modifier.animateItem(
                     fadeInSpec = null, placementSpec = Motion.size(), fadeOutSpec = null,
@@ -820,9 +821,9 @@ internal fun userText(item: ChatItem): String =
 @Composable
 private fun ChatActions(text: String, speech: SpeechState?, speak: (() -> Unit)?, readOnly: Boolean, showReadAloud: Boolean) {
     val context = LocalContext.current
-    Row(Modifier.padding(top = 1.dp).offset(x = (-7.2).dp).testTag("chat-turn-actions"),
+    Row(Modifier.padding(top = 1.dp).testTag("chat-turn-actions"),
         verticalAlignment = Alignment.CenterVertically) {
-        ChatAction(Icons.Outlined.ContentCopy, "Copy", if (readOnly) null else { { copyText(context, text) } })
+        ChatAction(ChatCopy, "Copy", if (readOnly) null else { { copyText(context, text) } })
         if (showReadAloud) {
             if (speech?.active == true) ChatAction(Icons.Outlined.Stop, "Stop read aloud", speak)
             else ChatAction(OutlinedPlay, "Read aloud", speak)
@@ -833,8 +834,8 @@ private fun ChatActions(text: String, speech: SpeechState?, speak: (() -> Unit)?
 
 @Composable
 private fun ChatAction(icon: ImageVector, label: String, onClick: (() -> Unit)?) {
-    Box(Modifier.size(48.dp).then(if (onClick == null) Modifier else Modifier.roundClickable(label, onClick = onClick)), contentAlignment = Alignment.Center) {
-        Icon(icon, if (onClick == null) null else label, tint = ChatLook.icon, modifier = Modifier.size(16.dp))
+    Box(Modifier.size(34.dp, 48.dp).then(if (onClick == null) Modifier else Modifier.roundClickable(label, onClick = onClick)), contentAlignment = Alignment.Center) {
+        Icon(icon, if (onClick == null) null else label, tint = ChatLook.icon, modifier = Modifier.size(17.dp))
     }
 }
 
@@ -901,7 +902,7 @@ internal fun ChatComposer(
             val count = attachments.files.size
             val label = if (count == 0) "Add attachments" else "Attachments, $count of $MAX_CHAT_ATTACHMENTS added"
             val button: @Composable () -> Unit = {
-                ComposerCircle(Icons.Outlined.Add, label, ChatLook.composerButton, ChatLook.text, clickable,
+                ComposerCircle(ChatPlus, label, ChatLook.composerButton, ChatLook.text, clickable,
                     badge = count.takeIf { it > 0 }?.toString(),
                     onClick = if (readOnly) null else ({ attachments.menu = true }))
             }
@@ -1047,7 +1048,7 @@ internal fun ChatComposer(
                                     dictation.finish { startSend(fromDictation = true) }
                                 })
                         } else {
-                            ComposerCircle(Icons.Outlined.MicNone, "Dictate message", ChatLook.composerButton, ChatLook.muted, editable,
+                            ComposerCircle(ChatMic, "Dictate message", ChatLook.composerButton, ChatLook.text, editable,
                                 onClick = if (readOnly) null else ({ keyboard?.hide(); dictation?.start?.invoke() }))
                             if (working && pane.draft.isBlank() && attachments.files.isEmpty()) {
                                 ComposerCircle(OutlinedStop, "Stop", ChatLook.composerButton, ChatLook.text,
@@ -1063,7 +1064,7 @@ internal fun ChatComposer(
                     }
                     val add: @Composable () -> Unit = {
                         if (dictation?.recording == true) {
-                            ComposerCircle(Icons.Outlined.Close, "Discard dictation", ChatLook.composerButton, ChatLook.text,
+                            ComposerCircle(ChatClose, "Discard dictation", ChatLook.composerButton, ChatLook.text,
                                 true, onClick = dictation::discard)
                         } else plus(enabled, editable)
                     }
@@ -1213,7 +1214,7 @@ private fun ComposerCircle(
     Box(Modifier.size(48.dp).then(if (onClick == null) Modifier else Modifier.roundClickable(label, enabled, onClick)),
         contentAlignment = Alignment.Center) {
         Box(Modifier.size(36.dp).alpha(circleAlpha).background(fill, CircleShape), contentAlignment = Alignment.Center) {
-            Icon(icon, if (onClick == null) null else label, tint = tint, modifier = Modifier.size(20.dp))
+            Icon(icon, if (onClick == null) null else label, tint = tint, modifier = Modifier.size(if (icon == OutlinedStop) 12.dp else 20.dp))
             if (badge != null) Text(badge, Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-2).dp)
                 .background(ChatLook.actionFill, CircleShape).padding(horizontal = 4.dp),
                 color = ChatLook.actionInk, fontSize = 10.sp, maxLines = 1)
@@ -1369,28 +1370,6 @@ internal class ChatPaneInput(
         val state = conn.state.value.blocks[remote.blockId]?.status?.state
         return screen.prompt == null && screen.survey == null && agentWorking(true, state, screen.interruptible)
     }
-}
-
-private val OutlinedStop: ImageVector by lazy {
-    ImageVector.Builder("OutlinedStop", 24.dp, 24.dp, 24f, 24f).apply {
-        addPath(
-            pathData = androidx.compose.ui.graphics.vector.PathParser().parsePathString(
-                "M8.5 7h7a1.5 1.5 0 0 1 1.5 1.5v7a1.5 1.5 0 0 1 -1.5 1.5h-7A1.5 1.5 0 0 1 7 15.5v-7A1.5 1.5 0 0 1 8.5 7z").toNodes(),
-            stroke = SolidColor(Color.White), strokeLineWidth = 1.2f,
-        )
-    }.build()
-}
-
-/** The Claude app's read-aloud icon: an outlined, rounded triangle rather than Material's filled one. */
-private val OutlinedPlay: ImageVector by lazy {
-    ImageVector.Builder("OutlinedPlay", 24.dp, 24.dp, 24f, 24f).apply {
-        addPath(
-            pathData = androidx.compose.ui.graphics.vector.PathParser().parsePathString(
-                "M7.5 5.2v13.6c0 .8.9 1.3 1.6.9l10.4-6.8c.6-.4.6-1.3 0-1.7L9.1 4.3c-.7-.4-1.6.1-1.6.9z").toNodes(),
-            fill = null, stroke = SolidColor(Color.White), strokeLineWidth = 1.8f,
-            strokeLineJoin = androidx.compose.ui.graphics.StrokeJoin.Round,
-        )
-    }.build()
 }
 
 /** A circular touch target with a round ripple, without a clipping layer (which would also clip touches). */

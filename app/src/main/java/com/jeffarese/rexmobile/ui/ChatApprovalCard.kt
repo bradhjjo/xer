@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -24,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
@@ -148,7 +150,7 @@ internal fun ChatApprovalCard(
     Column(
         modifier.fillMaxWidth().padding(horizontal = 16.dp)
             .then(if (readOnly) Modifier else Modifier.maxHeightFraction(0.60f)).clip(shape)
-            .background(ChatLook.composer).border(1.dp, ChatLook.panelEdge, shape)
+            .background(ChatLook.composer).border(1.dp, approvalEdge, shape)
             .semantics { paneTitle = card.title }
             .verticalScroll(rememberScrollState(), enabled = !readOnly).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -162,7 +164,7 @@ internal fun ChatApprovalCard(
                 Icon(CommandGlyph, null, Modifier.size(18.dp), tint = ChatLook.text)
             }
             Column(Modifier.weight(1f)) {
-                Text(card.title, color = ChatLook.text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
+                Text(card.title, color = ChatLook.text, fontWeight = FontWeight.Medium, fontSize = 16.5.sp,
                     onTextLayout = checkLayout)
                 val path = if (reviewOnly) null else remember(workingDirectory) { prettyPath(workingDirectory) }
                 if (path != null) {
@@ -189,11 +191,11 @@ internal fun ChatApprovalCard(
         val deny = card.actions.singleOrNull { it.option.isDenial() }
         val allow = card.actions.singleOrNull { it.primary }
         if (!reviewOnly && card.actions.size == 2 && deny != null && allow != null) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 action(deny, Modifier.weight(1f))
                 action(allow, Modifier.weight(1f))
             }
-        } else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        } else Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
             if (reviewOnly) ApprovalButton("Review in Terminal", true, Modifier.fillMaxWidth(),
                 enabled = true, readOnly = readOnly, onClick = onReviewInTerminal)
             for (choice in card.actions) {
@@ -208,11 +210,14 @@ internal fun ChatApprovalCard(
 private fun ApprovalSubject(subject: String, onTextLayout: (TextLayoutResult) -> Unit) {
     if (subject.isNotBlank()) Text(
         subject, color = ChatLook.text, fontFamily = Rex.mono, fontSize = 13.sp, lineHeight = 19.sp,
-        modifier = Modifier.fillMaxWidth().background(ChatLook.composerButton, RoundedCornerShape(12.dp))
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp)
+            .background(ChatLook.composerButton, RoundedCornerShape(16.dp))
+            .wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 12.dp, vertical = 8.dp),
         onTextLayout = onTextLayout,
     )
 }
+
+private val approvalEdge get() = if (Rex.palette.dark) Color(0xFF545454) else ChatLook.panelEdge
 
 @Composable
 private fun ApprovalButton(
@@ -223,18 +228,19 @@ private fun ApprovalButton(
     val color = if (!enabled) ChatLook.disabledText else if (primary) ChatLook.actionInk else ChatLook.text
     Column(
         modifier.heightIn(min = 48.dp).clip(shape)
+            .then(if (readOnly) Modifier else Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick))
+            .padding(vertical = 5.5.dp).clip(shape)
             .then(when {
                 !enabled -> Modifier.background(ChatLook.disabledFill)
                 primary -> Modifier.background(ChatLook.actionFill)
-                else -> Modifier.border(1.dp, ChatLook.panelEdge, shape)
+                else -> Modifier.border(1.dp, approvalEdge, shape)
             })
-            .then(if (readOnly) Modifier else Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick))
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 5.dp),
         verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(label, color = color, fontSize = 15.sp, fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Medium,
+        Text(label, color = color, fontSize = 15.sp, lineHeight = 19.sp, fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Medium,
             textAlign = TextAlign.Center, onTextLayout = onTextLayout)
-        if (!detail.isNullOrBlank()) Text(detail, color = color, fontSize = 12.sp,
+        if (!detail.isNullOrBlank()) Text(detail, color = color, fontSize = 12.sp, lineHeight = 16.sp,
             textAlign = TextAlign.Center, onTextLayout = onTextLayout)
     }
 }

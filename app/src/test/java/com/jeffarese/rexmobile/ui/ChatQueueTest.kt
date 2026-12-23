@@ -51,7 +51,9 @@ class ChatQueueTest {
     fun manualModeRequiresPositiveEvidence() {
         val screen = com.jeffarese.rexmobile.terminal.ScreenInfo(claudeInput = "")
         assertEquals(null, claudeModeOption(screen))
-        assertEquals("manual", claudeModeOption(screen.copy(claudeMode = "manual"))?.id)
+        for (label in listOf("manual", "manual mode")) {
+            assertEquals("manual", claudeModeOption(screen.copy(claudeMode = label))?.id)
+        }
     }
 
     @Test

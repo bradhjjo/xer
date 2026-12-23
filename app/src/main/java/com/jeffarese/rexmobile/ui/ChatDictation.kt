@@ -244,14 +244,14 @@ private fun activeChatDictation(pane: PaneChatState, shown: Boolean): InlineChat
 
 @Composable
 internal fun DictationMeter(level: Float) {
-    val color = ChatLook.muted
-    Canvas(Modifier.size(72.dp, 24.dp)) {
+    val color = ChatLook.text
+    Canvas(Modifier.size(94.dp, 24.dp)) {
         for (index in 0 until 15) {
             val envelope = 1f - kotlin.math.abs(index - 7) / 8f
-            val half = (0.75.dp.toPx() + (6.dp.toPx() * level * envelope * (if (index % 2 == 0) 1f else 0.55f)))
-            val x = size.width * (index + 0.5f) / 15f
+            val half = 0.05.dp.toPx() + 6.dp.toPx() * level * envelope * (if (index % 2 == 0) 1f else 0.55f)
+            val x = 1.dp.toPx() + (size.width - 2.dp.toPx()) * index / 14f
             drawLine(color, Offset(x, center.y - half), Offset(x, center.y + half),
-                strokeWidth = (1.5f + level * envelope).dp.toPx(), cap = StrokeCap.Round)
+                strokeWidth = (1.5f + 0.5f * level * envelope).dp.toPx(), cap = StrokeCap.Round)
         }
     }
 }

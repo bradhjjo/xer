@@ -178,6 +178,7 @@ internal fun SideChatSheet(
         onDismissRequest = onClosed, sheetState = sheet,
         containerColor = Rex.surface, contentColor = Rex.text,
     ) {
+        ChatSheetNavigation(Rex.surface)
         Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { scope.launch { sheet.hide(); if (!sheet.isVisible) onClosed() } }) {
                 Icon(Icons.Outlined.Close, "Close side chat", tint = Rex.text)
