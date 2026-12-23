@@ -227,7 +227,7 @@ internal class TerminalAgentControls(
         if (option.id !in models.map(AgentOption::id)) return@change false
         val confirmed = when (agent) {
             "codex" -> setCodexModel(option.id, currentEffort?.id ?: return@change false)
-            "omp" -> option.id.matches(providerArg) && command("/model ${option.id}") &&
+            "omp" -> option.id.matches(providerArg) && command("/model ${option.id}", dismissOmpCompletion = true) &&
                 waitFor { editor()?.let { state -> state.text == "" && (state.model?.let(::ompModelId) == option.id ||
                     recent(state).any { it.startsWith("Session-only model: ${option.id}. ") }) } == true }
             else -> {
@@ -368,8 +368,11 @@ internal class TerminalAgentControls(
         paneReady() && terminal.refreshPromptInfo()?.prompt?.sameAnswerMenu(prompt) == true
     } && waitFor(::idle)
 
-    private suspend fun command(text: String, onProgress: (ChatSendProgress) -> Unit = {}): Boolean {
+    private suspend fun command(
+        text: String, dismissOmpCompletion: Boolean = false, onProgress: (ChatSendProgress) -> Unit = {},
+    ): Boolean {
         if (!freshIdle()) return false
+        var completion = false
         return try {
             terminal.sendChat(chatPasteSteps(emptyList(), text, agent), read = { pasted ->
                 if (!paneReady()) throw IOException("The pane isn’t ready.")
@@ -378,9 +381,15 @@ internal class TerminalAgentControls(
                 if (frame.prompt != null || frame.survey != null || frame.interruptible || !pasted && frame.agentInput != "") {
                     throw IOException("The agent is not idle.")
                 }
-                frame.agentInput
-            }, onProgress = onProgress)
-            true
+                completion = pasted && dismissOmpCompletion && AgentScreenReader.ompModelCompletion(emulator, text)
+                if (completion) text else frame.agentInput
+            }, onProgress = onProgress, keyAfterPaste = { if (completion) RemoteKey.ESCAPE else RemoteKey.ENTER })
+            // Escape leaves the exact typed command in the editor. Enter can now submit it
+            // without accepting a completion whose model ID might be clipped.
+            fun readyToSubmit() = paneReady() && terminal.refreshPromptInfo()?.let {
+                it.prompt == null && it.survey == null && !it.interruptible && it.agentInput == text
+            } == true
+            !completion || waitFor(::readyToSubmit) && key(RemoteKey.ENTER, ::readyToSubmit)
         } catch (_: IOException) { false }
     }
 

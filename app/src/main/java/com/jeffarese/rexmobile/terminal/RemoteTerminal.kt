@@ -1116,13 +1116,14 @@ class RemoteTerminal(
 
     internal suspend fun sendChat(
         steps: List<ChatPasteStep>, read: (Boolean) -> String?, onProgress: (ChatSendProgress) -> Unit,
+        keyAfterPaste: () -> RemoteKey = { RemoteKey.ENTER },
     ) {
         wheel.stopWheel()
         val settled = CompletableDeferred<Unit>()
         val markerFloor = {
             session.emulator?.let(ScreenReader::claudeComposerMarkerFloor)
         }
-        if (!inputPump.isActive || !input.offer(InputQueue.Item.Chat(steps, read, onProgress, settled, markerFloor))) {
+        if (!inputPump.isActive || !input.offer(InputQueue.Item.Chat(steps, read, onProgress, settled, markerFloor, keyAfterPaste))) {
             throw java.io.IOException("The pane isn’t ready.")
         }
         try {

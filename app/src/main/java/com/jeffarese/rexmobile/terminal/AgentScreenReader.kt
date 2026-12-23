@@ -171,6 +171,18 @@ internal object AgentScreenReader {
             text.length > message.indexOf(':') + 4 && full.startsWith(text.dropLast(3))
     }
 
+    private val ompModelCompletionRow = Regex("""❯ .+? {2,}[\w.-]+/[\w.-]+…?(?: {2,}.*)?""")
+
+    fun ompModelCompletion(emulator: TerminalEmulator, command: String): Boolean {
+        if (!emulator.isCursorEnabled || emulator.isAlternateBufferActive || emulator.cursorCol != command.length + 2) return false
+        val lines = ScreenReader.visibleLines(emulator)
+        val row = emulator.cursorRow
+        val last = lines.indexOfLast(String::isNotBlank)
+        return last == row + 2 && lines.getOrNull(row) == "❯ $command" &&
+            lines.getOrNull(row - 1)?.let { it.startsWith("───") && it.endsWith("─") } == true &&
+            rule.matches(lines[row + 1]) && ompModelCompletionRow.matches(lines[last])
+    }
+
     /** A completion popup can consume Enter instead of submitting the editor's text. */
     fun submissionInput(emulator: TerminalEmulator, agent: String, lines: List<String>, editor: Editor?): String? {
         if (!emulator.isCursorEnabled || emulator.isAlternateBufferActive) return null

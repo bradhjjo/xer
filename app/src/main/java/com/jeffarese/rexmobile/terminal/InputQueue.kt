@@ -81,6 +81,7 @@ internal class InputQueue(private val link: Link) {
             val onProgress: (ChatSendProgress) -> Unit,
             val settled: CompletableDeferred<Unit>,
             val visibleMarkerFloor: () -> java.math.BigInteger?,
+            val keyAfterPaste: () -> RemoteKey = { RemoteKey.ENTER },
         ) : Item
         class Answer(
             val read: suspend () -> AnswerFrame?,
@@ -218,7 +219,8 @@ internal class InputQueue(private val link: Link) {
                     wire.event("paste", buildJsonObject { put("text", text) })
                 }, enter = {
                     // A single press is the submission; don’t send a follow-up event to the new screen.
-                    wire.event("key", keyPayload(RemoteKey.ENTER, "press"))
+                    val key = item.keyAfterPaste()
+                    if (key == RemoteKey.ENTER) wire.event("key", keyPayload(key, "press")) else wire.key(key)
                 }, visibleMarkerFloor = item.visibleMarkerFloor)
                 item.settled.complete(Unit)
             }

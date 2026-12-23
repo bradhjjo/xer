@@ -1688,6 +1688,56 @@ class ChatViewTest {
             assertEquals(listOf("paste:/model", "press:enter", "press:arrow_down", "release:arrow_down", "press:enter", "release:enter"), events)
         }
 
+    @Test
+    fun ompModelSelectionDismissesCompletionBeforeEnteringTheOriginalCommand() =
+        withTerminal(screen = modelCapture("omp", "model_sol"), agent = "omp") { fixture ->
+            fun draw(name: String) = fixture.rex.datas.last().output(modelCapture("omp", name).toByteArray())
+            val events = recordInput(fixture, echo = { draw("model_popup") }, onKeyPress = { key ->
+                when (key) {
+                    RemoteKey.ESCAPE.key -> draw("model_after_escape")
+                    RemoteKey.ENTER.key -> draw("model_astra")
+                }
+            })
+            var result: Boolean? = null
+            rule.runOnIdle {
+                val controls = TerminalAgentControls("omp", fixture.terminal, { emptyList() }, { true })
+                fixture.model.scope.launch(Dispatchers.Main.immediate) {
+                    result = controls.setModel(AgentOption("openai-codex/gpt-6.3-astra", "GPT-6.3 Astra"))
+                }
+            }
+            rule.waitUntil(12_000) {
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(25))
+                result != null
+            }
+            assertEquals(events.toString(), true, result)
+            assertEquals(listOf("paste:/model openai-codex/gpt-6.3-astra", "press:escape", "release:escape",
+                "press:enter", "release:enter"), events)
+        }
+
+    @Test
+    fun codexModelSelectionStillSubmitsTheFullCommandAndChecksTheFooter() =
+        withTerminal(screen = modelCapture("codex", "model_footer"), agent = "codex") { fixture ->
+            val idle = modelCapture("codex", "model_footer")
+            fun draw(frame: String) = fixture.rex.datas.last().output(frame.toByteArray())
+            val events = recordInput(fixture, echo = { text ->
+                draw(idle.replace("\u001b[2mAsk Codex to do anything", text)
+                    .replace("\u001b[18;3H", "\u001b[18;${text.length + 3}H"))
+            }, onKeyPress = { key ->
+                if (key == RemoteKey.ENTER.key) draw(idle.replace("GPT-6.2-Sol", "GPT-6.3-Astra"))
+            })
+            var result: Boolean? = null
+            rule.runOnIdle {
+                val controls = TerminalAgentControls("codex", fixture.terminal, { emptyList() }, { true })
+                controls.observe(fixture.terminal.screenInfo.value)
+                fixture.model.scope.launch(Dispatchers.Main.immediate) {
+                    result = controls.setModel(AgentOption("gpt-6.3-astra", "GPT-6.3 Astra"))
+                }
+            }
+            waitUntil { result != null }
+            assertEquals(events.toString(), true, result)
+            assertEquals(listOf("paste:/model gpt-6.3-astra --reasoning=medium", "press:enter"), events)
+        }
+
     private fun openModelSheet(fixture: TerminalFixture) {
         waitUntil { fixture.terminal.screenInfo.value.agentInput == "" }
         rule.onNodeWithContentDescription("More").performClick()
