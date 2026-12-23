@@ -63,12 +63,12 @@ class ChatMarkdownTest {
     fun longKoreanParagraphRetainsSpansAcrossTheOldLimitAndAfterIt() {
         val longSpan = "긴 문단에도 서식이 남아 있어. ".repeat(210).trimEnd()
         val render = markdownInline("**처음** **$longSpan** [다음](https://example.org) `코드`")
-        assertEquals("처음 $longSpan 다음  코드 ", render.text)
+        assertEquals("처음 $longSpan 다음 코드", render.text.normalizedSpaces())
         assertEquals(listOf("처음", longSpan), render.spanStyles.filter { it.item.fontWeight == FontWeight.Bold }
             .map { render.text.substring(it.start, it.end) })
         assertEquals("https://example.org", (render.getLinkAnnotations(0, render.length).single().item as LinkAnnotation.Url).url)
         val chip = render.getStringAnnotations(CHIP, 0, render.length).single()
-        assertEquals(" 코드 ", render.text.substring(chip.start, chip.end))
+        assertEquals("코드", render.text.substring(chip.start, chip.end).trim())
     }
 
     @Test
@@ -90,11 +90,13 @@ class ChatMarkdownTest {
         assertEquals(escaped.length, escaped.spanStyles.single().end)
         assertEquals("a \\ b", markdownInline("*a \\\\ b*").text)
         val code = markdownInline("**use `a**b` now** and *`a\\`* tail")
-        assertEquals("use  a**b  now and  a\\  tail", code.text)
+        assertEquals("use a**b now and a\\ tail", code.text.normalizedSpaces())
         assertEquals(2, code.getStringAnnotations(CHIP, 0, code.length).size)
         val bold = code.spanStyles.first { it.item.fontWeight == FontWeight.Bold }
-        assertEquals("use  a**b  now", code.text.substring(bold.start, bold.end))
+        assertEquals("use a**b now", code.text.substring(bold.start, bold.end).normalizedSpaces())
     }
+
+    private fun String.normalizedSpaces() = trim().replace(Regex("\\p{Zs}+"), " ")
 
     @Test
     fun longUnfinishedInlineDelimitersStayLiteralAndFast() {

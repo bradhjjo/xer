@@ -855,7 +855,7 @@ private fun ChatEntry(
             }
         }
         "assistant" -> Column(modifier.fillMaxWidth()) {
-            ChatMarkdown(item.text, Modifier.fillMaxWidth().padding(start = 4.dp, end = 10.dp)
+            ChatMarkdown(item.text, Modifier.fillMaxWidth().padding(horizontal = 4.dp)
                 .chatAnswerReveal(item.liveArrivalNanos, mounted, readOnly),
                 readOnly = readOnly, glass = glass)
             if (turnEnd) ChatActions(item.text, speech, speak?.let { { it(item) } }, readOnly, showReadAloud)
@@ -889,7 +889,7 @@ private fun ChatActions(text: String, speech: SpeechState?, speak: (() -> Unit)?
 private fun ChatAction(icon: ImageVector, label: String, onClick: (() -> Unit)?) {
     Box(Modifier.size(34.dp, 48.dp).then(if (onClick == null) Modifier else Modifier.roundClickable(label, onClick = onClick)), contentAlignment = Alignment.Center) {
         val glyph = when (icon) {
-            ChatCopy -> Modifier.offset(x = (-4.3).dp).size(12.5.dp)
+            ChatCopy -> Modifier.offset(x = (-4.8).dp).size(17.dp)
             OutlinedPlay -> Modifier.offset(x = (-6).dp).size(11.5.dp, 12.5.dp)
             else -> Modifier.size(17.dp)
         }
@@ -1087,7 +1087,8 @@ internal fun ChatComposer(
                 Column(
                     Modifier.fillMaxWidth().heightIn(min = if (compact) 48.dp else 52.dp)
                         .glassComposerPill(glass && !readOnly).testTag("chat-composer-pill")
-                        .padding(start = if (compact) 2.dp else 4.dp, end = if (compact) 2.dp else 4.dp, top = if (compact) 0.dp else 2.3.dp, bottom = if (compact) 0.dp else 4.dp),
+                        .padding(horizontal = if (compact) 2.dp else 4.dp)
+                        .padding(top = if (compact) 0.dp else 2.3.dp, bottom = if (compact) 0.dp else 4.dp),
                     verticalArrangement = Arrangement.Center,
                 ) {
                     val modelPill: @Composable (Modifier) -> Unit = { space ->

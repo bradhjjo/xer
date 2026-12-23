@@ -3,7 +3,6 @@ package com.jeffarese.rexmobile.ui
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.style.TextGeometricTransform
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
@@ -15,7 +14,7 @@ import com.jeffarese.rexmobile.chat.safeMarkdownUrl
 
 /** Annotation tag on inline code, so the chip behind it can be drawn from the text layout. */
 internal const val CHIP = "chip"
-private const val CHIP_PAD = " "
+private const val CHIP_PAD = "\u2004"
 private const val ESCAPABLE = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
 
 private val linkSuffix = Regex("""\]\(((?:[^\s()]|\([^()\s]*\))++)(?:\s+"[^"]*")?\)""")
@@ -233,12 +232,7 @@ private fun AnnotatedString.Builder.appendCodeChip(code: String) {
     } else code
     pushStringAnnotation(CHIP, "")
     // The chip moves to the next line as a unit.
-    withStyle(ChatLook.inlineCode) {
-        val padding = SpanStyle(textGeometricTransform = TextGeometricTransform(scaleX = 1.8f))
-        withStyle(padding) { append(CHIP_PAD) }
-        append(content.replace(' ', '\u00a0'))
-        withStyle(padding) { append(CHIP_PAD) }
-    }
+    withStyle(ChatLook.inlineCode) { append(CHIP_PAD + content.replace(' ', '\u00a0') + CHIP_PAD) }
     pop()
 }
 

@@ -112,7 +112,7 @@ internal fun ChatToolRow(
 @Composable
 internal fun ToolChevron() {
     val direction = LocalLayoutDirection.current
-    Icon(ChatChevron, null, Modifier.padding(start = 6.dp).size(5.8.dp, 9.7.dp)
+    Icon(ChatChevron, null, Modifier.padding(start = 5.3.dp).size(5.8.dp, 9.7.dp)
         .scale(scaleX = if (direction == LayoutDirection.Ltr) 1f else -1f, scaleY = 1f), tint = ChatLook.icon)
 }
 

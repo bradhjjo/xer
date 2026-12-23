@@ -28,8 +28,8 @@ internal val OutlinedStop = outline("Stop",
     "M2.5.8h7A1.7 1.7 0 0 1 11.2 2.5v7A1.7 1.7 0 0 1 9.5 11.2h-7A1.7 1.7 0 0 1 .8 9.5v-7A1.7 1.7 0 0 1 2.5.8Z",
     width = 12)
 internal val ChatCopy = outline("Copy",
-    "M2.1 .75h6q1.35 0 1.35 1.35v6q0 1.35-1.35 1.35h-6Q.75 9.45.75 8.1v-6q0-1.35 1.35-1.35ZM11.75 4.55q.5.35.5 1.1v5.25q0 1.35-1.35 1.35H5.65q-.75 0-1.1-.5",
-    width = 13, stroke = 1.45f)
+    "M4.7 3.3h4.9q1.1 0 1.1 1.1v4.7q0 1.1-1.1 1.1H4.7q-1.1 0-1.1-1.1V4.4q0-1.1 1.1-1.1ZM10.7 7.5h2.85q.9 0 .9 1v4.6q0 1-1 1H8.7q-1 0-1-1v-2.8",
+    width = 17, stroke = 1.35f)
 internal val OutlinedPlay = outline("Play",
     "M.9 1.7q0-1.25 1.1-.65l8.2 4.7q1 .75 0 1.5L2 12q-1.1.6-1.1-.65Z",
     width = 12, height = 13, stroke = 1.45f)
