@@ -37,6 +37,17 @@ class PromptAnswersTest {
     }
 
     @Test
+    fun anUnconfirmedVerifiedAgentAnswerBecomesUsableAgain() = runBlocking {
+        val approval = menu.copy(agentMenu = ScreenPrompt.AgentMenu.AGY_APPROVAL)
+        for (delivery in listOf(AnswerDelivery.UNKNOWN, AnswerDelivery.SENT)) {
+            val answers = PromptAnswers()
+            answers.mark(approval, CompletableDeferred(delivery))
+            withTimeout(3_500L) { answers.recheckAfterDelivery(answers.pending!!) { null } }
+            assertFalse(answers.blocks(approval))
+        }
+    }
+
+    @Test
     fun postDeliveryRefreshStopsPollingOfflineWithoutRearmingTheMenu() = runBlocking {
         val answers = PromptAnswers()
         answers.mark(menu, CompletableDeferred(AnswerDelivery.SENT))

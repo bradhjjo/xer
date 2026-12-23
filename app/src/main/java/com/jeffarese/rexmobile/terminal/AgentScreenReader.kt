@@ -25,7 +25,6 @@ internal object AgentScreenReader {
     private val ompPasteCount = Regex("""╰ [─ ]*((?:\d+ chars|\+\d+ lines))[─ ]*╯""")
     private val codexApproval = "Would you like to run the following command?"
     private val permissionNames = listOf("Ask for approval", "Approve for me", "Full Access", "Read Only")
-
     private val bareSlash = Regex("""/[\w:-]+""")
     private val slashChoice = Regex("""[/]([\w:-]+)(?=\s|$).*""")
     private val ompSlashChoice = Regex("""\S+\s+([\w:-]+)\s{2,}.*""")
@@ -237,9 +236,13 @@ internal object AgentScreenReader {
         return when (rows[0]) {
             "Command" -> {
                 if (!hint.contains("tab Amend") || rows.getOrNull(2) != "Requesting permission for:" || question != "Run this command?" ||
-                    labels.size != 4 || labels[0] != "Yes, run command" || !labels[1].startsWith("Yes, and always allow in this conversation ") ||
+                    labels.size !in setOf(4, 6) || labels[0] != "Yes, run command" || !labels[1].startsWith("Yes, and always allow in this conversation ") ||
                     !labels[2].startsWith("Yes, and always allow for ") || !labels[2].endsWith(" (Persist to settings.json)") ||
                     labels[3] != "No, cancel") return null
+                if (labels.size == 6 && (
+                    !labels[4].startsWith("No, and always deny ") || !labels[4].endsWith(" in this conversation") ||
+                    !labels[5].startsWith("No, and always deny ") || !labels[5].endsWith(" (Persist to settings.json)")
+                )) return null
                 menu(question, listOf("Bash command", rows.subList(3, first - 1).joinToString("\n")), options, ScreenPrompt.AgentMenu.AGY_APPROVAL)
             }
             "Create file" -> {

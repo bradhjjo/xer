@@ -63,6 +63,42 @@ class AgentScreenReaderTest {
         assertEquals("/plan", capture("omp", "slash_plan", columns = 80).agentInput)
     }
 
+    @Test fun agyDenialUsesTheFourthOptionInBothVerifiedLayouts() {
+        val four = checkNotNull(capture("antigravity", "approval_four").prompt)
+        assertEquals(listOf(RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.DOWN, RemoteKey.ENTER), four.menuKeys(3))
+        val rows = listOf(
+            "Command", "────", "", "Requesting permission for:", "echo xer-deny", "", "Run this command?",
+            "> 1. Yes, run command",
+            "  2. Yes, and always allow in this conversation for commands that start with 'echo'",
+            "  3. Yes, and always allow for commands that start with 'echo' (Persist to settings.json)",
+            "  4. No, cancel",
+            "  5. No, and always deny commands that start with 'echo' in this conversation",
+            "  6. No, and always deny commands that start with 'echo' (Persist to settings.json)",
+            "  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command", "esc to cancel",
+        )
+        val six = checkNotNull(AgentScreenReader.prompt(rows, null))
+        val card = checkNotNull(chatApproval(six, null))
+        assertEquals(four.menuKeys(3), six.menuKeys(3))
+        assertEquals(
+            listOf("Deny", "Always deny commands that start with 'echo' in this conversation",
+                "Always deny commands that start with 'echo' (Persist to settings.json)"),
+            card.actions.drop(3).map { it.label },
+        )
+        assertEquals(listOf(4, 5, 6), card.actions.drop(3).map { it.option.number })
+        val unknown = checkNotNull(AgentScreenReader.prompt(rows.dropLast(3) + listOf("  6. No, some other scope") + rows.takeLast(2), null))
+        assertEquals(ScreenPrompt.AgentMenu.UNVERIFIED, unknown.agentMenu)
+        assertNull(unknown.menuKeys(3))
+    }
+
+    @Test fun agyDenyReleasesEachArrowBeforeMovingToTheNextRow() = runBlocking {
+        val prompt = checkNotNull(capture("antigravity", "approval_four").prompt)
+        val delivered = keys(prompt, choice = 3) { sent ->
+            val selected = sent.count { it == "arrow_down" }
+            prompt.copy(options = prompt.options.mapIndexed { index, option -> option.copy(selected = index == selected) })
+        }
+        assertEquals(listOf("arrow_down", "arrow_down", "arrow_down", "enter"), delivered)
+    }
+
     private fun drafts(agent: String, idle: String, placeholder: String?) {
         val empty = checkNotNull(editor(agent, idle))
         assertEquals("", empty.text)
@@ -280,11 +316,17 @@ class AgentScreenReaderTest {
         }
     }
 
-    private suspend fun keys(shown: ScreenPrompt, screen: (List<String>) -> ScreenPrompt?): List<String> =
+    private suspend fun keys(shown: ScreenPrompt, choice: Int = 1, screen: (List<String>) -> ScreenPrompt?): List<String> =
         kotlinx.coroutines.coroutineScope {
             val sent = mutableListOf<String>()
+            val held = mutableSetOf<String>()
             val wire = object : InputQueue.AnswerLink {
-                override suspend fun event(type: String, payload: JsonObject) { sent += payload.getValue("key").toString().trim('"') }
+                override suspend fun event(type: String, payload: JsonObject) {
+                    val key = payload.getValue("key").toString().trim('"')
+                    if (payload.getValue("action").toString() == "\"press\"") {
+                        if (held.add(key)) sent += key
+                    } else held.remove(key)
+                }
                 override suspend fun write(text: String) = error("Approval must not type text")
             }
             val queue = InputQueue(object : InputQueue.Link {
@@ -298,7 +340,7 @@ class AgentScreenReaderTest {
             val pump = launch { queue.run() }
             try {
                 queue.offerAnswer(read = { InputQueue.AnswerFrame(screen(sent)) }, prepare = { now ->
-                    now.takeIf { it.sameAnswerMenu(shown) }?.menuKeys(1)?.map { InputQueue.AnswerStep.Key(it) }
+                    now.takeIf { it.sameAnswerMenu(shown) }?.menuKeys(choice)?.map { InputQueue.AnswerStep.Key(it) }
                 })!!.await()
                 sent
             } finally { pump.cancelAndJoin() }

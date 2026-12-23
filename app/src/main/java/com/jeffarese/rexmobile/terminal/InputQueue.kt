@@ -230,6 +230,8 @@ internal class InputQueue(private val link: Link) {
 
     private suspend fun sendAnswer(item: Item.Answer) {
         var attempt: AnswerAttempt? = null
+        var agentMenu = false
+        var submitting = false
         try {
             awaitEvents()
             val answerLink = link.answerLink()
@@ -239,12 +241,15 @@ internal class InputQueue(private val link: Link) {
             if (start != null && prompt != null && !steps.isNullOrEmpty()) {
                 val wire = AnswerAttempt(answerLink)
                 attempt = wire
+                agentMenu = prompt.agentMenu != null
                 var expected: ScreenPrompt = prompt
                 for ((index, step) in steps.withIndex()) {
                     if (prompt.agentMenu != null && item.read()?.prompt != expected) break
                     when (step) {
-                        is AnswerStep.Key -> if (prompt.agentMenu == null) wire.key(step.key)
-                            else wire.event("key", keyPayload(step.key, "press"))
+                        is AnswerStep.Key -> {
+                            submitting = index == steps.lastIndex
+                            wire.key(step.key)
+                        }
                         is AnswerStep.Text -> wire.write(step.text)
                         is AnswerStep.YesNo -> answer(wire, step.text, start, item.read)
                     }
@@ -257,7 +262,8 @@ internal class InputQueue(private val link: Link) {
         } catch (_: Exception) {
             if (attempt != null) currentCoroutineContext().ensureActive()
         }
-        item.settled.complete(attempt?.delivery ?: AnswerDelivery.NOT_SENT)
+        item.settled.complete(if (agentMenu && !submitting) AnswerDelivery.NOT_SENT
+            else attempt?.delivery ?: AnswerDelivery.NOT_SENT)
     }
 
     private class AnswerAttempt(private val wire: AnswerLink) : AnswerLink {
