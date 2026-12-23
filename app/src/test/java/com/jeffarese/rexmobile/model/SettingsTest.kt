@@ -20,6 +20,18 @@ class SettingsTest {
     private fun px(sp: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, context.resources.displayMetrics).toInt()
 
     @Test
+    fun chatBackgroundDefaultsToSolidAndPersistsBothChoices() {
+        prefs.edit().putString(Settings.THEME_DARK, "old-theme").apply()
+        val existing = Settings(context, prefs)
+        assertFalse(existing.blurredChatBackground.value)
+        existing.blurredChatBackground.value = true
+        val reopened = Settings(context, prefs)
+        assertTrue(reopened.blurredChatBackground.value)
+        reopened.blurredChatBackground.value = false
+        assertFalse(Settings(context, prefs).blurredChatBackground.value)
+    }
+
+    @Test
     fun defaultsAreHowTheAppBehavedBefore() {
         val s = Settings(context, prefs)
         assertEquals(px(13f), s.textSizePx.value)

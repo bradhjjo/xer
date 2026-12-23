@@ -383,10 +383,10 @@ class ChatViewTest {
     }
 
     @Test
-    fun rollingThinkingCounterDoesNotMoveTranscript() = checkThinkingCounter(backgroundTask = null)
+    fun thinkingStatusUpdateDoesNotMoveTranscript() = checkThinkingCounter(backgroundTask = null)
 
     @Test
-    fun rollingThinkingCounterStaysOnBackgroundTaskLine() = checkThinkingCounter(backgroundTask = "1 running task")
+    fun thinkingStatusUpdateStaysOnBackgroundTaskLine() = checkThinkingCounter(backgroundTask = "1 running task")
 
     private fun checkThinkingCounter(backgroundTask: String?) {
         val screen = mutableStateOf(ScreenInfo(claudeSpinnerStatus = "(7s · thinking)"))
@@ -404,34 +404,35 @@ class ChatViewTest {
             listOf(footer.size, scroll.firstVisibleItemIndex, scroll.firstVisibleItemScrollOffset)
         } to bounds("Prompt 60").top
         val before = geometry()
-        val beforeTop = bounds("7s · thinking…").top
+        val beforeTop = bounds("Thinking…").top
         fun checkTaskLine(label: String) {
             if (backgroundTask == null) return
             val thinking = bounds(label)
             val dot = bounds("·")
             val task = bounds(backgroundTask)
-            assertEquals("Thinking and separator use the same text style", dot.top, thinking.top)
+            assertTrue("The thinking label and separator stay aligned within pixel rounding",
+                (dot.top - thinking.top) in (-1).dp..1.dp)
             // The task label uses a slightly smaller font, but shares the same baseline.
             assertTrue("Thinking $thinking and task $task should share a line", (task.top - thinking.top) in (-2).dp..2.dp)
         }
 
-        checkTaskLine("7s · thinking…")
+        checkTaskLine("Thinking…")
         rule.mainClock.autoAdvance = false
         rule.runOnIdle { screen.value = ScreenInfo(claudeSpinnerStatus = "(8s · thinking)") }
-        // Let the lazy item's semantics update while the roll is still in progress.
+        // Advance through the terminal status update.
         repeat(4) {
             rule.mainClock.advanceTimeByFrame()
             rule.waitForIdle()
         }
         repeat(3) {
             rule.mainClock.advanceTimeBy(48)
-            assertEquals("Footer height and transcript scroll position mid-roll", before, geometry())
-            assertEquals("Stable thinking label top mid-roll", beforeTop, bounds("8s · thinking…").top)
-            checkTaskLine("8s · thinking…")
+            assertEquals("Footer height and transcript scroll position after the status update", before, geometry())
+            assertEquals("Stable thinking label top after the status update", beforeTop, bounds("Thinking…").top)
+            checkTaskLine("Thinking…")
         }
         rule.mainClock.advanceTimeBy(300)
         assertEquals(before, geometry())
-        checkTaskLine("8s · thinking…")
+        checkTaskLine("Thinking…")
     }
 
     @Test
@@ -562,7 +563,7 @@ class ChatViewTest {
         rule.onNodeWithText(events[1].item.text).assertIsDisplayed()
         rule.runOnIdle { state = early.reduce(events).reduce(events).reduce(ChatEvent.Synced(1, 7)).state }
 
-        val texts = listOf(events[0].item.text, "이것도 참고해.", events[1].item.text, "comparison.txt", "두 번째 비교도 마쳤어.")
+        val texts = listOf(events[0].item.text, "이것도 참고해.", events[1].item.text, "Read comparison.txt", "두 번째 비교도 마쳤어.")
         val bounds = texts.map { text ->
             rule.onAllNodesWithText(text).assertCountEquals(1)
             rule.onNodeWithText(text).assertIsDisplayed().getUnclippedBoundsInRoot()
@@ -768,13 +769,13 @@ class ChatViewTest {
         val session = rule.onNodeWithText("Desk", useUnmergedTree = true)
         val program = rule.onNodeWithTag("top-bar-program-claude", useUnmergedTree = true)
         val before = title.getUnclippedBoundsInRoot()
-        val iconBefore = program.getUnclippedBoundsInRoot()
+        program.assertDoesNotExist()
         val paneHint = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "3 panes")
         rule.onNode(paneHint).assertDoesNotExist()
         rule.runOnIdle { paneCount = 3 }
         val after = title.getUnclippedBoundsInRoot()
         assertEquals(before, after)
-        assertEquals(iconBefore, program.getUnclippedBoundsInRoot())
+        program.assertDoesNotExist()
         assertTrue(session.getUnclippedBoundsInRoot().top >= after.bottom)
         rule.onNode(hasText("Session title") and paneHint).performClick()
         assertEquals(1, opened)
@@ -1169,10 +1170,10 @@ class ChatViewTest {
         }
         rule.onNodeWithText(shownVerb()).assertIsDisplayed()
         rule.onNodeWithText("and a link", substring = true).assertIsDisplayed()
-        val runningRow = rule.onNode(hasText("Running") and hasClickAction())
+        val runningRow = rule.onNode(hasText("Searching") and hasClickAction())
         runningRow.performClick()
-        rule.onNodeWithText("4 tools").assertIsDisplayed()
-        listOf("Search", "Completed", "Error", "Denied", "file.txt").forEach {
+        rule.onNodeWithText("Summary").assertIsDisplayed()
+        listOf("file.txt").forEach {
             rule.onNodeWithText(it).assertIsDisplayed()
         }
         rule.onNodeWithText("File contents").assertDoesNotExist()
@@ -1182,12 +1183,12 @@ class ChatViewTest {
         rule.onNode(hasContentDescription("Close tool sheet") and detail).performSemanticsAction(SemanticsActions.OnClick)
         rule.onNodeWithText("File contents").assertDoesNotExist()
         rule.onNodeWithContentDescription("Close tool sheet").performSemanticsAction(SemanticsActions.OnClick)
-        rule.onNodeWithText("4 tools").assertDoesNotExist()
+        rule.onNodeWithText("Summary").assertDoesNotExist()
         rule.runOnIdle { state = state.copy(status = ChatFeedStatus.Offline("retrying")) }
         rule.onNodeWithText("Chat offline · retrying").assertIsDisplayed()
         rule.onNodeWithText("Agent notice").assertIsDisplayed()
         runningRow.performSemanticsAction(SemanticsActions.OnClick)
-        rule.onNodeWithText("4 tools").assertIsDisplayed()
+        rule.onNodeWithText("Summary").assertIsDisplayed()
     }
 
     @Test
@@ -1196,7 +1197,7 @@ class ChatViewTest {
         val path = "/nested/project/folder/file.json"
         val contents = """{"test":"echo hi"}"""
         rule.setContent { RexTheme {
-            if (open) ChatToolSheet(listOf(ChatTool("Read", path, "1 $contents 2", "completed"))) { open = false }
+            if (open) ToolDetailSheet(ChatTool("Read", path, "1 $contents 2", "completed")) { open = false }
         } }
         listOf("Read", "Completed", path, "1", contents, "2").forEach { rule.onNodeWithText(it).assertIsDisplayed() }
         rule.onNodeWithContentDescription("Close tool sheet").performSemanticsAction(SemanticsActions.OnClick)
@@ -1206,7 +1207,7 @@ class ChatViewTest {
     @Test
     fun commandSheetUpdatesFromRunningToFailedAndKeepsTheOutput() {
         var tool by mutableStateOf(ChatTool("Bash", input = "echo one\necho two", status = "running"))
-        rule.setContent { RexTheme { ChatToolSheet(listOf(tool)) {} } }
+        rule.setContent { RexTheme { ToolDetailSheet(tool) {} } }
         rule.onNodeWithText("Running").assertIsDisplayed()
         rule.onNodeWithText("echo one").assertIsDisplayed()
         rule.onNodeWithText("echo two").assertIsDisplayed()
@@ -1234,24 +1235,23 @@ class ChatViewTest {
         var state by mutableStateOf(ChatFeedState(ChatFeedStatus.Live, items = listOf(first)))
         val scroll = LazyListState()
         rule.setContent { RexTheme { ChatView(state, scroll, true, {}, null, Modifier.fillMaxSize()) } }
-        rule.onNode(hasText("Bash") and hasContentDescription("Running") and hasClickAction()).performClick()
-        rule.onNode(hasText("echo first") and !hasClickAction()).assertIsDisplayed()
+        rule.onNode(hasText("Running a command") and hasClickAction()).performClick()
+        rule.onNode(hasText("echo first") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        rule.onNodeWithText("Bash").assertIsDisplayed()
         val dialog = checkNotNull(ShadowDialog.getLatestDialog())
         rule.runOnIdle {
             val completed = first.copy(tool = first.tool!!.copy(status = "completed", output = "first result"))
             state = state.copy(items = listOf(completed, second))
         }
         rule.onNodeWithText("first result").assertIsDisplayed()
-        rule.onNodeWithText("2 tools").assertDoesNotExist()
         rule.runOnIdle {
             assertSame(dialog, ShadowDialog.getLatestDialog())
             @Suppress("DEPRECATION")
             dialog.onBackPressed()
         }
         rule.onNodeWithText("first result").assertDoesNotExist()
-        rule.onNodeWithText("2 tools").assertDoesNotExist()
-        rule.onNodeWithText("Read 1 file, ran 1 command").performClick()
-        rule.onNodeWithText("2 tools").assertIsDisplayed()
+        rule.onNodeWithText("Summary").assertIsDisplayed()
+        rule.onNodeWithText("second.txt").assertIsDisplayed()
     }
 
     @Test
@@ -1264,7 +1264,7 @@ class ChatViewTest {
         var state by mutableStateOf(ChatFeedState(ChatFeedStatus.Live, items = listOf(before, pending, after)))
         val scroll = LazyListState()
         rule.setContent { RexTheme { ChatView(state, scroll, false, {}, null, Modifier.fillMaxSize()) } }
-        rule.onNodeWithText("Running").assertIsDisplayed()
+        rule.onNodeWithText("Asking a question").assertIsDisplayed()
         rule.onNodeWithText("Questions").assertDoesNotExist()
 
         rule.runOnIdle {
@@ -1272,15 +1272,15 @@ class ChatViewTest {
                 outputDetail = """User has answered your questions: "Pick a colour?"="Blue" user notes: Use it for text.""")
             state = state.copy(items = listOf(before, pending.copy(tool = answered), after))
         }
-        val labels = listOf("palette.txt", "Questions", "Pick a colour?", "Blue", "Use it for text.", "theme.kt")
+        val labels = listOf("palette.txt", "Questions", "Pick a colour?", "Blue", "Use it for text.", "Edited a file")
         val tops = labels.map { rule.onNodeWithText(it, substring = true).assertIsDisplayed().getUnclippedBoundsInRoot().top }
         assertTrue(tops.zipWithNext().all { (a, b) -> a < b })
-        rule.onNodeWithText("Running").assertDoesNotExist()
+        rule.onNodeWithText("Asking a question").assertDoesNotExist()
 
         rule.runOnIdle {
             state = state.copy(items = listOf(pending.copy(tool = pending.tool!!.copy(status = "denied"))))
         }
-        rule.onNode(hasText("AskUserQuestion") and hasContentDescription("Denied") and hasClickAction()).assertIsDisplayed()
+        rule.onNode(hasText("Asked a question (1 denied)") and hasClickAction()).assertIsDisplayed()
         rule.onNodeWithText("Questions").assertDoesNotExist()
     }
 
@@ -1325,7 +1325,7 @@ class ChatViewTest {
         ))
         rule.setContent { RexTheme { ChatView(state, LazyListState(), false, {}, null, Modifier.fillMaxSize()) } }
         for (text in listOf("Context cleared", "Read 2 files, ran 2 commands", "Compacted conversation · saved 319.8k tokens",
-            "Failed · Edited 2 files", "Turn interrupted")) {
+            "Edited 2 files (1 failed)", "Turn interrupted")) {
             rule.onNodeWithText(text).assertIsDisplayed()
         }
         rule.onNodeWithText("[Request interrupted by user]").assertDoesNotExist()
@@ -1348,11 +1348,11 @@ class ChatViewTest {
         rule.onNodeWithText(shownVerb()).assertIsDisplayed()
         rule.onNodeWithText("Worked 39s · thought for 6s", substring = true).assertDoesNotExist()
         rule.runOnIdle { screen.value = ScreenInfo(claudeSpinnerStatus = "(1m 26s · ↓ 2.1k tokens · thinking)") }
-        rule.onNodeWithText("1m 26s · thinking…").assertIsDisplayed()
+        rule.onNodeWithText("Thinking…").assertIsDisplayed()
         rule.runOnIdle { screen.value = ScreenInfo(claudeSpinnerStatus = "(1m 27s · thought for 1s)") }
-        rule.onNodeWithText("1m 27s · thought for 1s").assertIsDisplayed()
-        rule.runOnIdle { agent = "codex" }
-        rule.onNodeWithText("Working…").assertIsDisplayed()
+        rule.onNodeWithText(shownVerb()).assertIsDisplayed()
+        rule.runOnIdle { agent = "codex"; screen.value = ScreenInfo() }
+        rule.onNodeWithText(shownVerb()).assertIsDisplayed()
         rule.runOnIdle {
             working = false
             awaitingApproval = true

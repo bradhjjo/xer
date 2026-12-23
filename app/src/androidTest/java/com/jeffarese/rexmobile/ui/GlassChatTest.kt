@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -36,6 +37,16 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.jeffarese.rexmobile.chat.ChatFeedState
 import com.jeffarese.rexmobile.chat.ChatFeedStatus
 import com.jeffarese.rexmobile.chat.ChatItem
+import com.jeffarese.rexmobile.chat.ChatFeeds
+import com.jeffarese.rexmobile.model.HostConfig
+import com.jeffarese.rexmobile.model.Settings
+import com.jeffarese.rexmobile.terminal.PromptOption
+import com.jeffarese.rexmobile.terminal.ScreenInfo
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import okhttp3.OkHttpClient
+import org.junit.Assume.assumeTrue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
@@ -134,6 +145,142 @@ class GlassChatTest {
         }
     }
 
+    @Test
+    fun captureChatFeedScenarios() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("captureChatFeed") == "true")
+        val context = test.targetContext
+        val settings = Settings(context, context.getSharedPreferences("capture-chat", Context.MODE_PRIVATE))
+        settings.blurredChatBackground.value = false
+        val scope = CoroutineScope(Dispatchers.IO)
+        val feeds = ChatFeeds(scope, OkHttpClient())
+        val host = HostConfig(label = "Fixture", url = "http://127.0.0.1:47390", chatFeedUrl = "http://127.0.0.1:47390")
+        val scenario = mutableStateOf("idle")
+        val sources = listOf("idle", "thinking", "running", "mixed", "notice", "code", "approval")
+            .associateWith { feeds.open(host, it) }
+        activity = test.startActivitySync(Intent(context, ComponentActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as ComponentActivity
+        try {
+            onMain {
+                shown.value = true
+                Rex.wear(Palette.Default)
+                activity.enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
+                activity.setContent {
+                    RexTheme {
+                        val name = scenario.value
+                        val source = sources.getValue(name)
+                        val feed by source.state.collectOnMain()
+                        val blurred by settings.blurredChatBackground.flow.collectOnMain()
+                        val bounds = remember { ChatModeBounds() }
+                        val mode = rememberChatModeMotion(shown.value, true, bounds)
+                        val pane = remember { PaneChatState() }
+                        val screen = remember(name) { mutableStateOf(ScreenInfo(
+                            claudeSpinnerStatus = if (name == "thinking") "(7s · thinking)" else null,
+                        )) }
+                        val working = name in listOf("thinking", "running", "mixed", "approval")
+                        val bg = Rex.bg
+                        val ink = Rex.text
+                        SideEffect { motion = mode }
+                        ChatCurtainLayout(shown.value, Modifier.fillMaxSize().background(bg).statusBarsPadding(),
+                            mode = mode, blurredChat = blurred, terminal = {
+                                AndroidView(
+                                    factory = { FakeTerminal(it).also { view -> terminal = view } },
+                                    modifier = Modifier.fillMaxSize().padding(top = terminalBarHeight()).terminalCurtain(shown.value, bounds),
+                                    update = { it.bg = bg.toArgb(); it.ink = ink.toArgb(); it.invalidate() },
+                                )
+                            },
+                            input = { Box(Modifier.height(112.dp)) },
+                            curtain = {
+                                ChatModeLayer(shown.value, bounds, mode = mode, blurredChat = blurred, composer = {
+                                    ChatComposer(pane, enabled = true, working = working, stopEnabled = working,
+                                        onStop = {}, glass = blurred)
+                                }) {
+                                    ChatCardLayout(Modifier.fillMaxSize(), transcript = { cardBelow ->
+                                        ChatView(feed, rememberLazyListState(), working, {}, null, Modifier.fillMaxSize(),
+                                            screen = screen, glass = blurred, composerUnderlay = !cardBelow,
+                                            images = feeds.imagesFor(host, name), awaitingApproval = name == "approval",
+                                            backgroundTask = "1 running task".takeIf { name == "thinking" })
+                                    }, card = {
+                                        if (name == "approval") {
+                                            val approval = ChatApproval("Bash wants to run:", "./gradlew test", listOf(
+                                                ChatApproval.Action("Allow once", PromptOption(1, "Yes"), primary = true),
+                                                ChatApproval.Action("Allow for this session", PromptOption(2, "Always allow")),
+                                                ChatApproval.Action("Deny", PromptOption(3, "No")),
+                                            ))
+                                            ChatApprovalCard(approval, approval, {}, onReviewInTerminal = {}, onCollapse = {})
+                                        }
+                                    })
+                                }
+                            },
+                            topBar = {
+                                TerminalTopBar("Session recovery", "Local fixture", "claude", {}, {}, null, {},
+                                    chat = shown.value, chatProgress = mode.progress.asState(),
+                                    gauge = AgentGauge(68, 28, "28", false, false, "Usage"),
+                                    chatToggle = chatViewCommand(shown.value, null) { shown.value = !shown.value })
+                            },
+                        )
+                    }
+                }
+            }
+            for ((name, source) in sources) {
+                await { source.state.value.synced && motion.progress.value == 1f }
+                onMain { scenario.value = name }
+                SystemClock.sleep(420)
+                presentFrame()
+                capture(name).recycle()
+                if (name == "mixed") {
+                    val screenSize = capture()
+                    val x = screenSize.width / 5
+                    val y = (screenSize.height * 0.34f).toInt()
+                    val beforeSheet = screenSize.getPixel(x, 100)
+                    screenSize.recycle()
+                    // The fixture uses a fixed transcript here so the mixed row stays at this height.
+                    tap(x, y)
+                    val sheet = captureWhen { it.getPixel(x, 100) != beforeSheet }
+                    save(sheet, "sheet")
+                    sheet.recycle()
+                    test.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                }
+            }
+            onMain { scenario.value = "idle" }
+            SystemClock.sleep(350)
+            val point = onMain {
+                val position = IntArray(2).also(terminal::getLocationOnScreen)
+                (position[0] + terminal.width * 2 / 3) to (position[1] + terminal.height / 14)
+            }
+            val solid = capture()
+            onMain { terminal.updated = true }
+            presentFrame()
+            val unchanged = capture()
+            assertEquals("Solid chat hides live terminal updates", solid.getPixel(point.first, point.second),
+                unchanged.getPixel(point.first, point.second))
+            solid.recycle()
+            unchanged.recycle()
+            onMain {
+                terminal.updated = false
+                settings.blurredChatBackground.value = true
+            }
+            SystemClock.sleep(350)
+            val blurred = capture("blurred-backdrop")
+            val beforeUpdate = blurred.getPixel(point.first, point.second)
+            blurred.recycle()
+            onMain { terminal.updated = true }
+            captureWhen { it.getPixel(point.first, point.second) != beforeUpdate }.recycle()
+            onMain {
+                settings.blurredChatBackground.value = false
+                Rex.wear(lightPalette)
+                activity.enableEdgeToEdge(SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT))
+            }
+            SystemClock.sleep(350)
+            capture("light-theme").recycle()
+        } finally {
+            scope.cancel()
+            onMain {
+                Rex.wear(original)
+                activity.finish()
+            }
+        }
+    }
+
     private fun mount() {
         Rex.wear(Palette.Default)
         activity.enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
@@ -146,7 +293,7 @@ class GlassChatTest {
                 val bg = Rex.bg
                 val ink = Rex.text
                 SideEffect { motion = mode }
-                ChatCurtainLayout(shown.value, Modifier.fillMaxSize().background(bg).statusBarsPadding(), mode = mode,
+                ChatCurtainLayout(shown.value, Modifier.fillMaxSize().background(bg).statusBarsPadding(), mode = mode, blurredChat = true,
                     terminal = {
                         AndroidView(
                             factory = { FakeTerminal(it).also { view -> terminal = view } },
@@ -160,7 +307,7 @@ class GlassChatTest {
                         }
                     },
                     curtain = {
-                        ChatModeLayer(shown.value, bounds, mode = mode, composer = {
+                        ChatModeLayer(shown.value, bounds, mode = mode, blurredChat = true, composer = {
                             ChatComposer(pane, enabled = true, working = false, stopEnabled = false, onStop = {}, glass = true)
                         }) {
                             ChatView(feed, rememberLazyListState(), working = false, onTerminal = { shown.value = false },

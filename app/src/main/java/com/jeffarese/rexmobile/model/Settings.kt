@@ -82,6 +82,8 @@ class Settings(context: Context, private val prefs: SharedPreferences) {
     /** The theme while dark, by its Rex id, or [Themes.DEFAULT] for the app's own look. */
     val themeDark = string(THEME_DARK, Themes.DEFAULT)
 
+    val blurredChatBackground = bool("blurred_chat_background", false)
+
     /** The theme while light, by its Rex id. */
     val themeLight = string(THEME_LIGHT, Themes.DEFAULT_LIGHT)
 

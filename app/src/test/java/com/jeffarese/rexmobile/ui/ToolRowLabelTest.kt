@@ -2,7 +2,6 @@ package com.jeffarese.rexmobile.ui
 
 import com.jeffarese.rexmobile.chat.ChatTool
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ToolRowLabelTest {
@@ -14,14 +13,24 @@ class ToolRowLabelTest {
     }
 
     @Test fun `search fetch and agent calls are not collapsed into unknown tools`() {
-        assertEquals("Searched 2 patterns, ran 2 web searches, fetched 1 page, ran 2 agents, used 1 tool",
+        assertEquals("Ran 2 searches, used 2 agents, used a tool, ran 2 web searches, fetched a page",
             labels("mcp__custom", "Task", "WebSearch", "WebFetch", "Grep", "Agent", "Glob", "web_search"))
     }
 
-    @Test fun `a failed single tool keeps its subject and a running row keeps its active label`() {
+    @Test fun `running call takes precedence over a denied call`() {
         val denied = ChatTool("Read", input = "/repo/config.json", status = "denied")
-        assertEquals("Read · denied: config.json", toolRowLabel(listOf(denied)))
-        assertNull(labels("Read"))
-        assertEquals("Running", toolRowLabel(listOf(denied, ChatTool("Edit", status = "running"))))
+        assertEquals("Read a file (1 denied)", toolRowLabel(listOf(denied)))
+        assertEquals("Read a file", labels("Read"))
+        assertEquals("Editing a file", toolRowLabel(listOf(denied, ChatTool("Edit", status = "running"))))
+    }
+
+    @Test fun `explicit kinds override lookup and changes use signed counts`() {
+        val edit = ChatTool("custom", kind = "edit", status = "completed", addedLines = 52, removedLines = 18)
+        val command = ChatTool("Bash", status = "completed")
+        assertEquals("Edited a file, ran a command +52 −18", toolRowLabel(listOf(edit, command)))
+        assertEquals("Ran 2 commands (1 failed)", toolRowLabel(listOf(command, command.copy(status = "failed"))))
+        assertEquals("Read package.json", toolRowLabel(listOf(edit.copy(
+            kind = "read", input = "/app/package.json", addedLines = null, removedLines = null,
+        ))))
     }
 }

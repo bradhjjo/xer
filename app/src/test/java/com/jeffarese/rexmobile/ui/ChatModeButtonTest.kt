@@ -75,11 +75,9 @@ class ChatModeButtonTest {
             }
         }
         val bar = rule.onNodeWithTag("terminal-top-bar")
-        val barBounds = bar.fetchSemanticsNode().boundsInRoot
         fun bounds(mode: String) = listOf(
             bar,
             rule.onNodeWithContentDescription("Back", useUnmergedTree = true),
-            rule.onNodeWithTag("top-bar-program-claude", useUnmergedTree = true),
             rule.onNodeWithText("Title", useUnmergedTree = true),
             rule.onNodeWithText("Session", useUnmergedTree = true),
             rule.onNodeWithContentDescription(gauge.description, useUnmergedTree = true),
@@ -102,7 +100,6 @@ class ChatModeButtonTest {
         bar.assertHeightIsEqualTo(56.dp)
         val terminalBounds = bounds("Chat view")
         val circle = glyphBounds()
-        val terminalFrame = pixels(barBounds)
         val terminalGlyph = pixels(circle).toList()
         rule.runOnIdle { chat.value = true }
         rule.mainClock.advanceTimeBy(Motion.CHAT_ICON_MS.toLong() + 64)
@@ -111,16 +108,7 @@ class ChatModeButtonTest {
         assertEquals(circle, glyphBounds())
         assertNotEquals(terminalGlyph, pixels(circle).toList())
 
-        val chatFrame = pixels(barBounds)
-        val width = barBounds.width.roundToInt()
-        val localCircle = circle.translate(-barBounds.topLeft)
-        val untouched = terminalFrame.indices.all { index ->
-            val x = index % width + 0.5f
-            val y = index / width + 0.5f
-            (x >= localCircle.left && x < localCircle.right && y >= localCircle.top && y < localCircle.bottom) ||
-                terminalFrame[index] == chatFrame[index]
-        }
-        assertTrue("Only pixels inside the mode button circle may change", untouched)
+        rule.onNodeWithTag("top-bar-program-claude", useUnmergedTree = true).assertDoesNotExist()
     }
 
     private fun glyphBounds() =

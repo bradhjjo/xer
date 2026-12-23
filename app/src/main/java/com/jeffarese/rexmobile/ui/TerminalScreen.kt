@@ -199,6 +199,7 @@ internal fun TerminalScreen(
     }
 
     val settings = model.settings
+    val blurredChat by settings.blurredChatBackground.flow.collectOnMain()
     val chatPane = blockId?.let { remember(model, conn, it) { model.paneChat(conn, it) } }
     val chatShown = chatPane?.shown == true
     val phoneMode by settings.phoneMode.flow.collectOnMain()
@@ -539,7 +540,7 @@ internal fun TerminalScreen(
             chat?.items?.takeIf { chatShown })
         // A newly selected pane or overview handoff already owns its mode. Only toggles in the same pane pull focus.
         val chatMotion = rememberChatModeMotion(chatShown, startSettled = true, bounds = chatPane?.modeBounds)
-        ChatCurtainLayout(chatShown, Modifier.weight(1f).fillMaxWidth(), mode = chatMotion, terminal = {
+        ChatCurtainLayout(chatShown, Modifier.weight(1f).fillMaxWidth(), mode = chatMotion, blurredChat = blurredChat, terminal = {
             // Keep the first and last terminal rows clear of the floating controls.
             PaneSwipe(
                 viewport = viewport, windowId = win?.windowId, blockId = blockId,
@@ -653,7 +654,7 @@ internal fun TerminalScreen(
         }, curtain = {
             if (chatPane != null && chat != null) key(chatPane) {
                 ChatModeLayer(
-                    chatShown, chatPane.modeBounds, mode = chatMotion,
+                    chatShown, chatPane.modeBounds, mode = chatMotion, blurredChat = blurredChat,
                     composer = {
                         if (placement.hasComposerSlot) {
                             ChatBottom(chatPane, chatInput, chatShown && acceptsInput,
@@ -661,7 +662,7 @@ internal fun TerminalScreen(
                                 working = working, screen = info.value,
                                 picker = claudePicker.takeIf { chat.agent?.let { it == "claude" } ?: isClaude },
                                 pickerEnabled = waiting == null && !catchingUp && chatInput.canStop(info.value),
-                                onReviewTerminal = switchChat)
+                                onReviewTerminal = switchChat, glass = blurredChat)
                         } else {
                             Spacer(Modifier.navigationBarsPadding().onSizeChanged { chatPane.preview.composerHeight = it.height })
                         }
@@ -680,7 +681,7 @@ internal fun TerminalScreen(
                             images = model.chatFeeds.imagesFor(chatControls.host, blockId),
                             readAloud = model.readAloud.takeIf { speechEnabled }, speechOwner = speechOwner,
                             openingElapsed = openingElapsed,
-                            preview = chatPane.preview, glass = true,
+                            preview = chatPane.preview, glass = blurredChat,
                         )
                     }, card = {
                         if (placement.chatLowerOverlay != null) {

@@ -22,8 +22,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -62,7 +60,11 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jeffarese.rexmobile.chat.ChatImage
+import com.jeffarese.rexmobile.chat.ChatImageSource
 import com.jeffarese.rexmobile.chat.ChatTool
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.clip
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -76,31 +78,42 @@ private val sheetSubtle get() = Rex.textDim
 private val sheetMono get() = ChatLook.code.copy(fontSize = 11.5.sp, lineHeight = 16.5.sp, letterSpacing = 0.sp)
 
 @Composable
-internal fun ChatToolSheet(tools: List<ChatTool>, onDismiss: () -> Unit) {
+internal fun ChatToolSheet(
+    tools: List<ChatTool>,
+    thumbnails: List<ChatImage?> = emptyList(),
+    images: ChatImageSource? = null,
+    thinking: Boolean = false,
+    onDismiss: () -> Unit,
+) {
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) { keyboard?.hide() }
-    // The transcript keys each run by its first tool's ID. Pin the route at open time,
-    // but keep reading the live tool data from that row as more tools arrive.
-    val openedSingle = rememberSaveable { tools.size == 1 }
     var selected by rememberSaveable { mutableIntStateOf(-1) }
     val detail = tools.getOrNull(selected)
-    when {
-        tools.isEmpty() -> Unit
-        openedSingle -> ToolDetailSheet(tools.first(), onDismiss)
-        else -> {
-            // Keep the group and its scroll position mounted. The detail dialog owns Android back
-            // (including the system gesture); dismissing it reveals the group without reopening it.
-            ToolSheetFrame("Tools", "${tools.size} tools", sheetSubtle, onDismiss,
-                scrim = if (detail == null) ToolSheetScrim else Color.Transparent) {
-                LazyColumn(Modifier.weight(1f)) {
-                    itemsIndexed(tools) { index, tool ->
-                        ToolGroupRow(tool) { selected = index }
+    if (tools.isEmpty() && !thinking) return
+    val title = when {
+        tools.isEmpty() -> "Working"
+        tools.map(::toolKind).distinct().size > 1 -> "Summary"
+        else -> toolRowLabel(tools).orEmpty()
+    }
+    ToolSheetFrame(title, null, sheetSubtle, onDismiss,
+        scrim = if (detail == null) ToolSheetScrim else Color.Transparent) {
+        LazyColumn(Modifier.weight(1f)) {
+            itemsIndexed(tools) { index, tool ->
+                ToolGroupRow(tool, thumbnails.getOrNull(index), images, index > 0,
+                    index < tools.lastIndex || thinking) { selected = index }
+            }
+            if (thinking) item {
+                Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(6.dp).background(ChatLook.working, RoundedCornerShape(50)))
                     }
+                    Text("Thinking", style = ChatLook.toolLine)
                 }
             }
-            if (detail != null) ToolDetailSheet(detail) { selected = -1 }
         }
     }
+    if (detail != null) ToolDetailSheet(detail) { selected = -1 }
 }
 
 private val ToolSheetScrim = Color.Black.copy(alpha = 0.32f)
@@ -109,7 +122,7 @@ private val ToolSheetScrim = Color.Black.copy(alpha = 0.32f)
 @Composable
 private fun ToolSheetFrame(
     title: String,
-    subtitle: String,
+    subtitle: String?,
     subtitleColor: Color,
     onDismiss: () -> Unit,
     scrim: Color = ToolSheetScrim,
@@ -145,7 +158,7 @@ private fun ToolSheetFrame(
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(title, style = TextStyle(fontSize = 17.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold),
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(subtitle, style = TextStyle(fontSize = 13.5.sp, lineHeight = 19.sp), color = subtitleColor,
+                    if (subtitle != null) Text(subtitle, style = TextStyle(fontSize = 13.5.sp, lineHeight = 19.sp), color = subtitleColor,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -160,42 +173,58 @@ private fun ToolSheetFrame(
 private fun SheetDivider() = HorizontalDivider(thickness = Dp.Hairline, color = sheetRule)
 
 @Composable
-private fun ToolGroupRow(tool: ChatTool, onClick: () -> Unit) {
+private fun ToolGroupRow(
+    tool: ChatTool, thumbnail: ChatImage?, images: ChatImageSource?,
+    continuesAbove: Boolean, continuesBelow: Boolean, onClick: () -> Unit,
+) {
+    val kind = toolKind(tool)
+    val rule = ChatLook.panelEdge
     Row(
         Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick)
-            .heightIn(min = 60.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+            .heightIn(min = 52.dp).drawBehind {
+                val x = 30.dp.toPx()
+                val middle = size.height / 2
+                if (continuesAbove) drawLine(rule, Offset(x, 0f), Offset(x, middle - 12.dp.toPx()))
+                if (continuesBelow) drawLine(rule, Offset(x, middle + 12.dp.toPx()), Offset(x, size.height))
+            }.padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f).padding(end = 8.dp)) {
-            Text(tool.name, style = ChatLook.body, fontWeight = FontWeight.Medium)
-            tool.input?.takeIf { it.isNotBlank() }?.let {
-                if (isPathTool(tool.name)) ToolPath(it)
-                else Text(it, style = sheetMono, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+        Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+            Icon(kind.icon, null, Modifier.size(16.dp), tint = ChatLook.icon)
         }
-        Text(toolStatusLabel(tool.status), fontSize = 12.sp, color = toolStatusColor(tool.status))
-        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(20.dp), tint = sheetSubtle)
+        val label = tool.description?.takeIf(String::isNotBlank)
+            ?: toolSubject(tool).ifBlank { toolRowLabel(listOf(tool)) ?: tool.name }
+        Text(label, Modifier.weight(1f).padding(horizontal = 8.dp), style = ChatLook.body,
+            fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (thumbnail != null) Box(
+            Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)).background(ChatLook.chip),
+            contentAlignment = Alignment.Center,
+        ) {
+            AttachmentImage(images, thumbnail, original = false, label = "Tool image")
+        }
+        ToolChevron()
     }
-    SheetDivider()
 }
 
 @Composable
-private fun ToolDetailSheet(tool: ChatTool, onDismiss: () -> Unit) {
-    val command = isCommandTool(tool.name)
+internal fun ToolDetailSheet(tool: ChatTool, onDismiss: () -> Unit) {
+    val kind = toolKind(tool)
+    val command = kind == ToolKind.COMMAND || (tool.kind == null && isCommandTool(tool.name))
+    val path = kind == ToolKind.READ || kind == ToolKind.EDIT
     val input = tool.inputDetail ?: tool.input?.takeIf { it.isNotBlank() }
     val inlineInput = !command && !tool.inputTruncated && (tool.inputDetail == null ||
-        (isPathTool(tool.name) && input != null && input.length <= 240 &&
+        (path && input != null && input.length <= 240 &&
             input.none { it == '\r' || it == '\n' || it == '\t' }))
     val inputLines = rememberToolLines(if (inlineInput) null else input)
     val output = tool.outputDetail ?: tool.output
     val outputLines = rememberToolLines(output,
-        numberedRead = tool.name.equals("Read", ignoreCase = true) && tool.status == "completed",
+        numberedRead = kind == ToolKind.READ && tool.status == "completed",
         truncated = tool.outputTruncated)
     ToolSheetFrame(tool.name, toolStatusLabel(tool.status), toolStatusColor(tool.status), onDismiss) {
         if (inlineInput && input != null) {
             Box(Modifier.fillMaxWidth().height(32.dp).padding(horizontal = 12.dp),
                 contentAlignment = Alignment.CenterStart) {
-                if (isPathTool(tool.name)) ToolPath(input)
+                if (path) ToolPath(input)
                 else Text(input, style = sheetMono, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             SheetDivider()
@@ -260,11 +289,6 @@ internal fun toolFileNameStart(path: String) = maxOf(path.lastIndexOf('/'), path
 
 internal fun isCommandTool(name: String) = toolKind(name) == ToolKind.COMMAND ||
     name.equals("PowerShell", ignoreCase = true)
-
-private fun isPathTool(name: String) = when (name.lowercase()) {
-    "read", "view", "notebookread", "edit", "multiedit", "write", "notebookedit" -> true
-    else -> false
-}
 
 internal fun toolStatusLabel(status: String) = status.replaceFirstChar { it.uppercase() }
 

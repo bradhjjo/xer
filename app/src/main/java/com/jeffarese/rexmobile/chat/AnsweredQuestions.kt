@@ -17,6 +17,7 @@ private val selection = Regex("""("$QUOTED_CONTENT"|.*?)(?:, |\z)""", RegexOptio
 
 /** Recovers answered questions from the feed's tool text, or leaves the original row intact. */
 internal fun answeredQuestions(tool: ChatTool): List<QA>? {
+    if (tool.questions.isNotEmpty()) return tool.questions.map { QA(it.question, it.answers.joinToString(", ")) }
     if (tool.name != "AskUserQuestion" || tool.status != "completed" || tool.inputTruncated || tool.outputTruncated) return null
     val output = tool.outputDetail ?: tool.output?.takeUnless { it.endsWith('…') } ?: return null
     val prefix = when {

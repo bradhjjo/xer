@@ -17,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -119,10 +120,10 @@ internal fun rememberAgentGauge(model: AppModel, hostId: String?, program: Strin
 
 /** A round button with the week ring outside, the five hours inside, and used percent in the middle. */
 @Composable
-internal fun UsageGaugeButton(gauge: AgentGauge, onClick: () -> Unit, size: Dp = 40.dp, background: Color = Rex.surfaceHigh) {
+internal fun UsageGaugeButton(gauge: AgentGauge, onClick: () -> Unit, size: Dp = 40.dp, background: Color = Rex.surfaceHigh, shape: Shape = CircleShape) {
     IconButton(onClick = onClick, modifier = Modifier.size(size + 8.dp)) {
         Box(
-            Modifier.size(size).background(background, CircleShape).semantics { contentDescription = gauge.description },
+            Modifier.size(size).background(background, shape).semantics { contentDescription = gauge.description },
             contentAlignment = Alignment.Center,
         ) {
             GaugeRings(gauge, Modifier.size(size - 6.dp))

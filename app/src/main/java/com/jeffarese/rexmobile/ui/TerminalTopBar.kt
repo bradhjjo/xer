@@ -17,9 +17,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
@@ -77,7 +77,7 @@ internal fun TerminalTopBar(
     onPalette: (() -> Unit)?,
     onMore: () -> Unit,
     modifier: Modifier = Modifier,
-    backIcon: ImageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
+    backIcon: ImageVector = Icons.AutoMirrored.Outlined.ArrowBack,
     backLabel: String = "Back",
     titleLabel: String = "Open tab overview",
     moreEnabled: Boolean = true,
@@ -92,9 +92,11 @@ internal fun TerminalTopBar(
 ) {
     val barHeight = terminalBarHeight()
     val bg = Rex.bg
+    val chatOutside = ChatLook.outside
     Row(
         modifier.fillMaxWidth().height(barHeight).drawBehind {
-            drawRect(bg, alpha = 1f - (chatProgress?.value ?: 0f))
+            val progress = chatProgress?.value ?: if (chat) 1f else 0f
+            drawRect(androidx.compose.ui.graphics.lerp(bg, chatOutside, progress))
         }.testTag("terminal-top-bar")
             .then(if (onPalette != null) Modifier.pullForPalette(onOpen = onPalette) else Modifier)
             .padding(horizontal = 8.dp),
@@ -102,7 +104,7 @@ internal fun TerminalTopBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
-            Box(Modifier.size(40.dp).background(Rex.surfaceHigh, CircleShape), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(42.dp).background(ChatLook.headerCell, CircleShape), contentAlignment = Alignment.Center) {
                 Icon(backIcon, backLabel, tint = Rex.text)
             }
         }
@@ -123,14 +125,16 @@ internal fun TerminalTopBar(
             val inline = inlineBarLabels()
             val labelWidth = with(LocalDensity.current) { BarTitleSize.toDp() * (if (inline) 6 else 3) }
             val showChevron = maxWidth >= labelWidth + OverviewChevronSize
-            val showProgramIcon = maxWidth >= labelWidth + OverviewChevronSize + ProgramIconSize + ProgramIconGap
+            val reserveProgramIcon = maxWidth >= labelWidth + OverviewChevronSize + ProgramIconSize + ProgramIconGap
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(ProgramIconGap),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (showProgramIcon) {
-                    TopBarProgramIcon(program, paneCount)
+                if (reserveProgramIcon) {
+                    Box(Modifier.size(ProgramIconSize)) {
+                        if (!chat) TopBarProgramIcon(program, paneCount)
+                    }
                 }
                 val titleText: @Composable (Modifier) -> Unit = { space ->
                     TitleText(
@@ -160,12 +164,12 @@ internal fun TerminalTopBar(
                 }
             }
         }
-        gauge?.let { UsageGaugeButton(it, onUsage) }
+        gauge?.let { UsageGaugeButton(it, onUsage, background = ChatLook.headerCell, shape = HeaderControlShape) }
         if (chatToggle != null) ChatModeButton(chatToggle, chat, workingColor)
         Box {
             IconButton(onClick = onMore, enabled = moreEnabled, modifier = Modifier.size(48.dp)) {
-                Box(Modifier.size(40.dp).background(Rex.surfaceHigh, CircleShape), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.MoreHoriz, "More", tint = Rex.text)
+                Box(Modifier.size(42.dp).background(ChatLook.headerCell, HeaderControlShape), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.MoreVert, "More", tint = Rex.text)
                 }
             }
             menu()
@@ -203,3 +207,5 @@ internal fun stackLayers(paneCount: Int): Int = when {
     paneCount == 2 -> 1
     else -> 2
 }
+
+internal val HeaderControlShape = RoundedCornerShape(14.dp)

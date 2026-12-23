@@ -98,7 +98,7 @@ internal data class OverviewChat(
 )
 
 internal fun PaneChatState.overviewChat(state: ChatFeedState, working: Boolean, fallback: Rect?): OverviewChat =
-    OverviewChat(state, preview.transcript ?: ChatPreviewInputs(working, spin = ClaudeSpin(null).takeIf { working && state.agent == "claude" }),
+    OverviewChat(state, preview.transcript ?: ChatPreviewInputs(working, spin = ClaudeSpin(null).takeIf { working }),
         preview.bounds ?: fallback, scroll.firstVisibleItemIndex, scroll.firstVisibleItemScrollOffset,
         preview.cardHeight, preview.composerHeight, preview.composerContentHeight, preview.composer,
         preview.approval, preview.workingPaint, this)

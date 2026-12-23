@@ -46,6 +46,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -105,24 +106,30 @@ internal object ChatLook {
         return upper
     }
 
-    val outside get() = Rex.bg
-    val panel get() = Rex.bg
-    val panelEdge get() = Rex.divider
-    val text get() = Rex.text
-    val muted get() = Rex.textDim
-    val icon get() = Rex.textDim
+    private val defaultDark get() = Rex.palette === Palette.Default
+    val outside get() = if (defaultDark) Color(0xFF101217) else lerp(Rex.bg, Color.Black, if (Rex.palette.dark) 0.15f else 0.06f)
+    val panel get() = if (defaultDark) Color(0xFF1A1D24) else Rex.bg
+    val panelEdge get() = if (defaultDark) Color(0xFF353B47) else Rex.divider
+    val text get() = if (defaultDark) Color(0xFFF3F5FA) else Rex.text
+    val muted get() = if (defaultDark) Color(0xFFABB3C3) else Rex.textDim
+    val icon get() = muted
+    val bubble get() = if (defaultDark) Color(0xFF253653) else lerp(Rex.surfaceHigh, Rex.accent, 0.13f)
+    val headerCell get() = if (defaultDark) Color(0xFF2C3340) else Rex.surfaceHigh
     val chip get() = Rex.surfaceHigh
     val chipEdge get() = Rex.divider
     val chipText get() = Rex.working
     val codeHeader get() = Rex.surfaceHigh
     val codeBody get() = Rex.surface
     val codeText get() = Rex.text
-    val composer get() = Rex.surfaceHigh
+    val composer get() = if (defaultDark) Color(0xFF262B35) else Rex.surfaceHigh
     val composerEdge get() = Rex.divider
-    val composerHint get() = Rex.textDim
-    val composerButton get() = Rex.surface
+    val composerHint get() = muted
+    val composerButton get() = headerCell
+    val disabledFill get() = if (Rex.palette.dark) Color(0xFF363636) else Color(0xFFDDDDDD)
+    val disabledText get() = if (Rex.palette.dark) Color(0xFFACACAC) else Color(0xFF626262)
     val error get() = Rex.error
-    val working get() = Rex.working
+    val activityLink get() = if (defaultDark) Color(0xFF91B8FF) else Rex.working
+    val working get() = if (defaultDark) Color(0xFFE39A70) else Rex.working
     val turnDone get() = Rex.textDim
 
     /** The chat font from Settings, or null for the phone's own; the chat's text styles and [ChatFontScope] use it. */
@@ -132,7 +139,7 @@ internal object ChatLook {
     /** The Claude app draws its working verb and turn-done line a little larger than the transcript. */
     val workingLine get() = TextStyle(fontFamily = font, fontSize = 15.1.sp, lineHeight = 23.sp, color = working)
     /** Tool rows ("Ran 2 commands ›") are set about a tenth smaller than the transcript, as in the Claude app. */
-    val toolLine get() = TextStyle(fontFamily = font, fontSize = 13.sp, lineHeight = 19.4.sp, color = text)
+    val toolLine get() = TextStyle(fontFamily = font, fontSize = 13.sp, lineHeight = 19.4.sp, color = muted)
     val turnDoneLine get() = TextStyle(fontFamily = font, fontSize = 15.6.sp, lineHeight = 23.2.sp, color = turnDone)
     val code get() = TextStyle(fontFamily = RexFonts.monoFamily(), fontSize = 11.5.sp, lineHeight = 15.8.sp, color = codeText, fontFeatureSettings = NO_LIGATURES)
     val inlineCode get() = SpanStyle(fontFamily = RexFonts.monoFamily(), fontSize = 13.sp, color = Rex.working, fontFeatureSettings = NO_LIGATURES)

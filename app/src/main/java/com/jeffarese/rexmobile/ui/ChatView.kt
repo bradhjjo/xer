@@ -20,18 +20,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import android.os.SystemClock
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.fadeIn
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.semantics.text
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.key
 import androidx.compose.animation.core.withInfiniteAnimationFrameMillis
 import androidx.compose.foundation.border
@@ -62,7 +51,6 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Stop
@@ -71,7 +59,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.clickable
@@ -83,7 +70,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
@@ -98,7 +84,6 @@ import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
@@ -114,7 +99,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -137,8 +121,6 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.layout.FirstBaseline
-import androidx.compose.ui.layout.LastBaseline
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.layout
@@ -152,8 +134,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.Dp
@@ -166,7 +146,6 @@ import com.jeffarese.rexmobile.chat.ChatFeedStatus
 import com.jeffarese.rexmobile.chat.ChatImage
 import com.jeffarese.rexmobile.chat.ChatImageSource
 import com.jeffarese.rexmobile.chat.ChatItem
-import com.jeffarese.rexmobile.chat.ChatTool
 import com.jeffarese.rexmobile.chat.answeredQuestions
 import com.jeffarese.rexmobile.chat.latestTurnDone
 import com.jeffarese.rexmobile.model.AgentProgram
@@ -294,8 +273,8 @@ internal fun ChatView(
         onDispose { }
     }
     val speech = previewInputs?.speech ?: readAloud?.state?.collectOnMain()?.value?.takeIf { it.answer.owner == speechOwner }
-    val spin = previewInputs?.spin ?: if (working && state.agent == "claude") {
-        ClaudeSpin(claudeThinkingLabel(screen?.value?.claudeSpinnerStatus))
+    val spin = previewInputs?.spin ?: if (working) {
+        ClaudeSpin(claudeThinkingLabel(screen?.value?.claudeSpinnerStatus)?.takeIf { it.endsWith("thinking…") })
     } else null
     if (preview != null) {
         val inputs = ChatPreviewInputs(working, backgroundTask, awaitingApproval, spin, showReadAloud, speech, images)
@@ -310,6 +289,15 @@ internal fun ChatView(
     val compact = chatLandscape()
     val underlay = if (composerUnderlay && hasComposerSlot && !compact) 112.dp else 0.dp
     val glassTranscript = glass && !readOnly
+    val mounted = remember(state.generation) { System.nanoTime() }
+    val thinking = spin?.thinking != null
+    val paint = when {
+        !working -> null
+        !readOnly -> ChatWorkingPaint(rememberClaudeVerb(), rememberSpinnerDots(line = thinking))
+        workingPaint != null -> workingPaint
+        else -> remember(thinking) { ChatWorkingPaint("Working…", mutableStateOf(spinnerDots(thinking, 0))) }
+    }
+    if (preview != null) SideEffect { preview.workingPaint = paint }
     ChatFontScope {
         Box(modifier.then(if (glassTranscript) Modifier else Modifier.background(ChatLook.outside))
             .then(if (readOnly) Modifier else Modifier.keepTapsOffTerminal())) {
@@ -323,7 +311,7 @@ internal fun ChatView(
                         drawPath(path, ChatLook.panel)
                         clipPath(path) { this@drawWithContent.drawContent() }
                         clipRect(bottom = 26.dp.toPx()) {
-                            drawPath(path, ChatLook.panelEdge, style = Stroke(width = 1.dp.toPx()))
+                            drawPath(path, ChatLook.panelEdge, style = Stroke(width = 1f))
                         }
                     }),
             ) {
@@ -343,12 +331,12 @@ internal fun ChatView(
                             state.synced && state.items.isNotEmpty() -> key(state.generation) {
                                 ChatTranscript(state, scroll, working, spin, awaitingApproval, underlay,
                                     backgroundTask, onTerminal, Modifier.fillMaxSize(), images, speech, speak, openingElapsed,
-                                    readOnly, showReadAloud, preview, workingPaint, glassTranscript)
+                                    readOnly, showReadAloud, paint, glassTranscript, mounted)
                             }
                             status == ChatFeedStatus.Connecting -> ChatExplanation("Connecting to chat…")
                             working -> Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.TopStart) {
                                 ChatWorking(spin, backgroundTask = backgroundTask, onTerminal = onTerminal,
-                                    animated = !readOnly, preview = preview, workingPaint = workingPaint)
+                                    animated = !readOnly, workingPaint = paint)
                             }
                             backgroundTask != null -> BackgroundTaskLabel(backgroundTask, onTerminal, Modifier.padding(16.dp), readOnly)
                         }
@@ -359,9 +347,6 @@ internal fun ChatView(
                         )
                     }
                 }
-                // Shade content as it scrolls behind the lip without covering it with a touch target.
-                if (!glassTranscript) Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(10.dp)
-                    .background(Brush.verticalGradient(listOf(ChatLook.panel, ChatLook.panel.copy(alpha = 0f)))))
                 if (speech?.active == true) {
                     val stopModifier = Modifier.align(Alignment.TopEnd).background(ChatLook.panel, RoundedCornerShape(16.dp))
                     val label: @Composable () -> Unit = {
@@ -404,42 +389,48 @@ internal fun claudeThinkingLabel(status: String?): String? {
     return listOfNotNull(parts.firstOrNull(ELAPSED::matches), label).joinToString(" · ")
 }
 
-/**
- * The Claude app's working line, matched to a recording of it: four dots trading corners and a verb that changes
- * every [CLAUDE_VERB_MS] while Claude works; three dots on a line and a grey "1m 26s · thinking…" while it thinks.
- * Other agents keep the dots with "Working…". Nothing shimmers: the app's text holds still.
- */
 @Composable
 private fun ChatWorking(
     spin: ClaudeSpin?, modifier: Modifier = Modifier, backgroundTask: String? = null,
-    onTerminal: () -> Unit = {}, animated: Boolean = true,
-    preview: ChatPreviewState? = null, workingPaint: ChatWorkingPaint? = null,
+    onTerminal: () -> Unit = {}, animated: Boolean = true, workingPaint: ChatWorkingPaint? = null,
+    thinkingTools: List<ChatItem> = emptyList(), images: ChatImageSource? = null,
 ) {
-    val verb = if (spin != null && animated) rememberClaudeVerb() else workingPaint?.verb ?: "Working…"
-    val thinking = spin?.thinking
-    val dots = if (animated) rememberSpinnerDots(line = thinking != null) else workingPaint?.dots
-        ?: remember(thinking != null) { mutableStateOf(spinnerDots(thinking != null, 0)) }
-    if (preview != null) SideEffect { preview.workingPaint = ChatWorkingPaint(verb, dots) }
-    val above = with(LocalDensity.current) { SPINNER_ABOVE_BASELINE.roundToPx() }
-    Row(modifier) {
-        Canvas(Modifier.size(width = 28.dp, height = 22.dp).alignBy { it.measuredHeight / 2 + above }) {
-            val center = Offset(SPINNER_X.toPx(), size.height / 2)
-            val unit = SPINNER_UNIT.toPx()
-            for (dot in dots.value) {
-                if (dot.r > 0.02f) drawCircle(ChatLook.working, radius = dot.r * unit, center = center + Offset(dot.x * unit, dot.y * unit))
-            }
-        }
-        val label = Modifier.alignByBaseline().then(if (backgroundTask == null) Modifier else Modifier.weight(1f, fill = false))
-        if (thinking != null) RollingText(thinking, ChatLook.workingLine.copy(color = ChatLook.turnDone), label)
-        else Text(if (spin != null) verb else "Working…", label, style = ChatLook.workingLine, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val thinking = spin?.thinking != null
+    val dots = workingPaint?.dots ?: remember(thinking) { mutableStateOf(spinnerDots(thinking, 0)) }
+    var sheet by rememberSaveable { mutableStateOf(false) }
+    Row(modifier.heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
+        ChatSpinner(dots)
+        val label = Modifier.alignByBaseline()
+            .then(if (backgroundTask != null || thinking) Modifier.weight(1f, fill = false) else Modifier)
+            .then(if (thinking && animated) {
+                Modifier.clickable(role = Role.Button, onClickLabel = "Show tool activity") { sheet = true }
+            } else Modifier)
+        Text(if (thinking) "Thinking…" else workingPaint?.verb ?: "Working…", label,
+            style = if (thinking) ChatLook.toolLine else ChatLook.workingLine,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (thinking) ToolChevron()
         if (backgroundTask != null) {
-            Text("·", Modifier.alignByBaseline(), style = ChatLook.workingLine.copy(color = ChatLook.muted))
+            Text("·", Modifier.alignByBaseline().padding(horizontal = 4.dp), style = ChatLook.toolLine)
             BackgroundTaskLabel(backgroundTask, onTerminal, Modifier.alignByBaseline(), readOnly = !animated)
+        }
+    }
+    if (sheet && animated) {
+        ChatToolSheet(thinkingTools.mapNotNull { it.tool }, thinkingTools.map { it.images.firstOrNull() },
+            images, thinking) { sheet = false }
+    }
+}
+
+@Composable
+internal fun ChatSpinner(dots: State<List<SpinnerDot>>) {
+    Canvas(Modifier.size(width = 28.dp, height = 22.dp)) {
+        val center = Offset(SPINNER_X.toPx(), size.height / 2)
+        val unit = SPINNER_UNIT.toPx()
+        for (dot in dots.value) {
+            if (dot.r > 0.02f) drawCircle(ChatLook.working, radius = dot.r * unit, center = center + Offset(dot.x * unit, dot.y * unit))
         }
     }
 }
 
-/** The verb on show: a random one when the turn starts, then the next every [CLAUDE_VERB_MS]. */
 @Composable
 private fun rememberClaudeVerb(): String {
     val first = remember { CLAUDE_VERBS.indices.random() }
@@ -458,35 +449,6 @@ private fun rememberClaudeVerb(): String {
 /** Which verb shows [elapsedMs] into a turn that started on verb [first]. */
 internal fun claudeVerbIndex(first: Int, elapsedMs: Long): Int = ((first + elapsedMs / CLAUDE_VERB_MS) % CLAUDE_VERBS.size).toInt()
 
-/** Text whose digits roll up to their new value, as the Claude app's turn timer does. */
-@Composable
-private fun RollingText(text: String, style: TextStyle, modifier: Modifier = Modifier) {
-    val metrics = rememberTextMeasurer().measure("0", style, softWrap = false, maxLines = 1)
-    Row(modifier.clearAndSetSemantics { this.text = AnnotatedString(text) }.layout { measurable, constraints ->
-        // AnimatedContent's exiting digit carries its baseline upwards. Align the row to the
-        // stationary text line instead, and confine the rolling slots to that line's height.
-        val height = constraints.constrainHeight(metrics.size.height)
-        val line = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
-        layout(line.width, height, mapOf(
-            FirstBaseline to metrics.firstBaseline.roundToInt(),
-            LastBaseline to metrics.lastBaseline.roundToInt(),
-        )) { line.placeRelative(0, 0) }
-    }) {
-        text.forEachIndexed { i, c ->
-            key(i) {
-                AnimatedContent(c, modifier = Modifier.fillMaxHeight(), transitionSpec = {
-                    if (initialState.isDigit() && targetState.isDigit()) {
-                        ((slideInVertically(tween(ROLL_MS)) { it } + fadeIn(tween(ROLL_MS))) togetherWith
-                            (slideOutVertically(tween(ROLL_MS)) { -it } + fadeOut(tween(ROLL_MS))))
-                            .using(SizeTransform(clip = true))
-                    } else EnterTransition.None togetherWith ExitTransition.None
-                }, label = "Roll") { Text(it.toString(), style = style, softWrap = false, maxLines = 1) }
-            }
-        }
-    }
-}
-
-/** One dot of the spinner: centre and radius in units where the square's corners sit at -1 and 1 (y down). */
 internal data class SpinnerDot(val x: Float, val y: Float, val r: Float)
 
 /** The spinner's dots at [ms] into a figure: the square while Claude works, the line while it thinks. */
@@ -529,7 +491,6 @@ private fun rememberSpinnerDots(line: Boolean): State<List<SpinnerDot>> {
 private const val SWAP_MS = 630L
 private const val LINE_MS = 1830L
 private const val FOLD_MS = 470L
-private const val ROLL_MS = 260
 /** The square's half side, its dots' radius in those units, and where it sits: measured on the Claude app. */
 private val SPINNER_UNIT = 4.92.dp
 private const val DOT = 0.40f
@@ -619,7 +580,7 @@ private fun foldDots(from: List<SpinnerDot>, to: List<SpinnerDot>, p: Float): Li
 @Composable
 private fun BackgroundTaskLabel(label: String, onTerminal: () -> Unit, modifier: Modifier = Modifier, readOnly: Boolean = false) {
     Text(label, modifier.then(if (readOnly) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = "Terminal view", onClick = onTerminal)),
-        style = ChatLook.workingLine.copy(fontSize = 14.6.sp),
+        style = ChatLook.workingLine.copy(fontSize = 14.6.sp, color = ChatLook.activityLink),
         maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
@@ -657,19 +618,13 @@ private fun ChatTranscript(
     state: ChatFeedState, scroll: LazyListState, working: Boolean, spin: ClaudeSpin?, awaitingApproval: Boolean,
     underlay: Dp, backgroundTask: String?, onTerminal: () -> Unit, modifier: Modifier,
     images: ChatImageSource?, speech: SpeechState?, speak: ((ChatItem) -> Unit)?, openingElapsed: State<Float>?,
-    readOnly: Boolean, showReadAloud: Boolean, preview: ChatPreviewState?, workingPaint: ChatWorkingPaint?, glass: Boolean,
+    readOnly: Boolean, showReadAloud: Boolean, workingPaint: ChatWorkingPaint?, glass: Boolean, mounted: Long,
 ) {
     val compact = chatLandscape()
     val cramped = compact && WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val scope = rememberCoroutineScope()
     var openImage by remember(images, state.generation) { mutableStateOf<ChatImage?>(null) }
     val atLatest by remember(scroll) { derivedStateOf { !scroll.canScrollBackward } }
-    // Reverse layout anchors a growing last message; stable keys anchor the reader when history moves.
-    // Before remeasurement, reclaim index 0 only if the user is already following the live edge.
-    if (!readOnly) DisposableEffect(scroll, state.items.lastOrNull()?.id, working, backgroundTask) {
-        if (atLatest) scroll.requestScrollToItem(0)
-        onDispose { }
-    }
     val items = state.items
     val done = remember(items) { latestTurnDone(items) }
     val footerDone = if (working || awaitingApproval) null else done
@@ -681,12 +636,26 @@ private fun ChatTranscript(
         }
     }
     val rows = remember(items) { groupChatRows(items, questions.keys) }
+    val runningRow = rows.lastOrNull()?.takeIf { row ->
+        working && row.any { it.id !in questions && it.tool?.status == "running" }
+    }?.first()?.id
+    val thinkingTools = remember(items, spin?.thinking != null) {
+        if (spin?.thinking == null) emptyList() else items.asReversed().takeWhile { it.role != "user" }
+            .filter { it.role == "tool" && it.tool != null }.asReversed()
+    }
+    // Reverse layout anchors a growing last message; stable keys anchor the reader when history moves.
+    // Before remeasurement, reclaim index 0 only if the user is already following the live edge.
+    if (!readOnly) DisposableEffect(scroll, state.items.lastOrNull()?.id, working, backgroundTask, runningRow) {
+        if (atLatest) scroll.requestScrollToItem(0)
+        onDispose { }
+    }
     // Only the rows present when this opening first has a transcript get the entrance.
     // Index by stable key so an arrival mid-transition never changes any row's delay.
     val entranceRows = remember(openingElapsed) {
         if (openingElapsed == null) emptyMap() else rows.asReversed().mapIndexed { index, row -> row.first().id to index }.toMap()
     }
     val turnEnds = remember(items, working) { chatTurnEnds(items, working) }
+    val timeDividers = remember(items) { chatTimeDividers(items) }
     var laidOut by remember { mutableStateOf(false) }
     Box(modifier) {
         LazyColumn(
@@ -700,15 +669,16 @@ private fun ChatTranscript(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = if (compact) 4.dp else 20.dp,
                 bottom = if (compact) 4.dp else COMPOSER_CLEARANCE + underlay),
         ) {
-            if (!cramped && (working || backgroundTask != null || footerDone != null)) item(key = 0) {
+            if (!cramped && (working && runningRow == null || backgroundTask != null || footerDone != null)) item(key = 0) {
                 val footer = Modifier.padding(
                     top = if (!compact && !working && backgroundTask != null) 36.dp else 16.dp,
                     bottom = if (compact || backgroundTask == null) 0.dp else if (working) 16.dp else 31.dp,
-                ).then(if (laidOut && !readOnly) Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade()) else Modifier)
-                    .chatRowEntrance(openingElapsed, 0)
+                ).then(if (laidOut && !readOnly) Modifier.animateItem(
+                    fadeInSpec = null, placementSpec = Motion.size(), fadeOutSpec = null,
+                ) else Modifier).chatRowEntrance(openingElapsed, 0)
                 when {
-                    working -> ChatWorking(spin, footer, backgroundTask, onTerminal,
-                        animated = !readOnly, preview = preview, workingPaint = workingPaint)
+                    working && runningRow == null -> ChatWorking(spin, footer, backgroundTask, onTerminal,
+                        animated = !readOnly, workingPaint = workingPaint, thinkingTools = thinkingTools, images = images)
                     backgroundTask != null -> BackgroundTaskLabel(backgroundTask, onTerminal, footer, readOnly)
                     footerDone != null -> ChatDone(footerDone, footer)
                 }
@@ -719,14 +689,23 @@ private fun ChatTranscript(
                 val previous = rows.getOrNull(position - 1)?.last()
                 val first = row.first()
                 val modifier = Modifier.padding(top = if (previous == null) 0.dp else entryGap(previous, first))
-                    .then(if (laidOut && !readOnly) Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade()) else Modifier)
-                    .chatRowEntrance(openingElapsed, entranceRows[first.id])
+                    .then(if (laidOut && !readOnly) {
+                        val fade = if (first.role == "tool") null else Motion.fade<Float>()
+                        Modifier.animateItem(fade, Motion.size(), fade)
+                    } else Modifier).chatRowEntrance(openingElapsed, entranceRows[first.id])
                 val answers = questions[first.id]
                 when {
                     answers != null -> ChatQuestionsCard(answers, modifier)
-                    first.role == "tool" && first.tool != null -> ChatToolRow(row.mapNotNull { it.tool }, modifier, readOnly)
-                    else -> ChatEntry(first, !cramped && first.id in turnEnds, modifier, images,
-                        speech?.takeIf { it.answer.id == first.id }, speak, readOnly, showReadAloud, glass) { openImage = it }
+                    first.role == "tool" && first.tool != null -> ChatToolRow(
+                        row, modifier, working && position == rows.lastIndex,
+                        working && position == rows.lastIndex && runningRow == null && spin?.thinking != null,
+                        workingPaint?.dots?.takeIf { first.id == runningRow }, readOnly, images,
+                    ) { openImage = it }
+                    else -> Column(modifier) {
+                        timeDividers[first.id]?.let { ChatTimeDivider(it) }
+                        ChatEntry(first, !cramped && first.id in turnEnds, Modifier, images,
+                            speech?.takeIf { it.answer.id == first.id }, speak, readOnly, showReadAloud, glass, mounted) { openImage = it }
+                    }
                 }
             }
         }
@@ -769,7 +748,7 @@ private val TURN_ROLES = setOf("user", "assistant", "tool")
 /** Gaps between entries measured from the Claude app: about 16dp, a little less after a bubble's answer. */
 private fun entryGap(previous: ChatItem, item: ChatItem) = when {
     previous.role == "user" && item.role == "assistant" -> 11.dp
-    previous.role == "user" && item.role == "tool" -> 14.dp
+    previous.role == "user" && item.role == "tool" -> 16.dp
     previous.role == "assistant" && item.role == "user" -> 11.5.dp
     else -> 16.dp
 }
@@ -777,7 +756,7 @@ private fun entryGap(previous: ChatItem, item: ChatItem) = when {
 @Composable
 private fun ChatEntry(
     item: ChatItem, turnEnd: Boolean, modifier: Modifier, images: ChatImageSource?,
-    speech: SpeechState?, speak: ((ChatItem) -> Unit)?, readOnly: Boolean, showReadAloud: Boolean, glass: Boolean, onImage: (ChatImage) -> Unit,
+    speech: SpeechState?, speak: ((ChatItem) -> Unit)?, readOnly: Boolean, showReadAloud: Boolean, glass: Boolean, mounted: Long, onImage: (ChatImage) -> Unit,
 ) {
     when (item.role) {
         "user" -> Column(
@@ -793,7 +772,7 @@ private fun ChatEntry(
             val text = userText(item)
             if (text.isNotBlank() || item.images.isEmpty()) {
                 val bubble = Modifier.testTag("chat-user-bubble").clip(RoundedCornerShape(18.dp))
-                    .background(Rex.surfaceHigh.copy(alpha = if (glass) ChatLook.glassBubbleAlpha else 1f))
+                    .background(if (glass) Rex.surfaceHigh.copy(alpha = ChatLook.glassBubbleAlpha) else ChatLook.bubble)
                     .padding(horizontal = 14.dp, vertical = 10.dp)
                 // Prompts preserve what the user typed, including Markdown markers and line breaks.
                 val content: @Composable () -> Unit = { Text(text, style = ChatLook.body) }
@@ -801,7 +780,8 @@ private fun ChatEntry(
             }
         }
         "assistant" -> Column(modifier.fillMaxWidth()) {
-            ChatMarkdown(item.text, Modifier.fillMaxWidth(), readOnly = readOnly, glass = glass)
+            ChatMarkdown(item.text, Modifier.fillMaxWidth().chatAnswerReveal(item.liveArrivalNanos, mounted, readOnly),
+                readOnly = readOnly, glass = glass)
             if (turnEnd) ChatActions(item.text, speech, speak?.let { { it(item) } }, readOnly, showReadAloud)
         }
         "notice" -> ChatNotice(item, modifier)
@@ -834,117 +814,6 @@ private fun ChatAction(icon: ImageVector, label: String, onClick: (() -> Unit)?)
     Box(Modifier.size(48.dp).then(if (onClick == null) Modifier else Modifier.roundClickable(label, onClick = onClick)), contentAlignment = Alignment.Center) {
         Icon(icon, if (onClick == null) null else label, tint = ChatLook.icon, modifier = Modifier.size(16.dp))
     }
-}
-
-/** A tool or a contiguous run of tools; tapping it opens the existing detail sheet. */
-@Composable
-private fun ChatToolRow(tools: List<ChatTool>, modifier: Modifier, readOnly: Boolean = false) {
-    val open = if (readOnly) null else rememberSaveable { mutableStateOf(false) }
-    val single = tools.singleOrNull()
-    val subject = remember(single) { single?.let(::toolSubject).orEmpty().ifEmpty { single?.description.orEmpty() } }
-    val label = single?.name ?: remember(tools) { toolRowLabel(tools) }.orEmpty()
-    val status = when {
-        tools.any { it.status == "running" } -> "running"
-        tools.any { it.status == "error" } -> "error"
-        tools.any { it.status == "denied" } -> "denied"
-        else -> "completed"
-    }
-    val icon = when (status) {
-        "running" -> Icons.Outlined.Schedule
-        "error", "denied" -> Icons.Outlined.Close
-        else -> Icons.Outlined.Check
-    }
-    val shape = RoundedCornerShape(12.dp)
-    Row(
-        modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .clip(shape).background(Rex.surface)
-            .then(if (open == null) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = "Show tool activity") {
-                open.value = true
-            }).padding(horizontal = 12.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, toolStatusLabel(status), tint = toolStatusColor(status), modifier = Modifier.size(16.dp))
-        val titleSpace = if (subject.isEmpty()) Modifier.weight(1f) else Modifier.widthIn(max = 112.dp)
-        Text(label, titleSpace, style = ChatLook.toolLine, fontWeight = FontWeight.SemiBold,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (subject.isNotEmpty()) Text(subject, Modifier.weight(1f), color = Rex.textDim,
-            fontFamily = Rex.mono, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-    if (open?.value == true) ChatToolSheet(tools) { open.value = false }
-}
-
-/**
- * The row's text when it isn't one finished tool's name and subject. Grouped counts
- * use a stable kind order, regardless of the order the calls were logged.
- */
-internal fun toolRowLabel(tools: List<ChatTool>): String? {
-    if (tools.isEmpty()) return null
-    val description = tools.singleOrNull()?.description?.takeIf { it.isNotBlank() }
-    if (tools.any { it.status == "running" }) return description ?: "Running"
-    val failure = when {
-        tools.any { it.status == "error" } -> "failed"
-        tools.any { it.status == "denied" } -> "denied"
-        else -> null
-    }
-    val single = tools.singleOrNull()
-    if (single != null) return failure?.let {
-        buildString {
-            append(description ?: single.name)
-            append(" · ").append(it)
-            if (description == null) {
-                val subject = toolSubject(single)
-                if (subject.isNotEmpty()) append(": ").append(subject)
-            }
-        }
-    } ?: description?.let { if (toolKind(single.name) == ToolKind.COMMAND) "Ran $it" else it }
-    val counts = IntArray(ToolKind.entries.size)
-    for (tool in tools) counts[toolKind(tool.name).ordinal]++
-    return buildString {
-        if (failure != null) append(failure.replaceFirstChar { it.uppercaseChar() }).append(" · ")
-        var first = true
-        for (kind in ToolKind.entries) {
-            val count = counts[kind.ordinal]
-            if (count == 0) continue
-            val phrase = kind.phrase(count)
-            if (first) append(phrase.replaceFirstChar { it.uppercaseChar() })
-            else append(", ").append(phrase)
-            first = false
-        }
-    }
-}
-
-internal enum class ToolKind(private val verb: String, private val noun: String, private val plural: String = noun + "s") {
-    READ("read", "file"),
-    SEARCH("searched", "pattern"),
-    EDIT("edited", "file"),
-    COMMAND("ran", "command"),
-    WEB_SEARCH("ran", "web search", "web searches"),
-    FETCH("fetched", "page"),
-    AGENT("ran", "agent"),
-    OTHER("used", "tool");
-
-    fun phrase(n: Int) = "$verb $n ${if (n == 1) noun else plural}"
-}
-
-internal fun toolKind(name: String): ToolKind = when (name.lowercase()) {
-    "bash", "powershell", "shell", "exec_command", "local_shell", "bashoutput" -> ToolKind.COMMAND
-    "read", "view", "notebookread" -> ToolKind.READ
-    "edit", "multiedit", "write", "notebookedit", "apply_patch" -> ToolKind.EDIT
-    "grep", "glob", "find", "ls", "search" -> ToolKind.SEARCH
-    "websearch", "web_search" -> ToolKind.WEB_SEARCH
-    "webfetch", "web_fetch" -> ToolKind.FETCH
-    "agent", "task", "spawn_agent" -> ToolKind.AGENT
-    else -> ToolKind.OTHER
-}
-
-/** A path's file name, or the command or summary itself on one line. */
-internal fun toolSubject(tool: ChatTool): String {
-    val input = tool.input?.trim().orEmpty()
-    if (input.isEmpty()) return ""
-    val single = input.lineSequence().first()
-    return if (tool.name in setOf("Read", "Edit", "Write", "MultiEdit", "NotebookEdit", "read", "edit", "write") && '/' in single)
-        single.substringAfterLast('/') else single
 }
 
 internal fun chatSendProblem(blocked: Boolean, screen: ScreenInfo, input: String? = screen.claudeInput): String? = when {
@@ -1229,7 +1098,7 @@ private fun ChatSendFeedback(
 private fun Modifier.glassComposerPill(glass: Boolean): Modifier {
     val radius = 22.dp
     val shape = RoundedCornerShape(radius)
-    val surface = Rex.surfaceHigh.copy(alpha = if (glass) ChatLook.glassComposerAlpha else 0.92f)
+    val surface = if (glass) Rex.surfaceHigh.copy(alpha = ChatLook.glassComposerAlpha) else ChatLook.composer
     val dark = Rex.palette.dark
     val highlight = if (dark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.06f)
     val shadowColor = Color.Black.copy(alpha = if (dark) 0.45f else 0.18f)

@@ -83,10 +83,15 @@ internal class ChatTimeline private constructor(
                 status = ChatFeedStatus.Connecting
             }
             is ChatEvent.Item -> {
-                val item = event.item
-                if (seq == null || item.seq <= seq) continue
+                val incoming = event.item
+                if (seq == null || incoming.seq <= seq) continue
                 val list = editedItems ?: items.toMutableList().also { editedItems = it }
-                val prior = (editedIndex ?: index)[item.id]
+                val prior = (editedIndex ?: index)[incoming.id]
+                val previous = prior?.let(list::get)
+                val arrival = if (status == ChatFeedStatus.Live && incoming.role == "assistant" &&
+                    (previous == null || previous.text.isBlank() && incoming.text.isNotBlank()) && incoming.text.isNotBlank()
+                ) System.nanoTime() else previous?.liveArrivalNanos
+                val item = incoming.withBoundedToolDetails().copy(liveArrivalNanos = arrival)
                 val position = prior ?: item.before?.let { (editedIndex ?: index)[it] } ?: list.size
                 if (prior == null) {
                     val positions = editedIndex ?: index.toMutableMap().also { editedIndex = it }
@@ -107,8 +112,8 @@ internal class ChatTimeline private constructor(
                     val recent = editedDetails ?: details.toMutableSet().also { editedDetails = it }
                     recent.remove(position)
                     if (item.tool?.hasDetail == true) recent.add(position)
-                    // Keep older items, but only the most recent 2 MiB of optional detail
-                    // (64 tools, each with up to two 16 KiB fields).
+                    // Keep older items, but only the most recent 2 MiB of optional tool detail and structured answers
+                    // (64 tools, each with up to 32 KiB of detail).
                     if (recent.size > 64) {
                         val oldest = recent.first()
                         recent.remove(oldest)
@@ -147,4 +152,30 @@ internal class ChatTimeline private constructor(
         return ChatTimeline(ChatFeedState(status, agent, generation, editedItems ?: items, synced), seq,
             editedIndex ?: index, editedDetails ?: details, oversized)
     }
+}
+
+private const val TOOL_DETAIL_BYTES = 16 * 1024
+
+/** The two detail slots share their budget with structured answers. */
+private fun ChatItem.withBoundedToolDetails(): ChatItem {
+    val tool = tool ?: return this
+    val inputBytes = tool.inputDetail?.toByteArray()?.size ?: 0
+    val outputBytes = tool.outputDetail?.toByteArray()?.size ?: 0
+    val inputFits = inputBytes <= TOOL_DETAIL_BYTES
+    val outputFits = outputBytes <= TOOL_DETAIL_BYTES
+    var remaining = TOOL_DETAIL_BYTES * 2 - (if (inputFits) inputBytes else 0) - (if (outputFits) outputBytes else 0)
+    val questionsFit = tool.questions.all { question ->
+        remaining -= 32 + question.question.toByteArray().size
+        remaining >= 0 && question.answers.all { answer ->
+            remaining -= 16 + answer.toByteArray().size
+            remaining >= 0
+        }
+    }
+    return if (inputFits && outputFits && questionsFit) this else copy(tool = tool.copy(
+        inputDetail = tool.inputDetail.takeIf { inputFits },
+        outputDetail = tool.outputDetail.takeIf { outputFits },
+        inputTruncated = tool.inputTruncated || !inputFits,
+        outputTruncated = tool.outputTruncated || !outputFits,
+        questions = tool.questions.takeIf { questionsFit }.orEmpty(),
+    ))
 }

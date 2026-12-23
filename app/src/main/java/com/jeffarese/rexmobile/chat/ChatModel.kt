@@ -2,6 +2,7 @@ package com.jeffarese.rexmobile.chat
 
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 /**
  * One entry of an agent's conversation as the desktop chat feed (desktop/chatfeed) sends it.
@@ -31,9 +32,10 @@ data class ChatItem(
     /** A confirmed queued prompt was shown before this already-streamed row. */
     val before: String? = null,
     val images: List<ChatImage> = emptyList(),
-    /** The API model id and effort that produced a Claude answer or tool call, such as "claude-opus-5-5". */
+    /** The API model id and effort that produced an answer or tool call, such as "claude-opus-5-5". */
     val model: String? = null,
     val effort: String? = null,
+    @Transient internal val liveArrivalNanos: Long? = null,
 )
 
 @Serializable
@@ -45,6 +47,9 @@ internal val ChatItem.isSessionNotice: Boolean
         null -> text.trim() == "[Request interrupted by user]"
         else -> false
     }
+
+@Serializable
+data class ChatQuestion(val question: String, val answers: List<String>)
 
 @Serializable
 data class ChatTool(
@@ -60,11 +65,15 @@ data class ChatTool(
     val outputTruncated: Boolean = false,
     /** Optional display label supplied by the tool call, not a replacement for its input. */
     val description: String? = null,
+    val kind: String? = null,
+    val addedLines: Int? = null,
+    val removedLines: Int? = null,
+    val questions: List<ChatQuestion> = emptyList(),
 ) {
-    internal val hasDetail get() = inputDetail != null || outputDetail != null
+    internal val hasDetail get() = inputDetail != null || outputDetail != null || questions.isNotEmpty()
 
     internal fun withoutDetail() = copy(
-        inputDetail = null, outputDetail = null, inputTruncated = false, outputTruncated = false,
+        inputDetail = null, outputDetail = null, inputTruncated = false, outputTruncated = false, questions = emptyList(),
     )
 }
 
@@ -84,7 +93,7 @@ sealed interface ChatFeedStatus {
 
 data class ChatFeedState(
     val status: ChatFeedStatus = ChatFeedStatus.Connecting,
-    /** claude, codex or pi, as the feed detected it. */
+    /** claude, codex, pi, omp or antigravity, as the feed detected it. */
     val agent: String? = null,
     /** Changes when the agent starts another session (such as /clear); items are replaced, not merged. */
     val generation: Long = 0,

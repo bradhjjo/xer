@@ -50,6 +50,7 @@ internal fun ThemesPage(model: AppModel, onBack: () -> Unit) {
     val settings = model.settings
     val themeDark by settings.themeDark.flow.collectOnMain()
     val themeLight by settings.themeLight.flow.collectOnMain()
+    val blurredChat by settings.blurredChatBackground.flow.collectOnMain()
     val appearance by settings.appearance.flow.collectOnMain()
     val (dark, light) = remember { model.themes.all.partition { it.dark } }
     fun choose(theme: RexTheme?) {
@@ -64,6 +65,14 @@ internal fun ThemesPage(model: AppModel, onBack: () -> Unit) {
                     "Each theme colors the terminals too. With Appearance as the phone is, the app wears your dark one or your light one.",
                     color = Rex.textDim, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
                 )
+            }
+            item { SectionTitle("Chat background") }
+            item {
+                Card {
+                    ChatBackgroundOption("Solid", !blurredChat) { settings.blurredChatBackground.value = false }
+                    Divider()
+                    ChatBackgroundOption("Blurred terminal", blurredChat) { settings.blurredChatBackground.value = true }
+                }
             }
             item { SectionTitle("Dark") }
             item {
@@ -121,5 +130,18 @@ private fun ThemeRow(name: String, detail: String?, bg: Color, accent: Color, do
                 Icon(Icons.Outlined.Check, "Chosen", tint = Rex.accent)
             }
         }
+    }
+}
+
+@Composable
+private fun ChatBackgroundOption(label: String, chosen: Boolean, onChoose: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .selectable(selected = chosen, role = Role.RadioButton, onClick = onChoose)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, Modifier.weight(1f), color = Rex.text)
+        if (chosen) Icon(Icons.Outlined.Check, null, tint = Rex.accent)
     }
 }

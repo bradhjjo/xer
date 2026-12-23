@@ -75,7 +75,7 @@ internal fun ChatImageViewer(source: ChatImageSource?, image: ChatImage, onClose
 }
 
 @Composable
-private fun AttachmentImage(source: ChatImageSource?, image: ChatImage, original: Boolean, label: String) {
+internal fun AttachmentImage(source: ChatImageSource?, image: ChatImage, original: Boolean, label: String) {
     var bitmap by remember(source, image, original) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(source, image, original) { bitmap = source?.load(image, original) }
     val loaded = remember(bitmap) { bitmap?.asImageBitmap() }

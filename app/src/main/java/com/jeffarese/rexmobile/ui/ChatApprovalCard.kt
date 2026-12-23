@@ -147,7 +147,7 @@ internal fun ChatApprovalCard(
     Column(
         modifier.fillMaxWidth().padding(horizontal = 16.dp)
             .then(if (readOnly) Modifier else Modifier.maxHeightFraction(0.60f)).clip(shape)
-            .background(Rex.surface).border(1.dp, Rex.divider, shape)
+            .background(ChatLook.composer).border(1.dp, ChatLook.panelEdge, shape)
             .semantics { paneTitle = card.title }
             .verticalScroll(rememberScrollState(), enabled = !readOnly).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -157,10 +157,9 @@ internal fun ChatApprovalCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.size(8.dp).background(Rex.blocked, CircleShape))
-            Text("Approval pending", color = Rex.blocked, fontWeight = FontWeight.SemiBold, fontSize = 13.sp,
-                modifier = Modifier.weight(1f, fill = false))
-            Column(Modifier.weight(1.4f)) {
-                Text(card.title, color = Rex.textDim, fontSize = 13.sp, onTextLayout = checkLayout)
+            Column(Modifier.weight(1f)) {
+                Text(card.title, color = ChatLook.text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
+                    onTextLayout = checkLayout)
                 val path = if (reviewOnly) null else remember(workingDirectory) { prettyPath(workingDirectory) }
                 if (path != null) {
                     Text(path, color = Rex.textDim, fontSize = 13.sp,
@@ -207,9 +206,8 @@ internal fun ChatApprovalCard(
 @Composable
 private fun ApprovalSubject(subject: String, onTextLayout: (TextLayoutResult) -> Unit) {
     if (subject.isNotBlank()) Text(
-        subject, color = Rex.text, fontFamily = Rex.mono, fontSize = 13.sp, lineHeight = 19.sp,
-        modifier = Modifier.fillMaxWidth().background(Rex.bg, RoundedCornerShape(10.dp))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+        subject, color = ChatLook.text, fontFamily = Rex.mono, fontSize = 13.sp, lineHeight = 19.sp,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
         onTextLayout = onTextLayout,
     )
 }
@@ -220,10 +218,14 @@ private fun ApprovalButton(
     detail: String? = null, onTextLayout: (TextLayoutResult) -> Unit = {}, onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(14.dp)
-    val color = if (primary) Rex.onAccent else Rex.text
+    val color = if (!enabled) ChatLook.disabledText else if (primary) Rex.onAccent else ChatLook.text
     Column(
         modifier.heightIn(min = 48.dp).clip(shape)
-            .then(if (primary) Modifier.background(Rex.accent) else Modifier.border(1.dp, Rex.divider, shape))
+            .then(when {
+                !enabled -> Modifier.background(ChatLook.disabledFill)
+                primary -> Modifier.background(Rex.accent)
+                else -> Modifier.border(1.dp, ChatLook.panelEdge, shape)
+            })
             .then(if (readOnly) Modifier else Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick))
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,

@@ -214,8 +214,7 @@ class TabOverviewTest {
         rule.runOnIdle { second.state.value = ChatFeedState(ChatFeedStatus.Live, items = listOf(first, tool)) }
         // A short transcript can sit above the bottom-anchored crop in the overview.
         val answer = rule.onNodeWithText(first.text, useUnmergedTree = true).assertExists()
-        rule.onNodeWithText("Read", useUnmergedTree = true).assertExists().assert(!hasClickAction())
-        rule.onNodeWithContentDescription("Running", useUnmergedTree = true).assertExists()
+        rule.onNodeWithText("Reading a file", useUnmergedTree = true).assertExists().assert(!hasClickAction())
         rule.onNodeWithContentDescription("Copy").assertDoesNotExist()
         val latest = first.copy(id = "latest", text = "Just arrived")
         rule.runOnIdle { second.state.value = second.state.value.copy(items = listOf(first, tool, latest)) }

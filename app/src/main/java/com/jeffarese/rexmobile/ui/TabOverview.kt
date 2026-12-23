@@ -148,6 +148,7 @@ internal fun TabOverview(
             overviewChatWorking(currentState?.status == ConnStatus.ONLINE, currentMeta), terminalBounds)
     } else null
     val currentTitle = currentWindow?.let { windowTitle(it, currentMeta) } ?: blockTitle(currentMeta)
+    val blurredChat by model.settings.blurredChatBackground.flow.collectOnMain()
     val progress = remember { Animatable(0f) }
     // The opaque chat preview fades over the live glass only while both are in the same place, so no text doubles.
     val cover = remember { Animatable(0f) }
@@ -183,7 +184,7 @@ internal fun TabOverview(
                 activeCard = !selecting || leaving.target == current,
             )
         }
-        val overGlass = zoom?.let { it.chat != null && it.activeCard && !it.selecting } == true
+        val overGlass = blurredChat && zoom?.let { it.chat != null && it.activeCard && !it.selecting } == true
         if (overGlass) launch { cover.animateTo(1f, tween(COVER_IN_MS)) } else cover.snapTo(1f)
         progress.animateTo(if (leaving == null) 1f else 0f, tween(280,
             delayMillis = if (overGlass && leaving == null) COVER_IN_MS else 0, easing = FastOutSlowInEasing))
@@ -273,6 +274,7 @@ internal fun TabOverview(
                     backLabel = "Dismiss tab overview",
                     titleLabel = "Dismiss tab overview",
                     moreEnabled = interactive,
+                    chat = currentChatPreview != null,
                     // The terminal's gauge too, so the title keeps its width.
                     gauge = rememberAgentGauge(model, current.hostId, programOf(currentMeta)),
                     onUsage = onUsage,

@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Terminal
@@ -91,7 +90,7 @@ internal fun ChatModeButton(
         },
     ) {
         Box(
-            Modifier.size(circleSize).background(Rex.surfaceHigh, CircleShape).then(orbit).testTag("chat-mode-glyph"),
+            Modifier.size(circleSize).background(ChatLook.headerCell, HeaderControlShape).then(orbit).testTag("chat-mode-glyph"),
             contentAlignment = Alignment.Center,
         ) {
             val color = if (enabled) Rex.text else Rex.text.copy(alpha = 0.38f)
@@ -170,6 +169,7 @@ internal fun ChatCurtainLayout(
     chatShown: Boolean,
     modifier: Modifier = Modifier.fillMaxSize(),
     mode: ChatModeMotion? = null,
+    blurredChat: Boolean = false,
     terminal: @Composable BoxScope.() -> Unit,
     input: @Composable () -> Unit,
     curtain: @Composable () -> Unit,
@@ -177,7 +177,7 @@ internal fun ChatCurtainLayout(
     topBar: @Composable () -> Unit = {},
 ) {
     Layout(modifier = modifier, content = {
-        Box(Modifier.terminalBackdrop(mode?.progress).then(if (mode != null && chatShown) {
+        Box(Modifier.terminalBackdrop(mode?.progress.takeIf { blurredChat }).then(if (mode != null && chatShown) {
             Modifier.focusProperties { canFocus = false }.clearAndSetSemantics { }
         } else Modifier), content = terminal)
         Box(Modifier.terminalControlsFade(mode?.progress)) { input() }
@@ -259,22 +259,26 @@ internal fun ChatModeLayer(
     shown: Boolean, bounds: ChatModeBounds, fromOverview: Boolean = false,
     modifier: Modifier = Modifier,
     mode: ChatModeMotion = rememberChatModeMotion(shown, fromOverview, bounds),
+    blurredChat: Boolean = false,
     composer: @Composable () -> Unit = {},
     content: @Composable (State<Float>?) -> Unit,
 ) {
     if (!shown && !mode.mounted) return
     val palette = Rex.palette
-    val scrim = remember(palette) { ChatLook.glassScrimAlpha(palette, Build.VERSION.SDK_INT >= 31) }
+    val scrim = remember(palette, blurredChat) {
+        if (blurredChat) ChatLook.glassScrimAlpha(palette, Build.VERSION.SDK_INT >= 31) else 1f
+    }
+    val backdrop = if (blurredChat) palette.bg else ChatLook.outside
     Box(
         modifier.fillMaxSize().keepTapsOffTerminal().drawBehind {
             val opacity = mode.progress.value * scrim
-            if (opacity > 0f) drawRect(palette.bg, alpha = opacity)
+            if (opacity > 0f) drawRect(backdrop, alpha = opacity)
         }.then(if (shown) Modifier else Modifier.focusProperties { canFocus = false }.clearAndSetSemantics { }),
     ) {
         Column(Modifier.fillMaxSize().padding(top = terminalBarHeight()).testTag("chat-surface")
             .graphicsLayer {
                 alpha = mode.reveal.value
-                if (Build.VERSION.SDK_INT >= 31) {
+                if (blurredChat && Build.VERSION.SDK_INT >= 31) {
                     val radius = ChatLook.exitBlurRadius.toPx() * (1f - alpha)
                     renderEffect = if (alpha > 0f && radius > 0f) BlurEffect(radius, radius, TileMode.Decal) else null
                 }
