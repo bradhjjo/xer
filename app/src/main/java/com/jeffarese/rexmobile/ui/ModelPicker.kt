@@ -6,10 +6,14 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import com.jeffarese.rexmobile.chat.ChatItem
 import com.jeffarese.rexmobile.terminal.ScreenInfo
+import com.jeffarese.rexmobile.terminal.ScreenPrompt
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.first
 
 /** The last visible Claude settings, shared by the terminal strip and chat composer. */
@@ -94,6 +98,15 @@ internal fun claudeModelName(id: String): String? = CLAUDE_MODEL_ID.matchEntire(
     family.replaceFirstChar { it.uppercaseChar() } + " " + major + minor.takeIf { it.isNotEmpty() }?.let { ".$it" }.orEmpty()
 }
 
+internal fun claudeModelSwitchTarget(prompt: ScreenPrompt, option: AgentOption): String? {
+    if (prompt.agentMenu != ScreenPrompt.AgentMenu.CLAUDE_MODEL_SWITCH) return null
+    val (command, model) = prompt.agentIdentity
+    return model.takeIf {
+        command == "/model ${option.id}" && if (option.primary) model.substringBefore(' ').equals(option.id, ignoreCase = true)
+        else model == option.label
+    }
+}
+
 private fun effortLabel(level: String): String =
     if (level == "xhigh") "Extra" else level.replaceFirstChar { it.uppercaseChar() }
 
@@ -137,6 +150,7 @@ internal fun rememberClaudeAgentControls(
     val active by androidx.compose.runtime.rememberUpdatedState(available)
     val cycle by androidx.compose.runtime.rememberUpdatedState(cycleMode)
     val liveInput by androidx.compose.runtime.rememberUpdatedState(input)
+    val paneScope = rememberCoroutineScope()
     return remember(picker, screen, pane) {
         object : AgentControls {
             private var confirmedMode by mutableStateOf<AgentOption?>(null)
@@ -189,11 +203,17 @@ internal fun rememberClaudeAgentControls(
 
             override suspend fun setModel(option: AgentOption): Boolean {
                 if (models.none { it.id == option.id }) return false
-                return submit("/model ${option.id}") { info ->
-                    val observed = info.claudeModel
-                    if (option.primary) observed?.substringBefore(' ').equals(option.id, ignoreCase = true)
-                    else observed.equals(option.label, ignoreCase = true)
-                }
+                val previous = screen.value.claudeModel
+                // A live prompt covers the composer and dismisses its sheet. Keep the
+                // submitted model change in the pane's scope until it can read the outcome.
+                return paneScope.async {
+                    submit("/model ${option.id}", option) { info ->
+                        val observed = info.claudeModel
+                        observed != previous && info.claudeInput == "" &&
+                            if (option.primary) observed?.substringBefore(' ').equals(option.id, ignoreCase = true)
+                            else observed.equals(option.label, ignoreCase = true)
+                    }
+                }.await()
             }
 
             override suspend fun setEffort(option: AgentOption): Boolean {
@@ -201,16 +221,27 @@ internal fun rememberClaudeAgentControls(
                 return submit("/effort ${option.id}") { it.claudeEffort == option.id }
             }
 
-            private suspend fun submit(command: String, confirmed: (ScreenInfo) -> Boolean): Boolean {
+            private suspend fun submit(
+                command: String, modelOption: AgentOption? = null, confirmed: (ScreenInfo) -> Boolean,
+            ): Boolean {
                 val target = liveInput
                 if (!canChange || pane == null) return false
+                fun stillActive() = active && liveInput.samePane(target)
                 val sent = pane.attachments.send(pane, check = target::sendProblem, command = command) { _, text, progress ->
-                    target.send(emptyList(), text, progress) { active && liveInput.samePane(target) }
+                    target.send(emptyList(), text, progress, ::stillActive)
                 }
                 if (!sent) return false
-                val result = kotlinx.coroutines.withTimeoutOrNull(5_000L) {
-                    snapshotFlow { screen.value }.first { it.prompt == null && confirmed(it) }
+                val result = withTimeoutOrNull(5_000L) {
+                    val first = snapshotFlow { screen.value }.first {
+                        if (it.prompt == null) confirmed(it) else modelOption != null
+                    }
+                    val prompt = first.prompt ?: return@withTimeoutOrNull first
+                    val model = claudeModelSwitchTarget(prompt, modelOption ?: return@withTimeoutOrNull null)
+                        ?: return@withTimeoutOrNull null
+                    if (!target.confirmClaudeModelSwitch(prompt, ::stillActive)) return@withTimeoutOrNull null
+                    snapshotFlow { screen.value }.first { it.prompt == null && it.claudeInput == "" && it.claudeModel == model }
                 } ?: return false
+                if (!stillActive()) return false
                 picker.observe(result)
                 return true
             }

@@ -25,9 +25,13 @@ object ScreenReader {
         val lines = visibleLines(emulator)
         val read = read(lines, emulator.cursorRow, cursorLine(emulator), emulator.mColumns) { row, index -> styleAt(emulator, row, index) }
             .copy(fullscreen = emulator.isAlternateBufferActive && emulator.isMouseTrackingActive)
-        val prompt = read.prompt
+        val prompt = read.prompt?.let {
+            if (agent == "claude" && !emulator.isAlternateBufferActive) claudeModelSwitch(lines, emulator.mColumns, it) ?: it else it
+        }
         val recovered = prompt?.takeIf { it.context.isEmpty() }?.let { approvalContext(it, lines) }.orEmpty()
-        val info = if (prompt != null && recovered.isNotEmpty()) read.copy(prompt = prompt.copy(recoveredContext = recovered)) else read
+        val info = if (prompt != read.prompt || recovered.isNotEmpty()) {
+            read.copy(prompt = prompt?.copy(recoveredContext = recovered))
+        } else read
         val generic = if (info.fyi == null && info.claudeInput != null) info.copy(fyi = fyiAbove(emulator, lines)) else info
         if (agent != "codex" && agent != "omp" && agent != "antigravity") return generic
         val editor = AgentScreenReader.editor(emulator, agent, lines)
@@ -37,6 +41,30 @@ object ScreenReader {
             agentInput = AgentScreenReader.submissionInput(emulator, agent, lines, editor),
             agentFooter = editor?.footer,
         )
+    }
+
+    private val claudeModelAnswer = Regex("""Yes, switch to ((?:Opus|Sonnet|Haiku|Fable) \d+(?:\.\d+)*)""")
+
+    private fun claudeModelSwitch(lines: List<String>, columns: Int, prompt: ScreenPrompt): ScreenPrompt? {
+        if (prompt.kind != ScreenPrompt.Kind.MENU || prompt.question != "Switch model?" ||
+            prompt.chatQuestion || prompt.options.size != 2 || prompt.options.count { it.selected } != 1) return null
+        val (yes, no) = prompt.options
+        val model = claudeModelAnswer.matchEntire(yes.label)?.groupValues?.get(1) ?: return null
+        if (yes != PromptOption(1, "Yes, switch to $model", selected = yes.selected) ||
+            no != PromptOption(2, "No, go back", selected = no.selected)) return null
+        val rule = lines.indexOfLast { it.length == columns && codexRule.matches(it) }
+        val command = lines.getOrNull(rule - 2)?.takeIf { it.startsWith("❯ /model ") }?.removePrefix("❯ ") ?: return null
+        if (lines[rule - 1].isNotBlank()) return null
+        val body = lines.drop(rule + 1).filter(String::isNotBlank).map(String::trim)
+        if (body.takeLast(3) != listOf(
+                "${if (yes.selected) "❯ " else ""}1. ${yes.label}",
+                "${if (no.selected) "❯ " else ""}2. ${no.label}",
+                "enter to confirm · esc to cancel",
+            ) || body.dropLast(3).joinToString(" ") !=
+            "Switch model? Your next response will be slower and use more tokens " +
+            "This conversation is cached for the current model. Switching to $model means the full history gets re-read."
+        ) return null
+        return prompt.copy(agentMenu = ScreenPrompt.AgentMenu.CLAUDE_MODEL_SWITCH, agentIdentity = listOf(command, model))
     }
 
     /** A Bash risk notice can separate the usual context block from its question. */

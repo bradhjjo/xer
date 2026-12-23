@@ -145,6 +145,7 @@ import com.jeffarese.rexmobile.tts.SpeechAnswer
 import com.jeffarese.rexmobile.tts.SpeechState
 import com.jeffarese.rexmobile.model.HostConfig
 import com.jeffarese.rexmobile.terminal.ScreenInfo
+import com.jeffarese.rexmobile.terminal.ScreenPrompt
 import com.jeffarese.rexmobile.terminal.ScreenReader
 import com.jeffarese.rexmobile.terminal.RemoteTerminal
 import com.jeffarese.rexmobile.rex.StreamState
@@ -1382,6 +1383,18 @@ internal class ChatPaneInput(
         val steps = chatPasteSteps(paths, text, targetAgent)
         val needsBracketedPaste = steps.any { step -> step.mayCollapse || step.text.any { it == '\n' || it == '\t' } }
         remote.sendChat(steps, { checked(it, needsBracketedPaste) }, onProgress)
+    }
+
+    /** Confirm the model sheet's own dialog with the same single key Claude accepts in Terminal. */
+    suspend fun confirmClaudeModelSwitch(prompt: ScreenPrompt, stillActive: () -> Boolean): Boolean {
+        val remote = terminal ?: return false
+        if (prompt.agentMenu != ScreenPrompt.AgentMenu.CLAUDE_MODEL_SWITCH) return false
+        val sent = remote.guardedKey(RemoteKey.digit(1)) {
+            stillActive() && pane?.shown == true && acceptsInput && !paneSwitch.inputBlocked &&
+                conn.state.value.status == ConnStatus.ONLINE && paneAgent(remote.blockId) == "claude" &&
+                remote.chatInputReady() && remote.refreshPromptInfo()?.prompt?.sameAnswerMenu(prompt) == true
+        } ?: return false
+        return try { sent.await() } finally { sent.cancel() }
     }
 
     /** Explicit clear, never part of Send. Ctrl+C can exit Codex and Antigravity. */

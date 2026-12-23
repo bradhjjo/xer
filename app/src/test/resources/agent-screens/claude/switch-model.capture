@@ -1,0 +1,13 @@
+[0m[38;2;168;168;168m[48;2;50;50;50m❯ [0m[38;2;255;255;255m[48;2;50;50;50m/model haiku[0m[48;2;50;50;50m                                                                  [0m
+
+[0m[38;2;255;193;7m────────────────────────────────────────────────────────────────────────────────[0m
+  [0m[1m[38;2;255;193;7mSwitch model?[0m
+  [0m[38;2;168;168;168mYour next response will be slower and use more tokens[0m
+
+  This conversation is cached for the current model. Switching to [0m[1mHaiku 5.5[0m
+  means the full history gets re-read.
+
+  [0m[38;2;177;185;249m❯ [0m[38;2;168;168;168m1. [0m[38;2;177;185;249mYes, switch to Haiku 5.5[0m
+    [0m[38;2;168;168;168m2. [0mNo, go back
+
+  [0m[38;2;168;168;168menter to confirm · esc to cancel[0m

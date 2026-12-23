@@ -171,7 +171,7 @@ data class ScreenPrompt(
     val agentMenu: AgentMenu? = null,
     internal val agentIdentity: List<String> = emptyList(),
 ) {
-    enum class AgentMenu { CODEX_APPROVAL, OMP_APPROVAL, AGY_APPROVAL, AGY_QUESTION, CODEX_PERMISSIONS, UNVERIFIED }
+    enum class AgentMenu { CODEX_APPROVAL, OMP_APPROVAL, AGY_APPROVAL, AGY_QUESTION, CODEX_PERMISSIONS, CLAUDE_MODEL_SWITCH, UNVERIFIED }
 
     val chatQuestion: Boolean get() = claudeQuestion || agentMenu == AgentMenu.AGY_QUESTION
     /** Highlights and their previews can change without changing what the card answers. */

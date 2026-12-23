@@ -1664,6 +1664,33 @@ class ChatViewTest {
             .readText().trimEnd('\n').replace("\n", "\r\n") + "\u001b[?25h\u001b[?2004h"
 
     @Test
+    fun claudeModelSheetConfirmsItsOwnCapturedSwitchAndWaitsForTheResult() = withTerminal { fixture ->
+        val data = fixture.rex.datas.last()
+        fun show(frame: String) = data.output(frame.toByteArray())
+        fun editor(draft: String) {
+            val border = "─".repeat(24)
+            show("\u001b[2J\u001b[H  ⎿ Set model to Sonnet 5.6\r\n$border\r\n❯ $draft\r\n$border")
+        }
+        val yes = RemoteKey.digit(1).key
+        val events = recordInput(fixture, echo = ::editor, onKeyPress = { key ->
+            if (key == RemoteKey.ENTER.key) show(modelCapture("claude", "switch-model"))
+        })
+        editor("")
+        waitUntil { fixture.terminal.screenInfo.value.claudeInput == "" }
+        rule.onNodeWithContentDescription("More").performClick()
+        rule.onNodeWithText("Chat view").performClick()
+        rule.onNodeWithContentDescription("Model and effort").performClick()
+        rule.onNodeWithText("Haiku").assertIsDisplayed().assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        waitUntil { events.size >= 4 }
+        assertEquals(listOf("paste:/model haiku", "press:enter", "press:$yes", "release:$yes"), events)
+        rule.onAllNodesWithText("Haiku 5.5").assertCountEquals(0)
+        show(modelCapture("claude", "switch-model-confirmed"))
+        waitUntil { fixture.terminal.screenInfo.value.claudeModel == "Haiku 5.5" }
+        rule.onNodeWithContentDescription("Model and effort").performClick()
+        waitUntil { rule.onAllNodesWithText("Haiku 5.5").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
     fun antigravityModelSelectionUsesTheHighlightedModelAndPreservesEffort() =
         withTerminal(screen = modelCapture("agy", "restored"), program = "agy", agent = "antigravity") { fixture ->
             fun draw(name: String) = fixture.rex.datas.last().output(modelCapture("agy", name).toByteArray())
