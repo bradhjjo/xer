@@ -84,7 +84,7 @@ internal fun ChatToolRow(
                     withStyle(SpanStyle(fontFamily = Rex.mono, color = ChatLook.text)) { append(subject) }
                     append(label.substring(subjectStart + subject.length))
                 }
-            }, Modifier.weight(1f, fill = false), style = ChatLook.toolLine, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }, Modifier.weight(1f, fill = false), style = ChatLook.toolLine.shimmer(dots != null && !readOnly), maxLines = 1, overflow = TextOverflow.Ellipsis)
             ToolChevron()
         }
         if (thumbnails.isNotEmpty()) Row(

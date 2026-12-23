@@ -1,5 +1,6 @@
 package com.jeffarese.rexmobile.ui
 
+import com.jeffarese.rexmobile.chat.ChatItem
 import com.jeffarese.rexmobile.chat.ChatTool
 import com.jeffarese.rexmobile.rex.ProgramStatus
 import com.jeffarese.rexmobile.terminal.ClaudeSurvey
@@ -58,6 +59,18 @@ class ClaudeBackgroundTest {
         assertEquals("Running task", backgroundTaskLabel(true, true, ScreenInfo(), status))
         assertFalse(foregroundTurn(true, true, ScreenInfo(), status, fallback = true))
         assertTrue(foregroundTurn(true, true, ScreenInfo(), status.copy(state = "blocked"), fallback = true))
+    }
+
+    @Test fun theSheetListsTheNewestRunningShellsUpToTheCountOnScreen() {
+        fun shell(id: String, background: String?) =
+            ChatItem(id, role = "tool", tool = ChatTool("Bash", status = "completed", background = background))
+        val items = listOf(shell("stale", "running"), shell("plain", null), shell("done", "ended"),
+            shell("a", "running"), shell("b", "running"))
+        fun ids(label: String?) = runningBackgroundTasks(items, label).map { it.id }
+        assertEquals(listOf("b"), ids("1 running task"))
+        assertEquals(listOf("a", "b"), ids("2 running tasks"))
+        assertEquals(listOf("stale", "a", "b"), ids("Running task"))
+        assertEquals(emptyList<String>(), ids(null))
     }
 
     @Test fun agyBackgroundTasksOnlyEndATurnWithPositiveIdleEvidence() {

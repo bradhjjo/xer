@@ -128,7 +128,9 @@ plain notices. `/clear` still resets the generation if the log changes; a detect
 can lead the new generation's backlog. Compaction and interruption do not reset the generation.
 
 Only what the agent's own TUI shows as conversation is sent: no system prompts, injected context,
-hooks, thinking content, or structured file attachments. `input` and `output` are the legacy
+hooks, thinking content, or structured file attachments. Claude Code logs the progress updates it
+shows between tool calls as `thinking` blocks with `thinkingDisplay: "updates"`; those are sent as
+assistant items. Thinking in any other display mode, including `summarized`, is never sent. `input` and `output` are the legacy
 summaries (Claude: at most 160 and 200 characters respectively; all other agents: 240 each).
 Tools may carry `kind`: `read`, `search`, `edit`, `command`, `web_search`, `fetch`, `agent`,
 `question`, or `other`. A tool may carry `description` (one line, at most 160 characters) from
@@ -138,6 +140,11 @@ when the log establishes both counts. Answered question tools may carry
 `questions: [{"question":"…","answers":["…"]}]`; at most eight questions and eight answers per
 question, with question text limited to 256 characters and each answer to 160. Unanswered or
 unparseable answers are omitted. All these fields are optional in protocol 1.
+
+A Claude Code shell that runs in the background carries `background`: `running` from the result
+that detached it, then `ended` when Claude logs that the task finished, failed or was stopped. Its
+`status` stays `completed` because the call itself returned. A session that exits first may never
+log the end, so clients should show these rows only while the agent reports running shells.
 
 A tool may also have `inputDetail` and/or `outputDetail`: text from the same display sources as the
 summaries, with whitespace and literal text preserved (including JSON and tags inside tool text).

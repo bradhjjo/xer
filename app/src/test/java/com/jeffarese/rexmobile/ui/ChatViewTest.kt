@@ -64,6 +64,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
@@ -1492,13 +1493,15 @@ class ChatViewTest {
     }
 
     @Test
-    fun backgroundTaskStaysVisibleWhenForegroundWorkEndsAndOpensTerminal() {
+    fun backgroundTaskStaysVisibleWhenForegroundWorkEndsAndOpensItsSheet() {
         var working by mutableStateOf(true)
         var task by mutableStateOf<String?>("1 running task")
         var openedTerminal = false
         val screen = mutableStateOf(ScreenInfo(claudeSpinnerVerb = "Perusing…"))
         val state = ChatFeedState(ChatFeedStatus.Live, agent = "claude",
-            items = listOf(ChatItem("reply", role = "assistant", text = "The shell is in the background.")))
+            items = listOf(ChatItem("shell", role = "tool", tool = ChatTool("Bash", "sleep 95", "Command running in background",
+                "completed", description = "Wait for the build", background = "running")),
+                ChatItem("reply", role = "assistant", text = "The shell is in the background.")))
         val scroll = LazyListState()
         rule.setContent { RexTheme {
             ChatView(state, scroll, working, { openedTerminal = true }, null, Modifier.fillMaxSize(),
@@ -1510,11 +1513,32 @@ class ChatViewTest {
         rule.runOnIdle { working = false }
         rule.onNodeWithText(verb).assertDoesNotExist()
         rule.onNodeWithText("1 running task").assertIsDisplayed().performClick()
-        rule.runOnIdle {
-            assertTrue(openedTerminal)
-            task = null
-        }
+        rule.onNodeWithText("Running tasks").assertIsDisplayed()
+        // The transcript's own row has the same label; the sheet's comes last.
+        rule.onAllNodesWithText("Wait for the build").onLast().performSemanticsAction(SemanticsActions.OnClick)
+        rule.onNodeWithText("Running").assertIsDisplayed()
+        rule.onNodeWithText("sleep 95").assertIsDisplayed()
+        rule.onNodeWithText("Command running in background").assertDoesNotExist()
+        rule.runOnIdle { task = null }
         rule.onNodeWithText("1 running task").assertDoesNotExist()
+        rule.onNodeWithText("No tasks are running.").assertIsDisplayed()
+        rule.runOnIdle { assertFalse(openedTerminal) }
+    }
+
+    @Test
+    fun backgroundTaskWithoutDetailsOffersTheTerminal() {
+        var openedTerminal = false
+        val state = ChatFeedState(ChatFeedStatus.Live, agent = "antigravity",
+            items = listOf(ChatItem("reply", role = "assistant", text = "Started.")))
+        rule.setContent { RexTheme {
+            ChatView(state, LazyListState(), false, { openedTerminal = true }, null, Modifier.fillMaxSize(),
+                backgroundTask = "1 running task")
+        } }
+        rule.onNodeWithText("1 running task").performClick()
+        rule.runOnIdle { assertFalse(openedTerminal) }
+        rule.onNodeWithText("Terminal view").performSemanticsAction(SemanticsActions.OnClick)
+        rule.runOnIdle { assertTrue(openedTerminal) }
+        rule.onNodeWithText("Running tasks").assertDoesNotExist()
     }
 
     @Test

@@ -37,5 +37,8 @@ internal val ChatCodeMode = outline("Code", "M6.5 5 1 11l5.5 6M15.5 5 21 11l-5.5
 internal val ChatPlanMode = outline("Plan",
     "M5 20H3V2h10l4 4v6m-4-10v5h4M6 8h4m-4 4h5m-5 4h2m2 4 .6-3.1L17 10.5l2.5 2.5-6.4 6.4Z", width = 22)
 internal val ChatAutoMode = outline("Auto", "M1 3.5 10 11l-9 7.5Zm10 0 9 7.5-9 7.5Z", width = 22)
+/** Fitted to the Claude app's bypass-permissions icon: an even corner radius and a dot wider than the bar. */
 internal val ChatWarning = outline("Warning",
-    "M8.8 1.8q1.2-2 2.4 0l7.7 15.3q.9 1.8-1.2 1.8H2.3q-2.1 0-1.2-1.8ZM10 6.5v4.7m0 3v.1")
+    "M12.19 3.2 18.85 14.53A2.545 2.545 0 0 1 16.66 18.37H3.35A2.545 2.545 0 0 1 1.15 14.53L7.81 3.2A2.545 2.545 0 0 1 12.19 3.2Z" +
+        "M10 7.33v3.13M9.57 13.88a.43 .43 0 1 0 .86 0a.43 .43 0 1 0-.86 0ZM10 13.88v.01",
+    stroke = 1.65f)

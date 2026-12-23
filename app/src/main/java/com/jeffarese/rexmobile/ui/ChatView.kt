@@ -4,9 +4,7 @@ import android.content.res.Configuration
 import android.os.Build
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -306,6 +304,8 @@ internal fun ChatView(
         else -> remember(thinking) { ChatWorkingPaint("Working…", mutableStateOf(spinnerDots(thinking, 0))) }
     }
     if (preview != null) SideEffect { preview.workingPaint = paint }
+    var tasksOpen by rememberSaveable { mutableStateOf(false) }
+    val onTasks = { tasksOpen = true }
     ChatFontScope {
         Box(modifier.then(if (glassTranscript) Modifier else Modifier.background(ChatLook.outside))
             .then(if (readOnly) Modifier else Modifier.keepTapsOffTerminal())) {
@@ -342,16 +342,16 @@ internal fun ChatView(
                             state.synced && (state.items.isNotEmpty() || queued.isNotEmpty()) -> key(state.generation) {
                                 ChatTranscriptOverlay(offline, compact) { bannerHeight ->
                                     ChatTranscript(state, scroll, working, spin, awaitingApproval, underlay,
-                                        backgroundTask, onTerminal, Modifier.fillMaxSize(), images, speech, speak, openingElapsed,
+                                        backgroundTask, onTasks, Modifier.fillMaxSize(), images, speech, speak, openingElapsed,
                                         readOnly, showReadAloud, paint, glassTranscript, mounted, queued, bannerHeight)
                                 }
                             }
                             status == ChatFeedStatus.Connecting -> ChatExplanation("Connecting to chat…")
                             working -> Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.TopStart) {
-                                ChatWorking(spin, backgroundTask = backgroundTask, onTerminal = onTerminal,
+                                ChatWorking(spin, backgroundTask = backgroundTask, onTasks = onTasks,
                                     animated = !readOnly, workingPaint = paint, glass = glassTranscript)
                             }
-                            backgroundTask != null -> BackgroundTaskLabel(backgroundTask, onTerminal, Modifier.padding(16.dp), readOnly)
+                            backgroundTask != null -> BackgroundTaskLabel(backgroundTask, onTasks, Modifier.padding(16.dp), readOnly)
                         }
                     }
                 }
@@ -366,6 +366,13 @@ internal fun ChatView(
                     else TextButton(onClick = { readAloud?.stop(speechOwner) }, modifier = stopModifier) { label() }
                 }
             }
+        }
+        if (tasksOpen && !readOnly) {
+            val tasks = remember(state.items, backgroundTask) { runningBackgroundTasks(state.items, backgroundTask) }
+            BackgroundTaskSheet(tasks, running = backgroundTask != null, onTerminal = {
+                tasksOpen = false
+                onTerminal()
+            }) { tasksOpen = false }
         }
     }
 }
@@ -430,7 +437,7 @@ internal fun claudeThinkingLabel(status: String?): String? {
 @Composable
 private fun ChatWorking(
     spin: ClaudeSpin?, modifier: Modifier = Modifier, backgroundTask: String? = null,
-    onTerminal: () -> Unit = {}, animated: Boolean = true, workingPaint: ChatWorkingPaint? = null,
+    onTasks: () -> Unit = {}, animated: Boolean = true, workingPaint: ChatWorkingPaint? = null,
     thinkingTools: List<ChatItem> = emptyList(), images: ChatImageSource? = null, glass: Boolean,
 ) {
     val thinking = spin?.thinking != null
@@ -443,37 +450,20 @@ private fun ChatWorking(
             .then(if (thinking && animated) {
                 Modifier.clickable(role = Role.Button, onClickLabel = "Show tool activity") { sheet = true }
             } else Modifier)
-        if (thinking) ThinkingLabel(label, animated)
+        if (thinking) Text("Thinking…", label, style = ChatLook.toolLine.shimmer(animated),
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
         else Text(workingPaint?.verb ?: "Working…", label, style = ChatLook.toolLine.copy(color = ChatLook.workingLabel(glass)),
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (thinking) ToolChevron()
         if (backgroundTask != null) {
             Text("·", Modifier.padding(horizontal = 4.dp), style = ChatLook.toolLine)
-            BackgroundTaskLabel(backgroundTask, onTerminal, Modifier, readOnly = !animated)
+            BackgroundTaskLabel(backgroundTask, onTasks, Modifier, readOnly = !animated)
         }
     }
     if (sheet && animated) {
         ChatToolSheet(thinkingTools.mapNotNull { it.tool }, thinkingTools.map { it.images.firstOrNull() },
             images, thinking) { sheet = false }
     }
-}
-
-@Composable
-private fun ThinkingLabel(modifier: Modifier, animated: Boolean) {
-    val style = ChatLook.toolLine
-    val brush = if (animated && !animationsOff(LocalContext.current)) {
-        val width = with(LocalDensity.current) { 112.dp.toPx() }
-        val position by rememberInfiniteTransition(label = "Thinking highlight").animateFloat(
-            initialValue = -0.4f, targetValue = 1.2f,
-            animationSpec = infiniteRepeatable(tween(1_550)), label = "Thinking highlight position",
-        )
-        Brush.horizontalGradient(
-            listOf(ChatLook.muted, ChatLook.text, ChatLook.muted),
-            startX = (position - 0.2f) * width, endX = (position + 0.2f) * width,
-        )
-    } else null
-    Text("Thinking…", modifier, style = if (brush != null) style.copy(brush = brush) else style,
-        maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable
@@ -511,7 +501,7 @@ internal data class SpinnerDot(val x: Float, val y: Float, val r: Float)
 /** The spinner's dots at [ms] into a figure: the square while Claude works, the line while it thinks. */
 internal fun spinnerDots(line: Boolean, ms: Long): List<SpinnerDot> =
     if (line) lineDots((ms % (2 * LINE_MS)) / (2f * LINE_MS), 2)
-    else squareDots((ms % (2 * SWAP_MS)) / (2f * SWAP_MS), 2)
+    else squareDots(ms)
 
 /**
  * The dots, frame by frame. A change between square and line folds the dots into one and out into the other over
@@ -544,8 +534,13 @@ private fun rememberSpinnerDots(line: Boolean): State<List<SpinnerDot>> {
     return dots
 }
 
-/** Times from a 30 fps recording of the Claude app: a corner swap, a round of the line, and a fold. */
-private const val SWAP_MS = 630L
+/**
+ * Times from recordings of the Claude app: how often a pair of corners starts to swap and how long that takes, a round
+ * of the line, and a fold. A swap outlasts the interval, so one pair is still settling as the other sets off.
+ */
+private const val SWAP_MS = 625L
+private const val SWAP_MOVE_MS = 745f
+private val SWAP_EASING = CubicBezierEasing(0.63f, 0.275f, 0.19f, 1f)
 private const val LINE_MS = 1830L
 private const val FOLD_MS = 470L
 /** The square's half side, its dots' radius in those units, and where it sits: measured on the Claude app. */
@@ -570,20 +565,15 @@ internal fun inertia(t: Float): Float {
 }
 
 /**
- * Four corners; the diagonal pairs swap in turn, [count] times. The dot going down bows out under the diagonal and
- * the one coming up over it (a cubic fitted to the recording).
+ * Four corners; the diagonal pairs swap in turn, easing out and in without a bounce. The dot going down bows out under
+ * the diagonal and the one coming up over it (a cubic fitted to the recording).
  */
-private fun squareDots(p: Float, count: Int): List<SpinnerDot> {
-    val step = (p * count).toInt().coerceAtMost(count - 1)
-    val m = inertia(p * count - step)
-    val flip = if (step % 2 == 0) 1f else -1f   // mirror x for the other diagonal
+private fun squareDots(ms: Long): List<SpinnerDot> = listOf(0L to 1f, SWAP_MS to -1f).flatMap { (start, flip) ->
+    val m = SWAP_EASING.transform(((ms + 2 * SWAP_MS - start) % (2 * SWAP_MS) / SWAP_MOVE_MS).coerceAtMost(1f))
     val a = 1 - m
-    val fx = a * a * a * -1f + 3 * a * a * m * -0.64f + 3 * a * m * m * 0.07f + m * m * m
-    val fy = a * a * a * -1f + 3 * a * a * m * 0.06f + 3 * a * m * m * 1.86f + m * m * m
-    return listOf(
-        SpinnerDot(flip, -1f, DOT), SpinnerDot(-flip, 1f, DOT),
-        SpinnerDot(fx * flip, fy, DOT), SpinnerDot(-fx * flip, -fy, DOT),
-    )
+    val fx = a * a * a * -1f + 3 * a * a * m * -0.53f + 3 * a * m * m * -0.02f + m * m * m
+    val fy = a * a * a * -1f + 3 * a * a * m * 0.24f + 3 * a * m * m * 1.84f + m * m * m
+    listOf(SpinnerDot(fx * flip, fy, DOT), SpinnerDot(-fx * flip, -fy, DOT))   // flip mirrors x for the other diagonal
 }
 
 /**
@@ -635,10 +625,12 @@ private fun foldDots(from: List<SpinnerDot>, to: List<SpinnerDot>, p: Float): Li
 }
 
 @Composable
-private fun BackgroundTaskLabel(label: String, onTerminal: () -> Unit, modifier: Modifier = Modifier, readOnly: Boolean = false) {
-    Text(label, modifier.then(if (readOnly) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = "Terminal view", onClick = onTerminal)),
-        style = ChatLook.workingLine.copy(fontSize = 14.6.sp, color = ChatLook.activityLink),
-        maxLines = 1, overflow = TextOverflow.Ellipsis)
+private fun BackgroundTaskLabel(label: String, onTasks: () -> Unit, modifier: Modifier = Modifier, readOnly: Boolean = false) {
+    Row(modifier.then(if (readOnly) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = "Show running tasks", onClick = onTasks)),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f, fill = false), style = ChatLook.toolLine, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        ToolChevron()
+    }
 }
 
 @Composable
@@ -673,7 +665,7 @@ private val COMPOSER_CLEARANCE = 11.dp
 @Composable
 private fun ChatTranscript(
     state: ChatFeedState, scroll: LazyListState, working: Boolean, spin: ClaudeSpin?, awaitingApproval: Boolean,
-    underlay: Dp, backgroundTask: String?, onTerminal: () -> Unit, modifier: Modifier,
+    underlay: Dp, backgroundTask: String?, onTasks: () -> Unit, modifier: Modifier,
     images: ChatImageSource?, speech: SpeechState?, speak: ((ChatItem) -> Unit)?, openingElapsed: State<Float>?,
     readOnly: Boolean, showReadAloud: Boolean, workingPaint: ChatWorkingPaint?, glass: Boolean, mounted: Long, queued: List<QueuedChatMessage>,
     bannerHeight: Dp,
@@ -757,9 +749,11 @@ private fun ChatTranscript(
                     fadeInSpec = null, placementSpec = Motion.size(), fadeOutSpec = null,
                 ) else Modifier).chatRowEntrance(openingElapsed, 0)
                 when {
-                    working && runningRow == null -> ChatWorking(spin, footer, backgroundTask, onTerminal,
+                    working && runningRow == null -> ChatWorking(spin, footer, backgroundTask, onTasks,
                         animated = !readOnly, workingPaint = workingPaint, thinkingTools = thinkingTools, images = images, glass = glass)
-                    backgroundTask != null -> BackgroundTaskLabel(backgroundTask, onTerminal, footer, readOnly)
+                    backgroundTask != null -> BackgroundTaskLabel(backgroundTask, onTasks,
+                        // Under a running tool the line starts at that row's label, past the spinner.
+                        footer.padding(start = if (working) 32.dp else 4.dp, end = 4.dp), readOnly)
                     footerDone != null -> ChatDone(footerDone, footer)
                 }
             }

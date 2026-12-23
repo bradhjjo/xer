@@ -1,5 +1,6 @@
 package com.jeffarese.rexmobile.ui
 
+import com.jeffarese.rexmobile.chat.ChatItem
 import com.jeffarese.rexmobile.rex.ProgramStatus
 import com.jeffarese.rexmobile.terminal.ScreenInfo
 
@@ -15,6 +16,16 @@ internal fun backgroundTaskLabel(live: Boolean, claude: Boolean, screen: ScreenI
         null -> if (claude && status.reportsBackgroundOnly()) "Running task" else null
         else -> "$count running tasks"
     }
+}
+
+/**
+ * The detached shells behind [label], oldest first. The feed can still list a shell from an earlier run of the
+ * session as running, so the count on screen, when the label has one, keeps only the newest.
+ */
+internal fun runningBackgroundTasks(items: List<ChatItem>, label: String?): List<ChatItem> {
+    if (label == null) return emptyList()
+    val running = items.filter { it.tool?.background == "running" }
+    return label.substringBefore(' ').toIntOrNull()?.let(running::takeLast) ?: running
 }
 
 /** Rex's working status also covers detached shells; its synthetic interruptible bit does too. */

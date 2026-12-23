@@ -149,6 +149,7 @@ internal object ChatLook {
         Rex.palette.dark -> Rex.blocked
         else -> Color(0xFF805000)
     }
+    val bypassGlyph get() = if (defaultDark) Color(0xFFDE9C12) else warning
     val success get() = Rex.done
     val commentColor get() = if (defaultDark) Color(0xFF9399A4) else muted
     val typeColor get() = if (defaultDark) Color(0xFFEEAD6C) else warning

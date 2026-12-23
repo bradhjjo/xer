@@ -12,14 +12,27 @@ class ChatSpinnerTest {
     fun workingIsFourDotsOnTheCornersAndThinkingThreeOnALine() {
         val square = spinnerDots(line = false, ms = 0)
         assertEquals(4, square.size)
-        square.forEach { assertEquals(1f, abs(it.x), 1e-3f); assertEquals(1f, abs(it.y), 1e-3f) }
+        square.forEach { assertEquals(1f, abs(it.x), 0.06f); assertEquals(1f, abs(it.y), 0.06f) }
         val line = spinnerDots(line = true, ms = 0)
         assertEquals(3, line.size)
         line.forEach { assertEquals(0f, it.y, 1e-3f) }
     }
 
     @Test
-    fun movesOvershootAndSettle() {
+    fun cornersSwapInTurnWithoutPullingBack() {
+        fun moved(ms: Long, dot: Int) = spinnerDots(line = false, ms)[dot].let { hypot(it.x, it.y) to it.x }
+        val first = (0L..745L).map { moved(it, 0).second }
+        assertEquals(-1f, first.first(), 1e-3f)
+        assertEquals(1f, first.last(), 1e-3f)
+        assertTrue("never turns back", first.zipWithNext().all { (a, b) -> b >= a - 1e-4f })
+        // Each pair rests on its corners after its swap; the next one starts 625 ms after the last.
+        assertEquals(1f, moved(1_249, 0).second, 1e-3f)
+        assertEquals(1f, moved(625, 2).second, 1e-3f)
+        assertTrue(moved(1_000, 2).second < 0.5f)
+    }
+
+    @Test
+    fun lineMovesOvershootAndSettle() {
         assertEquals(0f, inertia(0f), 1e-6f)
         assertEquals(1f, inertia(1f), 1e-6f)
         val samples = (0..1000).map { inertia(it / 1000f) }

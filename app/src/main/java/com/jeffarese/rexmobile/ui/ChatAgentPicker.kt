@@ -238,7 +238,7 @@ private fun ModeGlyph(option: AgentOption?, on: Color, modifier: Modifier) {
         "accept edits" -> ChatCodeMode to ChatLook.acceptEditsGlyph(on)
         "plan" -> ChatPlanMode to ChatLook.planGlyph(on)
         "auto" -> ChatAutoMode to ChatLook.autoGlyph(on)
-        else -> if (option?.warning == true) ChatWarning to ChatLook.warning
+        else -> if (option?.warning == true) ChatWarning to ChatLook.bypassGlyph
             else Icons.Outlined.CheckCircle to ChatLook.muted
     }
     Icon(icon, null, modifier, tint = tint)

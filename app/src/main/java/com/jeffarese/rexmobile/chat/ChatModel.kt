@@ -69,6 +69,8 @@ data class ChatTool(
     val addedLines: Int? = null,
     val removedLines: Int? = null,
     val questions: List<ChatQuestion> = emptyList(),
+    /** "running" while a shell this call detached is alive, then "ended". Null for other calls and older feeds. */
+    val background: String? = null,
 ) {
     internal val hasDetail get() = inputDetail != null || outputDetail != null || questions.isNotEmpty()
 

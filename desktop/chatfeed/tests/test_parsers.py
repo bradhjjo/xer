@@ -185,6 +185,56 @@ class ParserTest(unittest.TestCase):
         self.assertNotIn("model", error)
         self.assertNotIn("effort", error)
 
+    def test_claude_progress_updates_are_sent_but_no_other_thinking(self):
+        def thinking(ident, text, **fields):
+            return dict(type="assistant", uuid=ident, message={"model": "claude-opus-5-6", "content": [
+                {"type": "thinking", "thinking": text, "signature": "s"}]}, **fields)
+        rows = Parser("claude").feed(lines(
+            dict(type="user", uuid="u", message={"content": "Go"}),
+            thinking("empty", "", thinkingDisplay="updates"),
+            thinking("update", "Running the tests next.\n\n", thinkingDisplay="updates"),
+            thinking("summary", "private", thinkingDisplay="summarized"),
+            thinking("omitted", "private", thinkingDisplay="omitted"),
+            thinking("unmarked", "private"),
+            thinking("side", "private", thinkingDisplay="updates", isSidechain=True),
+        ))
+        self.assertEqual([(row["id"], row["role"], row["text"], row["turn"]) for row in rows],
+                         [("u", "user", "Go", "u"), ("update", "assistant", "Running the tests next.", "u")])
+
+    def test_claude_background_shells_report_their_end_once(self):
+        def notification(task, status="<status>completed</status>"):
+            return f"<task-notification>\n<task-id>{task}</task-id>\n{status}\n</task-notification>"
+
+        def call(ident, name="Bash"):
+            return dict(type="assistant", uuid=f"a-{ident}", message={"content": [
+                {"type": "tool_use", "id": ident, "name": name, "input": {"command": "sleep 9"}}]})
+
+        def result(ident, **metadata):
+            return dict(type="user", uuid=f"r-{ident}", toolUseResult=metadata, message={"content": [
+                {"type": "tool_result", "tool_use_id": ident, "content": "ok"}]})
+
+        parser = Parser("claude")
+        rows = parser.feed(lines(dict(type="user", uuid="u", message={"content": "Go"}), call("plain"), result("plain"),
+                                 *(record for n in "123" for record in (call(n), result(n, backgroundTaskId=f"b{n}")))))
+        state = {row["id"]: row["tool"].get("background") for row in rows if row["tool"]}
+        self.assertEqual(state, {"plain": None, "1": "running", "2": "running", "3": "running"})
+        self.assertEqual(parser.items["1"]["tool"]["status"], "completed")
+
+        enqueue = dict(type="queue-operation", operation="enqueue")
+        self.assertEqual(parser.feed(lines({**enqueue, "content": notification("b1", "")},
+                                           {**enqueue, "content": notification("other")},
+                                           {**enqueue, "content": "See " + notification("b1")})), [])
+        ended, = parser.feed(lines({**enqueue, "content": notification("b1")},
+                                   dict(type="user", uuid="n", origin={"kind": "task-notification"},
+                                        message={"content": notification("b1")})))
+        self.assertEqual((ended["id"], ended["tool"]["background"], ended["tool"]["outputDetail"]), ("1", "ended", "ok"))
+        ended, = parser.feed(lines(dict(type="user", uuid="n2", origin={"kind": "task-notification"},
+                                        message={"content": notification("b2", "<status>killed</status>")})))
+        self.assertEqual((ended["id"], ended["tool"]["background"]), ("2", "ended"))
+        rows = parser.feed(lines(call("stop", "TaskStop"), result("stop", task_id="b3", task_type="local_bash")))
+        self.assertEqual([(row["id"], row["tool"].get("background")) for row in rows],
+                         [("stop", None), ("stop", None), ("3", "ended")])
+
     def test_claude_turn_timings_update_the_original_user_and_do_not_leak(self):
         parser = Parser("claude")
         user = dict(type="user", uuid="u", turnPromptId="prompt", message={"content": "Hello"})

@@ -27,11 +27,13 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -60,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jeffarese.rexmobile.chat.ChatImage
 import com.jeffarese.rexmobile.chat.ChatImageSource
+import com.jeffarese.rexmobile.chat.ChatItem
 import com.jeffarese.rexmobile.chat.ChatTool
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.clip
@@ -113,6 +116,31 @@ internal fun ChatToolSheet(
         }
     }
     if (detail != null) ToolDetailSheet(detail) { selected = -1 }
+}
+
+/** The shells behind "1 running task". Agents and feeds that don't report them get the terminal as an explicit choice. */
+@Composable
+internal fun BackgroundTaskSheet(tasks: List<ChatItem>, running: Boolean, onTerminal: () -> Unit, onDismiss: () -> Unit) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) { keyboard?.hide() }
+    var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    val detail = tasks.firstOrNull { it.id == selected }?.tool
+    ToolSheetFrame("Running tasks", null, sheetSubtle, onDismiss,
+        scrim = if (detail == null) ToolSheetScrim else Color.Transparent) {
+        if (tasks.isEmpty()) Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(if (running) "Task details aren’t available here." else "No tasks are running.",
+                style = ChatLook.body.copy(color = ChatLook.muted))
+            if (running) TextButton(onClick = onTerminal) { Text("Terminal view", color = ChatLook.chipText, fontSize = 16.sp) }
+        } else LazyColumn(Modifier.weight(1f)) {
+            itemsIndexed(tasks, key = { _, task -> task.id }) { index, task ->
+                ToolGroupRow(task.tool ?: return@itemsIndexed, null, null, index > 0, index < tasks.lastIndex) { selected = task.id }
+            }
+        }
+    }
+    // The call itself completed when the shell detached; its output only says so.
+    if (detail != null) ToolDetailSheet(detail.copy(status = "running", output = null, outputDetail = null, outputTruncated = false)) {
+        selected = null
+    }
 }
 
 private val ToolSheetScrim = Color.Black.copy(alpha = 0.32f)

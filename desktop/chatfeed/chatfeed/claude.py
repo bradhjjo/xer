@@ -13,6 +13,11 @@ from .metadata import (NOTICES, RecentRows, answered_questions, fields, millis, 
 _COMMAND_TAG = r"command-(?:name|message|args)|local-command-[\w-]+"
 _INJECTED_TAG = r"system-reminder|claude-code-hook[\w-]*|user-prompt-submit-hook[\w-]*"
 _INTERRUPTIONS = {"[Request interrupted by user]", "[Request interrupted by user for tool use]"}
+_TASK_NOTIFICATION = re.compile(r"\s*<task-notification>.*</task-notification>\s*", re.DOTALL)
+_TASK_ID = re.compile(r"<task-id>([^<]+)</task-id>")
+_TASK_ENDED = re.compile(r"<status>[^<]+</status>")
+
+
 def _compacted_text(record):
     meta = fields(record.get("compactMetadata"))
     return notice_text("context_compacted", meta.get("preTokens"), meta.get("postTokens"),
@@ -147,6 +152,7 @@ class Transcript:
         self.last_notice = None
         self.queued = deque()
         self.dequeued = None
+        self.background = {}
 
     def put(self, item):
         if item["role"] in ("assistant", "tool") and item["id"] not in self.items:
@@ -170,6 +176,18 @@ class Transcript:
     def finish_turn(self):
         self.turn = self.turn_user = None
         self.thinking.clear()
+
+    def end_background(self, task_id):
+        # A shell's own call completes when it moves to the background, so its end updates that same row.
+        item = self.items.get(self.background.pop(task_id, None)) if isinstance(task_id, str) else None
+        if item:
+            yield {**item, "tool": {**item["tool"], "background": "ended"}}
+
+    def task_notification(self, text):
+        # Notifications without a status report progress from a task that is still running.
+        if isinstance(text, str) and _TASK_NOTIFICATION.fullmatch(text) and _TASK_ENDED.search(text):
+            if match := _TASK_ID.search(text):
+                yield from self.end_background(match[1])
 
     def queue_operation(self, record):
         operation = record.get("operation")
@@ -209,6 +227,7 @@ class Transcript:
         kind = record.get("type")
         if kind == "queue-operation":
             self.queue_operation(record)
+            yield from self.task_notification(text_content(record.get("content")))
             return
         if kind == "system" and record.get("subtype") == "turn_duration":
             user = self.items.get(self.turn_user)
@@ -294,6 +313,13 @@ class Transcript:
                     role = "notice" if record.get("isApiErrorMessage") is True else "assistant"
                     item_id = f"{record_id}:{index}" if index else record_id
                     yield {**self.item(item_id, record, role, text), **meta}
+            elif (block.get("type") == "thinking" and record.get("thinkingDisplay") == "updates"
+                  and isinstance(record_id, str)):
+                # Progress updates Claude Code shows as conversation. Every other display mode is thinking.
+                text = block.get("thinking")
+                if isinstance(text, str) and (text := text.strip()):
+                    item_id = f"{record_id}:{index}" if index else record_id
+                    yield {**self.item(item_id, record, "assistant", text), **meta}
 
     def mid_turn_prompt(self, record):
         # A message the user sent while Claude was working is handed to it mid-turn and logged as a
@@ -337,6 +363,12 @@ class Transcript:
                 tool = {key: value for key, value in item["tool"].items()
                         if key not in ("outputDetail", "outputTruncated")}
                 metadata = fields(record.get("toolUseResult"))
+                task_id = metadata.get("backgroundTaskId")
+                if isinstance(task_id, str) and task_id:
+                    self.background[task_id] = tool_id
+                    if len(self.background) > 256:
+                        self.background.pop(next(iter(self.background)))
+                    result["background"] = "running"
                 questions = self.questions.pop(tool_id, None)
                 if result["status"] == "completed":
                     if tool["kind"] == "edit":
@@ -347,6 +379,8 @@ class Transcript:
                 if images := image_refs("claude", record, offset, group=tool_id):
                     row["_images"] = images
                 yield row
+                if tool["name"] in ("TaskStop", "KillShell") and result["status"] == "completed":
+                    yield from self.end_background(metadata.get("task_id") or metadata.get("shell_id"))
         if has_results:
             if interrupted:
                 yield from self.notice("turn_interrupted", record, offset)
@@ -362,6 +396,8 @@ class Transcript:
             return
         origin = record.get("origin")
         task_notification = isinstance(origin, dict) and origin.get("kind") == "task-notification"
+        if task_notification:
+            yield from self.task_notification(text)
         if synthetic or wrappers or task_notification or not isinstance(record_id, str):
             return
         images = image_refs("claude", record, offset)
