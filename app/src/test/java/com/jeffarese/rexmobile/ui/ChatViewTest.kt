@@ -145,10 +145,10 @@ class ChatViewTest {
 
     private fun withTerminal(
         screen: String = "", agent: String = "claude", program: String = agent,
-        chatUrl: String? = "https://chat.example.test", active: Boolean = true,
+        chatUrl: String? = "https://chat.example.test", active: Boolean = true, columns: Int = 80,
         test: (TerminalFixture) -> Unit,
     ) {
-        val rex = FakeRex()
+        val rex = FakeRex().apply { this.columns = columns }
         rex.block("b1").apply { this.screen = screen; process = program }
         val model = AppModel(ApplicationProvider.getApplicationContext<RexMobileApp>(), rex)
         val host = model.hostStore.add("Studio", "studio.test").copy(chatFeedUrl = chatUrl)
@@ -1870,6 +1870,31 @@ class ChatViewTest {
         rule.runOnIdle { staleTap() }
         assertEquals(listOf("press:$escape", "release:$escape"), events.toList())
     }
+
+    @Test
+    fun codexStopSendsOneEscapeOnlyWhileTheCapturedTurnIsRunning() =
+        withTerminal(agent = "codex", columns = 120) { fixture ->
+            val events = recordInput(fixture)
+            val terminal = fixture.terminal
+            fun show(name: String) = fixture.rex.datas.last().output(modelCapture("codex", name).toByteArray())
+            rule.onNodeWithContentDescription("More").performClick()
+            rule.onNodeWithText("Chat view").performClick()
+            show("wide")
+            waitUntil { terminal.screenInfo.value.interruptible }
+            val stop = rule.onNodeWithContentDescription("Stop")
+            val tap = checkNotNull(stop.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+            show("wide-after")
+            waitUntil { !terminal.screenInfo.value.interruptible }
+            rule.runOnIdle { tap() }
+            assertTrue(events.isEmpty())
+
+            show("wide")
+            waitUntil { terminal.screenInfo.value.interruptible }
+            stop.performClick()
+            rule.runOnIdle { tap() }
+            waitUntil { events.size >= 2 }
+            assertEquals(listOf("press:escape", "release:escape"), events)
+        }
 
     @Test
     fun oneEscapePerStopTapUntilTheTurnEnds() = withTerminal { fixture ->

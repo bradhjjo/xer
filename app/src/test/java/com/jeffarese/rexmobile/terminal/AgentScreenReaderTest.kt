@@ -4,6 +4,7 @@ import com.jeffarese.rexmobile.rex.UploadedChatFile
 import com.jeffarese.rexmobile.terminal.view.TestSession
 import com.jeffarese.rexmobile.ui.agentModelLabel
 import com.jeffarese.rexmobile.ui.chatApproval
+import com.jeffarese.rexmobile.ui.chatCanInterrupt
 import com.jeffarese.rexmobile.ui.chatPasteSteps
 import com.jeffarese.rexmobile.ui.codexFooterModel
 import kotlinx.coroutines.Job
@@ -33,6 +34,19 @@ class AgentScreenReaderTest {
     private val agents = listOf("codex", "omp", "antigravity")
 
     @Test fun codexFrames() = drafts("codex", "01_idle_empty", "Ask Codex to do anything")
+
+    @Test fun codexStopRecognizesClippedBackgroundStatus() {
+        assertTrue(chatCanInterrupt("codex", null, capture("codex", "narrow", 48)))
+    }
+
+    @Test fun codexStopRecognizesFullBackgroundStatus() {
+        assertTrue(chatCanInterrupt("codex", null, capture("codex", "wide", 120)))
+    }
+
+    @Test fun codexStopIgnoresBackgroundShellsAfterTheTurnIsInterrupted() {
+        val screen = capture("codex", "wide-after", 120)
+        assertFalse(chatCanInterrupt("codex", "working", screen))
+    }
     @Test fun ompFrames() = drafts("omp", "01_idle_empty", null)
     @Test fun antigravityFrames() = drafts("antigravity", "01_idle_clean", "Auto mode:")
 

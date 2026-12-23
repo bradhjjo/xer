@@ -19,7 +19,8 @@ internal object AgentScreenReader {
     )
     private val hyphenBreak = Regex("""[\p{L}\p{N}]-$""")
     private val codexPlaceholder = "Ask Codex to do anything"
-    private val codexWorking = Regex("""• Working \(\d+s • esc to interrupt\)""")
+    private val codexWorking = Regex("""• Working \(\d+s • esc to interrupt\)(.*)""")
+    private val codexBackgroundCount = Regex(""" · ([1-9]\d*)""")
     private val rowOption = Regex("""\s*([›>])?\s*(\d+)\. (.+)""")
     private val ompPasteId = Regex("""📄 #(\d+)""")
     private val ompPasteCount = Regex("""╰ [─ ]*((?:\d+ chars|\+\d+ lines))[─ ]*╯""")
@@ -71,7 +72,7 @@ internal object AgentScreenReader {
         val aboveRow = (top - 1 downTo maxOf(0, top - 3)).firstOrNull { lines[it].isNotBlank() }
         val above = aboveRow?.let(lines::get).orEmpty()
         val working = when (agent) {
-            "codex" -> codexWorking.matches(above.trim())
+            "codex" -> codexTurnActive(above, emulator.mColumns)
             "omp" -> omp!!.groupValues[1] != "π" && above.trimStart().startsWith("⎋ ")
             else -> footer.startsWith("esc to cancel") || queued && agyQueue.matches(above) &&
                 lines.getOrNull(top - 2)?.matches(spinner) == true
@@ -119,6 +120,16 @@ internal object AgentScreenReader {
                 "omp" -> if (omp!!.groupValues[4].split(" · ").any { it == "🗺 Plan" || it == "🗺️ Plan" }) "plan" else "default"
                 else -> agy?.groupValues?.get(1)?.ifEmpty { "default" }
             })
+    }
+
+    private fun codexTurnActive(line: String, columns: Int): Boolean {
+        val suffix = codexWorking.matchEntire(line.trim())?.groupValues?.get(1) ?: return false
+        if (suffix.isEmpty()) return true
+        val clipped = line.length == columns && suffix.endsWith('…')
+        val count = codexBackgroundCount.matchAt(suffix, 0)?.groupValues?.get(1) ?: "1"
+        val terminals = if (count == "1") "terminal" else "terminals"
+        val full = " · $count background $terminals running · /ps to view · /stop to close"
+        return if (clipped) full.startsWith(suffix.dropLast(1)) else suffix == full
     }
 
     data class AgyModelMenu(
