@@ -35,6 +35,16 @@ class AgentScreenReaderTest {
     @Test fun ompFrames() = drafts("omp", "01_idle_empty", null)
     @Test fun antigravityFrames() = drafts("antigravity", "01_idle_clean", "Auto mode:")
 
+    @Test fun agyForegroundToolStatusBetweenEditorAndFooterIsInterruptible() {
+        val terminal = TestSession(60, 45).apply {
+            print(checkNotNull(javaClass.classLoader?.getResource("agent-screens/agy/foreground_tool.vt"))
+                .readText().trimEnd('\n').replace("\n", "\r\n"))
+        }
+        val screen = ScreenReader.read(terminal.emulator, "antigravity")
+        assertTrue(screen.interruptible)
+        assertNull(screen.prompt)
+    }
+
     private fun drafts(agent: String, idle: String, placeholder: String?) {
         val empty = checkNotNull(editor(agent, idle))
         assertEquals("", empty.text)

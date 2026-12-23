@@ -9,6 +9,7 @@ internal object AgentScreenReader {
     private val ompStatus = Regex("""\s*(π|[\u2800-\u28ff] \d+[smh](?:\d+[sm])?) · ⬢ (.+?) · (\S+(?: \w+)?)(?: · (.*))?""")
     private val agyStatus = Regex("""(?:(auto|plan|accept-edits) · )?([^·]+) · (none|low|medium|high|xhigh|max)(?: · ⚑ .*)?$""")
     private val agyQueue = Regex("""▸ .+ \(alt\+m to send immediately\)""")
+    private val agyForegroundTool = Regex("""\s*● \[\d{2}:\d{2}:\d{2}\] .+ running""")
     private val spinner = Regex("""[\u2800-\u28ff] .+""")
     private val media = Regex("""\s*▸ 📎 (\d+) media attached \(file, .+, image/[\w.+-]+\).*""")
     private val agyPlaceholders = listOf(
@@ -52,7 +53,11 @@ internal object AgentScreenReader {
                 rule.matches(lines[row]) && lines.subList(row + 1, last + 1).all { it.isBlank() || it.startsWith("  ") } &&
                     lines.subList(row + 1, last + 1).any { context.containsMatchIn(it) || it.contains("? for shortcuts") || it.contains("Plan mode") }
             } ?: return null
-        } else (last - 1).takeIf { rule.matches(lines[it]) } ?: return null
+        } else {
+            val toolStatus = agent == "antigravity" && footer.startsWith("esc to cancel") &&
+                last >= 4 && rule.matches(lines[last - 1]) && agyForegroundTool.matches(lines[last - 2])
+            (last - if (toolStatus) 3 else 1).takeIf { rule.matches(lines[it]) } ?: return null
+        }
         val first = (bottom - 1 downTo 1).firstOrNull { lines[it] == prefix || lines[it].startsWith("$prefix ") } ?: return null
         var top = first - 1
         // Agy sometimes splits the upper rule across two rows. Omp can put its activity badge on it.
