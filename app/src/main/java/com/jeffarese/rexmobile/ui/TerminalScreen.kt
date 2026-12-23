@@ -687,7 +687,7 @@ internal fun TerminalScreen(
                         }
                     },
                 ) { openingElapsed ->
-                    ChatCardLayout(Modifier.fillMaxSize(), preview = chatPane.preview, transcript = { cardBelow ->
+                    ChatCardLayout(Modifier.fillMaxSize(), preview = chatPane.preview, glass = blurredChat, transcript = { cardBelow ->
                         ChatView(
                             chat, chatPane.scroll, working = working,
                             backgroundTask = backgroundTaskLabel(live, isClaude, info.value, meta?.status),
@@ -711,7 +711,7 @@ internal fun TerminalScreen(
                                 info = info,
                                 live = placement.chatLowerLive,
                                 blocked = null, scrolledBack = { false }, onJump = {}, onChoose = controls::choose,
-                                modifier = (if (blurredChat) Modifier else Modifier.background(ChatLook.panel)).padding(bottom = 8.dp),
+                                modifier = Modifier.padding(bottom = 8.dp),
                                 mode = placement.chatLowerOverlay,
                                 answers = controls.promptAnswers, onReviewInTerminal = switchChat,
                                 claudeApprovals = useClaudeControls,
