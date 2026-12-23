@@ -552,7 +552,7 @@ internal fun TerminalScreen(
         val composerProgram = programOf(meta)
         val useClaudeControls = chatPaneAgent(composerProgram)?.let { it == "claude" } ?: (chat?.agent == "claude" || isClaude)
         val agentControls = rememberAgentControls(composerProgram, terminal, chat?.items.orEmpty(),
-            chatShown && acceptsInput && live && ready && waiting == null && !syncing && !catchingUp && !working,
+            chatShown && acceptsInput && live && ready && waiting == null && !syncing && !catchingUp, working,
             chatPane?.let { it.draft.isNotEmpty() || it.attachments.files.isNotEmpty() || it.attachments.uploading ||
                 it.attachments.picking || it.attachments.menu || it.attachments.submissionUnconfirmed } == true)
         val composerControls = if (useClaudeControls) claudeAgentControls else agentControls

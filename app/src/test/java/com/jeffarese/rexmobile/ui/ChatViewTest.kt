@@ -1544,6 +1544,7 @@ class ChatViewTest {
         fixture: TerminalFixture,
         echo: (String) -> Unit = {},
         enterReply: java.util.concurrent.CompletableFuture<kotlinx.serialization.json.JsonElement>? = null,
+        pasteReply: java.util.concurrent.CompletableFuture<kotlinx.serialization.json.JsonElement>? = null,
         onKeyPress: (String?) -> Unit = {},
     ): List<String> {
         val events = CopyOnWriteArrayList<String>()
@@ -1564,7 +1565,9 @@ class ChatViewTest {
             }
             if (enterReply != null && method == "block.event" &&
                 payload.obj("event")?.obj("payload")?.str("key") == RemoteKey.ENTER.key
-            ) enterReply else fixture.rex.answer(method, payload)
+            ) enterReply else if (pasteReply != null && method == "block.event" && payload.obj("event")?.str("type") == "paste") {
+                pasteReply
+            } else fixture.rex.answer(method, payload)
         }
         return events
     }
@@ -1771,55 +1774,151 @@ class ChatViewTest {
             assertEquals(listOf("paste:Still here", "press:enter"), events)
         }
 
-    @Test
-    fun antigravityBackgroundTaskAllowsChangingModeAt58Columns() =
+    private fun withAgyBackground(test: (TerminalFixture, TerminalAgentControls) -> Unit) =
         withTerminal(screen = agyBackgroundCapture(), program = "agy", agent = "antigravity", columns = 58) { fixture ->
-            val shiftTab = RemoteKey.SHIFT_TAB.key
-            val events = recordInput(fixture, onKeyPress = { key ->
-                if (key == shiftTab) {
-                    val plan = agyBackgroundCapture().replace("auto · Gemini Neon", "plan · Gemini Neon")
-                    fixture.rex.datas.last().output(plan.toByteArray())
-                }
+            val host = fixture.terminal.host
+            fixture.rex.controls.last().blockEvent("b1", "program_status_changed", buildJsonObject {
+                put("record", buildJsonObject { put("app", "agy"); put("state", "working") })
             })
-            rule.onNodeWithContentDescription("More").performClick()
-            rule.onNodeWithText("Chat view").performClick()
-            rule.onNodeWithContentDescription("Permission mode: Auto").assertExists()
-            // Robolectric never reveals the pane, so call the controls the mode sheet calls.
-            var result: Boolean? = null
-            rule.runOnIdle {
-                val controls = TerminalAgentControls("antigravity", fixture.terminal, { emptyList() }, { true })
-                fixture.model.scope.launch(Dispatchers.Main.immediate) {
-                    result = controls.setMode(AgentOption("plan", "Plan"))
-                }
-            }
-            waitUntil { result != null }
-            assertEquals(events.toString(), true, result)
-            assertEquals(listOf("press:$shiftTab", "release:$shiftTab"), events)
+            waitUntil { host.state.value.blocks["b1"]?.status?.state == "working" &&
+                fixture.terminal.screenInfo.value.agyBackgroundOnly }
+            val controls = TerminalAgentControls("antigravity", fixture.terminal, { emptyList() }, {
+                host.state.value.status == ConnStatus.ONLINE && fixture.terminal.streamState.value == StreamState.LIVE &&
+                    !fixture.terminal.syncing.value && !fixture.terminal.catchingUp.value
+            }, {
+                val screen = fixture.terminal.screenInfo.value
+                val status = host.state.value.blocks["b1"]?.status
+                foregroundTurn(true, false, screen, status, agentWorking(true, status?.state, screen.interruptible))
+            })
+            test(fixture, controls)
         }
 
+    private fun TerminalFixture.drawAgy(frame: String) = rex.datas.last().output(frame.toByteArray())
+
+    private fun TerminalFixture.startAgyChange(change: suspend () -> Boolean): () -> Boolean? {
+        var result: Boolean? = null
+        rule.runOnIdle { model.scope.launch(Dispatchers.Main.immediate) { result = change() } }
+        return { result }
+    }
+
+    private val agyCarbon = AgentOption("Gemini Carbon", "Gemini Carbon")
+    private val agyModelStart = listOf("paste:/model", "press:enter")
+    private val agyModelMove = agyModelStart + listOf("press:arrow_down", "release:arrow_down")
+
+    private fun agyDefectMenu() = "\u001b[2J\u001b[H" + checkNotNull(javaClass.getResource(
+        "/agent-screens/agy/background-width/defect-agy-bg-model.vt")).readText().replace("\n", "\r\n")
+
+    private fun agyMovedMenu() = "\u001b[2J\u001b[H" + checkNotNull(javaClass.getResource(
+        "/agent-screens/width/agy-menu-58.vt")).readText().lines().drop(1).dropWhile(String::isBlank)
+        .joinToString("\r\n").replace("> Gemini Neon", "  Gemini Neon").replace("  Gemini Carbon", "> Gemini Carbon")
+        .replace("auto · Gemini Neon · medium", "auto · Gemini Neon · medium · 1 task(s) · /tasks")
+        .replace("                               auto", "          auto") + "\u001b[?25l"
+
     @Test
-    fun antigravityBackgroundTaskAllowsChangingModelAt58Columns() =
-        withTerminal(screen = agyBackgroundCapture(), program = "agy", agent = "antigravity", columns = 58) { fixture ->
-            fun draw(name: String) = fixture.rex.datas.last().output(agyBackgroundCapture(name).toByteArray())
-            var enters = 0
-            val events = recordInput(fixture, echo = { draw("model-slash") }, onKeyPress = { key ->
-                when (key) {
-                    RemoteKey.ENTER.key -> draw(if (enters++ == 0) "model-neon" else "model-carbon")
-                    RemoteKey.DOWN.key -> draw("model-highlight-carbon")
-                }
-            })
-            var result: Boolean? = null
-            rule.runOnIdle {
-                val controls = TerminalAgentControls("antigravity", fixture.terminal, { emptyList() }, { true })
-                fixture.model.scope.launch(Dispatchers.Main.immediate) {
-                    result = controls.setModel(AgentOption("Gemini Carbon", "Gemini Carbon"))
-                }
+    fun antigravityBackgroundTaskAllowsChangingModelAt58Columns() = withAgyBackground { fixture, controls ->
+        var enters = 0
+        val events = recordInput(fixture, echo = { fixture.drawAgy(agyBackgroundCapture("model-slash")) }, onKeyPress = { key ->
+            when (key) {
+                RemoteKey.ENTER.key -> fixture.drawAgy(if (enters++ == 0) agyDefectMenu() else agyBackgroundCapture("model-carbon"))
+                RemoteKey.DOWN.key -> fixture.drawAgy(agyMovedMenu())
             }
-            waitUntil { result != null }
-            assertEquals(events.toString(), true, result)
-            assertEquals(listOf("paste:/model", "press:enter", "press:arrow_down", "release:arrow_down",
-                "press:enter", "release:enter"), events)
-        }
+        })
+        val result = fixture.startAgyChange { controls.setModel(agyCarbon) }
+        waitUntil { result() != null }
+        assertEquals(events.toString(), true, result())
+        assertEquals(agyModelMove + listOf("press:enter", "release:enter"), events)
+        assertEquals(agyCarbon, controls.currentModel)
+    }
+
+    @Test
+    fun failedAntigravityModelChangeClosesItsMenuAndClearsItsDraft() = withAgyBackground { fixture, controls ->
+        val events = recordInput(fixture, echo = { fixture.drawAgy(agyBackgroundCapture("model-slash")) }, onKeyPress = { key ->
+            when (key) {
+                RemoteKey.ENTER.key -> fixture.drawAgy(agyDefectMenu())
+                RemoteKey.ESCAPE.key -> fixture.drawAgy(agyBackgroundCapture("model-slash"))
+                RemoteKey.ctrl('u').key -> fixture.drawAgy(agyBackgroundCapture())
+            }
+        })
+        val result = fixture.startAgyChange { controls.setModel(agyCarbon) }
+        waitUntil { result() != null }
+        assertEquals(false, result())
+        val clear = RemoteKey.ctrl('u').key
+        assertEquals(agyModelMove + listOf("press:escape", "release:escape", "press:$clear", "release:$clear"), events)
+        waitUntil { fixture.terminal.screenInfo.value.agyBackgroundOnly }
+        assertEquals("", fixture.terminal.screenInfo.value.agentInput)
+    }
+
+    @Test
+    fun antigravityTurnStartingDuringModelChangeStopsFurtherKeys() = withAgyBackground { fixture, controls ->
+        val events = recordInput(fixture, echo = { fixture.drawAgy(agyBackgroundCapture("model-slash")) }, onKeyPress = { key ->
+            when (key) {
+                RemoteKey.ENTER.key -> fixture.drawAgy(agyDefectMenu())
+                RemoteKey.DOWN.key -> fixture.drawAgy(agyBackgroundCapture("1-active-58").replace("\r\n>\r\n", "\r\n> /model\r\n")
+                    .replace("\u001b[2;3H", "\u001b[2;9H"))
+            }
+        })
+        val result = fixture.startAgyChange { controls.setModel(agyCarbon) }
+        waitUntil { result() != null }
+        assertEquals(false, result())
+        assertEquals(agyModelMove, events)
+    }
+
+    @Test
+    fun antigravityModelChangeCannotStartDuringARealTurn() = withAgyBackground { fixture, controls ->
+        val events = recordInput(fixture)
+        fixture.drawAgy(agyBackgroundCapture("1-active-58"))
+        waitUntil { fixture.terminal.screenInfo.value.interruptible }
+        val result = fixture.startAgyChange { controls.setModel(agyCarbon) }
+        waitUntil { result() != null }
+        assertEquals(false, result())
+        assertTrue(events.isEmpty())
+    }
+
+    @Test
+    fun disconnectDuringAntigravityModelChangeStopsFurtherKeys() = withAgyBackground { fixture, controls ->
+        val events = recordInput(fixture, echo = { fixture.drawAgy(agyBackgroundCapture("model-slash")) }, onKeyPress = { key ->
+            if (key == RemoteKey.ENTER.key) fixture.drawAgy(agyDefectMenu())
+        })
+        val result = fixture.startAgyChange { controls.setModel(agyCarbon) }
+        waitUntil { events == agyModelMove }
+        fixture.rex.refuses = { !it.encodedPath.endsWith("/api/control") }
+        fixture.rex.datas.last().drop()
+        waitUntil { result() != null }
+        assertEquals(false, result())
+        assertEquals(agyModelMove, events)
+    }
+
+    @Test
+    fun antigravityBackgroundTaskAllowsChangingEffortAt58Columns() = withAgyBackground { fixture, controls ->
+        val pasteReply = java.util.concurrent.CompletableFuture<kotlinx.serialization.json.JsonElement>()
+        val events = recordInput(fixture, pasteReply = pasteReply, echo = { text ->
+            fixture.drawAgy(agyBackgroundCapture().replace("\r\n>\r\n", "\r\n> $text\r\n")
+                .replace("\u001b[2;3H", "\u001b[2;${text.length + 3}H").replace("? for shortcuts", "               "))
+        }, onKeyPress = { key ->
+            if (key == RemoteKey.ENTER.key) fixture.drawAgy(agyBackgroundCapture().replace("· medium", "· high"))
+        })
+        val result = fixture.startAgyChange { controls.setEffort(AgentOption("high", "High")) }
+        waitUntil { fixture.terminal.screenInfo.value.interruptible }
+        pasteReply.complete(buildJsonObject {})
+        waitUntil { result() != null }
+        assertEquals(events.toString(), true, result())
+        assertEquals(listOf("paste:/effort high", "press:enter"), events)
+        assertEquals("high", controls.currentEffort?.id)
+    }
+
+    @Test
+    fun antigravityBackgroundTaskAllowsChangingModeAt58Columns() = withAgyBackground { fixture, controls ->
+        val shiftTab = RemoteKey.SHIFT_TAB.key
+        val events = recordInput(fixture, onKeyPress = { key ->
+            if (key == shiftTab) fixture.drawAgy(agyBackgroundCapture().replace("? for shortcuts", "               "))
+        })
+        val result = fixture.startAgyChange { controls.setMode(AgentOption("plan", "Plan")) }
+        waitUntil { fixture.terminal.screenInfo.value.interruptible }
+        fixture.drawAgy(agyBackgroundCapture().replace("auto · Gemini Neon", "plan · Gemini Neon"))
+        waitUntil { result() != null }
+        assertEquals(events.toString(), true, result())
+        assertEquals(listOf("press:$shiftTab", "release:$shiftTab"), events)
+    }
 
     @Test
     fun codexUltraPromptAllowsSendingFromChat() =

@@ -10,7 +10,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.jeffarese.rexmobile.chat.ChatItem
+import com.jeffarese.rexmobile.model.ConnStatus
 import com.jeffarese.rexmobile.model.programOf
+import com.jeffarese.rexmobile.rex.StreamState
 import com.jeffarese.rexmobile.terminal.AgentScreenReader
 import com.jeffarese.rexmobile.terminal.AnswerDelivery
 import com.jeffarese.rexmobile.terminal.ChatSendProgress
@@ -29,15 +31,16 @@ import java.time.Instant
 
 @Composable
 internal fun rememberAgentControls(
-    program: String?, terminal: RemoteTerminal?, items: List<ChatItem>, canInput: Boolean, hasChatDraft: Boolean,
+    program: String?, terminal: RemoteTerminal?, items: List<ChatItem>, canInput: Boolean, working: Boolean, hasChatDraft: Boolean,
 ): AgentControls? {
     val agent = chatPaneAgent(program) ?: return null
     if (agent !in controlledAgents || terminal == null) return null
     val latestItems by rememberUpdatedState(items)
     val enabled by rememberUpdatedState(canInput && !hasChatDraft)
+    val latestWorking by rememberUpdatedState(working)
     // Keep the sheets live when the terminal's recognized editor or prompt changes.
     val screen by terminal.screenInfo.collectAsState()
-    val controller = remember(agent, terminal) { TerminalAgentControls(agent, terminal, { latestItems }, { enabled }) }
+    val controller = remember(agent, terminal) { TerminalAgentControls(agent, terminal, { latestItems }, { enabled }, { latestWorking }) }
     SideEffect { controller.observe(screen) }
     return controller
 }
@@ -139,6 +142,7 @@ internal class TerminalAgentControls(
     private val terminal: RemoteTerminal,
     private val items: () -> List<ChatItem>,
     private val enabled: () -> Boolean,
+    private val working: () -> Boolean = { false },
 ) : AgentControls {
     private val mutex = Mutex()
     private var lastPermissions by mutableStateOf<AgentOption?>(null)
@@ -161,12 +165,19 @@ internal class TerminalAgentControls(
 
     private fun editor() = terminal.session.emulator?.let { AgentScreenReader.editor(it, agent) }
     private fun screenLines() = terminal.session.emulator?.let(ScreenReader::visibleLines).orEmpty()
-    private fun paneReady() = enabled() && chatPaneAgent(programOf(terminal.host.state.value.blocks[terminal.blockId])) == agent
+    private fun paneReady(starting: Boolean = false): Boolean {
+        // Rex may still report a background task as working once agy hides its idle footer.
+        if (!enabled() || (starting || agent != "antigravity") && working()) return false
+        val state = terminal.host.state.value
+        return chatPaneAgent(programOf(state.blocks[terminal.blockId])) == agent &&
+            (agent != "antigravity" || state.status == ConnStatus.ONLINE && terminal.streamState.value == StreamState.LIVE &&
+                !terminal.syncing.value && !terminal.catchingUp.value)
+    }
     private fun idle() = editor()?.let { it.text == "" && !it.working } == true
     private fun freshIdle() = paneReady() && terminal.refreshPromptInfo()?.let { it.prompt == null && it.survey == null } == true && idle()
 
     override val agentName get() = when (agent) { "codex" -> "Codex"; "omp" -> "oh-my-pi"; else -> "Antigravity" }
-    override val canChange get() = paneReady() && observedScreen.prompt == null &&
+    override val canChange get() = paneReady(starting = true) && observedScreen.prompt == null &&
         observedScreen.survey == null && !observedScreen.interruptible && observedScreen.agentInput == ""
     override val modelPersistsGlobally get() = agent == "antigravity"
     override val modes get() = when (agent) { "codex" -> codexModes; "omp" -> ompModes; else -> agyModes }
@@ -270,16 +281,22 @@ internal class TerminalAgentControls(
 
     private fun agyMenu(): AgentScreenReader.AgyModelMenu? {
         if (!paneReady() || terminal.refreshPromptInfo()?.let { it.prompt == null && it.survey == null } != true) return null
-        return AgentScreenReader.agyModelMenu(screenLines())
+        val lines = screenLines()
+        if (lines.lastOrNull(String::isNotBlank)?.trimStart()?.startsWith("esc to cancel") == true) return null
+        return AgentScreenReader.agyModelMenu(lines)
     }
 
     private suspend fun setAgyModel(name: String): Boolean {
         val intendedEffort = editor()?.effort ?: return false
         val draft = "/model"
         var pasting = false
+        var submitting = false
         var confirmed = false
         try {
-            if (!command(draft) { if (it == ChatSendProgress.PASTING) pasting = true }) return false
+            if (!command(draft) {
+                if (it == ChatSendProgress.PASTING) pasting = true
+                if (it == ChatSendProgress.SUBMITTING) submitting = true
+            }) return false
             if (!waitFor { agyMenu() != null }) return false
             var menu = agyMenu() ?: return false
             var scanUp = menu.first > 1
@@ -311,9 +328,15 @@ internal class TerminalAgentControls(
             return false
         } finally {
             if (pasting && !confirmed) withContext(NonCancellable) {
-                agyMenu()?.let { menu -> key(RemoteKey.ESCAPE) { agyMenu() == menu } }
+                if (submitting) agyMenu()?.let { menu ->
+                    if (key(RemoteKey.ESCAPE) { agyMenu() == menu }) {
+                        waitFor { AgentScreenReader.agyModelMenu(screenLines()) == null }
+                    }
+                }
                 key(RemoteKey.ctrl('u')) {
-                    paneReady() && terminal.refreshPromptInfo()?.let { it.prompt == null && it.survey == null && !it.interruptible } == true &&
+                    paneReady() && terminal.refreshPromptInfo()?.let {
+                        it.prompt == null && it.survey == null && it.agentInput == draft
+                    } == true && editor()?.working != true &&
                         terminal.session.emulator?.let { AgentScreenReader.agyOwnDraft(it, draft) } == true
                 }
             }
@@ -394,13 +417,20 @@ internal class TerminalAgentControls(
     }
 
     private suspend fun key(key: RemoteKey, guard: () -> Boolean): Boolean {
+        if (agent == "antigravity" && !paneReady()) return false
         val result = terminal.guardedKey(key, guard) ?: return false
         return try { result.await() } finally { result.cancel() }
     }
 
     private suspend fun waitFor(confirmed: () -> Boolean): Boolean = withTimeoutOrNull(3_000) {
         while (paneReady()) {
-            if (confirmed()) return@withTimeoutOrNull true
+            if (agent == "antigravity") {
+                val screen = terminal.refreshPromptInfo()
+                if (screen != null) {
+                    if (screen.prompt != null || screen.survey != null || editor()?.working == true) return@withTimeoutOrNull false
+                    if (confirmed()) return@withTimeoutOrNull true
+                }
+            } else if (confirmed()) return@withTimeoutOrNull true
             delay(40)
         }
         false
@@ -408,7 +438,7 @@ internal class TerminalAgentControls(
 
     private suspend fun change(block: suspend () -> Boolean): Boolean {
         if (!mutex.tryLock()) return false
-        return try { freshIdle() && block() } finally { mutex.unlock() }
+        return try { paneReady(starting = true) && freshIdle() && block() } finally { mutex.unlock() }
     }
 }
 
