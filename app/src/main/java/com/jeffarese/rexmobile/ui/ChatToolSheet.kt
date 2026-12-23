@@ -105,7 +105,7 @@ internal fun ChatToolSheet(
                 Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
-                        Box(Modifier.size(6.dp).background(ChatLook.working, RoundedCornerShape(50)))
+                        Box(Modifier.size(6.dp).background(ChatLook.sheetWorkingDot, RoundedCornerShape(50)))
                     }
                     Text("Thinking", style = ChatLook.toolLine)
                 }

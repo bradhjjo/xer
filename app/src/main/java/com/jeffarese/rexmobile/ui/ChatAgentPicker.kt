@@ -86,7 +86,7 @@ internal fun AgentPickerButtons(
             ) {
                 Box(Modifier.size(36.dp).background(ChatLook.composerButton, CircleShape),
                     contentAlignment = Alignment.Center) {
-                    ModeGlyph(controls.currentMode, Modifier.size(20.dp))
+                    ModeGlyph(controls.currentMode, ChatLook.composerButton, Modifier.size(20.dp))
                 }
             }
         }
@@ -226,12 +226,12 @@ internal fun AgentPickerSheet(
 }
 
 @Composable
-private fun ModeGlyph(option: AgentOption?, modifier: Modifier) {
+private fun ModeGlyph(option: AgentOption?, on: Color, modifier: Modifier) {
     val (icon, tint) = when (option?.id) {
         "manual" -> Icons.Outlined.PanTool to ChatLook.text
-        "accept edits" -> ChatCodeMode to Color(0xFFB89AE8)
-        "plan" -> ChatPlanMode to Color(0xFF89BEA8)
-        "auto" -> ChatAutoMode to ChatLook.working
+        "accept edits" -> ChatCodeMode to ChatLook.acceptEditsGlyph(on)
+        "plan" -> ChatPlanMode to ChatLook.planGlyph(on)
+        "auto" -> ChatAutoMode to ChatLook.autoGlyph(on)
         else -> if (option?.warning == true) ChatWarning to ChatLook.warning
             else Icons.Outlined.CheckCircle to ChatLook.muted
     }
@@ -247,7 +247,7 @@ private fun PickerDivider() {
 private fun AgentPickerRow(
     option: AgentOption, page: AgentPage, selected: Boolean, applying: Boolean, enabled: Boolean, change: () -> Unit,
 ) {
-    val labelColor = if (selected) ChatLook.activityLink else ChatLook.text
+    val labelColor = if (selected) ChatLook.pickerSelectionText else ChatLook.text
     val warning = page == AgentPage.EFFORT && option.warning
     val rowHeight = when {
         page == AgentPage.MODE -> 63.5.dp
@@ -257,7 +257,7 @@ private fun AgentPickerRow(
     Row(Modifier.fillMaxWidth().selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = change)
         .heightIn(min = rowHeight).padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (page == AgentPage.MODE) ModeGlyph(option, Modifier.size(22.dp))
+        if (page == AgentPage.MODE) ModeGlyph(option, ChatLook.sheetCard, Modifier.size(22.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(option.label, color = labelColor, fontSize = 16.5.sp, lineHeight = 21.sp,
@@ -274,8 +274,8 @@ private fun AgentPickerRow(
                 Text(it, color = if (selected) labelColor else ChatLook.muted, fontSize = if (page == AgentPage.MODE) 14.sp else 13.5.sp, lineHeight = 17.sp)
             }
         }
-        if (applying) CircularProgressIndicator(Modifier.size(22.dp), color = ChatLook.activityLink, strokeWidth = 2.dp)
-        else if (selected) Icon(ChatCheck, "Current", tint = ChatLook.activityLink, modifier = Modifier.size(20.dp))
+        if (applying) CircularProgressIndicator(Modifier.size(22.dp), color = ChatLook.pickerSelectionMark, strokeWidth = 2.dp)
+        else if (selected) Icon(ChatCheck, "Current", tint = ChatLook.pickerSelectionMark, modifier = Modifier.size(20.dp))
     }
 }
 

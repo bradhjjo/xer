@@ -2,6 +2,7 @@ package com.jeffarese.rexmobile.ui
 
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -9,6 +10,8 @@ import android.graphics.Typeface
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowInsetsController
+import android.view.inspector.WindowInspector
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -350,9 +353,20 @@ class GlassChatTest {
             onMain { scenario.value = "idle" }
             presentFrame()
             capture("light-theme").recycle()
-            onMain { settingsPage.value = AgentPage.MODE }
-            waitForFixtureLabel("Select mode")
-            navigationErrors += checkChatSheetNavigation("light-mode-sheet", ChatLook.sheet.toArgb(), dark = false)
+            onMain { scenario.value = "working" }
+            SystemClock.sleep(420)
+            presentFrame()
+            capture("light-working").recycle()
+            for ((page, name) in mapOf(
+                AgentPage.MODE to "light-mode-sheet", AgentPage.MODEL to "light-model-sheet",
+                AgentPage.EFFORT to "light-effort-sheet", AgentPage.MORE to "light-more-models",
+            )) {
+                onMain { settingsPage.value = null }
+                test.waitForIdleSync()
+                onMain { settingsPage.value = page }
+                waitForFixtureLabel(page.title)
+                navigationErrors += checkChatSheetNavigation(name, ChatLook.sheet.toArgb(), dark = false)
+            }
             onMain {
                 settingsPage.value = null
                 Rex.wear(Palette.Default)
@@ -401,14 +415,25 @@ class GlassChatTest {
             val navigationY = shot.height - 16
             val background = shot.getPixel(shot.width / 2, navigationY)
             if (background != color) errors += "Navigation background in $name was %08x, expected %08x".format(background, color)
-            val center = shot.width / 2
-            val iconFound = (shot.height - 105 until shot.height - 25).any { y ->
-                (center - 28..center + 28).any { x ->
-                    val pixel = shot.getPixel(x, y)
-                    if (dark) android.graphics.Color.red(pixel) > 180 else android.graphics.Color.red(pixel) < 80
-                }
+            val appearance = onMain {
+                WindowInspector.getGlobalWindowViews().singleOrNull { it.hasWindowFocus() && it !== activity.window.decorView }
+                    ?.windowInsetsController?.systemBarsAppearance
             }
-            if (!iconFound) errors += "Navigation icon appearance in $name"
+            val lightFlag = appearance?.let { it and WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS != 0 }
+            if (lightFlag != !dark) errors += "Navigation appearance flag in $name: light=$lightFlag, expected ${!dark}"
+            val systemDark = test.targetContext.resources.configuration.uiMode and
+                Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+            // The API 35 launcher Taskbar overrides the app's icon colour with the system theme's.
+            if (systemDark == dark) {
+                val center = shot.width / 2
+                val iconFound = (shot.height - 105 until shot.height - 25).any { y ->
+                    (center - 28..center + 28).any { x ->
+                        val pixel = shot.getPixel(x, y)
+                        if (dark) android.graphics.Color.red(pixel) > 180 else android.graphics.Color.red(pixel) < 80
+                    }
+                }
+                if (!iconFound) errors += "Navigation icon appearance in $name"
+            }
             errors
         } finally {
             shot.recycle()

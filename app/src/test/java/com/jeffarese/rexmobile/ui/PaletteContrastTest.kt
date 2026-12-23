@@ -2,6 +2,7 @@ package com.jeffarese.rexmobile.ui
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.toArgb
 import androidx.test.core.app.ApplicationProvider
 import com.jeffarese.rexmobile.model.Themes
 import com.jeffarese.rexmobile.terminal.emulator.TextStyle
@@ -36,6 +37,63 @@ class PaletteContrastTest {
                 Palette.contrast(ChatLook.composerButton, ChatLook.composer) > 1.1f)
             for (fill in listOf(ChatLook.composerButton, ChatLook.sheetCard, ChatLook.chip)) {
                 assertReadable("$name's chat warning", Palette.contrast(ChatLook.warning, fill), 3f)
+            }
+        }
+    }
+
+    @Test
+    fun lightChatPickerAndWorkingIndicatorsReadOnTheirSurfaces() {
+        val failures = mutableListOf<String>()
+        for ((name, palette) in palettes.filterNot { it.second.dark }) {
+            Rex.wear(palette)
+            fun check(element: String, ink: Color, surface: Color, minimum: Float = 3f) {
+                val ratio = Palette.contrast(ink, surface)
+                if (ratio < minimum) failures += "$name's $element reads at $ratio:1 (needs $minimum:1)"
+            }
+            val card = ChatLook.sheetCard
+            check("Selected label and description", ChatLook.pickerSelectionText, card, Palette.READABLE)
+            check("Selected check", ChatLook.pickerSelectionMark, card)
+            for ((place, fill) in listOf("sheet card" to card, "composer button" to ChatLook.composerButton)) {
+                check("Accept edits on $place", ChatLook.acceptEditsGlyph(fill), fill)
+                check("Plan on $place", ChatLook.planGlyph(fill), fill)
+                check("Auto on $place", ChatLook.autoGlyph(fill), fill)
+            }
+            check("Thinking dot on sheet", ChatLook.sheetWorkingDot, ChatLook.sheet)
+            fun checkWorking(place: String, fill: Color, glass: Boolean) {
+                check("Working dots on $place", ChatLook.workingDots(glass), fill)
+                check("Working label on $place", ChatLook.workingLabel(glass), fill, Palette.READABLE)
+            }
+            checkWorking("panel", ChatLook.panel, glass = false)
+            checkWorking("blurred glass", ChatLook.glassContrastSurface(palette, blurred = true), glass = true)
+            checkWorking("sharp glass", ChatLook.glassContrastSurface(palette, blurred = false), glass = true)
+        }
+        assertTrue(failures.joinToString("\n"), failures.isEmpty())
+    }
+
+    @Test
+    fun darkChatPickerAndWorkingColorsStayUnchanged() {
+        for ((name, palette) in palettes.filter { it.second.dark }) {
+            Rex.wear(palette)
+            val default = palette === Palette.Default
+            val selection = if (default) 0xFF74AEFE.toInt() else palette.unseen.toArgb()
+            val working = if (default) 0xFFD97757.toInt() else palette.working.toArgb()
+            if (default) {
+                assertEquals(0xFF181818.toInt(), ChatLook.panel.toArgb())
+                assertEquals(0xFF181818.toInt(), ChatLook.sheet.toArgb())
+                assertEquals(0xFF1F1F1F.toInt(), ChatLook.sheetCard.toArgb())
+                assertEquals(0xFF303030.toInt(), ChatLook.composerButton.toArgb())
+            }
+            assertEquals(name, selection, ChatLook.pickerSelectionText.toArgb())
+            assertEquals(name, selection, ChatLook.pickerSelectionMark.toArgb())
+            for (glass in listOf(false, true)) {
+                assertEquals(name, working, ChatLook.workingDots(glass).toArgb())
+                assertEquals(name, working, ChatLook.workingLabel(glass).toArgb())
+            }
+            assertEquals(name, working, ChatLook.sheetWorkingDot.toArgb())
+            for (fill in listOf(ChatLook.sheetCard, ChatLook.composerButton)) {
+                assertEquals(name, 0xFFB89AE8.toInt(), ChatLook.acceptEditsGlyph(fill).toArgb())
+                assertEquals(name, 0xFF89BEA8.toInt(), ChatLook.planGlyph(fill).toArgb())
+                assertEquals(name, working, ChatLook.autoGlyph(fill).toArgb())
             }
         }
     }
