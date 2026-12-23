@@ -450,30 +450,37 @@ class ChatViewTest {
     }
 
     @Test
-    fun offlineBannerAndFirstBubbleNeverOverlapOrMoveOnReconnect() {
+    fun offlineBannerShiftsOnlyTheShortHistoryAndRestoresTheLivePanelGeometry() {
         val reason = "Retrying the feed\nCheck your connection"
         var state by mutableStateOf(userPromptState("First prompt"))
         val scroll = LazyListState()
         rule.setContent { RexTheme {
-            ChatView(state, scroll, false, {}, null, Modifier.fillMaxSize())
+            ChatView(state, scroll, false, {}, null, Modifier.fillMaxSize().testTag("chat-panel"))
         } }
 
+        val panel = rule.onNodeWithTag("chat-panel").getUnclippedBoundsInRoot()
+        val transcript = rule.onNodeWithTag("chat-transcript")
         val bubble = rule.onNodeWithTag("chat-user-bubble", useUnmergedTree = true)
         val banner = rule.onNodeWithText("Chat offline · $reason")
         val before = bubble.assertIsDisplayed().getUnclippedBoundsInRoot()
+        // 7234f17: the list fills the entire panel and starts with 20 dp of top padding.
+        assertEquals(panel, transcript.getUnclippedBoundsInRoot())
+        assertEquals(panel.top + 20.dp, before.top)
+        assertEquals(panel.right - 16.dp, before.right)
         banner.assertDoesNotExist()
         rule.runOnIdle { state = state.copy(status = ChatFeedStatus.Offline(reason)) }
         val bannerBottom = banner.assertIsDisplayed().getUnclippedBoundsInRoot().bottom
         val offline = bubble.assertIsDisplayed().getUnclippedBoundsInRoot()
-        assertTrue("First bubble $offline must start below the banner ending at $bannerBottom", offline.top >= bannerBottom)
-        assertEquals(before, offline)
+        assertEquals(panel, transcript.getUnclippedBoundsInRoot())
+        assertEquals(bannerBottom + 20.dp, offline.top)
         rule.runOnIdle { state = state.copy(status = ChatFeedStatus.Live) }
         banner.assertDoesNotExist()
+        assertEquals(panel, transcript.getUnclippedBoundsInRoot())
         assertEquals(before, bubble.assertIsDisplayed().getUnclippedBoundsInRoot())
     }
 
     @Test
-    fun offlineBannerKeepsTheScrolledHistoryInPlace() {
+    fun offlineBannerKeepsTheMiddleAndLatestInPlaceButClearsTheOldestBubble() {
         var state by mutableStateOf(ChatFeedState(ChatFeedStatus.Live, items = (1..60).map {
             ChatItem("prompt$it", role = "user", text = "Prompt $it")
         }))
@@ -483,20 +490,33 @@ class ChatViewTest {
         } }
 
         val transcript = rule.onNodeWithTag("chat-transcript")
-        transcript.performScrollToIndex(30)
-        val prompt = rule.onNodeWithText("Prompt 30")
-        fun position() = prompt.assertIsDisplayed().getUnclippedBoundsInRoot() to rule.runOnIdle {
-            scroll.firstVisibleItemIndex to scroll.firstVisibleItemScrollOffset
-        }
-        val before = position()
+        val viewport = transcript.getUnclippedBoundsInRoot()
         val banner = rule.onNodeWithText("Chat offline · retrying")
+        for ((index, label) in listOf(0 to "Prompt 60", 30 to "Prompt 30")) {
+            transcript.performScrollToIndex(index)
+            val prompt = rule.onNodeWithText(label)
+            fun position() = prompt.assertIsDisplayed().getUnclippedBoundsInRoot() to rule.runOnIdle {
+                scroll.firstVisibleItemIndex to scroll.firstVisibleItemScrollOffset
+            }
+            val before = position()
+            rule.runOnIdle { state = state.copy(status = ChatFeedStatus.Offline("retrying")) }
+            banner.assertIsDisplayed()
+            assertEquals(viewport, transcript.getUnclippedBoundsInRoot())
+            assertEquals(before, position())
+            rule.runOnIdle { state = state.copy(status = ChatFeedStatus.Live) }
+            banner.assertDoesNotExist()
+            assertEquals(before, position())
+        }
+
+        transcript.performScrollToIndex(59)
+        val oldest = rule.onNodeWithText("Prompt 1")
+        val before = oldest.assertIsDisplayed().getUnclippedBoundsInRoot()
         rule.runOnIdle { state = state.copy(status = ChatFeedStatus.Offline("retrying")) }
-        assertTrue(banner.assertIsDisplayed().getUnclippedBoundsInRoot().bottom <=
-            transcript.getUnclippedBoundsInRoot().top)
-        assertEquals(before, position())
+        val strip = banner.assertIsDisplayed().getUnclippedBoundsInRoot().bottom - viewport.top
+        assertEquals(before.top + strip, oldest.assertIsDisplayed().getUnclippedBoundsInRoot().top)
+        rule.runOnIdle { assertFalse(scroll.canScrollForward) }
         rule.runOnIdle { state = state.copy(status = ChatFeedStatus.Live) }
-        banner.assertDoesNotExist()
-        assertEquals(before, position())
+        assertEquals(before, oldest.assertIsDisplayed().getUnclippedBoundsInRoot())
     }
 
     @Test
@@ -876,6 +896,7 @@ class ChatViewTest {
         assertEquals(bar.bottom, transcript.top)
         assertTrue("visible transcript: $transcript", transcript.bottom > transcript.top)
         rule.runOnIdle { state = state.copy(status = ChatFeedStatus.Offline("retrying")) }
+        rule.onNodeWithText("Chat offline · retrying").assertDoesNotExist()
         assertEquals(transcript, rule.onNodeWithTag("chat-transcript").getUnclippedBoundsInRoot())
         rule.onNodeWithContentDescription("Send chat message").assertIsDisplayed()
         rule.onNodeWithText("The message wasn't sent.").assertIsDisplayed()
