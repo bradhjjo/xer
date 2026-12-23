@@ -2,6 +2,7 @@ from dataclasses import replace
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -10,7 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from chatfeed.resolver import Process, Resolver, SessionFile, Unsupported, WaitingForCodex
+from chatfeed.resolver import Process, Resolver, SessionFile, Unsupported, WaitingForClaude, WaitingForCodex
 
 
 class FakeProc:
@@ -19,6 +20,10 @@ class FakeProc:
         self.descendants = {}
         self.descriptors = {}
         self.locks = {}
+        self.nonlocal_pids = set()
+
+    def local_namespaces(self, pid):
+        return pid not in self.nonlocal_pids
 
     def process(self, pid):
         if pid not in self.processes:
@@ -50,7 +55,6 @@ class ResolverTest(unittest.TestCase):
         self.cwd = self.home / "work"
         self.cwd.mkdir()
         self.shell = self.process(1, "bash")
-        self.registry = []
         self.resume_records = None
         self.proc = FakeProc(self.shell)
         self.resolver = Resolver("/test/rex", self.proc, self.command)
@@ -69,8 +73,7 @@ class ResolverTest(unittest.TestCase):
                 return {"records": self.resume_records}
             self.assertEqual(args[-1], "process")
             return {"foreground": {"pid": 1, "cwd": str(self.cwd)}}
-        self.assertEqual(args[-2:], ["agents", "--json"])
-        return self.registry
+        self.fail(f"Unexpected command: {args}")
 
     def launch(self, *argv, env=None):
         process = self.process(2, *argv, env=env)
@@ -98,22 +101,96 @@ class ResolverTest(unittest.TestCase):
         with self.assertRaisesRegex(Unsupported, "Ambiguous.*agent process"):
             self.resolver.resolve(self.pane)
 
-    def test_claude_registry_requires_pid_cwd_and_start(self):
-        self.launch("/bin/claude")
-        import re
+    def claude_file(self, session):
         project = re.sub(r"[^A-Za-z0-9]", "-", str(self.cwd))
-        known = self.file(f".claude/projects/{project}/current.jsonl")
-        self.file(f".claude/projects/{project}/other.jsonl")
-        row = dict(kind="interactive", sessionId="current", pid=2, cwd=str(self.cwd), startedAt=1001200)
-        self.registry = [row, {**row, "sessionId": "other", "pid": 9},
-                         {**row, "sessionId": "other", "cwd": "/elsewhere"},
-                         {**row, "sessionId": "other", "startedAt": 100000}]
-        self.assertEqual(self.resolver.resolve(self.pane), SessionFile("claude", "current", known))
-        self.registry = self.registry[1:]
-        with self.assertRaisesRegex(Unsupported, "Ambiguous Claude"):
+        return self.file(f".claude/projects/{project}/{session}.jsonl")
+
+    def claude_presence(self, process, session, **override):
+        return self.file(f".claude/sessions/{process.pid}.json", {
+            "kind": "interactive", "sessionId": session, "pid": process.pid,
+            "cwd": str(process.cwd), "procStart": str(process.ticks), **override,
+        })
+
+    def test_claude_idle_then_first_message_never_uses_the_other_panes_file(self):
+        agent = self.launch("claude")
+        other = self.process(3, "claude")
+        with self.assertRaisesRegex(WaitingForClaude, "send a message"):
             self.resolver.resolve(self.pane)
-        known.unlink()
-        self.assertEqual(self.resolver.resolve(self.pane).session, "other")
+        self.claude_presence(other, "other")
+        self.claude_file("other")
+        with self.assertRaises(WaitingForClaude):
+            self.resolver.resolve(self.pane)
+        self.claude_presence(agent, "current")
+        with self.assertRaises(WaitingForClaude):
+            self.resolver.resolve(self.pane)
+        path = self.claude_file("current")
+        self.assertEqual(self.resolver.resolve(self.pane), SessionFile("claude", "current", path))
+
+    def test_claude_ignores_stale_or_unrelated_presence(self):
+        agent = self.launch("claude")
+        self.claude_file("unrelated")
+        for override in ({"pid": 99}, {"cwd": "/elsewhere"}, {"procStart": "0"}, {"kind": "background"}):
+            with self.subTest(override=override):
+                self.claude_presence(agent, "unrelated", **override)
+                with self.assertRaises(WaitingForClaude):
+                    self.resolver.resolve(self.pane)
+
+    def test_claude_resume_and_continue_follow_owned_session_then_clear(self):
+        original = self.claude_file("original")
+        os.utime(original, (1, 1))
+        self.claude_file("other")
+        for args in (("--resume", "original"), ("--continue",)):
+            with self.subTest(args=args):
+                agent = self.launch("claude", *args)
+                self.claude_presence(agent, "original")
+                self.assertEqual(self.resolver.resolve(self.pane), SessionFile("claude", "original", original))
+                self.claude_presence(agent, "cleared")
+                with self.assertRaises(WaitingForClaude):
+                    self.resolver.resolve(self.pane)
+                cleared = self.claude_file("cleared")
+                self.assertEqual(self.resolver.resolve(self.pane), SessionFile("claude", "cleared", cleared))
+                cleared.unlink()
+
+    def test_claude_teleport_uses_only_its_proven_local_session(self):
+        agent = self.launch("claude", "--teleport", "remote-source")
+        self.claude_file("remote-source")
+        local = self.claude_file("local-session")
+        self.claude_presence(agent, "local-session", procStart="0")
+        with self.assertRaises(WaitingForClaude):
+            self.resolver.resolve(self.pane)
+        self.claude_presence(agent, "local-session")
+        self.assertEqual(self.resolver.resolve(self.pane), SessionFile("claude", "local-session", local))
+
+    def test_claude_rex_record_is_used_only_for_its_owner_and_never_overrides_current_presence(self):
+        agent = self.launch("claude", "--continue")
+        path = self.claude_file("resumed")
+        record = dict(program="claude", chosen=True, trusted=True, owner={"pid": agent.pid}, cwd=str(self.cwd),
+                      command=["claude", "--resume", "resumed"], reported_at="2026-01-01T00:00:00Z")
+        for bad in ({"owner": {"pid": 3}}, {"trusted": False}, {"cwd": "/elsewhere"},
+                    {"reported_at": "1970-01-01T00:00:00Z"}):
+            with self.subTest(bad=bad):
+                self.resume_records = [{**record, **bad}]
+                with self.assertRaises(WaitingForClaude):
+                    self.resolver.resolve(self.pane)
+        self.resume_records = [record]
+        self.assertEqual(self.resolver.resolve(self.pane), SessionFile("claude", "resumed", path))
+        self.claude_presence(agent, "cleared")
+        with self.assertRaises(WaitingForClaude):
+            self.resolver.resolve(self.pane)
+
+    def test_claude_attach_remote_and_container_are_not_idle_interactive_panes(self):
+        self.claude_file("background")
+        for args in (("attach", "background"), ("--cloud=background",), ("--remote", "background")):
+            with self.subTest(args=args):
+                agent = self.launch("claude", *args)
+                self.claude_presence(agent, "background")
+                with self.assertRaises(Unsupported):
+                    self.resolver.resolve(self.pane)
+        agent = self.launch("claude")
+        self.proc.nonlocal_pids.add(agent.pid)
+        self.claude_presence(agent, "background")
+        with self.assertRaises(Unsupported):
+            self.resolver.resolve(self.pane)
 
     def test_codex_fd_in_child_takes_precedence(self):
         self.launch("/usr/bin/node", "--no-warnings", "/bin/codex.js")

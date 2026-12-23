@@ -196,7 +196,8 @@ internal fun observeChatFeed(
         var waitingForInitialSync = initial?.synced == true
         opened.state.collect {
             if (it.synced || it.status is ChatFeedStatus.Unsupported || it.status is ChatFeedStatus.WaitingForCodex ||
-                it.status is ChatFeedStatus.WaitingForAntigravity || it.status is ChatFeedStatus.WaitingForOmp ||
+                it.status is ChatFeedStatus.WaitingForClaude || it.status is ChatFeedStatus.WaitingForAntigravity ||
+                it.status is ChatFeedStatus.WaitingForOmp ||
                 it.status == ChatFeedStatus.NotConfigured
             ) waitingForInitialSync = false
             if (!waitingForInitialSync) snapshot = it
@@ -315,6 +316,7 @@ internal fun ChatView(
             ) {
                 when (val status = state.status) {
                     ChatFeedStatus.NotConfigured -> ChatExplanation("Chat isn’t configured for this host.", "Set up chat", onHostSettings.takeUnless { readOnly })
+                    is ChatFeedStatus.WaitingForClaude -> ChatExplanation(status.reason)
                     is ChatFeedStatus.WaitingForCodex -> ChatExplanation(status.reason)
                     is ChatFeedStatus.WaitingForAntigravity -> ChatExplanation(status.reason)
                     is ChatFeedStatus.WaitingForOmp -> ChatExplanation(status.reason)
@@ -329,9 +331,11 @@ internal fun ChatView(
                         when {
                             emptyFailure -> ChatExplanation(offline, "Edit chat feed", onHostSettings.takeUnless { readOnly })
                             state.synced && (state.items.isNotEmpty() || queued.isNotEmpty()) -> key(state.generation) {
-                                ChatTranscript(state, scroll, working, spin, awaitingApproval, underlay,
-                                    backgroundTask, onTerminal, Modifier.fillMaxSize(), images, speech, speak, openingElapsed,
-                                    readOnly, showReadAloud, paint, glassTranscript, mounted, queued)
+                                ChatTranscriptOverlay(offline, compact) { bannerHeight ->
+                                    ChatTranscript(state, scroll, working, spin, awaitingApproval, underlay,
+                                        backgroundTask, onTerminal, Modifier.fillMaxSize(), images, speech, speak, openingElapsed,
+                                        readOnly, showReadAloud, paint, glassTranscript, mounted, queued, bannerHeight)
+                                }
                             }
                             status == ChatFeedStatus.Connecting -> ChatExplanation("Connecting to chat…")
                             working -> Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.TopStart) {
@@ -340,11 +344,6 @@ internal fun ChatView(
                             }
                             backgroundTask != null -> BackgroundTaskLabel(backgroundTask, onTerminal, Modifier.padding(16.dp), readOnly)
                         }
-                        if (offline != null && !emptyFailure) Text(
-                            offline,
-                            color = ChatLook.error, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth().padding(top = if (compact) 2.dp else 8.dp, start = 20.dp, end = 20.dp),
-                        )
                     }
                 }
                 if (speech?.active == true) {
@@ -358,6 +357,36 @@ internal fun ChatView(
                     else TextButton(onClick = { readAloud?.stop(speechOwner) }, modifier = stopModifier) { label() }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ChatTranscriptOverlay(
+    offline: String?,
+    compact: Boolean,
+    transcript: @Composable (bannerHeight: Dp) -> Unit,
+) {
+    SubcomposeLayout(Modifier.fillMaxSize()) { constraints ->
+        val top = if (compact) 2.dp else 8.dp
+        val lineHeight = 18.sp
+        // With a landscape keyboard, keep the remaining sliver for the transcript.
+        val bannerSpace = constraints.maxHeight - 32.sp.roundToPx()
+        val banner = if (offline != null && bannerSpace >= top.roundToPx() + (lineHeight.toDp() * 2).roundToPx()) {
+            subcompose("offline") {
+                Text(
+                    offline, color = ChatLook.error, fontSize = 12.sp, lineHeight = lineHeight,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth().background(ChatLook.panel.copy(alpha = 1f))
+                        .padding(start = 20.dp, end = 20.dp, top = top),
+                )
+            }.single().measure(constraints.copy(minHeight = 0, maxHeight = bannerSpace))
+        } else null
+        val list = subcompose("transcript") { transcript((banner?.height ?: 0).toDp()) }
+            .single().measure(constraints)
+        layout(list.width, list.height) {
+            list.placeRelative(0, 0)
+            banner?.placeRelative(0, 0)
         }
     }
 }
@@ -638,6 +667,7 @@ private fun ChatTranscript(
     underlay: Dp, backgroundTask: String?, onTerminal: () -> Unit, modifier: Modifier,
     images: ChatImageSource?, speech: SpeechState?, speak: ((ChatItem) -> Unit)?, openingElapsed: State<Float>?,
     readOnly: Boolean, showReadAloud: Boolean, workingPaint: ChatWorkingPaint?, glass: Boolean, mounted: Long, queued: List<QueuedChatMessage>,
+    bannerHeight: Dp,
 ) {
     val compact = chatLandscape()
     val cramped = compact && WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -668,6 +698,14 @@ private fun ChatTranscript(
         if (atLatest) scroll.requestScrollToItem(0)
         onDispose { }
     }
+    // Top padding is after-content padding in a reverse list. Keep the latest and middle
+    // anchors; only a reader already at the oldest edge follows the longer scroll range.
+    if (!readOnly) DisposableEffect(scroll, bannerHeight) {
+        if (bannerHeight > 0.dp && scroll.canScrollBackward && !scroll.canScrollForward) {
+            scroll.requestScrollToItem(scroll.layoutInfo.totalItemsCount - 1)
+        }
+        onDispose { }
+    }
     // Only the rows present when this opening first has a transcript get the entrance.
     // Index by stable key so an arrival mid-transition never changes any row's delay.
     val entranceRows = remember(openingElapsed) {
@@ -685,7 +723,7 @@ private fun ChatTranscript(
                 val list = measurable.measure(constraints.copy(minHeight = extended, maxHeight = extended))
                 layout(list.width, viewport) { list.placeRelative(0, 0) }
             }.onGloballyPositioned { laidOut = true }.testTag("chat-transcript"),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = if (compact) 4.dp else 20.dp,
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = (if (compact) 4.dp else 20.dp) + bannerHeight,
                 bottom = if (compact) 4.dp else COMPOSER_CLEARANCE + underlay),
         ) {
             items(queued.size, key = { "queued-${queued[queued.lastIndex - it].sequence}" }) { index ->
@@ -1241,7 +1279,8 @@ internal fun noteChatSupport(pane: PaneChatState?, status: ChatFeedStatus?, host
     if (pane == null) return
     when (status) {
         is ChatFeedStatus.Unsupported -> pane.unsupportedFor = host.chatFeedUrl to program
-        ChatFeedStatus.Live, is ChatFeedStatus.WaitingForCodex, is ChatFeedStatus.WaitingForAntigravity,
+        ChatFeedStatus.Live, is ChatFeedStatus.WaitingForClaude, is ChatFeedStatus.WaitingForCodex,
+        is ChatFeedStatus.WaitingForAntigravity,
         is ChatFeedStatus.WaitingForOmp -> pane.unsupportedFor = null
         else -> Unit
     }

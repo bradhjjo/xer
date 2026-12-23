@@ -20,6 +20,25 @@ class ChatReducerTest {
     @Serializable
     private data class LegacyUnsupported(val reason: String)
 
+    @Test fun `Claude waiting marker enables a first transcript but a legacy reason stays unsupported`() {
+        val reason = "No Claude transcript matches the process start"
+        val before = ChatTimeline().reduce(listOf(ChatEvent.Hello("claude", 1), item("old", 1), ChatEvent.Synced(1, 1)))
+        val legacy = before.reduce(ChatSseEvent("unsupported", """{"reason":"$reason"}""").decode()!!)
+        assertEquals(ChatFeedStatus.Unsupported(reason), legacy.state.status)
+        assertNull(legacy.state.agent)
+
+        val frame = """{"reason":"$reason","waitingAgent":"claude"}"""
+        assertEquals(LegacyUnsupported(reason), Json { ignoreUnknownKeys = true }.decodeFromString<LegacyUnsupported>(frame))
+        val waiting = before.reduce(ChatSseEvent("unsupported", frame).decode()!!)
+        assertEquals(ChatFeedStatus.WaitingForClaude(reason), waiting.state.status)
+        assertEquals("claude", waiting.state.agent)
+        assertTrue(waiting.state.items.isEmpty())
+        assertNull(waiting.cursor)
+        val live = waiting.reduce(listOf(ChatEvent.Hello("claude", 2), item("first", 1), ChatEvent.Synced(2, 1)))
+        assertEquals(ChatFeedStatus.Live, live.state.status)
+        assertEquals(listOf("first"), live.state.items.map { it.id })
+    }
+
     @Test fun `Codex can wait for its first rollout and then start streaming`() {
         val before = ChatTimeline().reduce(listOf(ChatEvent.Hello("claude", 1), item("old", 1), ChatEvent.Synced(1, 1)))
         val frame = """{"reason":"Send a message","waiting":true}"""

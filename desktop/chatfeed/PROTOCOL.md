@@ -66,7 +66,7 @@ Response: `text/event-stream` (Server-Sent Events, UTF-8). Each event has an `ev
 | `reset` | `{"generation"}` | Drop every item you have: a new session (such as `/clear`) or a resume that can't continue from `since`. Items of the new generation follow. |
 | `item` | a chat item (below) | Add it, or replace the item with the same `id`. |
 | `synced` | `{"generation","seq"}` | The backlog has been sent; later items are live. |
-| `unsupported` | `{"reason", "waiting"?}` | No matching transcript. If `waiting` is true, Codex is running but its transcript is not ready; the composer can still send the first message. The service keeps checking about every 2 s and sends `hello` when a session appears. |
+| `unsupported` | `{"reason", "waiting"?, "waitingAgent"?}` | No matching transcript. `waiting: true` (Codex) or `waitingAgent: "claude"` (local Claude) means the composer can still start the conversation. The service keeps checking about every 2 s and sends `hello` when the active transcript becomes available. |
 
 A comment line `: ping` is sent every 15 s so dead connections are noticed.
 
@@ -162,7 +162,10 @@ agent is still answering from Rex's program status, not from the feed.
 3. The session file is found per agent (open file descriptors, session-id naming, cwd and start
    time), and checked again every 2 s so `/clear`, `/new` or `/resume` switch to the new file.
    When it is ambiguous (two candidates), the service picks none and sends `unsupported` with the
-   reason rather than showing another conversation. omp prefers an open log, then an explicit
+   reason rather than showing another conversation. Claude requires process-owned session metadata
+   or a trusted Rex resume record for that process, never a recently written file in the same
+   project. `claude attach` remains unsupported: its startup argument doesn't track the view
+   currently attached to the pane. omp prefers an open log, then an explicit
    resume or a matching session header, working directory and creation time. Antigravity
    uses the pane process's open transcript or owned presence lock, never the newest conversation
    in the profile. If Codex holds multiple thread writer locks, lock ownership alone cannot

@@ -19,7 +19,7 @@ from .detail import DETAIL_KEYS, utf8_prefix
 from .images import open_log, read_image
 from .parsers import Parser
 from .pi import TreeLimit
-from .resolver import Resolver, Unsupported, WaitingForCodex, run_json
+from .resolver import Resolver, Unsupported, WaitingForClaude, WaitingForCodex, run_json
 from .usage import UsageCache, usage
 
 
@@ -120,7 +120,7 @@ class Pane:
         self.lock = Lock()
         self.checked = float("-inf")
         self.reason = None
-        self.waiting_for_codex = False
+        self.waiting_agent = None
         self.session = None
         self.generation = None
         self.identity = None
@@ -193,9 +193,9 @@ class Pane:
             self.checked = now
             try:
                 session = self.resolver.resolve(self.pane)
-            except (Unsupported, WaitingForCodex) as exc:
+            except (Unsupported, WaitingForClaude, WaitingForCodex) as exc:
                 self.reason = str(exc)
-                self.waiting_for_codex = isinstance(exc, WaitingForCodex)
+                self.waiting_agent = {WaitingForClaude: "claude", WaitingForCodex: "codex"}.get(type(exc))
                 self.session = None
                 self.parser = None
                 self.history.clear()
@@ -205,7 +205,7 @@ class Pane:
             if session != self.session:
                 carried = self.switch_session(session)
             self.reason = None
-            self.waiting_for_codex = False
+            self.waiting_agent = None
         if self.session is None:
             return
 
@@ -281,8 +281,10 @@ class Pane:
             self.refresh(time.monotonic())
             if self.session is None:
                 notice = {"reason": self.reason}
-                if self.waiting_for_codex:
+                if self.waiting_agent == "codex":
                     notice["waiting"] = True
+                elif self.waiting_agent == "claude":
+                    notice["waitingAgent"] = "claude"
                 events = [] if notice == previous_reason else [("unsupported", notice)]
                 return events, cursor, False, notice
 

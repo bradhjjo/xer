@@ -81,6 +81,8 @@ sealed interface ChatFeedStatus {
     /** The host has no chat feed address in its settings. */
     data object NotConfigured : ChatFeedStatus
     data object Connecting : ChatFeedStatus
+    /** Local Claude is running, but its active transcript is not available yet. */
+    data class WaitingForClaude(val reason: String) : ChatFeedStatus
     /** Codex is running, but has not published a transcript we can read yet. */
     data class WaitingForCodex(val reason: String) : ChatFeedStatus
     /** omp is running, but has not written the first turn of this session. */

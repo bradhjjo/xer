@@ -15,7 +15,7 @@ from zlib import compress, crc32
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from chatfeed.resolver import SessionFile, Unsupported, WaitingForCodex
+from chatfeed.resolver import SessionFile, Unsupported, WaitingForClaude, WaitingForCodex
 from chatfeed.server import MAX_EVENT_BYTES, MAX_HISTORY_BYTES, Pane, Server, authorized, listen_address, node_login, parse_since, sse
 
 
@@ -111,6 +111,20 @@ class PaneTest(unittest.TestCase):
             self.assertEqual(row["imageCount"], 1)
             self.assertEqual(self.pane.image(row["images"][0]["id"], True), ("image/png", expected))
         self.assertEqual([row["id"] for row in finished], ["one", "two"])
+
+    def test_claude_waiting_stream_syncs_its_first_message_without_reconnecting(self):
+        with patch.object(self.resolver, "resolve", side_effect=WaitingForClaude("Send a message")):
+            rows, cursor, announced, reason = self.read()
+            self.assertEqual(rows, [("unsupported", {"reason": "Send a message", "waitingAgent": "claude"})])
+            self.assertFalse(announced)
+            self.assertEqual(self.read(cursor, reason=reason)[0], [])
+        self.pane.checked = float("-inf")
+        rows, _, announced, reason = self.read(cursor, reason=reason)
+        self.assertEqual([name for name, _ in rows], ["hello", "reset", "item", "synced"])
+        self.assertEqual(rows[0][1]["agent"], "claude")
+        self.assertEqual(rows[2][1]["text"], "hello")
+        self.assertTrue(announced)
+        self.assertIsNone(reason)
 
     def test_codex_waiting_stream_becomes_live_without_reconnecting(self):
         with patch.object(self.resolver, "resolve", side_effect=WaitingForCodex("Send a message")):
