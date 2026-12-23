@@ -7,6 +7,9 @@ from .detail import DETAIL_KEYS
 from .claude import Transcript
 from .codex import Rollout
 from .pi import Session
+from .omp import OmpSession
+from .antigravity import Antigravity
+from .metadata import RecentRows
 from .images import MAX_LOG_LINE_BYTES
 
 
@@ -18,8 +21,9 @@ DETAIL_ROWS = 64
 class Parser:
     def __init__(self, agent):
         self.agent = agent
-        self.parser = {"claude": Transcript, "codex": Rollout, "pi": Session}[agent]()
-        self.items = {}
+        self.parser = {"claude": Transcript, "codex": Rollout, "pi": Session,
+                       "omp": OmpSession, "antigravity": Antigravity}[agent]()
+        self.items = RecentRows()
         self.detailed = OrderedDict()
         self.pending = bytearray()
         self.line_size = 0
@@ -37,7 +41,7 @@ class Parser:
         return updates
 
     def take_reset(self):
-        if self.agent != "pi" or not self.parser.reset:
+        if not isinstance(self.parser, Session) or not self.parser.reset:
             return False
         self.parser.reset = False
         self.reset = True
@@ -75,9 +79,13 @@ class Parser:
                 continue
             if not isinstance(record, dict):
                 continue
-            for row in self.parser.consume(record, offset):
+            rows = (self.parser.consume(record, offset, len(line)) if isinstance(self.parser, Session)
+                    else self.parser.consume(record, offset))
+            for row in rows:
                 if self.take_reset():
                     yield None
+                if not isinstance(row["text"], str):
+                    continue
                 if not isinstance(row["ts"], str):
                     row["ts"] = None
                 if not isinstance(row["turn"], str):

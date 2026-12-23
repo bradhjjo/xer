@@ -6,41 +6,17 @@ import re
 
 from .detail import detail, display_text
 from .images import image_refs
+from .metadata import (NOTICES, RecentRows, answered_questions, fields, millis, notice_text,
+                       questions_for_join, settings, structured_counts, tool_metadata)
 
 
 _COMMAND_TAG = r"command-(?:name|message|args)|local-command-[\w-]+"
 _INJECTED_TAG = r"system-reminder|claude-code-hook[\w-]*|user-prompt-submit-hook[\w-]*"
 _INTERRUPTIONS = {"[Request interrupted by user]", "[Request interrupted by user for tool use]"}
-_NOTICE_TEXT = {
-    "context_cleared": "Context cleared",
-    "context_compacted": "Compacted conversation",
-    "turn_interrupted": "Turn interrupted",
-}
-
-
-def _token_count(n):
-    """319760 -> "319.8k", as the Claude app writes token counts."""
-    if n >= 999_950:
-        return f"{n / 1_000_000:.1f}M"
-    if n >= 1000:
-        return f"{n / 1000:.1f}k"
-    return str(n)
-
-
 def _compacted_text(record):
-    """The Claude app's divider: "Compacted conversation · saved 319.8k tokens" when the log has the counts."""
-    meta = record.get("compactMetadata")
-    text = _NOTICE_TEXT["context_compacted"]
-    if not isinstance(meta, dict):
-        return text
-    before, after = meta.get("preTokens"), meta.get("postTokens")
-    if type(before) is int and type(after) is int:
-        saved = before - after
-    else:
-        saved = meta.get("cumulativeDroppedTokens")
-    if type(saved) is not int or saved <= 0:
-        return text
-    return f"{text} · saved {_token_count(saved)} tokens"
+    meta = fields(record.get("compactMetadata"))
+    return notice_text("context_compacted", meta.get("preTokens"), meta.get("postTokens"),
+                       saved=meta.get("cumulativeDroppedTokens"))
 
 
 def _wrappers(tags):
@@ -163,7 +139,8 @@ class QueuedPrompt:
 
 class Transcript:
     def __init__(self):
-        self.items = {}
+        self.items = RecentRows()
+        self.questions = {}
         self.turn = None
         self.turn_user = None
         self.thinking = {}
@@ -199,6 +176,8 @@ class Transcript:
         text = text_content(record.get("content")).strip()
         if operation == "enqueue" and text:
             self.queued.append(QueuedPrompt(text))
+            if len(self.queued) > 32:
+                self.queued.popleft()
         elif operation == "dequeue":
             self.dequeued = self.queued.popleft() if self.queued else None
             if text and self.dequeued and text != self.dequeued.text:
@@ -219,7 +198,7 @@ class Transcript:
         self.last_notice = kind
         uuid = record.get("uuid")
         item_id = uuid if isinstance(uuid, str) and uuid else f"claude-notice:{offset}"
-        item = self.item(item_id, record, "notice", text or _NOTICE_TEXT[kind])
+        item = self.item(item_id, record, "notice", text or NOTICES[kind])
         item["noticeKind"] = kind
         self.finish_turn()
         yield item
@@ -235,7 +214,7 @@ class Transcript:
             user = self.items.get(self.turn_user)
             duration = record.get("durationMs")
             self.finish_turn()
-            if user and type(duration) is int and duration >= 0:
+            if user and millis(duration) is not None:
                 yield {**user, "durationMs": duration}
             return
         if kind == "system":
@@ -272,17 +251,12 @@ class Transcript:
         if record.get("isMeta") is True:
             return
 
-        settings = {}
         model = message.get("model")
-        if isinstance(model, str) and model.startswith("claude-"):
-            settings["model"] = model
-        effort = record.get("effort")
-        if isinstance(effort, str) and effort:
-            settings["effort"] = effort
+        meta = settings(model if isinstance(model, str) and model != "<synthetic>" else None, record.get("effort"))
 
         thinking = record.get("thinkingDurationMs")
         user = self.items.get(self.turn_user)
-        if user and isinstance(record_id, str) and type(thinking) is int and thinking >= 0:
+        if user and isinstance(record_id, str) and millis(thinking) is not None and len(self.thinking) < 4096:
             self.thinking[record_id] = thinking
             yield {**user, "thinkingDurationMs": sum(self.thinking.values())}
 
@@ -295,27 +269,31 @@ class Transcript:
                 if not isinstance(tool_id, str) or not isinstance(name, str):
                     continue
                 previous = self.items.get(tool_id)
+                if previous and previous["tool"] is None:
+                    continue
                 tool = dict(previous["tool"]) if previous else {"output": None, "status": "running"}
                 value = block.get("input")
                 text = tool_input(name, value) or ""
                 description = value.get("description") if isinstance(value, dict) else None
-                if isinstance(description, str) and description.strip():
-                    tool["description"] = summary(display_text(description), 160)
-                else:
-                    tool.pop("description", None)
+                tool.pop("description", None)
+                tool.update(tool_metadata(name, description))
+                if tool["kind"] == "question" and isinstance(questions := fields(value).get("questions"), list):
+                    self.questions[tool_id] = questions_for_join(questions)
+                    if len(self.questions) > 64:
+                        self.questions.pop(next(iter(self.questions)))
                 tool.pop("inputDetail", None)
                 tool.pop("inputTruncated", None)
                 tool.update(name=name, input=summary(text, 160), **detail("input", text))
                 item = self.item(tool_id, record, "tool", tool=tool)
                 if previous:
                     item["turn"], item["ts"] = previous["turn"], previous["ts"]
-                yield {**item, **settings}
+                yield {**item, **meta}
             elif block.get("type") == "text" and isinstance(record_id, str):
                 text = block.get("text")
                 if isinstance(text, str) and text:
                     role = "notice" if record.get("isApiErrorMessage") is True else "assistant"
                     item_id = f"{record_id}:{index}" if index else record_id
-                    yield {**self.item(item_id, record, role, text), **settings}
+                    yield {**self.item(item_id, record, role, text), **meta}
 
     def mid_turn_prompt(self, record):
         # A message the user sent while Claude was working is handed to it mid-turn and logged as a
@@ -358,7 +336,17 @@ class Transcript:
             if item and item["role"] == "tool":
                 tool = {key: value for key, value in item["tool"].items()
                         if key not in ("outputDetail", "outputTruncated")}
-                yield {**item, "tool": {**tool, **result}}
+                metadata = fields(record.get("toolUseResult"))
+                questions = self.questions.pop(tool_id, None)
+                if result["status"] == "completed":
+                    if tool["kind"] == "edit":
+                        result.update(structured_counts(metadata.get("structuredPatch")))
+                    elif tool["kind"] == "question":
+                        result.update(answered_questions(metadata.get("questions", questions), metadata))
+                row = {**item, "tool": {**tool, **result}}
+                if images := image_refs("claude", record, offset, group=tool_id):
+                    row["_images"] = images
+                yield row
         if has_results:
             if interrupted:
                 yield from self.notice("turn_interrupted", record, offset)

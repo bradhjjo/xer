@@ -53,14 +53,19 @@ resolvable pane. Keep the Serve endpoint private to your tailnet. Local processe
 their own headers, so run the service on a machine where you trust other local users and
 processes. Use `--insecure-no-auth` only for local testing.
 
-The feed reads local session logs for Claude Code, Codex, and Pi. Panes with no matching file
-or multiple plausible files show an unsupported reason until the mapping becomes unambiguous.
-Sessions running on another host need the feed on that host. Pi tree changes are visible once
-the session log contains a new entry on the selected branch.
+The feed reads local session logs for Claude Code, Codex, Pi, oh-my-pi (`omp`) and Antigravity
+CLI (`agy`). Panes with no matching file or multiple plausible files show an unsupported reason
+until the mapping becomes unambiguous. Sessions on another host need the feed on that host.
+Pi and omp tree changes are visible once the log contains a new entry on the selected branch.
+For omp, an open session or explicit resume can identify an older log; working-directory
+fallback only considers sessions created since the process started. Antigravity requires an
+open transcript or a presence lock owned by the pane process, under its own `HOME` (including
+isolated profiles). Parallel tool results without IDs are joined only for a complete, ordered batch.
 
 For recent Codex versions that restrict process inspection, use a Rex version that supports
-`block call … program_resume_records`. A new pane can show an empty chat until the first message
-starts the rollout; the composer still works. If the pane uses a custom `CODEX_HOME` that the
+`block call … program_resume_records`. Builds with a per-thread writer lock can also be matched
+through that lock's PID. A new pane can show an empty chat until the first message starts the
+rollout; the composer still works. If the pane uses a custom `CODEX_HOME` that the
 feed cannot read from the process, set the same absolute `CODEX_HOME` in the feed service's
 environment. After updating an installed feed, restart `xer-chatfeed.service`.
 

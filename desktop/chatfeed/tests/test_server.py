@@ -97,6 +97,21 @@ class PaneTest(unittest.TestCase):
             projected.append(item)
         self.assertEqual(projected, expected)
 
+    def test_claude_parallel_tool_images_are_served_for_their_own_result(self):
+        one, two = png_data(2, 3), png_data(3, 4)
+        calls = [dict(type="tool_use", id=ident, name="Read", input={}) for ident in ("one", "two")]
+        results = [dict(type="tool_result", tool_use_id=ident, content=[claude_image(data)])
+                   for ident, data in zip(("one", "two"), (one, two))]
+        self.path.write_bytes(
+            jsonl(dict(type="assistant", uuid="a", message={"content": calls})) +
+            jsonl(dict(type="user", uuid="r", message={"content": results})))
+        events, _, _, _ = self.read()
+        finished = [row for name, row in events if name == "item" and row["tool"]["status"] == "completed"]
+        for row, expected in zip(finished, (one, two)):
+            self.assertEqual(row["imageCount"], 1)
+            self.assertEqual(self.pane.image(row["images"][0]["id"], True), ("image/png", expected))
+        self.assertEqual([row["id"] for row in finished], ["one", "two"])
+
     def test_codex_waiting_stream_becomes_live_without_reconnecting(self):
         with patch.object(self.resolver, "resolve", side_effect=WaitingForCodex("Send a message")):
             rows, cursor, announced, reason = self.read()

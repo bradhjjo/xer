@@ -1,4 +1,4 @@
-"""Read inline user images from known log records, never from paths or URLs."""
+"""Read inline images from known log records, never from paths or URLs."""
 
 from base64 import b64decode
 from binascii import Error as Base64Error
@@ -101,28 +101,56 @@ def data_uri(value):
     return None, None
 
 
-def sources(agent, record):
+def sources(agent, record, group):
     message = record.get("message")
     if agent == "claude" and record.get("type") == "user" and isinstance(message, dict):
-        for block in blocks(message.get("content")):
+        if group is None:
+            content = message.get("content")
+        else:
+            result = next((block for block in blocks(message.get("content"))
+                           if block.get("type") == "tool_result" and block.get("tool_use_id") == group), {})
+            content = result.get("content")
+        for block in blocks(content):
             source = block.get("source")
             if block.get("type") == "image" and isinstance(source, dict) and source.get("type") == "base64":
                 yield source.get("media_type"), source.get("data")
-    elif agent == "pi" and record.get("type") == "message" and isinstance(message, dict) and message.get("role") == "user":
+    elif (agent in ("pi", "omp") and record.get("type") == "message" and isinstance(message, dict)
+          and message.get("role") in ("user", "toolResult")):
         for block in blocks(message.get("content")):
             if block.get("type") == "image":
                 yield block.get("mimeType"), block.get("data")
-    elif agent == "codex" and record.get("type") == "event_msg" and isinstance(payload := record.get("payload"), dict):
-        if payload.get("type") == "user_message" and isinstance(images := payload.get("images"), list):
-            yield from map(data_uri, images)
-        elif payload.get("type") == "item_completed" and isinstance(item := payload.get("item"), dict) and item.get("type") == "UserMessage":
-            for block in blocks(item.get("content")):
-                if block.get("type") in ("Image", "image", "input_image"):
-                    yield data_uri(block.get("image_url", block.get("url")))
+    elif agent == "codex" and isinstance(payload := record.get("payload"), dict):
+        if record.get("type") == "event_msg":
+            if payload.get("type") == "user_message" and isinstance(images := payload.get("images"), list):
+                yield from map(data_uri, images)
+            elif payload.get("type") == "item_completed" and isinstance(item := payload.get("item"), dict):
+                result = item.get("result")
+                yield from codex_images(item.get("content") if item.get("type") == "UserMessage" else
+                                       result.get("content") if isinstance(result, dict) else item.get("content_items"))
+        elif record.get("type") == "response_item" and payload.get("type") in ("function_call_output", "custom_tool_call_output"):
+            output = payload.get("output")
+            yield from codex_images(output.get("content") if isinstance(output, dict) else output)
+    elif agent == "antigravity" and record.get("type") == "GENERIC":
+        yield from codex_images(record.get("content"))
+        result = record.get("result")
+        if isinstance(result, dict):
+            yield from codex_images(result.get("content"))
 
 
-def candidates(agent, record):
-    return islice(((mime, data) for mime, data in sources(agent, record)
+def codex_images(content):
+    for block in blocks(content):
+        if block.get("type") in ("Image", "image", "input_image", "output_image", "InputImage"):
+            url = block.get("image_url", block.get("url"))
+            if isinstance(url, dict):
+                url = url.get("url")
+            if isinstance(url, str):
+                yield data_uri(url)
+            else:
+                yield block.get("mimeType", block.get("media_type")), block.get("data")
+
+
+def candidates(agent, record, group):
+    return islice(((mime, data) for mime, data in sources(agent, record, group)
                    if isinstance(mime, str) and mime in FORMATS and isinstance(data, str)
                    and 0 < len(data) <= MAX_ENCODED_BYTES and len(data) % 4 == 0 and data.isascii()), MAX_IMAGES)
 
@@ -134,11 +162,12 @@ class ImageRef:
     digest: bytes
     mime: str
     size: tuple
+    group: str = None
 
 
-def image_refs(agent, record, offset):
+def image_refs(agent, record, offset, *, group=None):
     refs = []
-    for index, (mime, data) in enumerate(candidates(agent, record)):
+    for index, (mime, data) in enumerate(candidates(agent, record, group)):
         try:
             prefix = b64decode(data[:16 * 1024], validate=True)
         except Base64Error:
@@ -149,7 +178,7 @@ def image_refs(agent, record, offset):
         size = image_size(prefix, mime)
         if size and not safe_size(size):
             continue
-        refs.append(ImageRef(offset, index, sha256(data.encode("ascii")).digest(), mime, size))
+        refs.append(ImageRef(offset, index, sha256(data.encode("ascii")).digest(), mime, size, group))
     return tuple(refs)
 
 
@@ -172,7 +201,7 @@ def read_image(path, identity, agent, ref, original):
         record = json.loads(line)
         if not isinstance(record, dict):
             return None
-        found = next(islice(candidates(agent, record), ref.index, None), None)
+        found = next(islice(candidates(agent, record, ref.group), ref.index, None), None)
         if found is None or found[0] != ref.mime:
             return None
         encoded = found[1].encode("ascii")
