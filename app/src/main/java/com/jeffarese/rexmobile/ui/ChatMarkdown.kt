@@ -86,9 +86,7 @@ internal object ChatLook {
     fun glassScrimAlpha(palette: Palette, blurred: Boolean): Float {
         val minimum = if (blurred) 0.36f else 0.72f
         val darkInk = palette.textDim.luminance() < palette.bg.luminance()
-        // Blurred terminal text spreads its ink over the gaps around it. Sharp text keeps all of it.
-        val ink = if (darkInk) Color.Black else Color.White
-        val worst = if (blurred) ink.copy(alpha = BLURRED_INK).compositeOver(palette.bg) else ink
+        val worst = glassWorstInk(palette, blurred)
         var lower = minimum
         var upper = 1f
         fun readable(alpha: Float): Boolean {
@@ -104,6 +102,19 @@ internal object ChatLook {
         }
         return upper
     }
+
+    private fun glassWorstInk(palette: Palette, blurred: Boolean): Color {
+        // Blurred terminal text spreads its ink over the gaps around it. Sharp text keeps all of it.
+        val ink = if (palette.textDim.luminance() < palette.bg.luminance()) Color.Black else Color.White
+        return if (blurred) ink.copy(alpha = BLURRED_INK).compositeOver(palette.bg) else ink
+    }
+
+    fun glassContrastSurface(palette: Palette, blurred: Boolean): Color =
+        palette.bg.copy(alpha = glassScrimAlpha(palette, blurred)).compositeOver(glassWorstInk(palette, blurred))
+
+    // Shade toward neutral black only as much as these light surfaces require.
+    private fun lightInk(color: Color, surfaces: List<Color>, ratio: Float): Color =
+        if (Rex.palette.dark) color else Palette.legible(color, Color.Black, surfaces, ratio)
 
     private val defaultDark get() = Rex.palette === Palette.Default
     val outside get() = if (defaultDark) Color(0xFF0A0A0A) else lerp(Rex.bg, Color.Black, if (Rex.palette.dark) 0.15f else 0.06f)
@@ -152,7 +163,25 @@ internal object ChatLook {
     val disabledText get() = if (Rex.palette.dark) Color(0xFFACACAC) else Color(0xFF626262)
     val error get() = Rex.error
     val activityLink get() = if (defaultDark) Color(0xFF74AEFE) else Rex.unseen
+    val pickerSelectionText get() = lightInk(activityLink, listOf(sheetCard), Palette.READABLE)
+    val pickerSelectionMark get() = lightInk(activityLink, listOf(sheetCard), 3f)
+    fun acceptEditsGlyph(on: Color) = lightInk(Color(0xFFB89AE8), listOf(on), 3f)
+    fun planGlyph(on: Color) = lightInk(Color(0xFF89BEA8), listOf(on), 3f)
+    fun autoGlyph(on: Color) = lightInk(working, listOf(on), 3f)
+
     val working get() = if (defaultDark) Color(0xFFD97757) else Rex.working
+    fun workingDots(glass: Boolean) = workingOnTranscript(glass, 3f)
+    fun workingLabel(glass: Boolean) = workingOnTranscript(glass, Palette.READABLE)
+    val sheetWorkingDot get() = lightInk(working, listOf(sheet), 3f)
+
+    private fun workingOnTranscript(glass: Boolean, ratio: Float): Color {
+        val palette = Rex.palette
+        if (palette.dark) return working
+        val surfaces = if (glass) listOf(
+            glassContrastSurface(palette, blurred = true), glassContrastSurface(palette, blurred = false),
+        ) else listOf(panel)
+        return lightInk(working, surfaces, ratio)
+    }
     val turnDone get() = muted
 
     /** The chat font from Settings, or null for the phone's own; the chat's text styles and [ChatFontScope] use it. */

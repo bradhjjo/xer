@@ -336,7 +336,7 @@ internal fun ChatView(
                             status == ChatFeedStatus.Connecting -> ChatExplanation("Connecting to chat…")
                             working -> Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.TopStart) {
                                 ChatWorking(spin, backgroundTask = backgroundTask, onTerminal = onTerminal,
-                                    animated = !readOnly, workingPaint = paint)
+                                    animated = !readOnly, workingPaint = paint, glass = glassTranscript)
                             }
                             backgroundTask != null -> BackgroundTaskLabel(backgroundTask, onTerminal, Modifier.padding(16.dp), readOnly)
                         }
@@ -393,20 +393,20 @@ internal fun claudeThinkingLabel(status: String?): String? {
 private fun ChatWorking(
     spin: ClaudeSpin?, modifier: Modifier = Modifier, backgroundTask: String? = null,
     onTerminal: () -> Unit = {}, animated: Boolean = true, workingPaint: ChatWorkingPaint? = null,
-    thinkingTools: List<ChatItem> = emptyList(), images: ChatImageSource? = null,
+    thinkingTools: List<ChatItem> = emptyList(), images: ChatImageSource? = null, glass: Boolean,
 ) {
     val thinking = spin?.thinking != null
     val dots = workingPaint?.dots ?: remember(thinking) { mutableStateOf(spinnerDots(thinking, 0)) }
     var sheet by rememberSaveable { mutableStateOf(false) }
     Row(modifier.heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
-        ChatSpinner(dots)
+        ChatSpinner(dots, glass)
         val label = Modifier
             .then(if (backgroundTask != null || thinking) Modifier.weight(1f, fill = false) else Modifier)
             .then(if (thinking && animated) {
                 Modifier.clickable(role = Role.Button, onClickLabel = "Show tool activity") { sheet = true }
             } else Modifier)
         if (thinking) ThinkingLabel(label, animated)
-        else Text(workingPaint?.verb ?: "Working…", label, style = ChatLook.toolLine.copy(color = ChatLook.working),
+        else Text(workingPaint?.verb ?: "Working…", label, style = ChatLook.toolLine.copy(color = ChatLook.workingLabel(glass)),
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (thinking) ToolChevron()
         if (backgroundTask != null) {
@@ -439,12 +439,13 @@ private fun ThinkingLabel(modifier: Modifier, animated: Boolean) {
 }
 
 @Composable
-internal fun ChatSpinner(dots: State<List<SpinnerDot>>) {
+internal fun ChatSpinner(dots: State<List<SpinnerDot>>, glass: Boolean) {
+    val color = remember(Rex.palette, glass) { ChatLook.workingDots(glass) }
     Canvas(Modifier.size(width = 28.dp, height = 22.dp)) {
         val center = Offset(SPINNER_X.toPx(), size.height / 2)
         val unit = SPINNER_UNIT.toPx()
         for (dot in dots.value) {
-            if (dot.r > 0.02f) drawCircle(ChatLook.working, radius = dot.r * unit, center = center + Offset(dot.x * unit, dot.y * unit))
+            if (dot.r > 0.02f) drawCircle(color, radius = dot.r * unit, center = center + Offset(dot.x * unit, dot.y * unit))
         }
     }
 }
@@ -710,7 +711,7 @@ private fun ChatTranscript(
                 ) else Modifier).chatRowEntrance(openingElapsed, 0)
                 when {
                     working && runningRow == null -> ChatWorking(spin, footer, backgroundTask, onTerminal,
-                        animated = !readOnly, workingPaint = workingPaint, thinkingTools = thinkingTools, images = images)
+                        animated = !readOnly, workingPaint = workingPaint, thinkingTools = thinkingTools, images = images, glass = glass)
                     backgroundTask != null -> BackgroundTaskLabel(backgroundTask, onTerminal, footer, readOnly)
                     footerDone != null -> ChatDone(footerDone, footer)
                 }
@@ -731,7 +732,7 @@ private fun ChatTranscript(
                     first.role == "tool" && first.tool != null -> ChatToolRow(
                         row, modifier, working && position == rows.lastIndex,
                         working && position == rows.lastIndex && runningRow == null && spin?.thinking != null,
-                        workingPaint?.dots?.takeIf { first.id == runningRow }, readOnly, images,
+                        workingPaint?.dots?.takeIf { first.id == runningRow }, readOnly, images, glass,
                     ) { openImage = it }
                     else -> Column(modifier) {
                         timeDividers[first.id]?.let { ChatTimeDivider(it) }

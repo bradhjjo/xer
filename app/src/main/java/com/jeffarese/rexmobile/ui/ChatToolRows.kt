@@ -54,7 +54,7 @@ import com.jeffarese.rexmobile.chat.ChatTool
 @Composable
 internal fun ChatToolRow(
     items: List<ChatItem>, modifier: Modifier, working: Boolean, thinking: Boolean,
-    dots: State<List<SpinnerDot>>?, readOnly: Boolean, images: ChatImageSource?, onImage: (ChatImage) -> Unit,
+    dots: State<List<SpinnerDot>>?, readOnly: Boolean, images: ChatImageSource?, glass: Boolean, onImage: (ChatImage) -> Unit,
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
     val tools = remember(items) { items.mapNotNull { it.tool } }
@@ -72,7 +72,7 @@ internal fun ChatToolRow(
                 }),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (dots != null) ChatSpinner(dots)
+            if (dots != null) ChatSpinner(dots, glass)
             else if (kind != null) Box(Modifier.width(28.dp)) {
                 Icon(kind.icon, null, Modifier.size(16.dp), tint = ChatLook.icon)
             }
