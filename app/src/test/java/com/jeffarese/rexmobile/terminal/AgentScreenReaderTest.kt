@@ -5,6 +5,7 @@ import com.jeffarese.rexmobile.terminal.view.TestSession
 import com.jeffarese.rexmobile.ui.agentModelLabel
 import com.jeffarese.rexmobile.ui.chatApproval
 import com.jeffarese.rexmobile.ui.chatPasteSteps
+import com.jeffarese.rexmobile.ui.codexFooterModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -61,6 +62,11 @@ class AgentScreenReaderTest {
         assertEquals("/new", capture("codex", "slash_new").agentInput)
         assertNull(capture("codex", "slash_mismatch").agentInput)
         assertEquals("/plan", capture("omp", "slash_plan", columns = 80).agentInput)
+    }
+
+    @Test fun codexReadsModelAndEffortOnTheFirstOfTwoFooterLines() {
+        val footer = checkNotNull(capture("codex", "model_footer").agentFooter)
+        assertEquals("gpt-6.2-sol" to "medium", codexFooterModel(footer))
     }
 
     @Test fun agyDenialUsesTheFourthOptionInBothVerifiedLayouts() {

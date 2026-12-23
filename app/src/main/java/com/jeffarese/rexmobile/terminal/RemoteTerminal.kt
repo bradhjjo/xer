@@ -854,17 +854,33 @@ class RemoteTerminal(
         scheduleScreenRead()
     }
 
+    private var handlingCodexPermissions = false
+
+    /** The picker owns this menu until it finishes, while input guards still see the raw prompt. */
+    internal suspend fun withCodexPermissions(block: suspend () -> Boolean): Boolean {
+        if (handlingCodexPermissions) return false
+        handlingCodexPermissions = true
+        return try { block() } finally {
+            handlingCodexPermissions = false
+            if (refreshPromptInfo() == null) scheduleScreenRead()
+        }
+    }
+
     /**
      * Claude Code hides its spinner while a reply streams in, but reports "working" to Rex for the
      * whole turn, so either one makes the program interruptible.
      */
-    private fun publishScreenInfo(read: ScreenInfo, live: Boolean = false) {
+    private fun publishScreenInfo(read: ScreenInfo, live: Boolean = false): ScreenInfo {
         if (read.survey != null && read.survey != lastRead.survey) surveySince = SystemClock.uptimeMillis()
         lastRead = read
         // A question too tall for the screen has its top filled in from what Claude told Rex it asks.
         val info = read.prompt?.withAsked(asked)?.let { if (it == read.prompt) read else read.copy(prompt = it) } ?: read
-        _screenInfo.value = if (programWorking && !info.interruptible) info.copy(interruptible = true) else info
-        if (live) onLivePromptRead?.invoke(info.prompt)
+        val current = if (programWorking && !info.interruptible) info.copy(interruptible = true) else info
+        _screenInfo.value = if (handlingCodexPermissions && current.prompt?.agentMenu == ScreenPrompt.AgentMenu.CODEX_PERMISSIONS) {
+            current.copy(prompt = null)
+        } else current
+        if (live) onLivePromptRead?.invoke(current.prompt)
+        return current
     }
 
     private fun promptStreamLive() = !closed && !paused && streamLive && streamState.value == StreamState.LIVE && phase == Phase.LIVE
@@ -885,8 +901,7 @@ class RemoteTerminal(
         if (promptOutputPending() || !promptStreamLive()) return null
         main.removeCallbacks(readScreenInfo)
         readBy = 0L
-        publishScreenInfo(read, live = true)
-        return _screenInfo.value
+        return publishScreenInfo(read, live = true)
     }
 
     /** Read the screen 120 ms after output settles, and at least every 400 ms while it keeps coming. */
