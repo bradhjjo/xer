@@ -316,7 +316,7 @@ class Resolver:
         if not self.proc.local_namespaces(process.pid) or not process.env_readable:
             raise Unsupported("Claude process is not available in the feed's local environment")
         args = process.argv[1:]
-        if any(arg.partition("=")[0] in {"--remote", "--cloud", "--teleport"} for arg in args):
+        if any(arg.partition("=")[0] in {"--remote", "--cloud"} for arg in args):
             raise Unsupported("Remote Claude has no local transcript")
         if args and args[0] == "attach":
             # The attach client is not the background agent, and can leave or switch

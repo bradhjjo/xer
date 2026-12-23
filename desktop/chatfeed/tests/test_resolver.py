@@ -151,6 +151,16 @@ class ResolverTest(unittest.TestCase):
                 self.assertEqual(self.resolver.resolve(self.pane), SessionFile("claude", "cleared", cleared))
                 cleared.unlink()
 
+    def test_claude_teleport_uses_only_its_proven_local_session(self):
+        agent = self.launch("claude", "--teleport", "remote-source")
+        self.claude_file("remote-source")
+        local = self.claude_file("local-session")
+        self.claude_presence(agent, "local-session", procStart="0")
+        with self.assertRaises(WaitingForClaude):
+            self.resolver.resolve(self.pane)
+        self.claude_presence(agent, "local-session")
+        self.assertEqual(self.resolver.resolve(self.pane), SessionFile("claude", "local-session", local))
+
     def test_claude_rex_record_is_used_only_for_its_owner_and_never_overrides_current_presence(self):
         agent = self.launch("claude", "--continue")
         path = self.claude_file("resumed")
@@ -170,9 +180,10 @@ class ResolverTest(unittest.TestCase):
 
     def test_claude_attach_remote_and_container_are_not_idle_interactive_panes(self):
         self.claude_file("background")
-        for args in (("attach", "background"), ("--cloud=background",), ("--teleport", "background")):
+        for args in (("attach", "background"), ("--cloud=background",), ("--remote", "background")):
             with self.subTest(args=args):
-                self.launch("claude", *args)
+                agent = self.launch("claude", *args)
+                self.claude_presence(agent, "background")
                 with self.assertRaises(Unsupported):
                     self.resolver.resolve(self.pane)
         agent = self.launch("claude")
