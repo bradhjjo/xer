@@ -28,3 +28,12 @@ internal fun unseenChatMessages(messages: List<QueuedChatMessage>, feed: ChatFee
     }
     return if (consumed.isEmpty()) unseen else unseen.map { it.copy(knownUserIds = it.knownUserIds + consumed) }
 }
+
+internal fun visibleQueuedMessages(
+    messages: List<QueuedChatMessage>, feed: ChatFeedState, draft: String, terminalDraft: String,
+): List<QueuedChatMessage> {
+    val drafts = listOf(draft.trim(), terminalDraft.trim()).filter(String::isNotEmpty)
+    return unseenChatMessages(messages, feed).filterNot { it.text in drafts }
+}
+
+internal const val CHAT_QUEUE_SETTLE_MS = 1_500L

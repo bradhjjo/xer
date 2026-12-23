@@ -63,7 +63,7 @@ internal fun terminalBarHeight(): Dp = with(LocalDensity.current) {
     val titleLine = (BarTitleSize.toDp() * 1.4f).roundToPx().toDp()
     val sessionLine = (BarSessionSize.toDp() * 1.4f).roundToPx().toDp()
     val labels = if (inlineBarLabels()) titleLine else titleLine + maxOf(sessionLine, OverviewChevronSize)
-    maxOf(TERMINAL_BAR_HEIGHT, labels + BarVerticalPadding * 2)
+    maxOf(if (LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE) TERMINAL_BAR_HEIGHT else TERMINAL_BAR_HEIGHT + 10.dp, labels + BarVerticalPadding * 2)
 }
 
 /**
@@ -176,7 +176,8 @@ internal fun TerminalTopBar(
                 if (chat && workingColor != null) ChatLook.working else workingColor,
                 shape = headerCellShape(first = gauge == null, last = false), segmented = true)
             Box {
-                IconButton(onClick = onMore, enabled = moreEnabled, modifier = Modifier.size(48.dp)) {
+                Box(Modifier.size(48.dp).roundClickable("More", moreEnabled, onMore),
+                    contentAlignment = Alignment.Center) {
                     Box(Modifier.size(46.dp, 44.dp).background(ChatLook.headerCell,
                         headerCellShape(first = gauge == null && chatToggle == null, last = true)),
                         contentAlignment = Alignment.Center) {

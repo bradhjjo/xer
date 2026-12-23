@@ -295,11 +295,11 @@ class TabOverviewTest {
         }
         val liveBounds = bounds("chat-surface")
         val liveComposer = composerBounds("chat-surface")
-        assertEquals(24.dp + TERMINAL_BAR_HEIGHT, liveBounds.top)
+        assertEquals(24.dp + 66.dp, liveBounds.top)
         assertEquals(bounds("terminal-top-bar").bottom, liveBounds.top)
         assertTrue(liveComposer.bottom <= liveBounds.bottom - 48.dp)
         rule.runOnIdle {
-            assertEquals(statusTop + with(rule.density) { TERMINAL_BAR_HEIGHT.roundToPx() }, pane.preview.bounds?.top?.toInt())
+            assertEquals(statusTop + with(rule.density) { 66.dp.roundToPx() }, pane.preview.bounds?.top?.toInt())
             assertEquals(overviewView.height, pane.preview.bounds?.bottom?.toInt())
             assertEquals(navBottom + with(rule.density) { 16.dp.roundToPx() },
                 checkNotNull(pane.preview.composerHeight) - checkNotNull(pane.preview.composerContentHeight))

@@ -22,7 +22,6 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.material3.Icon
@@ -110,7 +109,7 @@ internal fun ChatToolRow(
 @Composable
 internal fun ToolChevron() {
     Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null,
-        Modifier.padding(start = 3.dp).size(15.dp), tint = ChatLook.icon)
+        Modifier.padding(start = 3.dp).size(13.dp), tint = ChatLook.icon)
 }
 
 internal fun toolRowLabel(tools: List<ChatTool>, @Suppress("UNUSED_PARAMETER") working: Boolean = false): String? {
@@ -149,13 +148,22 @@ internal val CommandGlyph = ImageVector.Builder("Command", 24.dp, 24.dp, 24f, 24
     )
 }.build()
 
+private val OpenBookGlyph = ImageVector.Builder("Open book", 24.dp, 24.dp, 24f, 24f).apply {
+    addPath(
+        pathData = PathParser().parsePathString(
+            "M12 6c-3-2-6-2-9-1v14c3-1 6-1 9 1 3-2 6-2 9-1V5c-3-1-6-1-9 1v14M6 9c1-.2 2 0 3 .5m-3 3c1-.2 2 0 3 .5m6-3.5c1-.5 2-.7 3-.5m-3 4c1-.5 2-.7 3-.5",
+        ).toNodes(),
+        stroke = SolidColor(androidx.compose.ui.graphics.Color.White), strokeLineWidth = 1.5f,
+    )
+}.build()
+
 internal enum class ToolKind(
     private val singular: String,
     private val plural: String,
     val running: String,
     val icon: ImageVector,
 ) {
-    READ("read a file", "read %d files", "Reading a file", Icons.AutoMirrored.Outlined.MenuBook),
+    READ("read a file", "read %d files", "Reading a file", OpenBookGlyph),
     SEARCH("ran a search", "ran %d searches", "Searching", Icons.Outlined.Search),
     EDIT("edited a file", "edited %d files", "Editing a file", Icons.Outlined.Edit),
     COMMAND("ran a command", "ran %d commands", "Running a command", CommandGlyph),

@@ -2,6 +2,7 @@ package com.jeffarese.rexmobile.ui
 
 import android.os.SystemClock
 import com.jeffarese.rexmobile.chat.ChatFeedState
+import com.jeffarese.rexmobile.chat.ChatFeedStatus
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -65,8 +66,9 @@ internal class PaneChatState(val store: PaneChatStore? = null) {
             .takeLast(20)
     }
 
-    fun reconcileQueue(feed: ChatFeedState) {
-        queuedMessages = unseenChatMessages(queuedMessages, feed)
+    fun reconcileQueue(feed: ChatFeedState, settled: Boolean = false) {
+        queuedMessages = if (settled && feed.synced && feed.status == ChatFeedStatus.Live)
+            emptyList() else unseenChatMessages(queuedMessages, feed)
     }
 
     // Terminal and chat have separate drafts but share Claude's last visible settings.

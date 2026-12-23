@@ -104,14 +104,14 @@ internal class InlineChatDictation(private val pane: PaneChatState) {
                 }
                 override fun onError(error: Int) {
                     if (this@InlineChatDictation.recognizer !== recognizer) return
-                    if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ||
-                        error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE) {
+                    if (partial.isBlank() && sendAfter == null && (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ||
+                        error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE)) {
                         discard()
                         fallback()
                     } else complete(partial)
                 }
                 override fun onResults(results: Bundle?) {
-                    if (this@InlineChatDictation.recognizer === recognizer) complete(results.heard() ?: partial)
+                    if (this@InlineChatDictation.recognizer === recognizer) complete(partial, finalResult = results.heard())
                 }
                 override fun onPartialResults(partialResults: Bundle?) {
                     if (this@InlineChatDictation.recognizer === recognizer) partial = partialResults.heard() ?: partial
@@ -141,11 +141,11 @@ internal class InlineChatDictation(private val pane: PaneChatState) {
         if (recording && finishing) complete(partial)
     }
 
-    private fun complete(heard: String) {
+    private fun complete(partialText: String, finalResult: String? = null) {
         val send = sendAfter
         discard()
-        accept(heard)
-        if (heard.isNotBlank()) send?.invoke()
+        accept(finalResult ?: partialText)
+        if (!finalResult.isNullOrBlank()) send?.invoke()
     }
 
     fun accept(heard: String?) {
@@ -251,7 +251,7 @@ internal fun DictationMeter(level: Float) {
             val half = (0.75.dp.toPx() + (6.dp.toPx() * level * envelope * (if (index % 2 == 0) 1f else 0.55f)))
             val x = size.width * (index + 0.5f) / 15f
             drawLine(color, Offset(x, center.y - half), Offset(x, center.y + half),
-                strokeWidth = 1.5.dp.toPx(), cap = StrokeCap.Round)
+                strokeWidth = (1.5f + level * envelope).dp.toPx(), cap = StrokeCap.Round)
         }
     }
 }

@@ -284,7 +284,7 @@ class ChatApprovalCardTest {
         val fallback = unreadableChatApproval(p)
         rule.setContent { RexTheme {
             ChatApprovalCard(null, fallback.copy(actions = fallback.actions + ChatApproval.Action(ONCE, p.options.first())),
-                onChoose = { chosen.add(it) }, onReviewInTerminal = { reviews++ }, onCollapse = {})
+                onChoose = { chosen.add(it) }, onReviewInTerminal = { reviews++ })
         } }
         rule.onNodeWithText(ONCE).assertDoesNotExist()
         rule.onNodeWithText("Review in Terminal").performClick()
@@ -335,19 +335,16 @@ class ChatApprovalCardTest {
     }
 
     @Test
-    fun collapsedCardShieldsTheEntireBottomBandFromTerminalTouches() {
+    fun approvalHasNoCollapseControlAndShieldsTerminalTouches() {
         show()
-        rule.onNodeWithContentDescription("Hide the answers").performClick()
-        rule.mainClock.advanceTimeBy(650)
-        val chip = rule.onNodeWithContentDescription("Show the answers").getUnclippedBoundsInRoot()
-        val y = with(rule.density) { ((chip.top + chip.bottom) / 2).toPx() }
+        rule.onNodeWithContentDescription("Hide the answers").assertDoesNotExist()
+        val button = rule.onNodeWithText(DENY).getUnclippedBoundsInRoot()
+        val y = with(rule.density) { ((button.top + button.bottom) / 2).toPx() }
         rule.onRoot().performTouchInput {
             click(Offset(2f, y))
             click(Offset(width - 2f, y))
         }
         assertEquals(0, terminalTaps)
-        rule.onNodeWithText(DENY).assertDoesNotExist()
-        rule.onNodeWithText("Do you want to proceed?").performClick()
         rule.onNodeWithText(DENY).assertIsDisplayed()
     }
 }

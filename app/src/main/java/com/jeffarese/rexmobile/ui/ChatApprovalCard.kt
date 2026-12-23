@@ -13,12 +13,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
@@ -100,7 +98,11 @@ internal fun chatApproval(prompt: ScreenPrompt, runningToolName: String?): ChatA
         when (option) {
             once -> ChatApproval.Action("Allow once", option, primary = true)
             deny -> ChatApproval.Action("Deny", option)
-            else -> ChatApproval.Action(option.label, option)
+            else -> ChatApproval.Action(
+                if (option.meaning() in setOf("yes, allow for this session", "allow for this session", "always allow for this session"))
+                    "Always allow for this session" else option.label,
+                option,
+            )
         }
     }, additionalContext, question = question.takeUnless { it.equals("Do you want to proceed?", ignoreCase = true) })
 }
@@ -133,7 +135,6 @@ internal fun ChatApprovalCard(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     onReviewInTerminal: () -> Unit,
-    onCollapse: () -> Unit,
     readOnly: Boolean = false,
     workingDirectory: String? = null,
 ) {
@@ -169,9 +170,6 @@ internal fun ChatApprovalCard(
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            if (readOnly) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                Icon(Icons.Outlined.ExpandMore, null, tint = ChatLook.muted)
-            } else IconButton(onClick = onCollapse) { Icon(Icons.Outlined.ExpandMore, "Hide the answers", tint = ChatLook.muted) }
         }
         val subject = listOfNotNull(card.subject, card.additionalContext).joinToString("\n")
         if (!reviewOnly) {
@@ -221,7 +219,7 @@ private fun ApprovalButton(
     label: String, primary: Boolean, modifier: Modifier, enabled: Boolean, readOnly: Boolean,
     detail: String? = null, onTextLayout: (TextLayoutResult) -> Unit = {}, onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(14.dp)
+    val shape = CircleShape
     val color = if (!enabled) ChatLook.disabledText else if (primary) ChatLook.actionInk else ChatLook.text
     Column(
         modifier.heightIn(min = 48.dp).clip(shape)

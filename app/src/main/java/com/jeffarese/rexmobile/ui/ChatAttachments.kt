@@ -2,6 +2,7 @@ package com.jeffarese.rexmobile.ui
 
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.HorizontalDivider
 import android.content.ContentResolver
 import android.net.Uri
@@ -299,9 +300,9 @@ internal fun rememberChatAttachmentDraft(pane: PaneChatState): ChatAttachmentDra
 internal fun AttachmentMenu(
     pane: PaneChatState, draft: ChatAttachmentDraft, active: Boolean,
     connector: (() -> Unit)? = null, connectorEnabled: Boolean = false,
-    permission: (() -> Unit)? = null, permissionLabel: String? = null, button: @Composable () -> Unit,
+    permission: (() -> Unit)? = null, permissionLabel: String? = null, permissionWarning: Boolean = false, button: @Composable () -> Unit,
 ) = key(pane, pane.shown, active) {
-    if (active) ActiveAttachmentMenu(pane, draft, connector, connectorEnabled, permission, permissionLabel, button) else button()
+    if (active) ActiveAttachmentMenu(pane, draft, connector, connectorEnabled, permission, permissionLabel, permissionWarning, button) else button()
 }
 
 private class AttachmentPickerRequest {
@@ -312,7 +313,7 @@ private class AttachmentPickerRequest {
 @Composable
 private fun ActiveAttachmentMenu(
     pane: PaneChatState, draft: ChatAttachmentDraft, connector: (() -> Unit)?, connectorEnabled: Boolean,
-    permission: (() -> Unit)?, permissionLabel: String?, button: @Composable () -> Unit,
+    permission: (() -> Unit)?, permissionLabel: String?, permissionWarning: Boolean, button: @Composable () -> Unit,
 ) {
     val shown = pane.shown
     val request = remember { AttachmentPickerRequest() }
@@ -409,6 +410,7 @@ private fun ActiveAttachmentMenu(
             connectorEnabled = connectorEnabled,
             permission = permission?.let { { draft.menu = false; it() } },
             permissionLabel = permissionLabel,
+            permissionWarning = permissionWarning,
             onDismiss = { draft.menu = false },
             onManage = { draft.menu = false; keyboard?.hide(); managing = true },
             onCamera = {
@@ -455,7 +457,7 @@ private fun ActiveAttachmentMenu(
 @Composable
 private fun AttachmentPopup(
     count: Int, connector: (() -> Unit)?, connectorEnabled: Boolean,
-    permission: (() -> Unit)?, permissionLabel: String?, onDismiss: () -> Unit, onManage: () -> Unit,
+    permission: (() -> Unit)?, permissionLabel: String?, permissionWarning: Boolean, onDismiss: () -> Unit, onManage: () -> Unit,
     onCamera: () -> Unit, onPhotos: () -> Unit, onFiles: () -> Unit,
 ) {
     val density = LocalDensity.current
@@ -510,7 +512,7 @@ private fun AttachmentPopup(
             if (count > 0) DropdownMenuItem(
                 text = { Text("Manage attachments ($count)", color = ChatLook.text) }, onClick = onManage,
             )
-            Text("${MAX_CHAT_ATTACHMENTS - count} of $MAX_CHAT_ATTACHMENTS slots left · 25 MB each",
+            if (count >= MAX_CHAT_ATTACHMENTS) Text("Attachment limit reached ($MAX_CHAT_ATTACHMENTS)",
                 Modifier.padding(horizontal = 12.dp, vertical = 6.dp), color = ChatLook.muted)
             val canAdd = count < MAX_CHAT_ATTACHMENTS
             AttachmentMenuItem("Camera", Icons.Outlined.PhotoCamera, canAdd, onCamera)
@@ -526,7 +528,10 @@ private fun AttachmentPopup(
                             permissionLabel?.let { Text(it, color = ChatLook.muted, fontSize = 12.sp) }
                         }
                     },
-                    leadingIcon = { Icon(Icons.Outlined.Shield, null, tint = ChatLook.text) },
+                    leadingIcon = {
+                        Icon(if (permissionWarning) Icons.Outlined.WarningAmber else Icons.Outlined.Shield, null,
+                            Modifier.size(20.dp), tint = if (permissionWarning) ChatLook.warning else ChatLook.text)
+                    },
                     onClick = permission,
                 )
             }

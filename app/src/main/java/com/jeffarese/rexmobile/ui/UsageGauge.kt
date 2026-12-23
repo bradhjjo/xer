@@ -121,7 +121,7 @@ internal fun rememberAgentGauge(model: AppModel, hostId: String?, program: Strin
 /** A round button with the week ring outside, the five hours inside, and used percent in the middle. */
 @Composable
 internal fun UsageGaugeButton(gauge: AgentGauge, onClick: () -> Unit, size: Dp = 40.dp, background: Color = Rex.surfaceHigh, shape: Shape = CircleShape, segmented: Boolean = false) {
-    IconButton(onClick = onClick, modifier = Modifier.size(if (segmented) 48.dp else size + 8.dp)) {
+    val label: @Composable () -> Unit = {
         Box(
             Modifier.size(size, if (segmented) 44.dp else size).background(background, shape).semantics { contentDescription = gauge.description },
             contentAlignment = Alignment.Center,
@@ -136,6 +136,9 @@ internal fun UsageGaugeButton(gauge: AgentGauge, onClick: () -> Unit, size: Dp =
             )
         }
     }
+    if (segmented) Box(Modifier.size(48.dp).roundClickable(gauge.description, onClick = onClick),
+        contentAlignment = Alignment.Center) { label() }
+    else IconButton(onClick = onClick, modifier = Modifier.size(size + 8.dp)) { label() }
 }
 
 @Composable

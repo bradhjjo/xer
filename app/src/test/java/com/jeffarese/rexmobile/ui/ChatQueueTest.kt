@@ -26,6 +26,35 @@ class ChatQueueTest {
     }
 
     @Test
+    fun restoredDraftHidesTheQueuedCopyImmediately() {
+        val feed = ChatFeedState(generation = 7)
+        val queue = listOf(QueuedChatMessage(1, 7, emptySet(), "Retry", false))
+        assertEquals(queue, visibleQueuedMessages(queue, feed, "", ""))
+        assertEquals(emptyList<QueuedChatMessage>(), visibleQueuedMessages(queue, feed, "Retry", ""))
+        assertEquals(emptyList<QueuedChatMessage>(), visibleQueuedMessages(queue, feed, "", " Retry "))
+    }
+
+    @Test
+    fun aSettledLiveFeedDropsAnUnmatchedSubmission() {
+        val pane = PaneChatState()
+        val feed = ChatFeedState(status = com.jeffarese.rexmobile.chat.ChatFeedStatus.Live, generation = 7)
+        pane.queueChatMessage(feed, "Original wording", false)
+        val rewritten = feed.copy(items = listOf(ChatItem("new", role = "user", text = "Rewritten text")))
+        pane.reconcileQueue(rewritten.copy(status = com.jeffarese.rexmobile.chat.ChatFeedStatus.Connecting), settled = true)
+        pane.reconcileQueue(rewritten)
+        assertEquals(1, pane.queuedMessages.size)
+        pane.reconcileQueue(rewritten, settled = true)
+        assertEquals(0, pane.queuedMessages.size)
+    }
+
+    @Test
+    fun manualModeRequiresPositiveEvidence() {
+        val screen = com.jeffarese.rexmobile.terminal.ScreenInfo(claudeInput = "")
+        assertEquals(null, claudeModeOption(screen))
+        assertEquals("manual", claudeModeOption(screen.copy(claudeMode = "manual"))?.id)
+    }
+
+    @Test
     fun timeDividerRequiresAtLeastAnHourSinceThePreviousMessage() {
         val items = listOf(
             ChatItem("a", role = "user", ts = "2026-12-22T00:00:00Z"),

@@ -182,7 +182,7 @@ private fun ToolGroupRow(
     val rule = ChatLook.panelEdge
     Row(
         Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick)
-            .heightIn(min = 52.dp).drawBehind {
+            .heightIn(min = 58.dp).drawBehind {
                 val x = 30.dp.toPx()
                 val middle = size.height / 2
                 if (continuesAbove) drawLine(rule, Offset(x, 0f), Offset(x, middle - 12.dp.toPx()))
@@ -191,7 +191,7 @@ private fun ToolGroupRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
-            Icon(kind.icon, null, Modifier.size(16.dp), tint = ChatLook.icon)
+            Icon(kind.icon, null, Modifier.size(20.dp), tint = ChatLook.icon)
         }
         val label = if (kind == ToolKind.READ) toolSubject(tool).takeIf(String::isNotBlank)?.let { "Read $it" } else null
         val display = label ?: tool.description?.takeIf(String::isNotBlank)
@@ -199,7 +199,7 @@ private fun ToolGroupRow(
         Text(display, Modifier.weight(1f).padding(horizontal = 8.dp), style = ChatLook.body,
             fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (thumbnail != null) Box(
-            Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)).background(ChatLook.chip),
+            Modifier.size(72.dp, 46.dp).clip(RoundedCornerShape(10.dp)).background(ChatLook.chip),
             contentAlignment = Alignment.Center,
         ) {
             AttachmentImage(images, thumbnail, original = false, label = "Tool image")

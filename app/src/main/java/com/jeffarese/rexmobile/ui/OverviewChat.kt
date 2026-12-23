@@ -167,9 +167,9 @@ private fun OverviewChatSurface(chat: OverviewChat) {
                 composerUnderlay = !cardBelow, backgroundTask = chat.inputs.backgroundTask, images = chat.inputs.images,
                 readOnly = true, showReadAloud = chat.inputs.readAloud, previewInputs = chat.inputs, workingPaint = chat.workingPaint)
         }, card = {
-            if (chat.cardHeight > 0) Box(Modifier.fillMaxWidth().height(with(density) { chat.cardHeight.toDp() })) {
+            if (chat.cardHeight > 0) Box(Modifier.fillMaxWidth().height(with(density) { chat.cardHeight.toDp() }).background(ChatLook.panel)) {
                 chat.approval?.let { ChatApprovalCard(it.approval, it.fallback, {}, onReviewInTerminal = {},
-                    onCollapse = {}, readOnly = true, workingDirectory = it.workingDirectory) }
+                    readOnly = true, workingDirectory = it.workingDirectory) }
             }
         })
         if (chat.state.status == ChatFeedStatus.NotConfigured || chat.state.status is ChatFeedStatus.Unsupported) {
@@ -178,7 +178,7 @@ private fun OverviewChatSurface(chat: OverviewChat) {
             val composer = chat.composer
             Box(Modifier.fillMaxWidth().then(chat.composerHeight?.let { with(density) { Modifier.height(it.toDp()) } } ?: Modifier)
                 .then(if (composer?.composerCovered == true) Modifier.background(ChatLook.panel) else Modifier)) {
-                if (composer?.composerCovered != true) ChatComposer(
+                ChatComposer(
                     pane, composer?.enabled ?: true, composer?.working ?: chat.inputs.working,
                     composer?.stopEnabled ?: false, {}, suggestion = composer?.suggestion,
                     controls = chat.inputs.controls,

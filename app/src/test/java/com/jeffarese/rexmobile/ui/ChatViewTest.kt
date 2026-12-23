@@ -646,8 +646,8 @@ class ChatViewTest {
             val pill = bounds(pillTag)
             val latest = rule.onNodeWithText("Prompt 40").assertIsDisplayed().getUnclippedBoundsInRoot()
             assertEquals(gap, (surface.bottom - pill.bottom).value, 0.5f)
-            assertEquals(12f, (pill.left - surface.left).value, 0.5f)
-            assertEquals(12f, (surface.right - pill.right).value, 0.5f)
+            assertEquals(16f, (pill.left - surface.left).value, 0.5f)
+            assertEquals(16f, (surface.right - pill.right).value, 0.5f)
             assertTrue(pill.top - latest.bottom >= 11.dp)
             jump.assertDoesNotExist()
             return (pill.top - latest.bottom).value
@@ -966,7 +966,7 @@ class ChatViewTest {
             ChatComposer(pane, true, false, false, {})
         } }
         rule.onNodeWithContentDescription("Attachments, 2 of 10 added").performClick()
-        rule.onNodeWithText("8 of 10 slots left · 25 MB each").assertIsDisplayed()
+        rule.onNodeWithText("8 of 10 slots left · 25 MB each").assertDoesNotExist()
         rule.onNodeWithText("Manage attachments (2)").performClick()
         rule.onNodeWithText("Attachments (2/10)").assertIsDisplayed()
         // Use the dialog's removal action, not the identically named action on the background chip.

@@ -14,20 +14,27 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.DoubleArrow
+import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.PanTool
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
@@ -43,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -81,10 +89,9 @@ internal fun AgentPickerButtons(
                     }),
                 contentAlignment = Alignment.Center,
             ) {
-                Box(Modifier.size(36.dp).background(ChatLook.composerButton, RoundedCornerShape(12.dp)),
+                Box(Modifier.size(36.dp).background(ChatLook.composerButton, CircleShape),
                     contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.Shield, null, Modifier.size(18.dp),
-                        tint = if (controls.currentMode?.warning == true) ChatLook.warning else ChatLook.text)
+                    ModeGlyph(controls.currentMode, Modifier.size(18.dp))
                 }
             }
         }
@@ -96,9 +103,9 @@ internal fun AgentPickerButtons(
                 Text(buildAnnotatedString {
                     withStyle(SpanStyle(color = ChatLook.pillModel)) { append(controls.currentModel?.label ?: "Model") }
                     controls.currentEffort?.let {
-                        withStyle(SpanStyle(color = ChatLook.pillEffort)) { append(" · ${it.label}") }
+                        withStyle(SpanStyle(color = ChatLook.pillEffort)) { append(" ${it.label}") }
                     }
-                }, Modifier.background(ChatLook.composerButton, RoundedCornerShape(12.dp))
+                }, Modifier.background(ChatLook.composerButton, CircleShape)
                     .padding(horizontal = 10.dp, vertical = 7.dp), fontSize = 13.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -131,16 +138,19 @@ internal fun AgentPickerSheet(
             idle || it != androidx.compose.material3.SheetValue.Hidden
         }),
         containerColor = ChatLook.sheet, contentColor = ChatLook.text,
+        scrimColor = Color.Black.copy(alpha = 0.64f),
+        dragHandle = null,
     ) {
         BackHandler(enabled = !idle || page.isModelDetail) {
             if (idle && page.isModelDetail) change(AgentPage.MODEL)
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(enabled = idle, onClick = { if (page.isModelDetail) change(AgentPage.MODEL) else close() }) {
+        Box(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 12.dp)) {
+            IconButton(modifier = Modifier.align(Alignment.CenterStart), enabled = idle,
+                onClick = { if (page.isModelDetail) change(AgentPage.MODEL) else close() }) {
                 if (page.isModelDetail) Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back to models")
                 else Icon(Icons.Outlined.Close, "Close")
             }
-            Text(page.title, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+            Text(page.title, Modifier.align(Alignment.Center), fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
         }
         error?.let {
             Text(it, Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
@@ -158,40 +168,52 @@ internal fun AgentPickerSheet(
                 AgentPage.EFFORT -> controls.efforts to controls.currentEffort
             }
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (visible == AgentPage.MODE) {
                     Text("Choose how ${controls.agentName} should work", color = ChatLook.muted, fontSize = 14.sp)
                 }
-                for (option in options) {
-                    val selected = current?.id == option.id
-                    AgentPickerRow(option, selected, applying == (visible to option.id),
-                        enabled = idle && canChange && controls.canChange && !selected) {
-                        if (applying != null || !controls.canChange) return@AgentPickerRow
-                        error = null
-                        applying = visible to option.id
-                        scope.launch {
-                            try {
-                                val confirmed = when (visible) {
-                                    AgentPage.MODE -> controls.setMode(option)
-                                    AgentPage.MODEL, AgentPage.MORE -> controls.setModel(option)
-                                    AgentPage.EFFORT -> controls.setEffort(option)
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(ChatLook.sheetCard)) {
+                    for ((index, option) in options.withIndex()) {
+                        if (index > 0) PickerDivider()
+                        val selected = current?.id == option.id
+                        AgentPickerRow(option, visible, selected, applying == (visible to option.id),
+                            enabled = idle && canChange && controls.canChange && !selected) {
+                            if (applying != null || !controls.canChange) return@AgentPickerRow
+                            error = null
+                            applying = visible to option.id
+                            scope.launch {
+                                try {
+                                    val confirmed = when (visible) {
+                                        AgentPage.MODE -> controls.setMode(option)
+                                        AgentPage.MODEL, AgentPage.MORE -> controls.setModel(option)
+                                        AgentPage.EFFORT -> controls.setEffort(option)
+                                    }
+                                    if (!confirmed) error = "Couldn’t confirm the change to ${option.label}."
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    error = "Couldn’t apply ${option.label}."
+                                } finally {
+                                    applying = null
                                 }
-                                if (!confirmed) error = "Couldn’t confirm the change to ${option.label}."
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) {
-                                error = "Couldn’t apply ${option.label}."
-                            } finally {
-                                applying = null
                             }
                         }
                     }
                 }
+                if (visible == AgentPage.EFFORT) Text(
+                    "Higher effort means more thorough responses, but takes longer and uses your limits faster.",
+                    Modifier.fillMaxWidth().padding(horizontal = 4.dp), color = ChatLook.muted, fontSize = 13.sp,
+                )
                 if (visible == AgentPage.MODEL) {
-                    if (controls.efforts.isNotEmpty()) AgentPageLink("Effort", idle, controls.currentEffort?.label) {
-                        change(AgentPage.EFFORT)
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(ChatLook.sheetCard)) {
+                        if (controls.efforts.isNotEmpty()) AgentPageLink("Effort", idle, controls.currentEffort?.label) {
+                            change(AgentPage.EFFORT)
+                        }
+                        if (controls.models.any { !it.primary }) {
+                            if (controls.efforts.isNotEmpty()) PickerDivider()
+                            AgentPageLink("More models", idle) { change(AgentPage.MORE) }
+                        }
                     }
-                    if (controls.models.any { !it.primary }) AgentPageLink("More models", idle) { change(AgentPage.MORE) }
                     if (controls.modelPersistsGlobally) Text("Applies to all sessions of this agent",
                         color = ChatLook.muted, fontSize = 13.sp)
                 }
@@ -201,33 +223,55 @@ internal fun AgentPickerSheet(
 }
 
 @Composable
-private fun AgentPickerRow(option: AgentOption, selected: Boolean, applying: Boolean, enabled: Boolean, change: () -> Unit) {
-    val labelColor = when {
-        selected -> ChatLook.activityLink
-        option.warning -> ChatLook.warning
-        else -> ChatLook.text
+private fun ModeGlyph(option: AgentOption?, modifier: Modifier) {
+    val (icon, tint) = when (option?.id) {
+        "manual" -> Icons.Outlined.PanTool to ChatLook.text
+        "accept edits" -> Icons.Outlined.CheckCircle to Color(0xFFB89AE8)
+        "plan" -> Icons.Outlined.EditNote to Color(0xFF89BEA8)
+        "auto" -> Icons.Outlined.DoubleArrow to ChatLook.working
+        else -> if (option?.warning == true) Icons.Outlined.WarningAmber to ChatLook.warning
+            else Icons.Outlined.CheckCircle to ChatLook.muted
     }
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(ChatLook.sheetCard)
-        .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = change)
-        .heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+    Icon(icon, null, modifier, tint = tint)
+}
+
+@Composable
+private fun PickerDivider() {
+    HorizontalDivider(Modifier.padding(horizontal = 14.dp), thickness = 0.5.dp, color = ChatLook.panelEdge)
+}
+
+@Composable
+private fun AgentPickerRow(
+    option: AgentOption, page: AgentPage, selected: Boolean, applying: Boolean, enabled: Boolean, change: () -> Unit,
+) {
+    val labelColor = if (selected) ChatLook.activityLink else ChatLook.text
+    val warning = page == AgentPage.EFFORT && option.warning
+    Row(Modifier.fillMaxWidth().selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = change)
+        .heightIn(min = 50.dp).padding(horizontal = 14.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (page == AgentPage.MODE) ModeGlyph(option, Modifier.size(20.dp))
         Column(Modifier.weight(1f)) {
-            Text(option.label, color = labelColor, fontWeight = FontWeight.Medium)
-            option.description?.let { Text(it, color = ChatLook.muted, fontSize = 13.sp) }
-            option.note?.let {
-                Text(it, Modifier.padding(top = 3.dp).background(ChatLook.chip, RoundedCornerShape(6.dp))
-                    .padding(horizontal = 6.dp, vertical = 2.dp), color = ChatLook.muted, fontSize = 11.sp)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(option.label, color = labelColor, fontSize = 16.sp, modifier = Modifier.weight(1f, fill = false))
+                val note = if (warning) "⚠ 5× or more usage" else option.note
+                note?.let {
+                    Text(it, Modifier.background(ChatLook.chip, RoundedCornerShape(6.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                        color = if (warning) ChatLook.warning else ChatLook.muted, fontSize = 11.sp)
+                }
+            }
+            option.description?.let {
+                Text(it, color = if (selected) labelColor else ChatLook.muted, fontSize = 13.sp)
             }
         }
-        if (applying) CircularProgressIndicator(Modifier.size(18.dp), color = ChatLook.activityLink, strokeWidth = 2.dp)
-        else if (selected) Icon(Icons.Outlined.Check, "Current", tint = ChatLook.activityLink, modifier = Modifier.size(18.dp))
+        if (applying) CircularProgressIndicator(Modifier.size(22.dp), color = ChatLook.activityLink, strokeWidth = 2.dp)
+        else if (selected) Icon(Icons.Outlined.Check, "Current", tint = ChatLook.activityLink, modifier = Modifier.size(24.dp))
     }
 }
 
 @Composable
 private fun AgentPageLink(name: String, enabled: Boolean, value: String? = null, open: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(ChatLook.sheetCard)
-        .clickable(enabled = enabled, role = Role.Button, onClick = open).heightIn(min = 48.dp).padding(horizontal = 14.dp),
+    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Button, onClick = open).heightIn(min = 48.dp).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Text(name, Modifier.weight(1f))
         value?.let { Text(it, color = ChatLook.muted) }
