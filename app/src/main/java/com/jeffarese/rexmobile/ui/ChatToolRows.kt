@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -146,8 +147,8 @@ internal fun toolRowLabel(tools: List<ChatTool>, @Suppress("UNUSED_PARAMETER") w
 
 internal val CommandGlyph = ImageVector.Builder("Command", 24.dp, 24.dp, 24f, 24f).apply {
     addPath(
-        pathData = PathParser().parsePathString("M1.2 5l7 7-7 7M11 19h11.8").toNodes(),
-        stroke = SolidColor(androidx.compose.ui.graphics.Color.White), strokeLineWidth = 1.8f,
+        pathData = PathParser().parsePathString("M1 5l7 7-7 7M11 19h12").toNodes(),
+        stroke = SolidColor(androidx.compose.ui.graphics.Color.White), strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round,
     )
 }.build()
 

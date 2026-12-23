@@ -1,21 +1,68 @@
 package com.jeffarese.rexmobile.ui
 
+import android.content.res.Configuration
 import android.os.Build
 import android.view.View
 import android.view.ViewTreeObserver
 import android.view.WindowManager
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 
-/** The chat sheet paints its own navigation inset behind the transparent system bar. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ChatModalBottomSheet(
+    onDismissRequest: () -> Unit,
+    sheetState: SheetState,
+    containerColor: Color,
+    contentColor: Color,
+    modifier: Modifier = Modifier,
+    shape: Shape = BottomSheetDefaults.ExpandedShape,
+    scrimColor: Color = BottomSheetDefaults.ScrimColor,
+    contentWindowInsets: @Composable () -> WindowInsets = { BottomSheetDefaults.windowInsets },
+    dragHandle: @Composable (() -> Unit)? = { BottomSheetDefaults.DragHandle() },
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val configuration = LocalConfiguration.current
+    val dark = Rex.palette.dark
+    val sheetConfiguration = remember(configuration, dark) {
+        Configuration(configuration).apply {
+            val nightMode = if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+            uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or nightMode
+        }
+    }
+    // Material initializes the dialog's system bar appearance from LocalConfiguration.
+    CompositionLocalProvider(LocalConfiguration provides sheetConfiguration) {
+        ModalBottomSheet(
+            onDismissRequest = onDismissRequest, modifier = modifier, sheetState = sheetState,
+            shape = shape, scrimColor = scrimColor, containerColor = containerColor, contentColor = contentColor,
+            contentWindowInsets = contentWindowInsets, dragHandle = dragHandle,
+        ) {
+            ChatSheetNavigation(containerColor)
+            content()
+        }
+    }
+}
+
+/** Match the three-button bar to the surface the sheet already paints beneath it. */
 @Composable
 @Suppress("DEPRECATION")
-internal fun ChatSheetNavigation(color: Color = ChatLook.sheet) {
+private fun ChatSheetNavigation(color: Color) {
     val view = LocalView.current
     val window = generateSequence(view) { it.parent as? View }
         .filterIsInstance<DialogWindowProvider>().firstOrNull()?.window ?: return

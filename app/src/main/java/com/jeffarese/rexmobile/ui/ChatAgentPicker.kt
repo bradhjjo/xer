@@ -25,7 +25,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.PanTool
 import androidx.compose.material3.CircularProgressIndicator
@@ -33,7 +32,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -47,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -129,8 +128,11 @@ internal fun AgentPickerSheet(
         error = null
         navigate(destination)
     }
-    ModalBottomSheet(
+    ChatModalBottomSheet(
         onDismissRequest = { if (idle) close() },
+        modifier = if (page == AgentPage.MODE) {
+            Modifier.heightIn(min = (LocalConfiguration.current.screenHeightDp.dp - 48.dp).coerceAtLeast(0.dp))
+        } else Modifier,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = {
             idle || it != androidx.compose.material3.SheetValue.Hidden
         }),
@@ -138,7 +140,6 @@ internal fun AgentPickerSheet(
         scrimColor = Color.Black.copy(alpha = 0.64f),
         dragHandle = null,
     ) {
-        ChatSheetNavigation()
         BackHandler(enabled = !idle || page.isModelDetail) {
             if (idle && page.isModelDetail) change(AgentPage.MODEL)
         }
@@ -147,7 +148,7 @@ internal fun AgentPickerSheet(
                 Box(Modifier.size(32.dp, 4.dp).background(ChatLook.panelEdge, CircleShape))
             }
         }
-        Box(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 12.dp)) {
+        Box(Modifier.fillMaxWidth().heightIn(min = if (page == AgentPage.MODE) 52.dp else 56.dp).padding(horizontal = 12.dp)) {
             IconButton(modifier = Modifier.align(Alignment.CenterStart), enabled = idle,
                 onClick = { if (page.isModelDetail) change(AgentPage.MODEL) else close() }) {
                 if (page.isModelDetail) Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back to models")
@@ -274,7 +275,7 @@ private fun AgentPickerRow(
             }
         }
         if (applying) CircularProgressIndicator(Modifier.size(22.dp), color = ChatLook.activityLink, strokeWidth = 2.dp)
-        else if (selected) Icon(Icons.Outlined.Check, "Current", tint = ChatLook.activityLink, modifier = Modifier.size(20.dp))
+        else if (selected) Icon(ChatCheck, "Current", tint = ChatLook.activityLink, modifier = Modifier.size(20.dp))
     }
 }
 

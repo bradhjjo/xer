@@ -29,8 +29,9 @@ internal val ChatCopy = outline("Copy",
     "M6.2 5.7h8.6q1.2 0 1.2 1.2v8q0 1.2-1.2 1.2H6.2Q5 16.1 5 14.9v-8q0-1.2 1.2-1.2ZM2 11.4H1.9Q.9 11.4.9 10.2v-8Q.9 1 2.1 1h8.2q1.2 0 1.2 1.2v.7",
     width = 17, stroke = 1.5f)
 internal val OutlinedPlay = outline("Play",
-    "M2 2.1q0-1.6 1.5-1l11.4 6.4q1.8 1 0 2L3.5 16q-1.5.6-1.5-1Z",
+    "M1.3 2.1q0-1.6 1.5-1l12.1 6.4q1.8 1 0 2L2.8 16q-1.5.6-1.5-1Z",
     width = 17)
+internal val ChatCheck = outline("Check", "M1.8 10.8 7.8 17.7 18.2 2.3")
 internal val ChatChevron = outline("Chevron", "M.9 1l4.2 4.5L.9 10", width = 6, height = 11, stroke = 1.4f)
 internal val ChatCodeMode = outline("Code", "M6.5 5 1 11l5.5 6M15.5 5 21 11l-5.5 6M13.4 2 8.6 20", width = 22)
 internal val ChatPlanMode = outline("Plan",

@@ -26,7 +26,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -131,7 +130,7 @@ private fun ToolSheetFrame(
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     // Match the reference's roughly 345dp of sheet on a phone, without crowding shorter windows.
     val height = (LocalConfiguration.current.screenHeightDp * 0.444f).dp.coerceIn(168.dp, 420.dp)
-    ModalBottomSheet(
+    ChatModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = state,
         shape = RoundedCornerShape(topStart = 44.dp, topEnd = 44.dp),
@@ -145,7 +144,6 @@ private fun ToolSheetFrame(
             }
         },
     ) {
-        ChatSheetNavigation()
         Column(Modifier.fillMaxWidth().height(height - 16.dp)) {
             Box(Modifier.fillMaxWidth().height(48.dp)) {
                 IconButton(onClick = onDismiss, Modifier.align(Alignment.CenterStart).padding(start = 14.dp)
