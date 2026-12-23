@@ -390,6 +390,43 @@ class ChatViewTest {
     @Test
     fun thinkingStatusUpdateStaysOnBackgroundTaskLine() = checkThinkingCounter(backgroundTask = "1 running task")
 
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun modelPillFitsCommonLabelsAndKeepsEffortAtBothPhoneWidths() {
+        var width by mutableStateOf(384.dp)
+        var model by mutableStateOf("Sonnet 5.6")
+        val mode = AgentOption("manual", "Manual")
+        val effort = AgentOption("medium", "Medium")
+        val controls = object : AgentControls by TestAgentControls() {
+            override val modes = listOf(mode)
+            override val currentMode = mode
+            override val currentModel get() = AgentOption("test", model)
+            override val efforts = listOf(effort)
+            override val currentEffort = effort
+        }
+        val pane = PaneChatState()
+        rule.setContent { RexTheme {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1f)) {
+                ChatComposer(pane, true, false, false, {}, controls = controls, readOnly = true,
+                    modifier = Modifier.width(width))
+            }
+        } }
+        fun layout(label: String): TextLayoutResult {
+            val layouts = mutableListOf<TextLayoutResult>()
+            rule.onNodeWithText(label, substring = true).assertIsDisplayed()
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            return layouts.single()
+        }
+        val models = listOf("Sonnet 5.6", "GPT-6.2 Sol", "Gemini Neon", "A much longer model label than the pill can hold")
+        for (dp in listOf(384.dp, 411.dp)) {
+            for ((index, name) in models.withIndex()) {
+                rule.runOnIdle { width = dp; model = name }
+                assertFalse("$name effort at $dp", layout("Medium").isLineEllipsized(0))
+                assertEquals("$name model at $dp", index == models.lastIndex, layout(name).isLineEllipsized(0))
+            }
+        }
+    }
+
     private fun checkThinkingCounter(backgroundTask: String?) {
         val screen = mutableStateOf(ScreenInfo(claudeSpinnerStatus = "(7s · thinking)"))
         val scroll = LazyListState()
@@ -1753,7 +1790,8 @@ class ChatViewTest {
                     ChatItem("b", role = "assistant", text = "ok", model = "gemini-4-neon-medium")))
             openModelSheet(fixture)
             rule.onNodeWithText("Gemini 4 Neon").assertDoesNotExist()
-            rule.onAllNodesWithText("Gemini Neon").assertCountEquals(1)
+            rule.onNode(hasText("Gemini Neon") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+                .assertIsDisplayed()
             rule.onNodeWithText("Gemini 5 Neon").assertIsDisplayed()
         }
 

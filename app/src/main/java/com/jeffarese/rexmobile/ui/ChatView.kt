@@ -1140,7 +1140,7 @@ internal fun ChatComposer(
                                 contentAlignment = Alignment.CenterStart) { movableField(field, Modifier.fillMaxWidth()) }
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 add()
-                                Box(Modifier.weight(1f)) { modelPill(Modifier.widthIn(max = 210.dp)) }
+                                Box(Modifier.weight(1f)) { modelPill(Modifier) }
                                 actions()
                             }
                         }

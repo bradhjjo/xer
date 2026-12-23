@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
@@ -45,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -52,11 +54,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
@@ -91,18 +90,25 @@ internal fun AgentPickerButtons(
             }
         }
         if (controls.models.isNotEmpty() || controls.efforts.isNotEmpty()) {
-            Box(Modifier.heightIn(min = 48.dp)
+            Box(Modifier.padding(start = 2.dp).widthIn(max = 210.dp).heightIn(min = 48.dp)
                 .then(if (readOnly) Modifier else Modifier.roundClickable("Model and effort") { open(AgentPage.MODEL) }
                     .semantics { contentDescription = "Model and effort" }),
                 contentAlignment = Alignment.Center) {
-                Box(Modifier.height(36.dp).background(ChatLook.composerButton, CircleShape)
-                    .padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
-                    Text(buildAnnotatedString {
-                        withStyle(SpanStyle(color = ChatLook.pillModel)) { append(controls.currentModel?.label ?: "Model") }
-                        controls.currentEffort?.let {
-                            withStyle(SpanStyle(color = ChatLook.pillEffort)) { append(" ${it.label}") }
-                        }
-                    }, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(Modifier.height(36.dp).background(ChatLook.composerButton, CircleShape)
+                    .layout { measurable, constraints ->
+                        // Keep the reference padding unless less of it would save text.
+                        val wanted = measurable.maxIntrinsicWidth(constraints.maxHeight)
+                        val side = ((constraints.maxWidth - wanted) / 2).coerceIn(8.dp.roundToPx(), 16.dp.roundToPx())
+                            .coerceAtMost(constraints.maxWidth / 2)
+                        val text = measurable.measure(constraints.copy(maxWidth = constraints.maxWidth - 2 * side))
+                        layout(text.width + 2 * side, text.height) { text.placeRelative(side, 0) }
+                    }, verticalAlignment = Alignment.CenterVertically) {
+                    val effort = controls.currentEffort
+                    Text(controls.currentModel?.label ?: "Model",
+                        if (effort != null) Modifier.weight(1f, fill = false) else Modifier,
+                        color = ChatLook.pillModel, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (effort != null) Text(effort.label, Modifier.padding(start = 4.dp),
+                        color = ChatLook.pillEffort, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
