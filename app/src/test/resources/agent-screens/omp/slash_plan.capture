@@ -1,0 +1,13 @@
+────────────────────────────────────────────────────────────────────────────────
+❯ /plan
+────────────────────────────────────────────────────────────────────────────────
+❯ 🗺️ plan              Plan: off                                               █
+  🗺️ plan-review       Plan review: plan mode inactive                         │
+  🛡️ security          Plan, run, inspect, import, and compare OMP-native      │
+                       security scans                                          │
+  🧹 clear             Clear: drop context, keep session                       │
+  ⚖️ omfg              Forge a TTSR rule from a complaint to stop a recurring  │
+                       behavior                                                │
+  🛒 marketplace       Manage marketplace plugin sources and installed         │
+                       plugins                                                 │
+  ↻  reload-plugins    Reload plugin skills, commands, agents, and MCP         │[2;8H

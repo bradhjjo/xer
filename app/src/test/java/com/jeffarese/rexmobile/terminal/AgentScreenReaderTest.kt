@@ -45,6 +45,24 @@ class AgentScreenReaderTest {
         assertNull(screen.prompt)
     }
 
+    private fun capture(agent: String, name: String, columns: Int = 60): ScreenInfo {
+        val folder = if (agent == "antigravity") "agy" else agent
+        val terminal = TestSession(columns, 45).apply {
+            print(checkNotNull(AgentScreenReaderTest::class.java.getResource("/agent-screens/$folder/$name.capture"))
+                .readText().trimEnd('\n').replace("\n", "\r\n"))
+        }
+        return ScreenReader.read(terminal.emulator, agent)
+    }
+
+    @Test fun slashPopupsOnlyConfirmTheExactHighlightedCommand() {
+        assertEquals("/clear", capture("antigravity", "slash_clear").agentInput)
+        assertNull(capture("antigravity", "slash_mismatch").agentInput)
+        assertEquals("", capture("antigravity", "after_clear").agentInput)
+        assertEquals("/new", capture("codex", "slash_new").agentInput)
+        assertNull(capture("codex", "slash_mismatch").agentInput)
+        assertEquals("/plan", capture("omp", "slash_plan", columns = 80).agentInput)
+    }
+
     private fun drafts(agent: String, idle: String, placeholder: String?) {
         val empty = checkNotNull(editor(agent, idle))
         assertEquals("", empty.text)

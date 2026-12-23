@@ -26,6 +26,10 @@ internal object AgentScreenReader {
     private val codexApproval = "Would you like to run the following command?"
     private val permissionNames = listOf("Ask for approval", "Approve for me", "Full Access", "Read Only")
 
+    private val bareSlash = Regex("""/[\w:-]+""")
+    private val slashChoice = Regex("""[/]([\w:-]+)(?=\s|$).*""")
+    private val ompSlashChoice = Regex("""\S+\s+([\w:-]+)\s{2,}.*""")
+
     data class Editor(
         val text: String?,
         val working: Boolean,
@@ -122,6 +126,38 @@ internal object AgentScreenReader {
         val full = "$message (shift+tab to cycle)"
         text.startsWith("$message (shift+") || text.endsWith("...") &&
             text.length > message.indexOf(':') + 4 && full.startsWith(text.dropLast(3))
+    }
+
+    /** A completion popup can consume Enter instead of submitting the editor's text. */
+    fun submissionInput(emulator: TerminalEmulator, agent: String, lines: List<String>, editor: Editor?): String? {
+        if (!emulator.isCursorEnabled || emulator.isAlternateBufferActive) return null
+        val cursor = emulator.cursorRow
+        val last = lines.indexOfLast(String::isNotBlank)
+        val prefix = when (agent) { "codex" -> "›"; "omp" -> "❯"; else -> ">" }
+        val draft = lines.getOrNull(cursor)?.takeIf { it.startsWith("$prefix ") }?.drop(2)
+        if (draft == null || !bareSlash.matches(draft) || !rule.matches(lines.getOrNull(cursor - 1).orEmpty()) ||
+            !rule.matches(lines.getOrNull(cursor + 1).orEmpty()) || emulator.cursorCol != draft.length + 2) {
+            return editor?.text
+        }
+        val choice = when (agent) {
+            "antigravity" -> {
+                if (last <= cursor + 2 || !lines[last].trimStart().startsWith("esc to cancel") ||
+                    lines[last - 1].trim() != "↑/↓ Navigate · enter Select · tab Complete") return editor?.text
+                lines.subList(cursor + 2, last - 1).singleOrNull { it.startsWith("> ") }
+                    ?.removePrefix("> ")?.let(slashChoice::matchEntire)
+            }
+            "omp" -> {
+                if (editor != null) return editor.text
+                lines.subList(cursor + 2, last + 1).singleOrNull { it.startsWith("❯ ") }
+                    ?.removePrefix("❯ ")?.let(ompSlashChoice::matchEntire)
+            }
+            else -> {
+                val popup = lines.take(cursor - 1).takeLastWhile(String::isNotBlank)
+                if (popup.none { it.startsWith("› /") }) return editor?.text
+                popup.singleOrNull { it.startsWith("› /") }?.removePrefix("› ")?.let(slashChoice::matchEntire)
+            }
+        }
+        return draft.takeIf { choice?.groupValues?.get(1) == draft.drop(1) }
     }
 
     fun prompt(lines: List<String>, editor: Editor?): ScreenPrompt? {

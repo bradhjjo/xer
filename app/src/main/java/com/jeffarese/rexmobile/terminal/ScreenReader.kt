@@ -34,7 +34,7 @@ object ScreenReader {
         return generic.copy(
             prompt = AgentScreenReader.prompt(lines, editor) ?: generic.prompt,
             interruptible = editor?.working == true,
-            agentInput = editor?.text,
+            agentInput = AgentScreenReader.submissionInput(emulator, agent, lines, editor),
             agentFooter = editor?.footer,
         )
     }

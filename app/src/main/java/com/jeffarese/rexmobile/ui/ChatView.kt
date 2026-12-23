@@ -1312,9 +1312,9 @@ internal class ChatPaneInput(
         val screen = ScreenReader.read(emulator, target)
         if (screen.survey != null && target != "claude") return ReadInput(problem = "Answer the pending prompt before sending.")
         val text = when (target) {
-            "codex" -> AgentScreenReader.editor(emulator, target)?.text
-                ?: ScreenReader.codexChatInput(emulator, allowMultiline = true)
-            "omp", "antigravity" -> AgentScreenReader.editor(emulator, target)?.text
+            "codex" -> if (AgentScreenReader.editor(emulator, target) != null) screen.agentInput
+                else ScreenReader.codexChatInput(emulator, allowMultiline = true)
+            "omp", "antigravity" -> screen.agentInput
             "pi" -> attachmentPiInput(emulator)
             "claude" -> screen.claudeInput
             else -> null
