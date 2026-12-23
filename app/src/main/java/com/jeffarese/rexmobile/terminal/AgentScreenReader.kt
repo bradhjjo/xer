@@ -87,7 +87,7 @@ internal object AgentScreenReader {
             agent == "codex" && head == codexPlaceholder && (2 until lines[first].length).all {
                 TextStyle.decodeEffect(ScreenReader.styleAt(emulator, first, it)) and TextStyle.CHARACTER_ATTRIBUTE_DIM != 0
             } -> head
-            agent == "omp" && head == "Try again." && styled(0xff9786a6.toInt()) -> head
+            agent == "omp" && styled(0xff9786a6.toInt()) -> head
             agent == "antigravity" && styled(0xff7e86ad.toInt()) && agyPlaceholder(head) -> head
             else -> null
         }

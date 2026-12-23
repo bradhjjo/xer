@@ -57,6 +57,36 @@ class AgentScreenReaderTest {
     private fun capture(agent: String, name: String, columns: Int = 60) =
         ScreenReader.read(capturedTerminal(agent, name, columns).emulator, agent)
 
+    @Test fun ompIgnoresTheStyledNextPromptButPreservesAnIdenticalRealDraft() {
+        val terminal = capturedTerminal("omp", "ghost_next_prompt", 56)
+        val message = "Check for hidden files using ls -a."
+        assertEquals("", ScreenReader.read(terminal.emulator, "omp").agentInput)
+        terminal.print("\u001b[2;3H\u001b[38;2;229;229;231m$message\u001b[2;3H")
+        assertEquals(message, ScreenReader.read(terminal.emulator, "omp").agentInput)
+    }
+
+    @Test fun ompVerifiesAll87PastedCharactersBeforeSending() = runBlocking {
+        val agent = "omp"
+        val message = "Reply only with ok. This sentence makes the input exactly eighty-seven characters long."
+        assertEquals(87, message.length)
+        val full = checkNotNull(capture(agent, "ghost_paste_87", 56).agentInput)
+        val truncated = full.lineSequence().first()
+        val steps = chatPasteSteps(emptyList(), message, agent)
+        var sent = 0
+        var pasted = false
+        suspend fun send(echo: String) {
+            pasted = false
+            sendChatSequence(steps, { if (pasted) echo else "" }, {}, { pasted = true }, { sent++ },
+                confirmationMs = 100)
+        }
+        send(full)
+        assertEquals(1, sent)
+        for (echo in listOf(truncated, "$full Check for hidden files using ls -a.")) {
+            assertTrue(runCatching { send(echo) }.exceptionOrNull() is java.io.IOException)
+            assertEquals(1, sent)
+        }
+    }
+
     @Test fun agyReadsModeWhileBackgroundTaskCountIsVisible() {
         val screen = capture("antigravity", "background_model", columns = 80)
         assertTrue(screen.interruptible)
