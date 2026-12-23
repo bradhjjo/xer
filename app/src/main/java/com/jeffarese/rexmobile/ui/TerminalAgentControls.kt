@@ -13,13 +13,16 @@ import com.jeffarese.rexmobile.chat.ChatItem
 import com.jeffarese.rexmobile.model.programOf
 import com.jeffarese.rexmobile.terminal.AgentScreenReader
 import com.jeffarese.rexmobile.terminal.AnswerDelivery
+import com.jeffarese.rexmobile.terminal.ChatSendProgress
 import com.jeffarese.rexmobile.terminal.ScreenInfo
 import com.jeffarese.rexmobile.terminal.RemoteKey
 import com.jeffarese.rexmobile.terminal.RemoteTerminal
 import com.jeffarese.rexmobile.terminal.ScreenPrompt
 import com.jeffarese.rexmobile.terminal.ScreenReader
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.time.Instant
@@ -130,7 +133,7 @@ internal fun agentModelLabel(id: String): String {
 
 private fun effortOption(value: String) = AgentOption(value, when (value) { "xhigh" -> "Extra high"; else -> value.replaceFirstChar(Char::uppercase) })
 
-private class TerminalAgentControls(
+internal class TerminalAgentControls(
     private val agent: String,
     private val terminal: RemoteTerminal,
     private val items: () -> List<ChatItem>,
@@ -221,7 +224,7 @@ private class TerminalAgentControls(
                     recent(state).any { it.startsWith("Session-only model: ${option.id}. ") }) } == true }
             else -> {
                 val name = agyName(option.id) ?: return@change false
-                command("/model $name") && waitFor { editor()?.let { it.text == "" && it.model == name } == true }
+                setAgyModel(name)
             }
         }
         if (confirmed) {
@@ -255,6 +258,58 @@ private class TerminalAgentControls(
             if (before == option.id) return@change true
         }
         false
+    }
+
+    private fun agyMenu(): AgentScreenReader.AgyModelMenu? {
+        if (!paneReady() || terminal.refreshPromptInfo()?.let { it.prompt == null && it.survey == null } != true) return null
+        return AgentScreenReader.agyModelMenu(screenLines())
+    }
+
+    private suspend fun setAgyModel(name: String): Boolean {
+        val intendedEffort = editor()?.effort ?: return false
+        val draft = "/model"
+        var pasting = false
+        var confirmed = false
+        try {
+            if (!command(draft) { if (it == ChatSendProgress.PASTING) pasting = true }) return false
+            if (!waitFor { agyMenu() != null }) return false
+            var menu = agyMenu() ?: return false
+            var scanUp = menu.first > 1
+            repeat(2 * menu.total + menu.efforts.size + 1) {
+                val snapshot = menu
+                val modelIndex = menu.models.indexOf(name)
+                if (menu.first + menu.selected == 1) scanUp = false
+                val effortIndex = menu.efforts.indexOf(intendedEffort)
+                val next = when {
+                    modelIndex < 0 -> if (scanUp) RemoteKey.UP else RemoteKey.DOWN
+                    modelIndex < menu.selected -> RemoteKey.UP
+                    modelIndex > menu.selected -> RemoteKey.DOWN
+                    effortIndex < 0 -> return false
+                    effortIndex < menu.effort -> RemoteKey.LEFT
+                    effortIndex > menu.effort -> RemoteKey.RIGHT
+                    else -> RemoteKey.ENTER
+                }
+                if (!key(next) { agyMenu() == snapshot }) return false
+                if (next == RemoteKey.ENTER) {
+                    confirmed = waitFor {
+                        paneReady() && terminal.refreshPromptInfo()?.agentInput == "" &&
+                            editor()?.let { !it.working && it.model == name && it.effort == intendedEffort } == true
+                    }
+                    return confirmed
+                }
+                if (!waitFor { agyMenu()?.let { it != snapshot } == true }) return false
+                menu = agyMenu() ?: return false
+            }
+            return false
+        } finally {
+            if (pasting && !confirmed) withContext(NonCancellable) {
+                agyMenu()?.let { menu -> key(RemoteKey.ESCAPE) { agyMenu() == menu } }
+                key(RemoteKey.ctrl('u')) {
+                    paneReady() && terminal.refreshPromptInfo()?.let { it.prompt == null && it.survey == null && !it.interruptible } == true &&
+                        terminal.session.emulator?.let { AgentScreenReader.agyOwnDraft(it, draft) } == true
+                }
+            }
+        }
     }
 
     private suspend fun setCodexModel(model: String, effort: String): Boolean =
@@ -299,7 +354,7 @@ private class TerminalAgentControls(
         paneReady() && terminal.refreshPromptInfo()?.prompt?.sameAnswerMenu(prompt) == true
     } && waitFor(::idle)
 
-    private suspend fun command(text: String): Boolean {
+    private suspend fun command(text: String, onProgress: (ChatSendProgress) -> Unit = {}): Boolean {
         if (!freshIdle()) return false
         return try {
             terminal.sendChat(chatPasteSteps(emptyList(), text, agent), read = { pasted ->
@@ -310,7 +365,7 @@ private class TerminalAgentControls(
                     throw IOException("The agent is not idle.")
                 }
                 frame.agentInput
-            }, onProgress = {})
+            }, onProgress = onProgress)
             true
         } catch (_: IOException) { false }
     }

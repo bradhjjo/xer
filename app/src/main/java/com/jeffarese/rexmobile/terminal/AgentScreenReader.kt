@@ -121,6 +121,50 @@ internal object AgentScreenReader {
             })
     }
 
+    data class AgyModelMenu(
+        val models: List<String>, val selected: Int, val first: Int, val total: Int,
+        val efforts: List<String>, val effort: Int, val footer: String,
+    )
+
+    fun agyModelMenu(lines: List<String>): AgyModelMenu? {
+        val last = lines.indexOfLast(String::isNotBlank)
+        if (last < 12) return null
+        val footer = lines[last].trim()
+        if (!agyStatus.matches(footer) || lines[last - 2].trim() !=
+            "Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back") return null
+        val header = (last - 3 downTo 3).firstOrNull {
+            lines[it] == "Switch Model" && rule.matches(lines[it - 1]) && lines[it - 2] == ">" && rule.matches(lines[it - 3])
+        } ?: return null
+        if (lines.getOrNull(header + 2)?.trim() != "Search:" ||
+            !rule.matches(lines.getOrNull(header + 3).orEmpty().trim())) return null
+        val rows = lines.drop(header + 5).takeWhile(String::isNotBlank)
+        if (rows.any { !it.startsWith("> ") && !it.startsWith("  ") }) return null
+        val selected = rows.indices.singleOrNull { rows[it].startsWith("> ") } ?: return null
+        val names = rows.map { it.drop(2).removeSuffix(" (current)").trim() }
+        if (names.toSet().size != names.size) return null
+        val slider = lines.getOrNull(header + 6 + rows.size)?.takeIf { it.trimStart().startsWith("Effort  ◂") } ?: return null
+        val dots = slider.indices.filter { slider[it] in "●◉○" }
+        val effort = dots.indices.singleOrNull { slider[dots[it]] == '◉' } ?: return null
+        val effortRow = lines.getOrNull(header + 7 + rows.size) ?: return null
+        val labels = Regex("""\b(?:none|low|medium|high|xhigh|max)\b""").findAll(effortRow).toList()
+        if (dots.size != labels.size || dots.indices.any { dots[it] !in labels[it].range }) return null
+        val range = Regex("""\[(\d+)-(\d+) of (\d+) items]""").matchEntire(lines[last - 4].trim())
+        val first = range?.groupValues?.get(1)?.toIntOrNull() ?: 1
+        val total = range?.groupValues?.get(3)?.toIntOrNull() ?: names.size
+        if (first !in 1..total || total !in names.size..100 || first + names.lastIndex > total ||
+            range != null && range.groupValues[2].toIntOrNull() != first + names.lastIndex) return null
+        return AgyModelMenu(names, selected, first, total, labels.map { it.value }, effort, footer)
+    }
+
+    // Use the framed single-line editor even while its slash popup covers the regular footer.
+    fun agyOwnDraft(emulator: TerminalEmulator, draft: String): Boolean {
+        if (!emulator.isCursorEnabled || emulator.isAlternateBufferActive || emulator.cursorCol != draft.length + 2) return false
+        val lines = ScreenReader.visibleLines(emulator)
+        val row = emulator.cursorRow
+        return lines.getOrNull(row) == "> $draft" && rule.matches(lines.getOrNull(row - 1).orEmpty()) &&
+            rule.matches(lines.getOrNull(row + 1).orEmpty())
+    }
+
     private fun agyPlaceholder(text: String): Boolean = agyPlaceholders.any { message ->
         val full = "$message (shift+tab to cycle)"
         text.startsWith("$message (shift+") || text.endsWith("...") &&

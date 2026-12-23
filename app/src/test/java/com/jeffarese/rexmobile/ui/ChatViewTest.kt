@@ -103,8 +103,10 @@ import com.jeffarese.rexmobile.terminal.RemoteKey
 import com.jeffarese.rexmobile.terminal.RemoteTerminal
 import com.jeffarese.rexmobile.terminal.ScreenInfo
 import com.jeffarese.rexmobile.terminal.ScreenReader
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -1488,6 +1490,7 @@ class ChatViewTest {
         fixture: TerminalFixture,
         echo: (String) -> Unit = {},
         enterReply: java.util.concurrent.CompletableFuture<kotlinx.serialization.json.JsonElement>? = null,
+        onKeyPress: (String?) -> Unit = {},
     ): List<String> {
         val events = CopyOnWriteArrayList<String>()
         fixture.rex.handle = { method, payload ->
@@ -1499,7 +1502,10 @@ class ChatViewTest {
                         events.add("paste:$text")
                         echo(text)
                     }
-                    "key" -> events.add("${details?.str("action")}:${details?.str("key")}")
+                    "key" -> {
+                        events.add("${details?.str("action")}:${details?.str("key")}")
+                        if (details?.str("action") == "press") onKeyPress(details.str("key"))
+                    }
                 }
             }
             if (enterReply != null && method == "block.event" &&
@@ -1652,6 +1658,35 @@ class ChatViewTest {
         waitUntil { rule.onAllNodesWithText(waiting).fetchSemanticsNodes().isEmpty() }
         rule.onNodeWithText("Explain your next step").assertIsDisplayed()
     }
+
+    private fun modelCapture(agent: String, name: String): String =
+        "\u001b[2J\u001b[H" + checkNotNull(javaClass.getResource("/agent-screens/$agent/$name.capture"))
+            .readText().trimEnd('\n').replace("\n", "\r\n") + "\u001b[?25h\u001b[?2004h"
+
+    @Test
+    fun antigravityModelSelectionUsesTheHighlightedModelAndPreservesEffort() =
+        withTerminal(screen = modelCapture("agy", "restored"), program = "agy", agent = "antigravity") { fixture ->
+            fun draw(name: String) = fixture.rex.datas.last().output(modelCapture("agy", name).toByteArray())
+            var enters = 0
+            val events = recordInput(fixture, echo = { command ->
+                draw(if (command == "/model") "bare-model" else "carbon-popup")
+            }, onKeyPress = { key ->
+                when (key) {
+                    RemoteKey.ENTER.key -> draw(if (enters++ == 0) "model-menu" else "persistent-carbon")
+                    RemoteKey.DOWN.key -> draw("menu-carbon")
+                }
+            })
+            var result: Boolean? = null
+            rule.runOnIdle {
+                val controls = TerminalAgentControls("antigravity", fixture.terminal, { emptyList() }, { true })
+                fixture.model.scope.launch(Dispatchers.Main.immediate) { result = controls.setModel(AgentOption("Gemini Carbon", "Gemini Carbon")) }
+            }
+            waitUntil { events.isNotEmpty() || result != null }
+            assertEquals("paste:/model", events.firstOrNull())
+            waitUntil { result != null }
+            assertEquals(true, result)
+            assertEquals(listOf("paste:/model", "press:enter", "press:arrow_down", "release:arrow_down", "press:enter", "release:enter"), events)
+        }
 
     @Test
     fun antigravityChatSendsFirstMessageAfterClearAndShowsTheNewTranscript() = withTerminal(program = "agy", agent = "antigravity") { fixture ->

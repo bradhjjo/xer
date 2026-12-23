@@ -46,19 +46,36 @@ class AgentScreenReaderTest {
         assertNull(screen.prompt)
     }
 
-    private fun capture(agent: String, name: String, columns: Int = 60): ScreenInfo {
+    private fun capturedTerminal(agent: String, name: String, columns: Int = 60): TestSession {
         val folder = if (agent == "antigravity") "agy" else agent
-        val terminal = TestSession(columns, 45).apply {
+        return TestSession(columns, 45).apply {
             print(checkNotNull(AgentScreenReaderTest::class.java.getResource("/agent-screens/$folder/$name.capture"))
                 .readText().trimEnd('\n').replace("\n", "\r\n"))
         }
-        return ScreenReader.read(terminal.emulator, agent)
     }
+
+    private fun capture(agent: String, name: String, columns: Int = 60) =
+        ScreenReader.read(capturedTerminal(agent, name, columns).emulator, agent)
 
     @Test fun agyReadsModeWhileBackgroundTaskCountIsVisible() {
         val screen = capture("antigravity", "background_model", columns = 80)
         assertTrue(screen.interruptible)
         assertTrue(screen.agentFooter.orEmpty().contains("auto · Gemini Carbon · medium · 1 task(s) · /tasks"))
+    }
+
+    @Test fun agyModelMenuAndDraftRequireTheExpectedVisibleInput() {
+        val agent = "antigravity"
+        val menu = capturedTerminal(agent, "menu-carbon", 80).emulator
+        val parsed = checkNotNull(AgentScreenReader.agyModelMenu(ScreenReader.visibleLines(menu)))
+        assertEquals("Gemini Carbon", parsed.models[parsed.selected])
+        assertEquals("medium", parsed.efforts[parsed.effort])
+        assertFalse(AgentScreenReader.agyOwnDraft(menu, "/model"))
+        val popup = capturedTerminal(agent, "bare-model", 80).emulator
+        assertTrue(AgentScreenReader.agyOwnDraft(popup, "/model"))
+        assertFalse(AgentScreenReader.agyOwnDraft(popup, "/model Gemini Carbon"))
+        val otherDraft = capturedTerminal(agent, "carbon-popup", 80).emulator
+        assertFalse(AgentScreenReader.agyOwnDraft(otherDraft, "/model"))
+        assertEquals("", capture(agent, "cleared", 80).agentInput)
     }
 
     @Test fun slashPopupsOnlyConfirmTheExactHighlightedCommand() {
