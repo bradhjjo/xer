@@ -217,7 +217,8 @@ class GlassChatTest {
                             input = { Box(Modifier.height(112.dp)) },
                             curtain = {
                                 ChatModeLayer(shown.value, bounds, mode = mode, blurredChat = blurred, composer = {
-                                    ChatComposer(pane, enabled = true, working = working, stopEnabled = working,
+                                    if (name == "approval") ChatApprovalBottomSpace(pane)
+                                    else ChatComposer(pane, enabled = true, working = working, stopEnabled = working,
                                         onStop = {}, controls = options, connectorCommand = "/mcp", glass = blurred)
                                 }) {
                                     ChatCardLayout(Modifier.fillMaxSize(), glass = blurred, transcript = { cardBelow ->
@@ -234,9 +235,7 @@ class GlassChatTest {
                                                 ChatApproval.Action("Always allow for this session", PromptOption(2, "Always allow")),
                                                 ChatApproval.Action("Deny", PromptOption(3, "No")),
                                             ))
-                                            ChatApprovalCard(approval, approval, {},
-                                                modifier = Modifier.padding(bottom = 8.dp),
-                                                onReviewInTerminal = {})
+                                            ChatApprovalCard(approval, approval, {}, onReviewInTerminal = {})
                                         }
                                     })
                                 }

@@ -241,6 +241,14 @@ private fun chatLandscape(): Boolean =
     LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
 @Composable
+internal fun Modifier.chatComposerBottomPadding(): Modifier {
+    val compact = chatLandscape()
+    val navigation = WindowInsets.navigationBars.add(WindowInsets(bottom = if (compact) 0.dp else 16.dp))
+    val keyboard = WindowInsets.ime.add(WindowInsets(bottom = if (compact) 0.dp else 8.dp))
+    return windowInsetsPadding(navigation.union(keyboard).only(WindowInsetsSides.Bottom))
+}
+
+@Composable
 internal fun ChatView(
     state: ChatFeedState,
     scroll: LazyListState,
@@ -852,7 +860,8 @@ private fun ChatEntry(
             }
         }
         "assistant" -> Column(modifier.fillMaxWidth()) {
-            ChatMarkdown(item.text, Modifier.fillMaxWidth().chatAnswerReveal(item.liveArrivalNanos, mounted, readOnly),
+            ChatMarkdown(item.text, Modifier.fillMaxWidth().padding(horizontal = 4.dp)
+                .chatAnswerReveal(item.liveArrivalNanos, mounted, readOnly),
                 readOnly = readOnly, glass = glass)
             if (turnEnd) ChatActions(item.text, speech, speak?.let { { it(item) } }, readOnly, showReadAloud)
         }
@@ -934,9 +943,6 @@ internal fun ChatComposer(
     val canSubmit = editable && !attachments.submissionUnconfirmed
     val messageLabel = stringResource(R.string.chat_message_input)
     val compact = chatLandscape()
-    val navigationInsets = WindowInsets.navigationBars.add(WindowInsets(bottom = if (compact) 0.dp else 16.dp))
-    val keyboardInsets = WindowInsets.ime.add(WindowInsets(bottom = if (compact) 0.dp else 8.dp))
-    val bottomInsets = navigationInsets.union(keyboardInsets).only(WindowInsetsSides.Bottom)
     // The row transition uses the destination, while the pill follows only the animated inset.
     val keyboardTarget = WindowInsets.imeAnimationTarget.getBottom(LocalDensity.current) > 0
     val canUseConnectors by rememberUpdatedState(!working && canSubmit && pane.draft.isEmpty() && attachments.files.isEmpty())
@@ -1002,7 +1008,7 @@ internal fun ChatComposer(
     ChatFontScope {
         BoxWithConstraints(modifier.fillMaxWidth()
             .then(if (readOnly) Modifier.padding(bottom = previewBottomInset)
-                else Modifier.windowInsetsPadding(bottomInsets).onSizeChanged { pane.preview.composerContentHeight = it.height })
+                else Modifier.chatComposerBottomPadding().onSizeChanged { pane.preview.composerContentHeight = it.height })
             .padding(horizontal = 16.dp)
             .then(if (readOnly) Modifier else Modifier.keepTapsOffTerminal())) {
             val narrow = maxWidth < if (LocalDensity.current.fontScale > 1.4f) 430.dp else 340.dp
@@ -1136,7 +1142,7 @@ internal fun ChatComposer(
                                 contentAlignment = Alignment.CenterStart) { movableField(field, Modifier.fillMaxWidth()) }
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 add()
-                                Box(Modifier.weight(1f)) { modelPill(Modifier.widthIn(max = 210.dp)) }
+                                Box(Modifier.weight(1f)) { modelPill(Modifier) }
                                 actions()
                             }
                         }

@@ -69,11 +69,11 @@ internal fun ChatToolRow(
             Modifier.fillMaxWidth().heightIn(min = 32.dp)
                 .then(if (readOnly) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = "Show tool activity") {
                     open = true
-                }),
+                }).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (dots != null) ChatSpinner(dots, glass)
-            else if (kind != null) Box(Modifier.width(28.dp)) {
+            else if (kind != null) Box(Modifier.width(28.dp), contentAlignment = Alignment.Center) {
                 Icon(kind.icon, null, Modifier.size(16.dp), tint = ChatLook.icon)
             }
             Text(buildAnnotatedString {

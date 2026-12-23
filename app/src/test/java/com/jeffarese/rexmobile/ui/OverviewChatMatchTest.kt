@@ -60,7 +60,7 @@ class OverviewChatMatchTest {
         var progress by mutableFloatStateOf(0f)
         var full by mutableStateOf(Rect.Zero)
         var card by mutableStateOf(Rect.Zero)
-        val composer = ChatComposerPreview(true, false, false, false, null, true)
+        val composer = ChatComposerPreview(true, false, false, null, true)
         rule.setContent {
             RexTheme {
                 Box(Modifier.fillMaxSize()) {

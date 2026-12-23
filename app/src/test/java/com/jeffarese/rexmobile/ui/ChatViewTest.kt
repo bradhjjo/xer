@@ -388,7 +388,59 @@ class ChatViewTest {
     fun thinkingStatusUpdateDoesNotMoveTranscript() = checkThinkingCounter(backgroundTask = null)
 
     @Test
+    fun answerAndToolLabelAlignToTheTranscriptGutter() {
+        val state = ChatFeedState(ChatFeedStatus.Live, items = listOf(
+            ChatItem("a", role = "assistant", text = "The test finished."),
+            ChatItem("t", role = "tool", tool = ChatTool(name = "Bash", status = "completed", description = "Checked the output")),
+        ))
+        rule.setContent { RexTheme {
+            ChatView(state, LazyListState(), false, {}, null, Modifier.fillMaxSize())
+        } }
+        val transcriptLeft = rule.onNodeWithTag("chat-transcript").getUnclippedBoundsInRoot().left
+        assertEquals(20.dp, rule.onNodeWithText("The test finished.").getUnclippedBoundsInRoot().left - transcriptLeft)
+        assertEquals(48.dp, rule.onNodeWithText("Checked the output", useUnmergedTree = true)
+            .getUnclippedBoundsInRoot().left - transcriptLeft)
+    }
+
+    @Test
     fun thinkingStatusUpdateStaysOnBackgroundTaskLine() = checkThinkingCounter(backgroundTask = "1 running task")
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun modelPillFitsCommonLabelsAndKeepsEffortAtBothPhoneWidths() {
+        var width by mutableStateOf(384.dp)
+        var model by mutableStateOf("Sonnet 5.6")
+        val mode = AgentOption("manual", "Manual")
+        val effort = AgentOption("medium", "Medium")
+        val controls = object : AgentControls by TestAgentControls() {
+            override val modes = listOf(mode)
+            override val currentMode = mode
+            override val currentModel get() = AgentOption("test", model)
+            override val efforts = listOf(effort)
+            override val currentEffort = effort
+        }
+        val pane = PaneChatState()
+        rule.setContent { RexTheme {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1f)) {
+                ChatComposer(pane, true, false, false, {}, controls = controls, readOnly = true,
+                    modifier = Modifier.width(width))
+            }
+        } }
+        fun layout(label: String): TextLayoutResult {
+            val layouts = mutableListOf<TextLayoutResult>()
+            rule.onNodeWithText(label, substring = true).assertIsDisplayed()
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            return layouts.single()
+        }
+        val models = listOf("Sonnet 5.6", "GPT-6.2 Sol", "Gemini Neon", "A much longer model label than the pill can hold")
+        for (dp in listOf(384.dp, 411.dp)) {
+            for ((index, name) in models.withIndex()) {
+                rule.runOnIdle { width = dp; model = name }
+                assertFalse("$name effort at $dp", layout("Medium").isLineEllipsized(0))
+                assertEquals("$name model at $dp", index == models.lastIndex, layout(name).isLineEllipsized(0))
+            }
+        }
+    }
 
     private fun checkThinkingCounter(backgroundTask: String?) {
         val screen = mutableStateOf(ScreenInfo(claudeSpinnerStatus = "(7s · thinking)"))
@@ -1744,6 +1796,7 @@ class ChatViewTest {
     @Test
     fun codexModelSelectionStillSubmitsTheFullCommandAndChecksTheFooter() =
         withTerminal(screen = modelCapture("codex", "model_footer"), agent = "codex") { fixture ->
+            waitUntil { fixture.terminal.screenInfo.value.agentInput == "" }
             val idle = modelCapture("codex", "model_footer")
             fun draw(frame: String) = fixture.rex.datas.last().output(frame.toByteArray())
             val events = recordInput(fixture, echo = { text ->
@@ -1780,7 +1833,8 @@ class ChatViewTest {
                     ChatItem("b", role = "assistant", text = "ok", model = "gemini-4-neon-medium")))
             openModelSheet(fixture)
             rule.onNodeWithText("Gemini 4 Neon").assertDoesNotExist()
-            rule.onAllNodesWithText("Gemini Neon").assertCountEquals(1)
+            rule.onNode(hasText("Gemini Neon") and SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+                .assertIsDisplayed()
             rule.onNodeWithText("Gemini 5 Neon").assertIsDisplayed()
         }
 
@@ -1818,10 +1872,25 @@ class ChatViewTest {
         rule.onNodeWithText("Chat view").performClick()
         rule.onNode(hasSetTextAction()).performTextInput("Explain your next step")
         val send = rule.onNodeWithContentDescription("Send chat message")
+        val pill = rule.onNodeWithTag("chat-composer-pill")
+        val pane = checkNotNull(fixture.model.paneChats.find(fixture.terminal.host.id, "b1"))
+        val attachment = ChatAttachment(Uri.parse("content://test/notes"), "notes.txt", 32, false)
+        rule.runOnIdle {
+            pane.attachments.add(attachment)
+            pane.queueChatMessage(fixture.feed.state.value, "Earlier queued message", false)
+        }
+        val bottom = pill.getUnclippedBoundsInRoot().bottom
+        val staleSend = checkNotNull(send.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
         fixture.rex.datas.last().output("\u001b[2J\u001b[HAllow this action? [y/N]".toByteArray())
         waitUntil { fixture.terminal.screenInfo.value.prompt != null }
         rule.onNodeWithText("Allow this action?").assertIsDisplayed()
+        rule.onNodeWithText("Review in Terminal").assertIsDisplayed()
+        val card = rule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Allow this action?"))
+        assertEquals(bottom, card.getUnclippedBoundsInRoot().bottom)
+        pill.assertDoesNotExist()
         send.assertDoesNotExist()
+        rule.onNodeWithText("Earlier queued message").assertIsDisplayed()
+        rule.runOnIdle { staleSend() }
         assertEquals(emptyList<String>(), events.toList())
 
         fun showEditor(draft: String) {
@@ -1830,6 +1899,10 @@ class ChatViewTest {
         }
         showEditor("draft on desktop")
         rule.onNodeWithText("Explain your next step").assertIsDisplayed()
+        rule.onNodeWithText("notes.txt").assertIsDisplayed()
+        rule.onNodeWithText("Earlier queued message").assertIsDisplayed()
+        assertEquals(bottom, pill.getUnclippedBoundsInRoot().bottom)
+        rule.runOnIdle { pane.attachments.remove(attachment) }
         rule.onNodeWithContentDescription("Stop").assertDoesNotExist()
         send.performClick()
         rule.onNodeWithText("Clear the draft in Terminal view before sending.").assertIsDisplayed()
