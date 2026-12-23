@@ -1,0 +1,31 @@
+58 45 58 29 0
+
+
+
+
+
+
+
+
+
+
+
+
+  [1mUpdate Model Permissions[0m
+
+
+[1;7m› 1. Ask for approval  [0;7mRead and edit workspace files and[1m
+                       [0;7mrun commands, with approval[1m
+                       [0;7mrequired for internet access or[1m
+                       [0;7medits outside the workspace[1m
+[0m  2. Approve for me    [2mOnly ask for actions detected as[0m
+                       [2mpotentially unsafe[0m
+  3. Full Access       [2mUse with caution: Codex can edit[0m
+                       [2mfiles outside this workspace and[0m
+                       [2maccess the internet without[0m
+                       [2mapproval[0m
+  4. Read Only         [2mRead workspace files, with approval
+[0m                       [2mrequired for edits or internet[0m
+                       [2maccess
+[0m
+  [1menter[0;2m select · [0;1mesc[0;2m back

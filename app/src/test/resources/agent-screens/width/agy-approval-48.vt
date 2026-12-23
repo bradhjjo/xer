@@ -1,0 +1,42 @@
+48 45 0 40 0
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[1mCommand[0m
+────────────────────────────────────────────────
+
+[1mRequesting permission for:[0m
+   bash -c "echo xer-width-approval >
+xer-width-probe.txt"
+
+[1mRun this command?[0m
+> 1. Yes, run command
+  2. Yes, and always allow in this conversation
+for commands that start with 'bash -c "echo
+xer-width-approval > xer-width-probe.txt"'
+  3. Yes, and always allow for commands that
+start with 'bash -c "echo xer-width-approval >
+xer-width-probe.txt"' (Persist to
+settings.json)
+  4. No, cancel
+
+  [1m↑/↓[0m Navigate · [1mtab[0m Amend · [1mctrl+g[0m edit/expand
+esc to cancel       ⚑ 1 needs you · alt+[ agents

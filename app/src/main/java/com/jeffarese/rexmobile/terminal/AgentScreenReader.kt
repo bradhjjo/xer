@@ -19,6 +19,9 @@ internal object AgentScreenReader {
     )
     private val hyphenBreak = Regex("""[\p{L}\p{N}]-$""")
     private val codexPlaceholder = "Ask Codex to do anything"
+    private val codexLocal = "  Local  ^x b cycle"
+    private val codexFooterHint = Regex("""  ← for agents(?: · \? for shortcuts)?(?:\s+⚠ \d+ warnings? · f2 to view)?""")
+    private val codexPermissionsChoice = "› /permissions  choose what Codex is allowed to do"
     private val codexWorking = Regex("""• Working \(\d+s • esc to interrupt\)(.*)""")
     private val codexBackgroundCount = Regex(""" · ([1-9]\d*)""")
     private val rowOption = Regex("""\s*([›>])?\s*(\d+)\. (.+)""")
@@ -26,6 +29,10 @@ internal object AgentScreenReader {
     private val ompPasteCount = Regex("""╰ [─ ]*((?:\d+ chars|\+\d+ lines))[─ ]*╯""")
     private val codexApproval = "Would you like to run the following command?"
     private val permissionNames = listOf("Ask for approval", "Approve for me", "Full Access", "Read Only")
+    private val agyModelKeys = "Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back"
+    private val agyEffortSlider = Regex("""  Effort  ◂ +[●◉○━─]+(?: +▸)?""")
+    private val agyEffortLabels = Regex("""\b(?:none|low|medium|high|xhigh|max)\b""")
+    private val agyModelRange = Regex("""\[(\d+)-(\d+) of (\d+) items]""")
     private val bareSlash = Regex("""/[\w:-]+""")
     private val slashChoice = Regex("""[/]([\w:-]+)(?=\s|$).*""")
     private val ompSlashChoice = Regex("""\S+\s+([\w:-]+)\s{2,}.*""")
@@ -52,11 +59,16 @@ internal object AgentScreenReader {
         val agy = if (agent == "antigravity") agyStatus.find(footer.removePrefix("? for shortcuts").removePrefix("esc to cancel").trim()) else null
         val queued = agent == "antigravity" && footer == "Press up to edit queued messages"
         if (agent == "antigravity" && agy == null && !queued) return null
-        val bottom = if (agent == "codex") {
+        val codexFrame = if (agent == "codex") {
             (last - 1 downTo maxOf(2, last - 4)).firstOrNull { row ->
                 rule.matches(lines[row]) && lines.subList(row + 1, last + 1).all { it.isBlank() || it.startsWith("  ") } &&
                     lines.subList(row + 1, last + 1).any { context.containsMatchIn(it) || it.contains("? for shortcuts") || it.contains("Plan mode") }
-            } ?: return null
+            }
+        } else null
+        val unframedCodex = agent == "codex" && codexFrame == null
+        val bottom = if (agent == "codex") {
+            codexFrame ?: (last - 1 downTo maxOf(3, last - 2)).firstOrNull { codexCompactFooter(lines, it, last) }
+                ?: return null
         } else {
             val toolStatus = agent == "antigravity" && footer.startsWith("esc to cancel") &&
                 last >= 4 && rule.matches(lines[last - 1]) && agyForegroundTool.matches(lines[last - 2])
@@ -65,7 +77,10 @@ internal object AgentScreenReader {
         val first = (bottom - 1 downTo 1).firstOrNull { lines[it] == prefix || lines[it].startsWith("$prefix ") } ?: return null
         var top = first - 1
         // Agy sometimes splits the upper rule across two rows. Omp can put its activity badge on it.
-        if (!rule.matches(lines[top]) && !(agent == "omp" && lines[top].startsWith("───") && lines[top].endsWith("─"))) return null
+        if (unframedCodex) {
+            if (top == 0 || lines[top].isNotBlank() || lines[top - 1] != codexLocal) return null
+            top--
+        } else if (!rule.matches(lines[top]) && !(agent == "omp" && lines[top].startsWith("───") && lines[top].endsWith("─"))) return null
         if (agent == "antigravity" && lines[top].length < lines[bottom].length && top > 0 &&
             rule.matches(lines[top - 1]) && lines[top - 1].length + lines[top].length == lines[bottom].length) top--
         if ((first + 1 until bottom).any { lines[it].isNotEmpty() && !lines[it].startsWith("  ") }) return null
@@ -80,16 +95,18 @@ internal object AgentScreenReader {
         val atEditor = emulator.isCursorEnabled && emulator.cursorRow in first until bottom
         val origin = emulator.cursorRow == first && emulator.cursorCol == 2
         val head = lines[first].drop(2)
-        fun styled(color: Int) = head.isNotEmpty() && (2 until lines[first].length).all {
-            TextStyle.decodeForeColor(ScreenReader.styleAt(emulator, first, it)) == color
+        fun styled(row: Int, color: Int) = lines[row].length > 2 && (2 until lines[row].length).all {
+            TextStyle.decodeForeColor(ScreenReader.styleAt(emulator, row, it)) == color
         }
         val suggestion = when {
-            !origin || first != bottom - 1 -> null
+            !origin -> null
+            agent == "omp" && (first until bottom).all { styled(it, 0xff9786a6.toInt()) } ->
+                lines.subList(first, bottom).joinToString("\n") { it.drop(2) }
+            first != bottom - 1 -> null
             agent == "codex" && head == codexPlaceholder && (2 until lines[first].length).all {
                 TextStyle.decodeEffect(ScreenReader.styleAt(emulator, first, it)) and TextStyle.CHARACTER_ATTRIBUTE_DIM != 0
             } -> head
-            agent == "omp" && styled(0xff9786a6.toInt()) -> head
-            agent == "antigravity" && styled(0xff7e86ad.toInt()) && agyPlaceholder(head) -> head
+            agent == "antigravity" && styled(first, 0xff7e86ad.toInt()) && agyPlaceholder(head) -> head
             else -> null
         }
         val attachment = if (agent == "antigravity") media.matchEntire(above)?.groupValues?.get(1)?.toIntOrNull() else null
@@ -108,7 +125,7 @@ internal object AgentScreenReader {
                 }?.let { ompPasteCount.matchEntire(lines[it]) }?.groupValues?.get(1)
                 if (count == null) match.value else "[OMP paste #${match.groupValues[1]} $count]"
             } else head)
-            for (row in first + 1 until bottom) append('\n').append(lines[row].drop(2))
+            if (suggestion == null) for (row in first + 1 until bottom) append('\n').append(lines[row].drop(2))
         }.ifEmpty { " ".repeat((emulator.cursorCol - 2).coerceAtLeast(0)) }
         return Editor(text, working, lines.subList(bottom + 1, last + 1).joinToString("\n"), top, bottom, suggestion,
             model = omp?.groupValues?.get(2) ?: agy?.groupValues?.get(2)?.trim(),
@@ -132,6 +149,26 @@ internal object AgentScreenReader {
         return if (clipped) full.startsWith(suffix.dropLast(1)) else suffix == full
     }
 
+    private fun codexCompactFooter(lines: List<String>, bottom: Int, last: Int): Boolean {
+        if (last - bottom !in 1..2 || lines[bottom].isNotBlank() ||
+            !lines[bottom + 1].startsWith("  Context ") || !context.containsMatchIn(lines[bottom + 1])) return false
+        return last == bottom + 1 || codexFooterHint.matches(lines[last])
+    }
+
+    private fun codexCompactPermissionsDraft(emulator: TerminalEmulator, lines: List<String>, last: Int): String? {
+        val cursor = emulator.cursorRow
+        val draft = "/permissions"
+        if (cursor < 2 || lines[cursor] != "› $draft" || emulator.cursorCol != draft.length + 2 ||
+            lines[cursor - 1].isNotBlank()) return null
+        val choice = (cursor - 2 downTo maxOf(0, cursor - 3)).firstOrNull { lines[it].startsWith("› /permissions  ") }
+            ?: return null
+        if (TextStyle.decodeEffect(ScreenReader.styleAt(emulator, choice, 0)) and TextStyle.CHARACTER_ATTRIBUTE_INVERSE == 0 ||
+            lines.subList(choice, cursor - 1).joinToString(" ", transform = String::trim) != codexPermissionsChoice) return null
+        // In the popup, the status line can wrap its final effort instead of clipping it.
+        val footerEnd = if (lines.getOrNull(last) in setOf("  low", "  medium", "  high", "  xhigh", "  max", "  ultra")) last - 1 else last
+        return draft.takeIf { codexCompactFooter(lines, cursor + 1, footerEnd) }
+    }
+
     data class AgyModelMenu(
         val models: List<String>, val selected: Int, val first: Int, val total: Int,
         val efforts: List<String>, val effort: Int, val footer: String,
@@ -141,27 +178,35 @@ internal object AgentScreenReader {
         val last = lines.indexOfLast(String::isNotBlank)
         if (last < 12) return null
         val footer = lines[last].trim()
-        if (!agyStatus.matches(footer) || lines[last - 2].trim() !=
-            "Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back") return null
-        val header = (last - 3 downTo 3).firstOrNull {
+        if (!agyStatus.matches(footer) || lines[last - 1].isNotBlank()) return null
+        val keys = (last - 2 downTo last - 3).firstOrNull { lines[it].startsWith("Keyboard: ") } ?: return null
+        if (lines.subList(keys, last - 1).joinToString("  ", transform = String::trim) != agyModelKeys) return null
+        val header = (keys - 1 downTo 3).firstOrNull {
             lines[it] == "Switch Model" && rule.matches(lines[it - 1]) && lines[it - 2] == ">" && rule.matches(lines[it - 3])
         } ?: return null
         if (lines.getOrNull(header + 2)?.trim() != "Search:" ||
+            lines.getOrNull(header + 1)?.isBlank() != true || lines.getOrNull(header + 4)?.isBlank() != true ||
             !rule.matches(lines.getOrNull(header + 3).orEmpty().trim())) return null
         val rows = lines.drop(header + 5).takeWhile(String::isNotBlank)
         if (rows.any { !it.startsWith("> ") && !it.startsWith("  ") }) return null
         val selected = rows.indices.singleOrNull { rows[it].startsWith("> ") } ?: return null
         val names = rows.map { it.drop(2).removeSuffix(" (current)").trim() }
-        if (names.toSet().size != names.size) return null
-        val slider = lines.getOrNull(header + 6 + rows.size)?.takeIf { it.trimStart().startsWith("Effort  ◂") } ?: return null
+        if (names.any { it.isEmpty() || '…' in it || "..." in it } || names.toSet().size != names.size) return null
+        val sliderRow = header + 6 + rows.size
+        val slider = lines.getOrNull(sliderRow)?.takeIf(agyEffortSlider::matches) ?: return null
         val dots = slider.indices.filter { slider[it] in "●◉○" }
         val effort = dots.indices.singleOrNull { slider[dots[it]] == '◉' } ?: return null
-        val effortRow = lines.getOrNull(header + 7 + rows.size) ?: return null
-        val labels = Regex("""\b(?:none|low|medium|high|xhigh|max)\b""").findAll(effortRow).toList()
-        if (dots.size != labels.size || dots.indices.any { dots[it] !in labels[it].range }) return null
-        val range = Regex("""\[(\d+)-(\d+) of (\d+) items]""").matchEntire(lines[last - 4].trim())
-        val first = range?.groupValues?.get(1)?.toIntOrNull() ?: 1
-        val total = range?.groupValues?.get(3)?.toIntOrNull() ?: names.size
+        val effortRow = lines.getOrNull(sliderRow + 1) ?: return null
+        val labels = agyEffortLabels.findAll(effortRow).toList()
+        if (dots.size != labels.size || dots.indices.any { dots[it] !in labels[it].range } ||
+            agyEffortLabels.replace(effortRow, "").isNotBlank() || labels.map { it.value }.toSet().size != labels.size) return null
+        if (sliderRow + 2 >= keys || lines[keys - 1].isNotBlank()) return null
+        val extras = lines.subList(sliderRow + 2, keys - 1)
+        val range = extras.lastOrNull()?.let { agyModelRange.matchEntire(it.trim()) }
+        val description = if (range == null) extras else extras.dropLast(1)
+        if (description.size > 1 || description.any { !it.startsWith("  ") || it.trimStart().startsWith('[') }) return null
+        val first = if (range == null) 1 else range.groupValues[1].toIntOrNull() ?: return null
+        val total = if (range == null) names.size else range.groupValues[3].toIntOrNull() ?: return null
         if (first !in 1..total || total !in names.size..100 || first + names.lastIndex > total ||
             range != null && range.groupValues[2].toIntOrNull() != first + names.lastIndex) return null
         return AgyModelMenu(names, selected, first, total, labels.map { it.value }, effort, footer)
@@ -203,7 +248,7 @@ internal object AgentScreenReader {
         val draft = lines.getOrNull(cursor)?.takeIf { it.startsWith("$prefix ") }?.drop(2)
         if (draft == null || !bareSlash.matches(draft) || !rule.matches(lines.getOrNull(cursor - 1).orEmpty()) ||
             !rule.matches(lines.getOrNull(cursor + 1).orEmpty()) || emulator.cursorCol != draft.length + 2) {
-            return editor?.text
+            return editor?.text ?: if (agent == "codex") codexCompactPermissionsDraft(emulator, lines, last) else null
         }
         val choice = when (agent) {
             "antigravity" -> {
@@ -298,7 +343,7 @@ internal object AgentScreenReader {
         val first = rows.indexOfFirst { rowOption.matches(it) }
         if (first < 3) return null
         val question = rows[first - 1]
-        val options = numbered(rows.drop(first)) ?: return null
+        val options = numbered(rows.drop(first), hyphenWraps = rows[0] == "Command") ?: return null
         val labels = options.map(PromptOption::label)
         return when (rows[0]) {
             "Command" -> {

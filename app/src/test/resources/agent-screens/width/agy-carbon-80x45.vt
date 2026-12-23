@@ -1,0 +1,34 @@
+80 45 0 32 0
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────
+[1mSwitch Model[0m
+
+  Search: [7m [0m
+          ────────────────────
+
+  Gemini Neon
+> Gemini Carbon     (current)
+  Gemini Helium
+  Gemini Hydrogen
+  Orchestrator
+  Claude Opus 5.5
+  Claude Sonnet 5.5
+
+  Effort  ◂        ●━━━━━━━━━━━━━━◉──────────────○        ▸
+                  low      [1m    medium     [0m     high
+            [3mBalanced speed and reasoning quality for most tasks[0m
+
+[1mKeyboard: [0m↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back
+
+                                                   auto · Gemini Carbon · medium

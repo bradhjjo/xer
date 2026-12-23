@@ -1,0 +1,31 @@
+58 45 32 29 0
+
+
+
+
+
+
+
+──────────────────────────────────────────────────────────
+>
+──────────────────────────────────────────────────────────
+[1mSwitch Model[0m
+
+  Search: [7m [0m
+          ────────────────────
+
+> Gemini Neon       (current)
+  Gemini Carbon
+  Gemini Helium
+  Gemini Hydrogen
+  Orchestrator
+  Claude Opus 5.5
+  Claude Sonnet 5.5
+
+  Effort  ◂      ●━━━━━━━━━━◉──────────○──────────○      ▸
+                low    [1m  medium   [0m   high       xhigh
+
+[1mKeyboard: [0m↑/↓ Navigate  ←/→ Effort  enter Select
+  esc Go Back
+
+                               auto · Gemini Neon · medium
