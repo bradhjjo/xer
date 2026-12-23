@@ -118,6 +118,7 @@ private val ompModes = listOf(AgentOption("default", "Normal"), AgentOption("pla
 private val modelArg = Regex("[a-zA-Z0-9][a-zA-Z0-9._-]*")
 private val providerArg = Regex("[a-zA-Z0-9][a-zA-Z0-9._-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*")
 private val gptName = Regex("""(?i)gpt-(\d+(?:\.\d+)?)[- ](sol|astra|terra|luna)""")
+private val versionedGeminiLabel = Regex("""Gemini \d+ (?:Helium|Hydrogen|Carbon|Neon)""")
 private val geminiName = Regex("""gemini-(\d+)-(helium|hydrogen|carbon|neon)(?:-(low|medium|high|xhigh))?""")
 private val codexFooter = Regex(
     """ · (GPT-[^·\r\n]+?) (low|medium|high|xhigh|max|ultra)(?: · |$)""",
@@ -187,9 +188,14 @@ internal class TerminalAgentControls(
         } ?: name
     }
 
-    override val currentModel: AgentOption? get() = model.current(items()) {
-        it.model?.let { id -> if (agent == "omp") ompModelId(id) else id }
-    }?.let { AgentOption(it, agentModelLabel(it)) }
+    private fun modelId(id: String): String = when (agent) {
+        "omp" -> ompModelId(id)
+        "antigravity" -> agyName(id) ?: id
+        else -> id
+    }
+
+    override val currentModel: AgentOption? get() = model.current(items()) { it.model?.let(::modelId) }
+        ?.let { if (agent == "antigravity") modelId(it) else it }?.let { AgentOption(it, agentModelLabel(it)) }
     override val currentEffort: AgentOption? get() = effort.current(items()) {
         it.effort ?: it.model?.let { id -> geminiName.matchEntire(id)?.groupValues?.get(3)?.ifEmpty { null } }
     }?.let(::effortOption)
@@ -211,7 +217,9 @@ internal class TerminalAgentControls(
         buildSet {
             currentModel?.id?.takeIf(compatible)?.let(::add)
             addAll(catalog)
-            items().forEach { it.model?.takeIf(compatible)?.let(::add) }
+            items().forEach { item ->
+                item.model?.takeIf(compatible)?.let { add(if (agent == "antigravity") modelId(it) else it) }
+            }
         }
     }.map { AgentOption(it, agentModelLabel(it)) }
 
@@ -316,8 +324,14 @@ internal class TerminalAgentControls(
         model.matches(modelArg) && efforts.any { it.id == effort } &&
             command("/model $model --reasoning=$effort") && waitFor { editor()?.text == "" && codexCurrent() == (model to effort) }
 
-    private fun agyName(id: String): String? = if (id in agyModels) id else geminiName.matchEntire(id)?.let {
-        "Gemini ${it.groupValues[2].replaceFirstChar(Char::uppercase)}".takeIf(agyModels::contains)
+    private fun agyName(id: String): String? {
+        if (id in agyModels || versionedGeminiLabel.matches(id)) return id
+        val match = geminiName.matchEntire(id) ?: return null
+        return when (match.groupValues[1] to match.groupValues[2]) {
+            "4" to "neon" -> "Gemini Neon"
+            "4" to "carbon" -> "Gemini Carbon"
+            else -> agentModelLabel(id)
+        }
     }
 
     private fun recent(editor: AgentScreenReader.Editor) = screenLines().take(editor.top).filter(String::isNotBlank).takeLast(2).map(String::trim)

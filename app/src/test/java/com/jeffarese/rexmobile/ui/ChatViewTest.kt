@@ -1688,6 +1688,25 @@ class ChatViewTest {
             assertEquals(listOf("paste:/model", "press:enter", "press:arrow_down", "release:arrow_down", "press:enter", "release:enter"), events)
         }
 
+    private fun openModelSheet(fixture: TerminalFixture) {
+        waitUntil { fixture.terminal.screenInfo.value.agentInput == "" }
+        rule.onNodeWithContentDescription("More").performClick()
+        rule.onNodeWithText("Chat view").performClick()
+        rule.onNodeWithContentDescription("Model and effort").performClick()
+    }
+
+    @Test
+    fun antigravityCurrentModelUsesTheTerminalNameForTheTranscriptId() =
+        withTerminal(screen = modelCapture("agy", "restored"), program = "agy", agent = "antigravity") { fixture ->
+            fixture.feed.state.value = ChatFeedState(ChatFeedStatus.Live, agent = "antigravity", generation = 1,
+                items = listOf(ChatItem("a", role = "assistant", text = "ok", model = "gemini-5-neon-medium"),
+                    ChatItem("b", role = "assistant", text = "ok", model = "gemini-4-neon-medium")))
+            openModelSheet(fixture)
+            rule.onNodeWithText("Gemini 4 Neon").assertDoesNotExist()
+            rule.onAllNodesWithText("Gemini Neon").assertCountEquals(1)
+            rule.onNodeWithText("Gemini 5 Neon").assertIsDisplayed()
+        }
+
     @Test
     fun antigravityChatSendsFirstMessageAfterClearAndShowsTheNewTranscript() = withTerminal(program = "agy", agent = "antigravity") { fixture ->
         val waiting = "Send a message to start the Antigravity conversation."
