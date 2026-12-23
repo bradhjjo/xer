@@ -680,11 +680,9 @@ class ChatViewTest {
     fun sendButtonUsesNeutralColorsUntilThereIsADraft() {
         val pane = PaneChatState()
         lateinit var root: View
-        lateinit var palette: Palette
         rule.setContent { RexTheme {
             val view = LocalView.current
-            val currentPalette = Rex.palette
-            SideEffect { root = view; palette = currentPalette }
+            SideEffect { root = view }
             ChatComposer(pane, true, false, false, {})
         } }
         val send = rule.onNodeWithContentDescription("Send chat message")
@@ -706,13 +704,13 @@ class ChatViewTest {
             assertTrue(arrow.toArgb() in pixels)
         }
         send.assertIsNotEnabled()
-        verifyColors(palette.surface, palette.textFaint)
+        verifyColors(ChatLook.disabledFill, ChatLook.disabledText)
         rule.runOnIdle { pane.draft = "Hello" }
         send.assertIsEnabled()
-        verifyColors(palette.accent, palette.onAccent)
+        verifyColors(ChatLook.actionFill, ChatLook.actionInk)
         rule.runOnIdle { pane.draft = "" }
         send.assertIsNotEnabled()
-        verifyColors(palette.surface, palette.textFaint)
+        verifyColors(ChatLook.disabledFill, ChatLook.disabledText)
     }
 
     @Test
@@ -742,10 +740,10 @@ class ChatViewTest {
             assertEquals(Rex.palette.text, titleColor())
             assertWorking()
             rule.runOnIdle { chat = true }
-            assertEquals(Rex.palette.text, titleColor())
+            assertEquals(ChatLook.text, titleColor())
             assertWorking()
             rule.runOnIdle { workingColor = null }
-            assertEquals(Rex.palette.text, titleColor())
+            assertEquals(ChatLook.text, titleColor())
         } finally {
             Settings.Global.putString(resolver, key, original)
         }
@@ -836,7 +834,7 @@ class ChatViewTest {
         val pane = PaneChatState().apply { shown = true; draft = "/mo" }
         val model = AppModel(ApplicationProvider.getApplicationContext<RexMobileApp>(), FakeRex())
         try {
-            val picker = ClaudePickerState(pane)
+            val picker = TestAgentControls()
             lateinit var root: View
             rule.setContent { RexTheme {
                 val view = LocalView.current
@@ -845,7 +843,7 @@ class ChatViewTest {
                 CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
                     Box(Modifier.height(210.dp)) {
                         ChatComposer(pane, true, false, false, {}, suggestion = "Try the next step",
-                            picker = picker, pickerEnabled = true, isClaude = true)
+                            controls = picker, isClaude = true)
                     }
                 }
             } }
@@ -856,8 +854,8 @@ class ChatViewTest {
             rule.onNodeWithText("Claude slash commands").assertIsDisplayed()
             rule.onNodeWithText("/model").performClick()
             rule.runOnIdle { assertTrue(pane.draft.startsWith("/model")) }
-            rule.onNodeWithText("Model").performClick()
-            rule.onNodeWithText("Select model").assertIsDisplayed()
+            rule.onNodeWithContentDescription("Model and effort").performClick()
+            rule.onNodeWithText("Opus").assertIsDisplayed()
             rule.onNodeWithContentDescription("Close").performClick()
             field.performTextReplacement("")
             rule.onNodeWithContentDescription("Use suggestion: Try the next step").assertIsDisplayed().performClick()
@@ -1072,7 +1070,7 @@ class ChatViewTest {
         val pane = PaneChatState().apply { shown = true }
         val model = AppModel(ApplicationProvider.getApplicationContext<RexMobileApp>(), FakeRex())
         try {
-            val picker = ClaudePickerState(pane)
+            val picker = TestAgentControls()
             val feed = Feed("claude")
             lateinit var root: View
             rule.setContent { RexTheme {
@@ -1081,14 +1079,14 @@ class ChatViewTest {
                 Column(Modifier.fillMaxSize()) {
                     ChatView(feed.state.value, pane.scroll, true, {}, null, Modifier.weight(1f))
                     ChatComposer(pane, enabled = true, working = false, stopEnabled = false, onStop = {},
-                        picker = picker, modifier = Modifier.testTag("composer"))
+                        controls = picker, modifier = Modifier.testTag("composer"))
                 }
             } }
             val field = rule.onNode(hasSetTextAction())
             val add = rule.onNodeWithContentDescription("Add attachments")
             val photos = rule.onNodeWithText("Photos")
             val modelPill = rule.onNodeWithText("Model")
-            modelPill.assertDoesNotExist()
+            modelPill.assertIsDisplayed()
             field.performClick().assertIsFocused()
             setComposerIme(root, true)
             modelPill.assertIsDisplayed()
@@ -1172,23 +1170,23 @@ class ChatViewTest {
         rule.onNodeWithText("and a link", substring = true).assertIsDisplayed()
         val runningRow = rule.onNode(hasText("Searching") and hasClickAction())
         runningRow.performClick()
-        rule.onNodeWithText("Summary").assertIsDisplayed()
-        listOf("file.txt").forEach {
+        rule.onNode(hasText("Searching") and !hasClickAction()).assertIsDisplayed()
+        listOf("Read file.txt").forEach {
             rule.onNodeWithText(it).assertIsDisplayed()
         }
         rule.onNodeWithText("File contents").assertDoesNotExist()
-        rule.onNode(hasText("file.txt") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        rule.onNode(hasText("Read file.txt") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
         rule.onNodeWithText("File contents").assertIsDisplayed()
         val detail = hasAnyAncestor(hasAnyDescendant(hasText("File contents")))
         rule.onNode(hasContentDescription("Close tool sheet") and detail).performSemanticsAction(SemanticsActions.OnClick)
         rule.onNodeWithText("File contents").assertDoesNotExist()
         rule.onNodeWithContentDescription("Close tool sheet").performSemanticsAction(SemanticsActions.OnClick)
-        rule.onNodeWithText("Summary").assertDoesNotExist()
+        rule.onNode(hasText("Searching") and !hasClickAction()).assertDoesNotExist()
         rule.runOnIdle { state = state.copy(status = ChatFeedStatus.Offline("retrying")) }
         rule.onNodeWithText("Chat offline · retrying").assertIsDisplayed()
         rule.onNodeWithText("Agent notice").assertIsDisplayed()
         runningRow.performSemanticsAction(SemanticsActions.OnClick)
-        rule.onNodeWithText("Summary").assertIsDisplayed()
+        rule.onNode(hasText("Searching") and !hasClickAction()).assertIsDisplayed()
     }
 
     @Test
@@ -1250,8 +1248,8 @@ class ChatViewTest {
             dialog.onBackPressed()
         }
         rule.onNodeWithText("first result").assertDoesNotExist()
-        rule.onNodeWithText("Summary").assertIsDisplayed()
-        rule.onNodeWithText("second.txt").assertIsDisplayed()
+        rule.onNode(hasText("Read a file, ran a command") and !hasClickAction()).assertIsDisplayed()
+        rule.onNodeWithText("Read second.txt").assertIsDisplayed()
     }
 
     @Test
@@ -1585,7 +1583,16 @@ class ChatViewTest {
         send.performClick()
         waitUntil { events.size >= 2 }
         assertEquals(listOf("paste:Explain your next step", "press:${RemoteKey.ENTER.key}"), events.toList())
-        waitUntil { rule.onAllNodesWithText("Explain your next step").fetchSemanticsNodes().isEmpty() }
+        val queued = hasText("Explain your next step") and
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Queued")
+        rule.onNode(queued).assertIsDisplayed()
+        rule.runOnIdle {
+            val previous = fixture.feed.state.value
+            fixture.feed.state.value = previous.copy(items = previous.items +
+                ChatItem("accepted", role = "user", text = "Explain your next step"))
+        }
+        rule.onNode(queued).assertDoesNotExist()
+        rule.onNodeWithText("Explain your next step").assertIsDisplayed()
     }
 
     @Test
@@ -1743,4 +1750,19 @@ class ChatViewTest {
             blocks,
         )
     }
+}
+
+private class TestAgentControls : AgentControls {
+    override val agentName = "Claude"
+    override val modes = emptyList<AgentOption>()
+    override val currentMode = null
+    override val models = listOf(AgentOption("opus", "Opus"))
+    override val currentModel = null
+    override val efforts = emptyList<AgentOption>()
+    override val currentEffort = null
+    override val modelPersistsGlobally = false
+    override val canChange = true
+    override suspend fun setMode(option: AgentOption) = false
+    override suspend fun setModel(option: AgentOption) = false
+    override suspend fun setEffort(option: AgentOption) = false
 }

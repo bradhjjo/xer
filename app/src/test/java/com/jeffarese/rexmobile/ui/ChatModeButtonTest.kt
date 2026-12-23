@@ -55,11 +55,11 @@ class ChatModeButtonTest {
 
     @Test
     @Config(qualifiers = "w411dp-h914dp-port-xxhdpi")
-    fun switchingModesOnlyChangesTheModeGlyphInPortrait() = checkSharedBar()
+    fun switchingModesMovesTheTitleAndKeepsControlsFixedInPortrait() = checkSharedBar()
 
     @Test
     @Config(qualifiers = "w832dp-h384dp-land-xxhdpi")
-    fun switchingModesOnlyChangesTheModeGlyphInLandscape() = checkSharedBar()
+    fun switchingModesMovesTheTitleAndKeepsControlsFixedInLandscape() = checkSharedBar()
 
     private fun checkSharedBar() {
         val chat = mutableStateOf(false)
@@ -104,7 +104,12 @@ class ChatModeButtonTest {
         rule.runOnIdle { chat.value = true }
         rule.mainClock.advanceTimeBy(Motion.CHAT_ICON_MS.toLong() + 64)
         bar.assertHeightIsEqualTo(56.dp)
-        assertEquals(terminalBounds, bounds("Terminal view"))
+        val chatBounds = bounds("Terminal view")
+        for (control in listOf(0, 1, 4, 5, 6)) assertEquals(terminalBounds[control], chatBounds[control])
+        for (label in listOf(2, 3)) {
+            assertTrue("Chat labels move into the program icon's space", chatBounds[label].left < terminalBounds[label].left)
+            assertEquals(terminalBounds[label].top, chatBounds[label].top)
+        }
         assertEquals(circle, glyphBounds())
         assertNotEquals(terminalGlyph, pixels(circle).toList())
 
@@ -138,8 +143,8 @@ class ChatModeButtonTest {
         val circle = glyphBounds()
         val density = root.resources.displayMetrics.density
         val diameter = diameterDp * density
-        assertEquals(diameter.roundToInt().toFloat(), circle.width)
-        assertEquals(circle.width, circle.height)
+        assertEquals((46 * density).roundToInt().toFloat(), circle.width)
+        assertEquals((44 * density).roundToInt().toFloat(), circle.height)
         val margin = (8 * density).roundToInt()
         val width = idleBounds.width.roundToInt() + 2 * margin
         val height = idleBounds.height.roundToInt() + 2 * margin
@@ -155,6 +160,7 @@ class ChatModeButtonTest {
             List(width * height) { Color(bitmap.getPixel(it % width, it / width)) }.also { bitmap.recycle() }
         }
         fun hasRed(pixels: List<Color>) = pixels.any { it.red > 0.8f && it.green < 0.25f && it.blue < 0.25f }
+        fun hasWorkingColor(pixels: List<Color>) = if (chat) ChatLook.working in pixels else hasRed(pixels)
         fun hasCyan(pixels: List<Color>) = pixels.any { it.red < 0.25f && it.green > 0.8f && it.blue > 0.8f }
         fun advance(ms: Long = 480) {
             Snapshot.sendApplyNotifications()
@@ -174,7 +180,7 @@ class ChatModeButtonTest {
             }
         }
         button.assert(idle)
-        assertTrue(!hasRed(idlePixels) && !hasCyan(idlePixels))
+        assertTrue(!hasWorkingColor(idlePixels) && !hasCyan(idlePixels))
 
         workingColor.value = Color.Red
         advance(100)
@@ -184,7 +190,7 @@ class ChatModeButtonTest {
         assertEquals(idleBounds, button.fetchSemanticsNode().boundsInRoot)
         assertEquals(circle, glyphBounds())
         val redOrbit = pixels()
-        assertTrue("The orbit should use the supplied red", hasRed(redOrbit))
+        assertTrue("The orbit should use the header working color", hasWorkingColor(redOrbit))
         assertOrbitFits(redOrbit)
         advance(600)
         val advancedOrbit = pixels()
@@ -194,7 +200,7 @@ class ChatModeButtonTest {
         durationScale.floatValue = 0f
         advance()
         val staticOrbit = pixels()
-        assertTrue(hasRed(staticOrbit))
+        assertTrue(hasWorkingColor(staticOrbit))
         assertOrbitFits(staticOrbit)
         advance(600)
         assertEquals("The dots should stand still with animations disabled", staticOrbit, pixels())
@@ -203,7 +209,7 @@ class ChatModeButtonTest {
         workingColor.value = Color.Cyan
         advance()
         val cyanOrbit = pixels()
-        assertTrue(hasCyan(cyanOrbit) && !hasRed(cyanOrbit))
+        assertTrue(if (chat) hasWorkingColor(cyanOrbit) else hasCyan(cyanOrbit) && !hasRed(cyanOrbit))
         assertOrbitFits(cyanOrbit)
 
         workingColor.value = null
@@ -218,11 +224,11 @@ class ChatModeButtonTest {
 
         workingColor.value = Color.Red
         advance()
-        assertTrue(hasRed(pixels()))
+        assertTrue(hasWorkingColor(pixels()))
         subtitle.value = "Unavailable"
         advance(32)
         button.assertIsNotEnabled().assert(idle)
-        assertTrue(!hasRed(pixels()))
+        assertTrue(!hasWorkingColor(pixels()))
 
         present.value = false
         advance(32)

@@ -65,6 +65,8 @@ internal data class ChatPreviewInputs(
     val readAloud: Boolean = true,
     val speech: SpeechState? = null,
     val images: ChatImageSource? = null,
+    val controls: AgentControls? = null,
+    val queued: List<QueuedChatMessage> = emptyList(),
 )
 
 internal data class ChatWorkingPaint(val verb: String, val dots: State<List<SpinnerDot>>)
@@ -77,8 +79,6 @@ internal data class ChatComposerPreview(
     val stopEnabled: Boolean,
     val composerCovered: Boolean,
     val suggestion: String?,
-    val picker: ClaudePickerState?,
-    val pickerEnabled: Boolean,
     val isClaude: Boolean,
 )
 
@@ -181,7 +181,7 @@ private fun OverviewChatSurface(chat: OverviewChat) {
                 if (composer?.composerCovered != true) ChatComposer(
                     pane, composer?.enabled ?: true, composer?.working ?: chat.inputs.working,
                     composer?.stopEnabled ?: false, {}, suggestion = composer?.suggestion,
-                    picker = composer?.picker, pickerEnabled = composer?.pickerEnabled ?: false,
+                    controls = chat.inputs.controls,
                     readOnly = true, isClaude = composer?.isClaude ?: (chat.state.agent == "claude"),
                     previewBottomInset = with(density) {
                         ((chat.composerHeight ?: 0) - (chat.composerContentHeight ?: chat.composerHeight ?: 0)).coerceAtLeast(0).toDp()

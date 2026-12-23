@@ -120,13 +120,14 @@ internal fun rememberAgentGauge(model: AppModel, hostId: String?, program: Strin
 
 /** A round button with the week ring outside, the five hours inside, and used percent in the middle. */
 @Composable
-internal fun UsageGaugeButton(gauge: AgentGauge, onClick: () -> Unit, size: Dp = 40.dp, background: Color = Rex.surfaceHigh, shape: Shape = CircleShape) {
-    IconButton(onClick = onClick, modifier = Modifier.size(size + 8.dp)) {
+internal fun UsageGaugeButton(gauge: AgentGauge, onClick: () -> Unit, size: Dp = 40.dp, background: Color = Rex.surfaceHigh, shape: Shape = CircleShape, segmented: Boolean = false) {
+    IconButton(onClick = onClick, modifier = Modifier.size(if (segmented) 48.dp else size + 8.dp)) {
         Box(
-            Modifier.size(size).background(background, shape).semantics { contentDescription = gauge.description },
+            Modifier.size(size, if (segmented) 44.dp else size).background(background, shape).semantics { contentDescription = gauge.description },
             contentAlignment = Alignment.Center,
         ) {
-            GaugeRings(gauge, Modifier.size(size - 6.dp))
+            if (segmented) HeaderGaugeRing(gauge, Modifier.size(32.dp))
+            else GaugeRings(gauge, Modifier.size(size - 6.dp))
             val redCenter = gauge.out || (!gauge.pool && (gauge.center.toIntOrNull() ?: 0) >= USAGE_RED_PERCENT)
             Text(
                 gauge.center, color = if (redCenter) Rex.error else Rex.text,
@@ -148,5 +149,19 @@ private fun GaugeRings(gauge: AgentGauge, modifier: Modifier) {
         val w = 2.5.dp.toPx()
         drawUsageRing(if (gauge.pool) 1f else o, outerColor, track, w, 0f)
         if (!gauge.pool) drawUsageRing(i, innerColor, track, w, w + 1.5.dp.toPx())
+    }
+}
+
+@Composable
+private fun HeaderGaugeRing(gauge: AgentGauge, modifier: Modifier) {
+    val used = if (gauge.out) 100 else gauge.center.toIntOrNull() ?: gauge.inner ?: gauge.outer ?: 0
+    val fraction by animateFloatAsState(used.coerceIn(0, 100) / 100f, Motion.size(), label = "Chat usage")
+    val color = when {
+        used >= USAGE_RED_PERCENT -> ChatLook.error
+        used >= 75 -> ChatLook.warning
+        else -> ChatLook.activityLink
+    }
+    Canvas(modifier) {
+        drawUsageRing(fraction, color, ChatLook.icon.copy(alpha = 0.38f), 1.5.dp.toPx(), 0f)
     }
 }
