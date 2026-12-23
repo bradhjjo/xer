@@ -60,6 +60,47 @@ class AgentScreenReaderTest {
         assertNull(screen.prompt)
     }
 
+    @Test fun agyBackgroundPanelRetainsEditorStateAtPhoneAndDesktopWidths() {
+        val agent = "antigravity"
+        for (columns in listOf(48, 58, 80, 120)) {
+            for (count in listOf(1, 3)) {
+                for (active in listOf(false, true)) {
+                    val phase = if (active) "active" else "idle"
+                    val name = "background-width/$count-$phase-$columns"
+                    val terminal = capturedTerminal(agent, name, columns)
+                    val editor = checkNotNull(AgentScreenReader.editor(terminal.emulator, agent)) { name }
+                    assertEquals(name, "auto", editor.mode)
+                    assertEquals(name, "Gemini Neon", editor.model)
+                    assertEquals(name, "medium", editor.effort)
+                    assertEquals(name, active, editor.working)
+                    val screen = ScreenReader.read(terminal.emulator, agent)
+                    assertEquals(name, active, chatCanInterrupt(agent, "working", screen))
+                    if (!active) assertEquals(name, "", screen.agentInput)
+                }
+            }
+        }
+    }
+
+    @Test fun agyBackgroundPanelRequiresRecognizableRowsAndSeparators() {
+        val path = "/agent-screens/agy/background-width/3-idle-58.capture"
+        val frame = checkNotNull(javaClass.getResource(path)).readText()
+        fun editor(capture: String) = TestSession(58, 20).run {
+            print(capture.trimEnd('\n').replace("\n", "\r\n"))
+            AgentScreenReader.editor(emulator, "antigravity")
+        }
+        val overflow = frame.replace(Regex("""(?m)^  ● .*sleep 43 running$"""), "  ↓ 1 more")
+        assertNotEquals(frame, overflow)
+        assertEquals("", editor(overflow)?.text)
+        // A typed draft removes the footer hint but leaves the task panel.
+        val draft = frame.replace("\n>\n", "\n> hi\n").replace("? for shortcuts", " ".repeat(15))
+            .replace("\u001b[2;3H", "\u001b[2;5H")
+        assertEquals("hi", editor(draft)?.text)
+        for (unknown in listOf("  More tasks", "  ↓ 0 more", "  ↓ 1 more\n  ↓ 2 more")) {
+            assertNull(editor(overflow.replace("  ↓ 1 more", unknown)))
+        }
+        assertNull(editor(frame.replace("sleep 44 running", "sleep 44 pending")))
+    }
+
     private fun capturedTerminal(agent: String, name: String, columns: Int = 60): TestSession {
         val folder = if (agent == "antigravity") "agy" else agent
         return TestSession(columns, 45).apply {

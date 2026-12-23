@@ -1715,6 +1715,77 @@ class ChatViewTest {
         "\u001b[2J\u001b[H" + checkNotNull(javaClass.getResource("/agent-screens/$agent/$name.capture"))
             .readText().trimEnd('\n').replace("\n", "\r\n") + "\u001b[?25h\u001b[?2004h"
 
+    private fun agyBackgroundCapture(name: String = "1-idle-58") = modelCapture("agy/background-width", name)
+
+    @Test
+    fun antigravityBackgroundTaskAllowsSendingFromChatAt58Columns() =
+        withTerminal(screen = agyBackgroundCapture(), program = "agy", agent = "antigravity", columns = 58) { fixture ->
+            val events = recordInput(fixture, echo = { text ->
+                val draft = agyBackgroundCapture().replace("\r\n>\r\n", "\r\n> $text\r\n")
+                    .replace("\u001b[2;3H", "\u001b[2;${text.length + 3}H")
+                    // Agy drops the shortcuts hint while the editor holds text.
+                    .replace("? for shortcuts", " ".repeat("? for shortcuts".length))
+                fixture.rex.datas.last().output(draft.toByteArray())
+            })
+            rule.onNodeWithContentDescription("More").performClick()
+            rule.onNodeWithText("Chat view").performClick()
+            rule.onNode(hasSetTextAction()).performTextInput("Still here")
+            rule.onNodeWithContentDescription("Send chat message").performClick()
+            rule.onNodeWithText("Can’t verify the agent’s input. Use Terminal view to send.").assertDoesNotExist()
+            waitUntil { events.size >= 2 }
+            assertEquals(listOf("paste:Still here", "press:enter"), events)
+        }
+
+    @Test
+    fun antigravityBackgroundTaskAllowsChangingModeAt58Columns() =
+        withTerminal(screen = agyBackgroundCapture(), program = "agy", agent = "antigravity", columns = 58) { fixture ->
+            val shiftTab = RemoteKey.SHIFT_TAB.key
+            val events = recordInput(fixture, onKeyPress = { key ->
+                if (key == shiftTab) {
+                    val plan = agyBackgroundCapture().replace("auto · Gemini Neon", "plan · Gemini Neon")
+                    fixture.rex.datas.last().output(plan.toByteArray())
+                }
+            })
+            rule.onNodeWithContentDescription("More").performClick()
+            rule.onNodeWithText("Chat view").performClick()
+            rule.onNodeWithContentDescription("Permission mode: Auto").assertExists()
+            // Robolectric never reveals the pane, so call the controls the mode sheet calls.
+            var result: Boolean? = null
+            rule.runOnIdle {
+                val controls = TerminalAgentControls("antigravity", fixture.terminal, { emptyList() }, { true })
+                fixture.model.scope.launch(Dispatchers.Main.immediate) {
+                    result = controls.setMode(AgentOption("plan", "Plan"))
+                }
+            }
+            waitUntil { result != null }
+            assertEquals(events.toString(), true, result)
+            assertEquals(listOf("press:$shiftTab", "release:$shiftTab"), events)
+        }
+
+    @Test
+    fun antigravityBackgroundTaskAllowsChangingModelAt58Columns() =
+        withTerminal(screen = agyBackgroundCapture(), program = "agy", agent = "antigravity", columns = 58) { fixture ->
+            fun draw(name: String) = fixture.rex.datas.last().output(agyBackgroundCapture(name).toByteArray())
+            var enters = 0
+            val events = recordInput(fixture, echo = { draw("model-slash") }, onKeyPress = { key ->
+                when (key) {
+                    RemoteKey.ENTER.key -> draw(if (enters++ == 0) "model-neon" else "model-carbon")
+                    RemoteKey.DOWN.key -> draw("model-highlight-carbon")
+                }
+            })
+            var result: Boolean? = null
+            rule.runOnIdle {
+                val controls = TerminalAgentControls("antigravity", fixture.terminal, { emptyList() }, { true })
+                fixture.model.scope.launch(Dispatchers.Main.immediate) {
+                    result = controls.setModel(AgentOption("Gemini Carbon", "Gemini Carbon"))
+                }
+            }
+            waitUntil { result != null }
+            assertEquals(events.toString(), true, result)
+            assertEquals(listOf("paste:/model", "press:enter", "press:arrow_down", "release:arrow_down",
+                "press:enter", "release:enter"), events)
+        }
+
     @Test
     fun claudeModelSheetConfirmsItsOwnCapturedSwitchAndWaitsForTheResult() = withTerminal { fixture ->
         val data = fixture.rex.datas.last()

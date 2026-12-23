@@ -9,7 +9,8 @@ internal object AgentScreenReader {
     private val ompStatus = Regex("""\s*(π|[\u2800-\u28ff] \d+[smh](?:\d+[sm])?) · ⬢ (.+?) · (\S+(?: \w+)?)(?: · (.*))?""")
     private val agyStatus = Regex("""(?:(auto|plan|accept-edits) · )?([^·]+) · (none|low|medium|high|xhigh|max)(?: · \d+ task\(s\) · /tasks)?(?: · ⚑ .*)?$""")
     private val agyQueue = Regex("""▸ .+ \(alt\+m to send immediately\)""")
-    private val agyForegroundTool = Regex("""\s*● \[\d{2}:\d{2}:\d{2}\] .+ running""")
+    private val agyRunningTask = Regex("""\s*● \[\d{2}:\d{2}:\d{2}\] .+ running""")
+    private val agyMoreTasks = Regex("""  ↓ [1-9]\d* more""")
     private val spinner = Regex("""[\u2800-\u28ff] .+""")
     private val media = Regex("""\s*▸ 📎 (\d+) media attached \(file, .+, image/[\w.+-]+\).*""")
     private val agyPlaceholders = listOf(
@@ -69,10 +70,10 @@ internal object AgentScreenReader {
         val bottom = if (agent == "codex") {
             codexFrame ?: (last - 1 downTo maxOf(3, last - 2)).firstOrNull { codexCompactFooter(lines, it, last) }
                 ?: return null
+        } else if (agent == "antigravity") {
+            agyEditorBottom(lines, last) ?: return null
         } else {
-            val toolStatus = agent == "antigravity" && footer.startsWith("esc to cancel") &&
-                last >= 4 && rule.matches(lines[last - 1]) && agyForegroundTool.matches(lines[last - 2])
-            (last - if (toolStatus) 3 else 1).takeIf { rule.matches(lines[it]) } ?: return null
+            (last - 1).takeIf { rule.matches(lines[it]) } ?: return null
         }
         val first = (bottom - 1 downTo 1).firstOrNull { lines[it] == prefix || lines[it].startsWith("$prefix ") } ?: return null
         var top = first - 1
@@ -137,6 +138,19 @@ internal object AgentScreenReader {
                 "omp" -> if (omp!!.groupValues[4].split(" · ").any { it == "🗺 Plan" || it == "🗺️ Plan" }) "plan" else "default"
                 else -> agy?.groupValues?.get(1)?.ifEmpty { "default" }
             })
+    }
+
+    // Running tasks sit in their own framed rows below the editor, during a turn and after it.
+    private fun agyEditorBottom(lines: List<String>, last: Int): Int? {
+        val end = last - 1
+        if (!rule.matches(lines[end])) return null
+        var row = end - 1
+        val overflow = agyMoreTasks.matches(lines[row])
+        if (overflow) row--
+        val lastTask = row
+        while (row >= 0 && agyRunningTask.matches(lines[row])) row--
+        if (row == lastTask) return end.takeUnless { overflow }
+        return row.takeIf { it >= 0 && lines[it] == lines[end] }
     }
 
     private fun codexTurnActive(line: String, columns: Int): Boolean {
