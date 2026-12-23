@@ -331,9 +331,30 @@ internal fun ChatView(
                         when {
                             emptyFailure -> ChatExplanation(offline, "Edit chat feed", onHostSettings.takeUnless { readOnly })
                             state.synced && (state.items.isNotEmpty() || queued.isNotEmpty()) -> key(state.generation) {
-                                ChatTranscript(state, scroll, working, spin, awaitingApproval, underlay,
-                                    backgroundTask, onTerminal, Modifier.fillMaxSize(), images, speech, speak, openingElapsed,
-                                    readOnly, showReadAloud, paint, glassTranscript, mounted, queued)
+                                Column(Modifier.fillMaxSize()) {
+                                    // Keep the viewport fixed when the banner appears, wraps or goes away.
+                                    val lineHeight = 18.sp
+                                    Box(Modifier.fillMaxWidth().layout { banner, constraints ->
+                                        val top = (if (compact) 2.dp else 8.dp).roundToPx()
+                                        val height = (lineHeight.toDp() * 2).roundToPx()
+                                        // The landscape keyboard can leave only a sliver of transcript.
+                                        // Don't replace that viewport with an unusably clipped banner.
+                                        if (constraints.maxHeight < top + height + 32.sp.roundToPx()) {
+                                            layout(constraints.maxWidth, 0) {}
+                                        } else {
+                                            val label = banner.measure(constraints.copy(minHeight = height, maxHeight = height))
+                                            layout(label.width, top + height) { label.placeRelative(0, top) }
+                                        }
+                                    }.padding(horizontal = 20.dp)) {
+                                        if (offline != null) Text(
+                                            offline, color = ChatLook.error, fontSize = 12.sp, lineHeight = lineHeight,
+                                            maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    ChatTranscript(state, scroll, working, spin, awaitingApproval, underlay,
+                                        backgroundTask, onTerminal, Modifier.fillMaxWidth().weight(1f), images, speech, speak,
+                                        openingElapsed, readOnly, showReadAloud, paint, glassTranscript, mounted, queued)
+                                }
                             }
                             status == ChatFeedStatus.Connecting -> ChatExplanation("Connecting to chat…")
                             working -> Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.TopStart) {
@@ -342,11 +363,6 @@ internal fun ChatView(
                             }
                             backgroundTask != null -> BackgroundTaskLabel(backgroundTask, onTerminal, Modifier.padding(16.dp), readOnly)
                         }
-                        if (offline != null && !emptyFailure) Text(
-                            offline,
-                            color = ChatLook.error, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth().padding(top = if (compact) 2.dp else 8.dp, start = 20.dp, end = 20.dp),
-                        )
                     }
                 }
                 if (speech?.active == true) {
