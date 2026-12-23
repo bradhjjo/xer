@@ -388,6 +388,21 @@ class ChatViewTest {
     fun thinkingStatusUpdateDoesNotMoveTranscript() = checkThinkingCounter(backgroundTask = null)
 
     @Test
+    fun answerAndToolLabelAlignToTheTranscriptGutter() {
+        val state = ChatFeedState(ChatFeedStatus.Live, items = listOf(
+            ChatItem("a", role = "assistant", text = "The test finished."),
+            ChatItem("t", role = "tool", tool = ChatTool(name = "Bash", status = "completed", description = "Checked the output")),
+        ))
+        rule.setContent { RexTheme {
+            ChatView(state, LazyListState(), false, {}, null, Modifier.fillMaxSize())
+        } }
+        val transcriptLeft = rule.onNodeWithTag("chat-transcript").getUnclippedBoundsInRoot().left
+        assertEquals(20.dp, rule.onNodeWithText("The test finished.").getUnclippedBoundsInRoot().left - transcriptLeft)
+        assertEquals(48.dp, rule.onNodeWithText("Checked the output", useUnmergedTree = true)
+            .getUnclippedBoundsInRoot().left - transcriptLeft)
+    }
+
+    @Test
     fun thinkingStatusUpdateStaysOnBackgroundTaskLine() = checkThinkingCounter(backgroundTask = "1 running task")
 
     @Test
@@ -1754,6 +1769,7 @@ class ChatViewTest {
     @Test
     fun codexModelSelectionStillSubmitsTheFullCommandAndChecksTheFooter() =
         withTerminal(screen = modelCapture("codex", "model_footer"), agent = "codex") { fixture ->
+            waitUntil { fixture.terminal.screenInfo.value.agentInput == "" }
             val idle = modelCapture("codex", "model_footer")
             fun draw(frame: String) = fixture.rex.datas.last().output(frame.toByteArray())
             val events = recordInput(fixture, echo = { text ->

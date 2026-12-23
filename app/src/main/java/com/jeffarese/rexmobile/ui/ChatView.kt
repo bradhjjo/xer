@@ -859,7 +859,8 @@ private fun ChatEntry(
             }
         }
         "assistant" -> Column(modifier.fillMaxWidth()) {
-            ChatMarkdown(item.text, Modifier.fillMaxWidth().chatAnswerReveal(item.liveArrivalNanos, mounted, readOnly),
+            ChatMarkdown(item.text, Modifier.fillMaxWidth().padding(horizontal = 4.dp)
+                .chatAnswerReveal(item.liveArrivalNanos, mounted, readOnly),
                 readOnly = readOnly, glass = glass)
             if (turnEnd) ChatActions(item.text, speech, speak?.let { { it(item) } }, readOnly, showReadAloud)
         }
