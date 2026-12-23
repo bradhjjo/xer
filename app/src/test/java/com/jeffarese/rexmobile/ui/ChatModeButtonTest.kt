@@ -21,6 +21,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -55,13 +56,13 @@ class ChatModeButtonTest {
 
     @Test
     @Config(qualifiers = "w411dp-h914dp-port-xxhdpi")
-    fun switchingModesMovesTheTitleAndKeepsControlsFixedInPortrait() = checkSharedBar()
+    fun switchingModesMovesTheTitleAndKeepsControlsFixedInPortrait() = checkSharedBar(66.dp)
 
     @Test
     @Config(qualifiers = "w832dp-h384dp-land-xxhdpi")
-    fun switchingModesMovesTheTitleAndKeepsControlsFixedInLandscape() = checkSharedBar()
+    fun switchingModesMovesTheTitleAndKeepsControlsFixedInLandscape() = checkSharedBar(56.dp)
 
-    private fun checkSharedBar() {
+    private fun checkSharedBar(expectedHeight: Dp) {
         val chat = mutableStateOf(false)
         val gauge = AgentGauge(40, 20, "40", out = false, pool = false, "Usage gauge")
         lateinit var root: View
@@ -97,13 +98,13 @@ class ChatModeButtonTest {
             }
         }
 
-        bar.assertHeightIsEqualTo(56.dp)
+        bar.assertHeightIsEqualTo(expectedHeight)
         val terminalBounds = bounds("Chat view")
         val circle = glyphBounds()
         val terminalGlyph = pixels(circle).toList()
         rule.runOnIdle { chat.value = true }
         rule.mainClock.advanceTimeBy(Motion.CHAT_ICON_MS.toLong() + 64)
-        bar.assertHeightIsEqualTo(56.dp)
+        bar.assertHeightIsEqualTo(expectedHeight)
         val chatBounds = bounds("Terminal view")
         for (control in listOf(0, 1, 4, 5, 6)) assertEquals(terminalBounds[control], chatBounds[control])
         for (label in listOf(2, 3)) {

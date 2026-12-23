@@ -26,7 +26,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -39,7 +38,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -132,7 +130,7 @@ private fun ToolSheetFrame(
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     // Match the reference's roughly 345dp of sheet on a phone, without crowding shorter windows.
     val height = (LocalConfiguration.current.screenHeightDp * 0.444f).dp.coerceIn(168.dp, 420.dp)
-    ModalBottomSheet(
+    ChatModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = state,
         shape = RoundedCornerShape(topStart = 44.dp, topEnd = 44.dp),
@@ -157,7 +155,7 @@ private fun ToolSheetFrame(
                 }
                 Column(Modifier.align(Alignment.Center).padding(start = 62.dp, end = 62.dp, bottom = 3.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(title, style = TextStyle(fontSize = 17.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold),
+                    Text(title, style = TextStyle(fontSize = 17.sp, lineHeight = 23.sp, fontWeight = FontWeight.Medium),
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (subtitle != null) Text(subtitle, style = TextStyle(fontSize = 13.5.sp, lineHeight = 19.sp), color = subtitleColor,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -166,7 +164,7 @@ private fun ToolSheetFrame(
             SheetDivider()
             body()
         }
-        Spacer(Modifier.fillMaxWidth().background(ChatLook.outside).windowInsetsBottomHeight(WindowInsets.navigationBars))
+        Spacer(Modifier.fillMaxWidth().windowInsetsBottomHeight(WindowInsets.navigationBars))
     }
 }
 
@@ -179,27 +177,27 @@ private fun ToolGroupRow(
     continuesAbove: Boolean, continuesBelow: Boolean, onClick: () -> Unit,
 ) {
     val kind = toolKind(tool)
-    val rule = ChatLook.panelEdge
+    val rule = ChatLook.icon.copy(alpha = 0.45f)
     Row(
         Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick)
-            .heightIn(min = 52.dp).drawBehind {
+            .heightIn(min = 58.dp).drawBehind {
                 val x = 30.dp.toPx()
                 val middle = size.height / 2
-                if (continuesAbove) drawLine(rule, Offset(x, 0f), Offset(x, middle - 12.dp.toPx()))
-                if (continuesBelow) drawLine(rule, Offset(x, middle + 12.dp.toPx()), Offset(x, size.height))
+                if (continuesAbove) drawLine(rule, Offset(x, 0f), Offset(x, middle - 12.dp.toPx()), strokeWidth = 1.dp.toPx())
+                if (continuesBelow) drawLine(rule, Offset(x, middle + 12.dp.toPx()), Offset(x, size.height), strokeWidth = 1.dp.toPx())
             }.padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
-            Icon(kind.icon, null, Modifier.size(16.dp), tint = ChatLook.icon)
+            Icon(kind.icon, null, Modifier.size(20.dp), tint = ChatLook.text)
         }
         val label = if (kind == ToolKind.READ) toolSubject(tool).takeIf(String::isNotBlank)?.let { "Read $it" } else null
         val display = label ?: tool.description?.takeIf(String::isNotBlank)
             ?: toolSubject(tool).ifBlank { toolRowLabel(listOf(tool)) ?: tool.name }
         Text(display, Modifier.weight(1f).padding(horizontal = 8.dp), style = ChatLook.body,
-            fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            fontSize = 15.5.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (thumbnail != null) Box(
-            Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)).background(ChatLook.chip),
+            Modifier.size(72.dp, 46.dp).clip(RoundedCornerShape(10.dp)).background(ChatLook.chip),
             contentAlignment = Alignment.Center,
         ) {
             AttachmentImage(images, thumbnail, original = false, label = "Tool image")

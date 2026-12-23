@@ -101,20 +101,25 @@ private fun effortLabel(level: String): String =
 private val claudeOlderModels = listOf(
     "claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-1", "claude-haiku-4-5",
     "claude-sonnet-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6",
-).map { AgentOption(it, checkNotNull(claudeModelName(it)), primary = false) }
+).map {
+    val fable = it.startsWith("claude-fable-")
+    AgentOption(it, checkNotNull(claudeModelName(it)),
+        description = "Fable runs on usage credits, billed separately from your plan.".takeIf { fable },
+        note = "Requires usage credits".takeIf { fable }, primary = false)
+}
 
 private val claudeModes = listOf(
-    AgentOption("manual", "Manual", "Ask before making changes"),
-    AgentOption("accept edits", "Accept edits", "Automatically accept file edits"),
-    AgentOption("plan", "Plan", "Plan changes before making them"),
-    AgentOption("auto", "Auto", "Let Claude handle permission decisions"),
-    AgentOption("bypass permissions", "Bypass checks", "Claude skips permission checks", warning = true),
+    AgentOption("manual", "Manual", "Always ask before making changes"),
+    AgentOption("accept edits", "Accept edits", "Automatically accept all file edits"),
+    AgentOption("plan", "Plan", "Create a plan before making changes"),
+    AgentOption("auto", "Auto", "Claude handles permission decisions"),
+    AgentOption("bypass permissions", "Bypass checks", "Claude never pauses, even for unsafe actions.", warning = true),
 )
 
 internal fun claudeModeOption(screen: ScreenInfo): AgentOption? {
     val id = when (val mode = screen.claudeMode) {
-        null -> if (screen.claudeInput != null && screen.prompt == null && screen.survey == null) "manual" else null
         "bypass checks" -> "bypass permissions"
+        "manual mode", "plan mode", "auto mode" -> mode.removeSuffix(" mode")
         else -> mode
     }
     return claudeModes.firstOrNull { it.id == id }
@@ -143,7 +148,10 @@ internal fun rememberClaudeAgentControls(
             override val models get() = CLAUDE_MODELS.map { (name, description) ->
                 val label = picker.model?.takeUnless { actual -> claudeOlderModels.any { it.label == actual } }
                     ?.takeIf { it.substringBefore(' ').equals(name, ignoreCase = true) } ?: name
-                AgentOption(name.lowercase(), label, description)
+                val fable = name == "Fable"
+                AgentOption(name.lowercase(), label,
+                    if (fable) "$description\nFable runs on usage credits, billed separately from your plan." else description,
+                    note = "Requires usage credits".takeIf { fable })
             } + claudeOlderModels
             override val currentModel get() = claudeOlderModels.firstOrNull { it.label == picker.model }
                 ?: models.firstOrNull { it.id.equals(picker.model?.substringBefore(' '), ignoreCase = true) }
@@ -151,7 +159,7 @@ internal fun rememberClaudeAgentControls(
                 AgentOption(it, effortLabel(it), note = if (it == "medium") "Recommended" else null, warning = it == "max")
             }
             override val currentEffort get() = efforts.firstOrNull { it.id == picker.effort }
-            override val modelPersistsGlobally = true
+            override val modelPersistsGlobally = false
             override val canChange get() = active && pane?.shown == true && pane.draft.isEmpty() &&
                 pane.attachments.files.isEmpty() && !pane.attachments.uploading && !pane.attachments.picking &&
                 !pane.attachments.menu && !pane.attachments.submissionUnconfirmed &&

@@ -18,7 +18,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -83,13 +82,12 @@ internal fun ChatModeButton(
     val circleSize = 40.dp
     val enabled = command.subtitle == null
     val orbit = if (enabled) workingOrbit(workingColor, circleSize) else Modifier
-    IconButton(
-        onClick = command.run,
-        enabled = enabled,
-        modifier = Modifier.size(48.dp).semantics {
+    Box(
+        modifier = Modifier.size(48.dp).roundClickable(command.title, enabled, command.run).semantics {
             contentDescription = command.title
             if (enabled && workingColor != null) stateDescription = "Working"
         },
+        contentAlignment = Alignment.Center,
     ) {
         Box(
             Modifier.size(if (segmented) 46.dp else circleSize, if (segmented) 44.dp else circleSize).background(ChatLook.headerCell, shape).then(orbit).testTag("chat-mode-glyph"),
@@ -286,10 +284,11 @@ internal fun ChatModeLayer(
                 }
             }) {
             Box(Modifier.weight(1f).fillMaxSize()) { content(mode.elapsed.asState()) }
-            Box(Modifier.fillMaxWidth().layout { measurable, constraints ->
-                val panel = measurable.measure(constraints)
-                layout(panel.width, panel.height, mapOf(ChatComposerTop to 0)) { panel.placeRelative(0, 0) }
-            }) { composer() }
+            Box(Modifier.fillMaxWidth().then(if (blurredChat) Modifier else Modifier.background(ChatLook.panel))
+                .layout { measurable, constraints ->
+                    val panel = measurable.measure(constraints)
+                    layout(panel.width, panel.height, mapOf(ChatComposerTop to 0)) { panel.placeRelative(0, 0) }
+                }) { composer() }
         }
     }
 }

@@ -1,7 +1,6 @@
 package com.jeffarese.rexmobile.ui
 
 import android.content.res.Configuration
-import android.graphics.Paint
 import android.os.Build
 
 import androidx.compose.animation.animateColorAsState
@@ -47,12 +46,9 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Warning
-import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -80,6 +76,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material.icons.outlined.ArrowDownward
@@ -106,19 +103,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.asAndroidPath
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.boundsInWindow
@@ -405,18 +396,18 @@ private fun ChatWorking(
     var sheet by rememberSaveable { mutableStateOf(false) }
     Row(modifier.heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
         ChatSpinner(dots)
-        val label = Modifier.alignByBaseline()
+        val label = Modifier
             .then(if (backgroundTask != null || thinking) Modifier.weight(1f, fill = false) else Modifier)
             .then(if (thinking && animated) {
                 Modifier.clickable(role = Role.Button, onClickLabel = "Show tool activity") { sheet = true }
             } else Modifier)
         if (thinking) ThinkingLabel(label, animated)
-        else Text(workingPaint?.verb ?: "Working…", label, style = ChatLook.workingLine,
+        else Text(workingPaint?.verb ?: "Working…", label, style = ChatLook.toolLine.copy(color = ChatLook.working),
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (thinking) ToolChevron()
         if (backgroundTask != null) {
-            Text("·", Modifier.alignByBaseline().padding(horizontal = 4.dp), style = ChatLook.toolLine)
-            BackgroundTaskLabel(backgroundTask, onTerminal, Modifier.alignByBaseline(), readOnly = !animated)
+            Text("·", Modifier.padding(horizontal = 4.dp), style = ChatLook.toolLine)
+            BackgroundTaskLabel(backgroundTask, onTerminal, Modifier, readOnly = !animated)
         }
     }
     if (sheet && animated) {
@@ -446,7 +437,7 @@ private fun ThinkingLabel(modifier: Modifier, animated: Boolean) {
 @Composable
 internal fun ChatSpinner(dots: State<List<SpinnerDot>>) {
     Canvas(Modifier.size(width = 28.dp, height = 22.dp)) {
-        val center = Offset(SPINNER_X.toPx(), size.height / 2 + 1.dp.toPx())
+        val center = Offset(SPINNER_X.toPx(), size.height / 2)
         val unit = SPINNER_UNIT.toPx()
         for (dot in dots.value) {
             if (dot.r > 0.02f) drawCircle(ChatLook.working, radius = dot.r * unit, center = center + Offset(dot.x * unit, dot.y * unit))
@@ -704,7 +695,11 @@ private fun ChatTranscript(
             }
             if (!cramped && (working && runningRow == null || backgroundTask != null || footerDone != null)) item(key = 0) {
                 val footer = Modifier.padding(
-                    top = if (!compact && !working && backgroundTask != null) 36.dp else 16.dp,
+                    top = when {
+                        !compact && working -> 20.dp
+                        !compact && backgroundTask != null -> 36.dp
+                        else -> 16.dp
+                    },
                     bottom = if (compact || backgroundTask == null) 0.dp else if (working) 16.dp else 31.dp,
                 ).then(if (laidOut && !readOnly) Modifier.animateItem(
                     fadeInSpec = null, placementSpec = Motion.size(), fadeOutSpec = null,
@@ -781,7 +776,7 @@ private val TURN_ROLES = setOf("user", "assistant", "tool")
 /** Gaps between entries measured from the Claude app: about 16dp, a little less after a bubble's answer. */
 private fun entryGap(previous: ChatItem, item: ChatItem) = when {
     previous.role == "user" && item.role == "assistant" -> 11.dp
-    previous.role == "user" && item.role == "tool" -> 16.dp
+    previous.role == "tool" || item.role == "tool" -> 24.dp
     previous.role == "assistant" && item.role == "user" -> 11.5.dp
     else -> 16.dp
 }
@@ -831,9 +826,9 @@ internal fun userText(item: ChatItem): String =
 @Composable
 private fun ChatActions(text: String, speech: SpeechState?, speak: (() -> Unit)?, readOnly: Boolean, showReadAloud: Boolean) {
     val context = LocalContext.current
-    Row(Modifier.padding(top = 1.dp).offset(x = (-7.2).dp).testTag("chat-turn-actions"),
+    Row(Modifier.padding(top = 1.dp).testTag("chat-turn-actions"),
         verticalAlignment = Alignment.CenterVertically) {
-        ChatAction(Icons.Outlined.ContentCopy, "Copy", if (readOnly) null else { { copyText(context, text) } })
+        ChatAction(ChatCopy, "Copy", if (readOnly) null else { { copyText(context, text) } })
         if (showReadAloud) {
             if (speech?.active == true) ChatAction(Icons.Outlined.Stop, "Stop read aloud", speak)
             else ChatAction(OutlinedPlay, "Read aloud", speak)
@@ -844,8 +839,8 @@ private fun ChatActions(text: String, speech: SpeechState?, speak: (() -> Unit)?
 
 @Composable
 private fun ChatAction(icon: ImageVector, label: String, onClick: (() -> Unit)?) {
-    Box(Modifier.size(48.dp).then(if (onClick == null) Modifier else Modifier.roundClickable(label, onClick = onClick)), contentAlignment = Alignment.Center) {
-        Icon(icon, if (onClick == null) null else label, tint = ChatLook.icon, modifier = Modifier.size(16.dp))
+    Box(Modifier.size(34.dp, 48.dp).then(if (onClick == null) Modifier else Modifier.roundClickable(label, onClick = onClick)), contentAlignment = Alignment.Center) {
+        Icon(icon, if (onClick == null) null else label, tint = ChatLook.icon, modifier = Modifier.size(17.dp))
     }
 }
 
@@ -891,7 +886,6 @@ internal fun ChatComposer(
     val liveEnabled by rememberUpdatedState(enabled)
     val liveFeed by rememberUpdatedState(feed)
     val liveWorking by rememberUpdatedState(working)
-    if (!readOnly && feed != null) LaunchedEffect(pane, feed, pane.queuedMessages) { pane.reconcileQueue(feed) }
     val editable = enabled && !attachments.uploading && !attachments.picking && !dictating
     val canSubmit = editable && !attachments.submissionUnconfirmed
     val messageLabel = stringResource(R.string.chat_message_input)
@@ -914,7 +908,7 @@ internal fun ChatComposer(
             val count = attachments.files.size
             val label = if (count == 0) "Add attachments" else "Attachments, $count of $MAX_CHAT_ATTACHMENTS added"
             val button: @Composable () -> Unit = {
-                ComposerCircle(Icons.Outlined.Add, label, ChatLook.composerButton, ChatLook.text, clickable,
+                ComposerCircle(ChatPlus, label, ChatLook.composerButton, ChatLook.text, clickable,
                     badge = count.takeIf { it > 0 }?.toString(),
                     onClick = if (readOnly) null else ({ attachments.menu = true }))
             }
@@ -923,10 +917,11 @@ internal fun ChatComposer(
                 connectorEnabled = canUseConnectors,
                 permission = currentControls?.takeIf { it.modes.isNotEmpty() }?.let { { page = AgentPage.MODE } },
                 permissionLabel = currentControls?.currentMode?.label,
+                permissionWarning = currentControls?.currentMode?.warning == true,
                 button = button)
         }
     }
-    val fieldSize = 15.sp
+    val fieldSize = 17.sp
     val fieldLine = 22.sp
     // One Escape per Stop tap: the button stays dimmed until the interrupted turn ends or the guard
     // lapses, so a second tap can't pull Claude Code's queued message back into the terminal.
@@ -964,7 +959,7 @@ internal fun ChatComposer(
         BoxWithConstraints(modifier.fillMaxWidth()
             .then(if (readOnly) Modifier.padding(bottom = previewBottomInset)
                 else Modifier.windowInsetsPadding(bottomInsets).onSizeChanged { pane.preview.composerContentHeight = it.height })
-            .padding(horizontal = 12.dp)
+            .padding(horizontal = 16.dp)
             .then(if (readOnly) Modifier else Modifier.keepTapsOffTerminal())) {
             val narrow = maxWidth < if (LocalDensity.current.fontScale > 1.4f) 430.dp else 340.dp
             val inlineLandscape = compact && keyboardTarget && !narrow
@@ -1011,7 +1006,8 @@ internal fun ChatComposer(
                         val hint = suggested ?: if (working) "Queue a message" else "Reply"
                         if (dictation?.recording == true) Text(
                             dictation.partial.ifBlank { pane.draft.ifEmpty { hint } },
-                            modifier = fieldModifier, style = ChatLook.body, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                            modifier = fieldModifier, style = ChatLook.body.copy(fontSize = fieldSize, color = if (dictation.partial.isBlank() && pane.draft.isEmpty()) ChatLook.composerHint else ChatLook.text),
+                            maxLines = 3, overflow = TextOverflow.Ellipsis,
                         ) else if (readOnly) Text(
                             pane.draft.ifEmpty { hint },
                             modifier = fieldModifier,
@@ -1041,7 +1037,7 @@ internal fun ChatComposer(
                 Column(
                     Modifier.fillMaxWidth().heightIn(min = if (compact) 48.dp else 52.dp)
                         .glassComposerPill(glass && !readOnly).testTag("chat-composer-pill")
-                        .padding(horizontal = if (compact) 2.dp else 4.dp),
+                        .padding(horizontal = if (compact) 2.dp else 4.dp, vertical = if (compact) 0.dp else 2.dp),
                     verticalArrangement = Arrangement.Center,
                 ) {
                     val modelPill: @Composable (Modifier) -> Unit = { space ->
@@ -1054,14 +1050,14 @@ internal fun ChatComposer(
                             compactStatus = Modifier, concise = true)
                         if (dictation?.recording == true) {
                             DictationMeter(dictation.level)
-                            ComposerCircle(OutlinedStop, "Stop dictation", ChatLook.composerButton, ChatLook.text,
+                            ComposerCircle(Icons.Filled.Stop, "Stop dictation", ChatLook.composerButton, ChatLook.text,
                                 !dictation.finishing, onClick = { dictation.finish() })
                             ComposerCircle(Icons.Outlined.ArrowUpward, "Send dictation", ChatLook.actionFill, ChatLook.actionInk,
                                 !dictation.finishing && !attachments.submissionUnconfirmed, onClick = {
                                     dictation.finish { startSend(fromDictation = true) }
                                 })
                         } else {
-                            ComposerCircle(Icons.Outlined.Mic, "Dictate message", ChatLook.composerButton, ChatLook.muted, editable,
+                            ComposerCircle(ChatMic, "Dictate message", ChatLook.composerButton, ChatLook.text, editable,
                                 onClick = if (readOnly) null else ({ keyboard?.hide(); dictation?.start?.invoke() }))
                             if (working && pane.draft.isBlank() && attachments.files.isEmpty()) {
                                 ComposerCircle(OutlinedStop, "Stop", ChatLook.composerButton, ChatLook.text,
@@ -1077,7 +1073,7 @@ internal fun ChatComposer(
                     }
                     val add: @Composable () -> Unit = {
                         if (dictation?.recording == true) {
-                            ComposerCircle(Icons.Outlined.Close, "Discard dictation", ChatLook.composerButton, ChatLook.text,
+                            ComposerCircle(ChatClose, "Discard dictation", ChatLook.composerButton, ChatLook.text,
                                 true, onClick = dictation::discard)
                         } else plus(enabled, editable)
                     }
@@ -1092,7 +1088,7 @@ internal fun ChatComposer(
                         }
                     } else {
                         Column(Modifier.fillMaxWidth()) {
-                            Box(Modifier.fillMaxWidth().heightIn(min = 30.dp).padding(top = 6.dp),
+                            Box(Modifier.fillMaxWidth().heightIn(min = if (compact) 32.dp else 52.dp).padding(top = 4.dp),
                                 contentAlignment = Alignment.CenterStart) { movableField(field, Modifier.fillMaxWidth()) }
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 add()
@@ -1182,31 +1178,7 @@ private fun Modifier.glassComposerPill(glass: Boolean): Modifier {
     val radius = 22.dp
     val shape = RoundedCornerShape(radius)
     val surface = if (glass) ChatLook.composer.copy(alpha = ChatLook.glassComposerAlpha) else ChatLook.composer
-    val dark = Rex.palette.dark
-    val highlight = if (dark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.06f)
-    val shadowColor = Color.Black.copy(alpha = if (dark) 0.45f else 0.18f)
-    // Before Android 9, hardware acceleration only supported Paint shadows on text.
-    val hardwareShapeShadow = Build.VERSION.SDK_INT >= 28
-    return (if (hardwareShapeShadow) this else shadow(6.dp, shape, clip = false))
-        .drawWithCache {
-            val edge = Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithCache)) }
-            val shadow = if (hardwareShapeShadow) Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                setShadowLayer(12.dp.toPx(), 0f, 6.dp.toPx(), shadowColor.toArgb())
-            } else null
-            val nativeEdge = if (shadow == null) null else edge.asAndroidPath()
-            val stroke = Stroke(2.dp.toPx())
-            onDrawWithContent {
-                // An elevation shadow can show its interior cutout through a translucent fill.
-                if (shadow != null && nativeEdge != null) clipPath(edge, ClipOp.Difference) {
-                    drawIntoCanvas { it.nativeCanvas.drawPath(nativeEdge, shadow) }
-                }
-                drawPath(edge, surface)
-                drawContent()
-                clipPath(edge) {
-                    clipRect(bottom = radius.toPx()) { drawPath(edge, highlight, style = stroke) }
-                }
-            }
-        }.clip(shape).border(1.dp, ChatLook.composerEdge, shape)
+    return clip(shape).background(surface).border(1.dp, ChatLook.composerEdge, shape)
 }
 
 /**
@@ -1251,7 +1223,7 @@ private fun ComposerCircle(
     Box(Modifier.size(48.dp).then(if (onClick == null) Modifier else Modifier.roundClickable(label, enabled, onClick)),
         contentAlignment = Alignment.Center) {
         Box(Modifier.size(36.dp).alpha(circleAlpha).background(fill, CircleShape), contentAlignment = Alignment.Center) {
-            Icon(icon, if (onClick == null) null else label, tint = tint, modifier = Modifier.size(20.dp))
+            Icon(icon, if (onClick == null) null else label, tint = tint, modifier = Modifier.size(if (icon == OutlinedStop) 12.dp else 20.dp))
             if (badge != null) Text(badge, Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-2).dp)
                 .background(ChatLook.actionFill, CircleShape).padding(horizontal = 4.dp),
                 color = ChatLook.actionInk, fontSize = 10.sp, maxLines = 1)
@@ -1461,28 +1433,6 @@ internal fun chatCanInterrupt(agent: String?, status: String?, screen: ScreenInf
         agent == "codex" || agent == "omp" || agent == "antigravity" -> screen.interruptible
         else -> false
     }
-
-private val OutlinedStop: ImageVector by lazy {
-    ImageVector.Builder("OutlinedStop", 24.dp, 24.dp, 24f, 24f).apply {
-        addPath(
-            pathData = androidx.compose.ui.graphics.vector.PathParser().parsePathString(
-                "M8.5 7h7a1.5 1.5 0 0 1 1.5 1.5v7a1.5 1.5 0 0 1 -1.5 1.5h-7A1.5 1.5 0 0 1 7 15.5v-7A1.5 1.5 0 0 1 8.5 7z").toNodes(),
-            stroke = SolidColor(Color.White), strokeLineWidth = 1.2f,
-        )
-    }.build()
-}
-
-/** The Claude app's read-aloud icon: an outlined, rounded triangle rather than Material's filled one. */
-private val OutlinedPlay: ImageVector by lazy {
-    ImageVector.Builder("OutlinedPlay", 24.dp, 24.dp, 24f, 24f).apply {
-        addPath(
-            pathData = androidx.compose.ui.graphics.vector.PathParser().parsePathString(
-                "M7.5 5.2v13.6c0 .8.9 1.3 1.6.9l10.4-6.8c.6-.4.6-1.3 0-1.7L9.1 4.3c-.7-.4-1.6.1-1.6.9z").toNodes(),
-            fill = null, stroke = SolidColor(Color.White), strokeLineWidth = 1.8f,
-            strokeLineJoin = androidx.compose.ui.graphics.StrokeJoin.Round,
-        )
-    }.build()
-}
 
 /** A circular touch target with a round ripple, without a clipping layer (which would also clip touches). */
 internal fun Modifier.roundClickable(label: String, enabled: Boolean = true, onClick: () -> Unit): Modifier = composed {

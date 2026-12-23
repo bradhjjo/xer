@@ -5,6 +5,7 @@ import com.jeffarese.rexmobile.terminal.view.TestSession
 import com.jeffarese.rexmobile.ui.claudeThinkingLabel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -650,6 +651,23 @@ class ScreenReaderTest {
     }
 
     @Test
+    fun implicitManualModeRequiresAReadableFooterBelowTheInput() {
+        for (suffix in listOf("", "-narrow")) {
+            val (lines, cursor) = fixtureScreen("claude-idle-manual$suffix")
+            val withoutMode = lines.filterNot { it.contains("manual mode on") }
+            val manual = read(withoutMode, cursor)
+            assertEquals("manual mode", manual.claudeMode)
+            assertNotNull(manual.claudeInput)
+
+            val withoutFooter = withoutMode.filterNot { it.contains("Haiku 5.5@medium") }
+            val unknown = read(withoutFooter, cursor)
+            assertNotNull(unknown.claudeInput)
+            assertNull(unknown.claudeMode)
+            assertNull(read(withoutMode.filterNot { it.contains('❯') }, cursor).claudeMode)
+        }
+    }
+
+    @Test
     fun modelFromClaudeBannerStatusAndConfirmation() {
         assertEquals("Opus 5.5", read(listOf("  Opus 5.5 · Claude Max"), 0).claudeModel)
         assertEquals("Sonnet 4.6", read(listOf("│ Sonnet 4.6 (1M context) │"), 0).claudeModel)
@@ -839,12 +857,14 @@ class ScreenReaderTest {
     }
 
     /** A captured screen: a "# cursor_row=N ..." line, then the screen's rows. */
-    private fun fixture(name: String): ScreenInfo {
+    private fun fixture(name: String): ScreenInfo = fixtureScreen(name).let { (lines, cursor) -> read(lines, cursor) }
+
+    private fun fixtureScreen(name: String): Pair<List<String>, Int> {
         val text = javaClass.classLoader!!.getResource("screens/$name.txt")!!.readText()
         val header = text.substringBefore('\n')
         val cursorRow = Regex("""cursor_row=(\d+)""").find(header)!!.groupValues[1].toInt()
         val rows = Regex("""rows=(\d+)""").find(header)!!.groupValues[1].toInt()
         val lines = text.substringAfter('\n').split('\n').take(rows)
-        return ScreenReader.read(lines, cursorRow)
+        return lines to cursorRow
     }
 }

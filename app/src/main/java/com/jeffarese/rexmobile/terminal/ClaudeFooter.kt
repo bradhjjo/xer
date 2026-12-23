@@ -41,5 +41,9 @@ internal object ClaudeFooter {
                 (MODEL_LABEL.find(it) ?: MODEL_BANNER.find(it))?.groupValues?.get(1)
             }
 
+    fun isReadableStatus(line: String): Boolean =
+        MODEL_STATUS.containsMatchIn(line) || MODEL_SEGMENT.containsMatchIn(line) ||
+            line.trim() == "? for shortcuts"
+
     fun isEffortBadge(line: String): Boolean = EFFORT_BADGE.containsMatchIn(line)
 }

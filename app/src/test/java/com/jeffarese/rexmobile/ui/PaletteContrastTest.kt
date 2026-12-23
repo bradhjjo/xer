@@ -29,6 +29,18 @@ class PaletteContrastTest {
         assertTrue("$what reads at ${"%.2f".format(ratio)}:1", ratio >= least - 0.01f)
 
     @Test
+    fun lightChatComposerShowsItsControlsAndReadableAmberWarning() {
+        for ((name, palette) in palettes.filterNot { it.second.dark }) {
+            Rex.wear(palette)
+            assertTrue("$name separates the composer controls from their background",
+                Palette.contrast(ChatLook.composerButton, ChatLook.composer) > 1.1f)
+            for (fill in listOf(ChatLook.composerButton, ChatLook.sheetCard, ChatLook.chip)) {
+                assertReadable("$name's chat warning", Palette.contrast(ChatLook.warning, fill), 3f)
+            }
+        }
+    }
+
+    @Test
     fun everyThemeIsChecked() {
         assertEquals(16, palettes.size)
     }

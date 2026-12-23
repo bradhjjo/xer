@@ -121,21 +121,26 @@ internal fun rememberAgentGauge(model: AppModel, hostId: String?, program: Strin
 /** A round button with the week ring outside, the five hours inside, and used percent in the middle. */
 @Composable
 internal fun UsageGaugeButton(gauge: AgentGauge, onClick: () -> Unit, size: Dp = 40.dp, background: Color = Rex.surfaceHigh, shape: Shape = CircleShape, segmented: Boolean = false) {
-    IconButton(onClick = onClick, modifier = Modifier.size(if (segmented) 48.dp else size + 8.dp)) {
+    val label: @Composable () -> Unit = {
         Box(
             Modifier.size(size, if (segmented) 44.dp else size).background(background, shape).semantics { contentDescription = gauge.description },
             contentAlignment = Alignment.Center,
         ) {
-            if (segmented) HeaderGaugeRing(gauge, Modifier.size(32.dp))
+            if (segmented) HeaderGaugeRing(gauge, Modifier.size(24.dp))
             else GaugeRings(gauge, Modifier.size(size - 6.dp))
             val redCenter = gauge.out || (!gauge.pool && (gauge.center.toIntOrNull() ?: 0) >= USAGE_RED_PERCENT)
             Text(
                 gauge.center, color = if (redCenter) Rex.error else Rex.text,
-                fontSize = if (gauge.center.length > 2) 9.sp else 11.sp, fontFamily = Rex.mono, fontWeight = FontWeight.SemiBold,
+                fontSize = if (!segmented && gauge.center.length > 2) 9.sp else 11.sp,
+                fontFamily = if (segmented) ChatLook.font else Rex.mono,
+                fontWeight = if (segmented) FontWeight.Medium else FontWeight.SemiBold,
                 maxLines = 1,
             )
         }
     }
+    if (segmented) Box(Modifier.size(48.dp).roundClickable(gauge.description, onClick = onClick),
+        contentAlignment = Alignment.Center) { label() }
+    else IconButton(onClick = onClick, modifier = Modifier.size(size + 8.dp)) { label() }
 }
 
 @Composable
@@ -162,6 +167,6 @@ private fun HeaderGaugeRing(gauge: AgentGauge, modifier: Modifier) {
         else -> ChatLook.activityLink
     }
     Canvas(modifier) {
-        drawUsageRing(fraction, color, ChatLook.icon.copy(alpha = 0.38f), 1.5.dp.toPx(), 0f)
+        drawUsageRing(fraction, color, ChatLook.icon.copy(alpha = 0.38f), 2.5.dp.toPx(), 0f)
     }
 }

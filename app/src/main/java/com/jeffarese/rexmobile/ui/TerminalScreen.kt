@@ -460,6 +460,15 @@ internal fun TerminalScreen(
             shouldObserveChatFeed(active, chatPane, chatControls.host, programOf(meta), isClaude),
             initial = paneSwitch.overviewCover?.preview?.takeIf { preview -> preview.id == it }?.chat?.state)
     }
+    if (chatPane != null && chat != null && chatPane.queuedMessages.isNotEmpty()) {
+        LaunchedEffect(chatPane, chat, working, chatPane.queuedMessages) {
+            chatPane.reconcileQueue(chat)
+            if (!working && chat.status == ChatFeedStatus.Live && chat.synced) {
+                delay(CHAT_QUEUE_SETTLE_MS)
+                chatPane.reconcileQueue(chat, settled = true)
+            }
+        }
+    }
     val speechOwner = remember(conn.id, sid, win?.windowId, blockId, chat?.generation) { Any() }
     val speechEnabled = active && chatShown && chat != null &&
         chat.status != ChatFeedStatus.NotConfigured && chat.status !is ChatFeedStatus.Unsupported
@@ -691,7 +700,10 @@ internal fun TerminalScreen(
                             readAloud = model.readAloud.takeIf { speechEnabled }, speechOwner = speechOwner,
                             openingElapsed = openingElapsed,
                             preview = chatPane.preview, glass = blurredChat,
-                            controls = composerControls, pendingMessages = chatPane.queuedMessages,
+                            controls = composerControls,
+                            pendingMessages = visibleQueuedMessages(
+                                chatPane.queuedMessages, chat, chatPane.draft, info.value.claudeInput.orEmpty(),
+                            ),
                         )
                     }, card = {
                         if (placement.chatLowerOverlay != null) {
@@ -699,7 +711,7 @@ internal fun TerminalScreen(
                                 info = info,
                                 live = placement.chatLowerLive,
                                 blocked = null, scrolledBack = { false }, onJump = {}, onChoose = controls::choose,
-                                modifier = Modifier.background(ChatLook.panel),
+                                modifier = (if (blurredChat) Modifier else Modifier.background(ChatLook.panel)).padding(bottom = 8.dp),
                                 mode = placement.chatLowerOverlay,
                                 answers = controls.promptAnswers, onReviewInTerminal = switchChat,
                                 claudeApprovals = useClaudeControls,

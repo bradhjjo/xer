@@ -5,7 +5,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import com.jeffarese.rexmobile.terminal.ScreenInfo
 import com.jeffarese.rexmobile.chat.ChatFeedState
@@ -30,7 +29,7 @@ internal fun ChatBottom(
     SideEffect { pane.preview.composer = preview }
     // Keep the covered terminal's rows stable: resizing it would redraw the live menu we answer.
     Box(Modifier.onSizeChanged { pane.preview.composerHeight = it.height }) {
-        Box(if (composerCovered) Modifier.alpha(0f).clearAndSetSemantics { } else Modifier) {
+        Box(if (composerCovered) Modifier.clearAndSetSemantics { } else Modifier) {
             ChatComposer(pane, preview.enabled, working, preview.stopEnabled, input::stop, input,
                 suggestion = preview.suggestion, controls = controls, feed = feed, connectorCommand = connectorCommand,
                 slashCommands = slashCommands,

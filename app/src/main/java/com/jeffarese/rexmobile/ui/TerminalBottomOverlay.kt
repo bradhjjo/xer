@@ -275,7 +275,6 @@ internal fun BottomOverlay(
                             approval, fallback = unreadableChatApproval(displayPrompt, allowDeny = claudeApprovals), onChoose = choose,
                             modifier = Modifier.keepTapsOffTerminal(), enabled = ready && !answers.blocks(p),
                             onReviewInTerminal = onReviewInTerminal,
-                            onCollapse = { collapsed = true },
                             workingDirectory = chatWorkingDirectory,
                         )
                         else -> PromptCard(

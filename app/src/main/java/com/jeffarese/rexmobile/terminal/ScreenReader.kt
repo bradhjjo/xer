@@ -144,7 +144,14 @@ object ScreenReader {
         val fyi = box?.let { ClaudeFyi.fyiOf(lines, rows, it.first, columns, style = style) }
         return ScreenInfo(
             prompt = readPreviewQuestion(lines, rows, style) ?: readMenu(rows, style) ?: yesNoLine?.let(::readYesNo),
-            claudeMode = footer.firstNotNullOfOrNull(ClaudeFooter::modeOf),
+            claudeMode = if (box == null) footer.firstNotNullOfOrNull(ClaudeFooter::modeOf)
+                else boxFooter.asReversed().firstNotNullOfOrNull { ClaudeFooter.modeOf(it.text) }
+                    ?: "manual mode".takeIf {
+                        boxFooter.any { row ->
+                            ClaudeFooter.isReadableStatus(row.text) ||
+                                CLAUDE_INTERRUPT_HINT.containsMatchIn(row.text.trim())
+                        }
+                    },
             claudeEffort = ClaudeFooter.effortOf(rows.map { it.text }, bottom, footer, spinnerStatus?.takeIf { it != status }),
             claudeModel = ClaudeFooter.modelOf(rows.map { it.text }, footer),
             interruptible = spinner != null || bottom.any { it.contains("esc to interrupt", ignoreCase = true) },
