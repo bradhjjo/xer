@@ -7,7 +7,7 @@ internal object AgentScreenReader {
     private val rule = Regex("─{3,}")
     private val context = Regex("""\bContext \d+(?:\.\d+)?% (?:used|left)\b""")
     private val ompStatus = Regex("""\s*(π|[\u2800-\u28ff] \d+[smh](?:\d+[sm])?) · ⬢ (.+?) · (\S+(?: \w+)?)(?: · (.*))?""")
-    private val agyStatus = Regex("""(?:(auto|plan|accept-edits) · )?([^·]+) · (none|low|medium|high|xhigh|max)(?: · ⚑ .*)?$""")
+    private val agyStatus = Regex("""(?:(auto|plan|accept-edits) · )?([^·]+) · (none|low|medium|high|xhigh|max)(?: · \d+ task\(s\) · /tasks)?(?: · ⚑ .*)?$""")
     private val agyQueue = Regex("""▸ .+ \(alt\+m to send immediately\)""")
     private val agyForegroundTool = Regex("""\s*● \[\d{2}:\d{2}:\d{2}\] .+ running""")
     private val spinner = Regex("""[\u2800-\u28ff] .+""")

@@ -55,6 +55,12 @@ class AgentScreenReaderTest {
         return ScreenReader.read(terminal.emulator, agent)
     }
 
+    @Test fun agyReadsModeWhileBackgroundTaskCountIsVisible() {
+        val screen = capture("antigravity", "background_model", columns = 80)
+        assertTrue(screen.interruptible)
+        assertTrue(screen.agentFooter.orEmpty().contains("auto · Gemini Carbon · medium · 1 task(s) · /tasks"))
+    }
+
     @Test fun slashPopupsOnlyConfirmTheExactHighlightedCommand() {
         assertEquals("/clear", capture("antigravity", "slash_clear").agentInput)
         assertNull(capture("antigravity", "slash_mismatch").agentInput)
