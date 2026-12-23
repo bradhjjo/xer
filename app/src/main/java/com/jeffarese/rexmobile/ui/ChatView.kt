@@ -213,11 +213,15 @@ internal fun ChatCardLayout(
     card: @Composable () -> Unit,
     readOnly: Boolean = false,
     preview: ChatPreviewState? = null,
+    glass: Boolean = false,
 ) {
     val bounds = if (preview == null) Modifier else Modifier.onGloballyPositioned { preview.body = it.boundsInWindow() }
     SubcomposeLayout(modifier.then(bounds).then(if (readOnly) Modifier else Modifier.keepTapsOffTerminal())) { constraints ->
         val lower = subcompose("card") {
-            Box(if (preview == null) Modifier else Modifier.onSizeChanged { preview.cardHeight = it.height }) { card() }
+            // The transcript stops above the card, so continue its panel paint here. In glass
+            // mode both slots leave the same blurred backdrop visible instead.
+            Box(Modifier.fillMaxWidth().then(if (glass) Modifier else Modifier.background(ChatLook.panel))
+                .then(if (preview == null) Modifier else Modifier.onSizeChanged { preview.cardHeight = it.height })) { card() }
         }.single()
             .measure(constraints.copy(minHeight = 0))
         val transcriptHeight = constraints.maxHeight - lower.height

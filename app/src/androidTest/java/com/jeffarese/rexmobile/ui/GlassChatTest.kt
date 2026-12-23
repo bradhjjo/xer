@@ -217,7 +217,7 @@ class GlassChatTest {
                                     ChatComposer(pane, enabled = true, working = working, stopEnabled = working,
                                         onStop = {}, controls = options, connectorCommand = "/mcp", glass = blurred)
                                 }) {
-                                    ChatCardLayout(Modifier.fillMaxSize(), transcript = { cardBelow ->
+                                    ChatCardLayout(Modifier.fillMaxSize(), glass = blurred, transcript = { cardBelow ->
                                         ChatView(feed, rememberLazyListState(), working, {}, null, Modifier.fillMaxSize(),
                                             screen = screen, glass = blurred, composerUnderlay = !cardBelow,
                                             controls = options, pendingMessages = queued,
@@ -268,7 +268,7 @@ class GlassChatTest {
                 onMain { scenario.value = name }
                 SystemClock.sleep(420)
                 presentFrame()
-                capture(name).recycle()
+                if (name == "approval") assertApprovalPanel(name) else capture(name).recycle()
                 if (name == "idle") capture("play").recycle()
 
             }
@@ -324,12 +324,31 @@ class GlassChatTest {
             blurred.recycle()
             onMain { terminal.updated = true }
             captureWhen { it.getPixel(point.first, point.second) != beforeUpdate }.recycle()
+            onMain { terminal.updated = false }
+            presentFrame()
+            val blurredPanel = capture()
+            onMain { scenario.value = "approval" }
+            SystemClock.sleep(420)
+            presentFrame()
+            val blurredApproval = capture("approval-blurred")
+            try {
+                val x = blurredApproval.width / 50
+                val y = blurredApproval.height * 3 / 4
+                assertEquals("Approval leaves the blurred panel visible", blurredPanel.getPixel(x, y),
+                    blurredApproval.getPixel(x, y))
+            } finally {
+                blurredPanel.recycle()
+                blurredApproval.recycle()
+            }
             onMain {
                 settings.blurredChatBackground.value = false
                 Rex.wear(lightPalette)
                 activity.enableEdgeToEdge(SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT))
             }
             SystemClock.sleep(350)
+            assertApprovalPanel("approval-light")
+            onMain { scenario.value = "idle" }
+            presentFrame()
             capture("light-theme").recycle()
             onMain { settingsPage.value = AgentPage.MODE }
             waitForFixtureLabel("Select mode")
@@ -361,6 +380,17 @@ class GlassChatTest {
                 Rex.wear(original)
                 activity.finish()
             }
+        }
+    }
+
+    private fun assertApprovalPanel(name: String) {
+        val shot = capture(name)
+        try {
+            val x = shot.width / 50
+            assertEquals("The approval gutter in $name continues the transcript panel",
+                shot.getPixel(x, shot.height / 3), shot.getPixel(x, shot.height * 3 / 4))
+        } finally {
+            shot.recycle()
         }
     }
 
