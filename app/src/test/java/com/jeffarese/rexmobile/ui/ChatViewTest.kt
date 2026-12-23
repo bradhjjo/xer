@@ -107,6 +107,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -1716,6 +1718,39 @@ class ChatViewTest {
             .readText().trimEnd('\n').replace("\n", "\r\n") + "\u001b[?25h\u001b[?2004h"
 
     private fun agyBackgroundCapture(name: String = "1-idle-58") = modelCapture("agy/background-width", name)
+
+    @Test
+    fun antigravityBackgroundTaskDoesNotKeepChatWorkingBetweenTurns() =
+        withTerminal(screen = agyBackgroundCapture(), program = "agy", agent = "antigravity", columns = 58) { fixture ->
+            fixture.rex.controls.last().blockEvent("b1", "program_status_changed", buildJsonObject {
+                put("record", buildJsonObject { put("app", "agy"); put("state", "working") })
+            })
+            fun status() = fixture.model.connections.value.single().state.value.blocks["b1"]?.status
+            waitUntil { status()?.state == "working" }
+            rule.onNodeWithContentDescription("More").performClick()
+            rule.onNodeWithText("Chat view").performClick()
+            val stop = rule.onNodeWithContentDescription("Stop")
+            rule.onNodeWithText("Reply").assertIsDisplayed()
+            stop.assertDoesNotExist()
+            rule.onNodeWithContentDescription("Send chat message").assertExists()
+            rule.onNodeWithText("1 running task").assertIsDisplayed()
+            fun canChangeSettings() = rule.runOnIdle {
+                val screen = fixture.terminal.screenInfo.value
+                val status = status()
+                val working = foregroundTurn(true, false, screen, status, agentWorking(true, status?.state, screen.interruptible))
+                TerminalAgentControls("antigravity", fixture.terminal, { emptyList() }, { !working }).run {
+                    observe(screen)
+                    canChange
+                }
+            }
+            assertTrue(canChangeSettings())
+
+            fixture.rex.datas.last().output(agyBackgroundCapture("1-active-58").toByteArray())
+            waitUntil { fixture.terminal.screenInfo.value.interruptible }
+            rule.onNodeWithText("Queue a message").assertIsDisplayed()
+            stop.assertIsEnabled()
+            assertFalse(canChangeSettings())
+        }
 
     @Test
     fun antigravityBackgroundTaskAllowsSendingFromChatAt58Columns() =

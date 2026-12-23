@@ -40,6 +40,7 @@ object ScreenReader {
             interruptible = editor?.working == true,
             agentInput = AgentScreenReader.submissionInput(emulator, agent, lines, editor),
             agentFooter = editor?.footer,
+            agyBackgroundTasks = editor?.agyBackgroundTasks,
         )
     }
 

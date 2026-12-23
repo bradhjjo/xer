@@ -37,7 +37,13 @@ data class ScreenInfo(
     val claudeBackgroundShells: Int? = null,
     /** Claude Code’s model display name, when visible on screen. */
     val claudeModel: String? = null,
-)
+    /** Positive count from agy’s task panel below the editor. */
+    val agyBackgroundTasks: Int? = null,
+) {
+    internal val agyBackgroundOnly: Boolean
+        get() = (agyBackgroundTasks ?: 0) > 0 && agentInput != null && prompt == null && survey == null &&
+            agentFooter?.substringAfterLast('\n')?.startsWith("? for shortcuts") == true
+}
 
 /**
  * A note from Claude Code's built-in "You should know" plugin, read from the panel it draws just

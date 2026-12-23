@@ -74,6 +74,7 @@ class AgentScreenReaderTest {
                     assertEquals(name, "medium", editor.effort)
                     assertEquals(name, active, editor.working)
                     val screen = ScreenReader.read(terminal.emulator, agent)
+                    assertEquals(name, count, screen.agyBackgroundTasks)
                     assertEquals(name, active, chatCanInterrupt(agent, "working", screen))
                     if (!active) assertEquals(name, "", screen.agentInput)
                 }
@@ -91,6 +92,9 @@ class AgentScreenReaderTest {
         val overflow = frame.replace(Regex("""(?m)^  ● .*sleep 43 running$"""), "  ↓ 1 more")
         assertNotEquals(frame, overflow)
         assertEquals("", editor(overflow)?.text)
+        val terminal = TestSession(58, 20).apply { print(overflow.trimEnd('\n').replace("\n", "\r\n")) }
+        assertEquals(3, ScreenReader.read(terminal.emulator, "antigravity").agyBackgroundTasks)
+        assertNull(ScreenReader.read(terminal.emulator, "codex").agyBackgroundTasks)
         // A typed draft removes the footer hint but leaves the task panel.
         val draft = frame.replace("\n>\n", "\n> hi\n").replace("? for shortcuts", " ".repeat(15))
             .replace("\u001b[2;3H", "\u001b[2;5H")

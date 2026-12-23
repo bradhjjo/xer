@@ -875,7 +875,10 @@ class RemoteTerminal(
         lastRead = read
         // A question too tall for the screen has its top filled in from what Claude told Rex it asks.
         val info = read.prompt?.withAsked(asked)?.let { if (it == read.prompt) read else read.copy(prompt = it) } ?: read
-        val current = if (programWorking && !info.interruptible) info.copy(interruptible = true) else info
+        val agyBackgroundOnly = info.agyBackgroundOnly && promptStreamLive() && host.state.value.let {
+            it.status == ConnStatus.ONLINE && it.blocks[blockId]?.status?.state != "blocked"
+        }
+        val current = if (programWorking && !info.interruptible && !agyBackgroundOnly) info.copy(interruptible = true) else info
         _screenInfo.value = if (handlingCodexPermissions && current.prompt?.agentMenu == ScreenPrompt.AgentMenu.CODEX_PERMISSIONS) {
             current.copy(prompt = null)
         } else current

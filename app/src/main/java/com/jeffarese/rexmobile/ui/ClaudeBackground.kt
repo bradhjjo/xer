@@ -9,17 +9,19 @@ private fun ProgramStatus?.reportsBackgroundOnly(): Boolean =
     this?.state == "working" && msg?.matches(rexBackground) == true
 
 internal fun backgroundTaskLabel(live: Boolean, claude: Boolean, screen: ScreenInfo, status: ProgramStatus?): String? {
-    if (!live || !claude) return null
-    return when (val count = screen.claudeBackgroundShells) {
+    if (!live) return null
+    return when (val count = screen.agyBackgroundTasks ?: screen.claudeBackgroundShells.takeIf { claude }) {
         1 -> "1 running task"
-        null -> if (status.reportsBackgroundOnly()) "Running task" else null
+        null -> if (claude && status.reportsBackgroundOnly()) "Running task" else null
         else -> "$count running tasks"
     }
 }
 
 /** Rex's working status also covers detached shells; its synthetic interruptible bit does too. */
 internal fun foregroundTurn(live: Boolean, claude: Boolean, screen: ScreenInfo, status: ProgramStatus?, fallback: Boolean): Boolean {
-    if (!live || !claude || screen.prompt != null || screen.survey != null || status?.state == "blocked") return fallback
+    if (!live || screen.prompt != null || screen.survey != null || status?.state == "blocked") return fallback
+    if (screen.agyBackgroundOnly) return false
+    if (!claude) return fallback
     if (screen.claudeBackgroundShells == null && !status.reportsBackgroundOnly()) return fallback
     // Visible foreground activity wins over a delayed Rex record. A visible shell footer
     // without foreground activity, or Rex's explicit background-only message, means idle.

@@ -2,6 +2,8 @@ package com.jeffarese.rexmobile.ui
 
 import com.jeffarese.rexmobile.chat.ChatTool
 import com.jeffarese.rexmobile.rex.ProgramStatus
+import com.jeffarese.rexmobile.terminal.ClaudeSurvey
+import com.jeffarese.rexmobile.terminal.ScreenPrompt
 import com.jeffarese.rexmobile.terminal.ScreenInfo
 import com.jeffarese.rexmobile.terminal.ScreenReader
 import org.junit.Assert.*
@@ -56,6 +58,26 @@ class ClaudeBackgroundTest {
         assertEquals("Running task", backgroundTaskLabel(true, true, ScreenInfo(), status))
         assertFalse(foregroundTurn(true, true, ScreenInfo(), status, fallback = true))
         assertTrue(foregroundTurn(true, true, ScreenInfo(), status.copy(state = "blocked"), fallback = true))
+    }
+
+    @Test fun agyBackgroundTasksOnlyEndATurnWithPositiveIdleEvidence() {
+        val working = ProgramStatus(app = "agy", state = "working")
+        val idle = ScreenInfo(agentInput = "", agentFooter = "? for shortcuts   auto · Gemini Neon · medium",
+            agyBackgroundTasks = 1)
+        val active = idle.copy(agentFooter = "esc to cancel   auto · Gemini Neon · medium", agyBackgroundTasks = 3)
+        assertFalse(foregroundTurn(true, false, idle, working, fallback = true))
+        assertEquals("1 running task", backgroundTaskLabel(true, false, idle, working))
+        assertEquals("3 running tasks", backgroundTaskLabel(true, false, active, working))
+        assertNull(backgroundTaskLabel(false, false, idle, working))
+        assertTrue(foregroundTurn(false, false, idle, working, fallback = true))
+        assertTrue(foregroundTurn(true, false, idle, working.copy(state = "blocked"), fallback = true))
+        for (screen in listOf(active, idle.copy(agentFooter = "auto · Gemini Neon · medium"),
+            idle.copy(agentInput = null), idle.copy(agyBackgroundTasks = null),
+            idle.copy(prompt = ScreenPrompt(
+                ScreenPrompt.Kind.YES_NO, "Proceed?", emptyList())),
+            idle.copy(survey = ClaudeSurvey("How was it?", emptyList())))) {
+            assertTrue(foregroundTurn(true, false, screen, working, fallback = true))
+        }
     }
 
     @Test fun descriptionsAreSingleToolLabelsAndCommandsStayInDetails() {
