@@ -46,6 +46,17 @@ class ChatReducerTest {
         assertEquals(listOf("new"), live.state.items.map { it.id })
     }
 
+    @Test fun `omp lets the first message start a transcript without showing the previous one`() {
+        val before = ChatTimeline().reduce(listOf(ChatEvent.Hello("omp", 1), item("old", 1), ChatEvent.Synced(1, 1)))
+        val waiting = before.reduce(ChatEvent.Unsupported("No OMP session matches the process"))
+        assertTrue(waiting.state.status is ChatFeedStatus.WaitingForOmp)
+        assertEquals("omp", waiting.state.agent)
+        assertTrue(waiting.state.items.isEmpty())
+        val live = waiting.reduce(listOf(ChatEvent.Hello("omp", 2), item("new", 1), ChatEvent.Synced(2, 1)))
+        assertEquals(ChatFeedStatus.Live, live.state.status)
+        assertEquals(listOf("new"), live.state.items.map { it.id })
+    }
+
     @Test fun `old app ignores new image metadata while new app reads it`() {
         val frame = """{"id":"u","role":"user","text":"Two views","seq":1,"imageCount":2,"images":[
             {"id":"one","mediaType":"image/png","width":800,"height":600},

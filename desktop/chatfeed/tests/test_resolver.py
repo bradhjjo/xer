@@ -192,7 +192,7 @@ class ResolverTest(unittest.TestCase):
             os.utime(paths[ident], (stamp, stamp))
         self.proc.locks[agent.pid] = keys
         self.resume_records = []
-        with self.assertRaisesRegex(Unsupported, "send the first message in Rex.*codex resume"):
+        with self.assertRaisesRegex(WaitingForCodex, "send a message to start it.*codex resume"):
             self.resolver.resolve(self.pane)
         for ident in ("new", "old"):
             self.resume_records = [dict(program="codex", chosen=True, owner={"pid": agent.pid},

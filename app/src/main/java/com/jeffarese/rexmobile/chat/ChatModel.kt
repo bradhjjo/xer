@@ -83,6 +83,8 @@ sealed interface ChatFeedStatus {
     data object Connecting : ChatFeedStatus
     /** Codex is running, but has not published a transcript we can read yet. */
     data class WaitingForCodex(val reason: String) : ChatFeedStatus
+    /** omp is running, but has not written the first turn of this session. */
+    data class WaitingForOmp(val reason: String) : ChatFeedStatus
     /** Antigravity is running, but /clear has not yet produced a new transcript. */
     data class WaitingForAntigravity(val reason: String) : ChatFeedStatus
     /** Streaming: [ChatFeedState.items] holds the whole conversation so far. */

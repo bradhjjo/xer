@@ -20,18 +20,20 @@ internal fun ChatBottom(
     screen: ScreenInfo,
     controls: AgentControls?,
     feed: ChatFeedState,
+    slashCommands: List<SlashCommand>,
     connectorCommand: String?,
     onReviewTerminal: () -> Unit,
     glass: Boolean,
 ) {
     val preview = ChatComposerPreview(enabled && !composerCovered, working, input.stopEnabled(screen, working),
-        composerCovered = composerCovered, screen.claudeSuggestion.takeIf { !working }, input.isClaude)
+        composerCovered = composerCovered, screen.claudeSuggestion.takeIf { !working }, input.isClaude, slashCommands)
     SideEffect { pane.preview.composer = preview }
     // Keep the covered terminal's rows stable: resizing it would redraw the live menu we answer.
     Box(Modifier.onSizeChanged { pane.preview.composerHeight = it.height }) {
         Box(if (composerCovered) Modifier.alpha(0f).clearAndSetSemantics { } else Modifier) {
             ChatComposer(pane, preview.enabled, working, preview.stopEnabled, input::stop, input,
                 suggestion = preview.suggestion, controls = controls, feed = feed, connectorCommand = connectorCommand,
+                slashCommands = slashCommands,
                 onReviewTerminal = onReviewTerminal, glass = glass)
         }
     }

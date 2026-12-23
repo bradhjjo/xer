@@ -4,6 +4,9 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import com.jeffarese.rexmobile.terminal.PromptOption
 import com.jeffarese.rexmobile.terminal.ScreenPrompt
+import com.jeffarese.rexmobile.terminal.ScreenInfo
+import com.jeffarese.rexmobile.chat.ChatItem
+import java.time.Instant
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -152,6 +155,52 @@ class TerminalInputTest {
         assertEquals(false, agentWorking(live = true, state = "blocked", interruptible = false))
         // A dropped connection leaves the last status and screen read: the screen may turn off.
         assertEquals(false, agentWorking(live = false, state = "working", interruptible = true))
+    }
+
+    @Test
+    fun newAgentsNeedFreshInterruptProofEvenWhenRexSaysWorking() {
+        val idle = ScreenInfo()
+        val running = ScreenInfo(interruptible = true)
+        for (agent in listOf("codex", "omp", "antigravity")) {
+            assertEquals(false, chatCanInterrupt(agent, "working", idle))
+            assertEquals(true, chatCanInterrupt(agent, null, running))
+            assertEquals(false, chatCanInterrupt(agent, "working", running.copy(
+                prompt = ScreenPrompt(ScreenPrompt.Kind.YES_NO, "Proceed?", emptyList()),
+            )))
+        }
+        assertEquals(false, chatCanInterrupt("unknown", "working", running))
+    }
+
+    @Test
+    fun confirmedAndTerminalChangesSupersedeOnlyOlderFeedValues() {
+        val changedAt = Instant.parse("2026-12-22T12:00:00Z")
+        val model = AgentControlValue()
+        val effort = AgentControlValue()
+        val old = ChatItem("old", role = "assistant", ts = changedAt.minusSeconds(1).toString(), model = "first", effort = "low")
+        val newer = old.copy(id = "new", ts = changedAt.plusSeconds(1).toString(), model = "third", effort = "high")
+        model.observe("first", changedAt.minusSeconds(2))
+        effort.observe("low", changedAt.minusSeconds(2))
+        model.confirm("second", changedAt)
+        effort.observe("medium", changedAt)
+        assertEquals("second", model.current(listOf(old), ChatItem::model))
+        assertEquals("medium", effort.current(listOf(old, newer.copy(ts = null)), ChatItem::effort))
+        assertEquals("third", model.current(listOf(old, newer), ChatItem::model))
+        assertEquals("high", effort.current(listOf(old, newer), ChatItem::effort))
+        model.observe(null, changedAt.plusSeconds(2))
+        model.observe("fourth", changedAt.plusSeconds(3))
+        assertEquals("fourth", model.current(listOf(old, newer), ChatItem::model))
+        assertEquals("high", effort.current(listOf(old, newer), ChatItem::effort))
+    }
+
+    @Test
+    fun nonClaudeCommandsUseTheirOwnCatalogAndEffortValues() {
+        val catalog = listOf(SlashCommand("model", true, "Pick a model"), SlashCommand("effort", true), SlashCommand("mcp"))
+        val match = agentSlashSuggestions("/m", catalog, emptyList())!!
+        assertEquals(listOf("/model ", "/mcp"), match.map { it.text })
+        assertEquals("Pick a model", match.first().description)
+        val levels = listOf(AgentOption("medium", "Medium"), AgentOption("persistent", "Persistent"))
+        assertEquals("/effort persistent", agentSlashSuggestions("/effort p", catalog, levels)?.single()?.text)
+        assertNull(agentSlashSuggestions("/effort p", catalog.filterNot { it.name == "effort" }, levels))
     }
 
     @Test

@@ -23,22 +23,20 @@ object ScreenReader {
 
     internal fun read(emulator: TerminalEmulator, agent: String?): ScreenInfo {
         val lines = visibleLines(emulator)
-        if (agent == "codex" || agent == "omp" || agent == "antigravity") {
-            val editor = AgentScreenReader.editor(emulator, agent, lines)
-            return ScreenInfo(
-                prompt = AgentScreenReader.prompt(lines, editor),
-                interruptible = editor?.working == true,
-                fullscreen = emulator.isAlternateBufferActive,
-                agentInput = editor?.text,
-                agentFooter = editor?.footer,
-            )
-        }
         val read = read(lines, emulator.cursorRow, cursorLine(emulator), emulator.mColumns) { row, index -> styleAt(emulator, row, index) }
             .copy(fullscreen = emulator.isAlternateBufferActive && emulator.isMouseTrackingActive)
         val prompt = read.prompt
         val recovered = prompt?.takeIf { it.context.isEmpty() }?.let { approvalContext(it, lines) }.orEmpty()
         val info = if (prompt != null && recovered.isNotEmpty()) read.copy(prompt = prompt.copy(recoveredContext = recovered)) else read
-        return if (info.fyi == null && info.claudeInput != null) info.copy(fyi = fyiAbove(emulator, lines)) else info
+        val generic = if (info.fyi == null && info.claudeInput != null) info.copy(fyi = fyiAbove(emulator, lines)) else info
+        if (agent != "codex" && agent != "omp" && agent != "antigravity") return generic
+        val editor = AgentScreenReader.editor(emulator, agent, lines)
+        return generic.copy(
+            prompt = AgentScreenReader.prompt(lines, editor) ?: generic.prompt,
+            interruptible = editor?.working == true,
+            agentInput = editor?.text,
+            agentFooter = editor?.footer,
+        )
     }
 
     /** A Bash risk notice can separate the usual context block from its question. */

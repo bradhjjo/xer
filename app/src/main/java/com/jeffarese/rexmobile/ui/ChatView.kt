@@ -205,7 +205,7 @@ internal fun observeChatFeed(
         var waitingForInitialSync = initial?.synced == true
         opened.state.collect {
             if (it.synced || it.status is ChatFeedStatus.Unsupported || it.status is ChatFeedStatus.WaitingForCodex ||
-                it.status is ChatFeedStatus.WaitingForAntigravity ||
+                it.status is ChatFeedStatus.WaitingForAntigravity || it.status is ChatFeedStatus.WaitingForOmp ||
                 it.status == ChatFeedStatus.NotConfigured
             ) waitingForInitialSync = false
             if (!waitingForInitialSync) snapshot = it
@@ -322,6 +322,7 @@ internal fun ChatView(
                     ChatFeedStatus.NotConfigured -> ChatExplanation("Chat isn’t configured for this host.", "Set up chat", onHostSettings.takeUnless { readOnly })
                     is ChatFeedStatus.WaitingForCodex -> ChatExplanation(status.reason)
                     is ChatFeedStatus.WaitingForAntigravity -> ChatExplanation(status.reason)
+                    is ChatFeedStatus.WaitingForOmp -> ChatExplanation(status.reason)
                     is ChatFeedStatus.Unsupported -> ChatExplanation(
                         status.reason.ifBlank { "No supported agent in this pane." }, "Terminal view", onTerminal.takeUnless { readOnly },
                     )
@@ -872,6 +873,7 @@ internal fun ChatComposer(
     controls: AgentControls? = null,
     connectorCommand: String? = null,
     feed: ChatFeedState? = null,
+    slashCommands: List<SlashCommand> = emptyList(),
     readOnly: Boolean = false,
     glass: Boolean = false,
     isClaude: Boolean = input?.isClaude == true,
@@ -970,7 +972,10 @@ internal fun ChatComposer(
             val useCommandDialog = compact || shortKeyboard
             val keyboard = LocalSoftwareKeyboardController.current
             var showCommands by remember(enabled) { mutableStateOf(false) }
-            val commands = if (isClaude && attachments.files.isEmpty()) slashSuggestions(pane.draft) else null
+            val commands = if (attachments.files.isNotEmpty()) null else if (isClaude) slashSuggestions(pane.draft)
+                else agentSlashSuggestions(pane.draft, slashCommands, controls?.efforts.orEmpty())
+            val commandsTitle = if (isClaude) "Claude slash commands" else "Slash commands"
+            val showCommandsLabel = if (isClaude) "Show Claude slash commands" else "Show slash commands"
             val pickCommand: (Suggestion) -> Unit = { s ->
                 pane.draft = s.text
                 pane.error = null
@@ -987,7 +992,7 @@ internal fun ChatComposer(
                     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
                         val suggested = suggestion?.takeIf { pane.draft.isEmpty() && attachments.files.isEmpty() }
                         if (commands != null && useCommandDialog) {
-                            ComposerCircle(Icons.Outlined.Code, "Show Claude slash commands", Color.Transparent, ChatLook.muted,
+                            ComposerCircle(Icons.Outlined.Code, showCommandsLabel, Color.Transparent, ChatLook.muted,
                                 editable, onClick = if (readOnly) null else ({ keyboard?.hide(); showCommands = true }))
                         } else if (suggested != null) {
                             Box(Modifier.size(48.dp)
@@ -1103,7 +1108,7 @@ internal fun ChatComposer(
             }
             if (showCommands && commands != null && editable && !readOnly) AlertDialog(
                 onDismissRequest = { showCommands = false },
-                title = { Text("Claude slash commands") },
+                title = { Text(commandsTitle) },
                 text = { ChatSlashMenu(commands, compact = true, enabled = true, readOnly = false,
                     maxMenuHeight = 260.dp, onPick = pickCommand) },
                 confirmButton = { TextButton(onClick = { showCommands = false }) { Text("Close") } },
@@ -1259,7 +1264,8 @@ internal fun noteChatSupport(pane: PaneChatState?, status: ChatFeedStatus?, host
     if (pane == null) return
     when (status) {
         is ChatFeedStatus.Unsupported -> pane.unsupportedFor = host.chatFeedUrl to program
-        ChatFeedStatus.Live, is ChatFeedStatus.WaitingForCodex, is ChatFeedStatus.WaitingForAntigravity -> pane.unsupportedFor = null
+        ChatFeedStatus.Live, is ChatFeedStatus.WaitingForCodex, is ChatFeedStatus.WaitingForAntigravity,
+        is ChatFeedStatus.WaitingForOmp -> pane.unsupportedFor = null
         else -> Unit
     }
 }
@@ -1297,6 +1303,7 @@ internal class ChatPaneInput(
     private val acceptsInput: Boolean,
     private val paneSwitch: PaneSwitchState,
     private val agent: String?,
+    private val interrupt: () -> Unit,
 ) {
     fun samePane(other: ChatPaneInput): Boolean = terminal === other.terminal && pane === other.pane &&
         conn === other.conn && agent == other.agent && acceptsInput
@@ -1318,14 +1325,16 @@ internal class ChatPaneInput(
             now.status != ConnStatus.ONLINE || !remote.chatInputReady()
         ) return ReadInput(problem = "The pane isn’t ready.")
         val blocked = now.blocks[remote.blockId]?.status?.state == "blocked"
+        val target = paneAgent(remote.blockId)
         val known = remote.screenInfo.value
+        if (known.survey != null && target != "claude") return ReadInput(problem = "Answer the pending prompt before sending.")
         chatSendProblem(blocked, known, "")?.let { return ReadInput(problem = it) }
         val emulator = remote.session.emulator ?: return ReadInput(problem = "The pane isn’t ready.")
         if (needsBracketedPaste && !emulator.isBracketedPasteMode) {
             return ReadInput(problem = "The agent isn’t ready for a multiline paste.")
         }
-        val target = paneAgent(remote.blockId)
         val screen = ScreenReader.read(emulator, target)
+        if (screen.survey != null && target != "claude") return ReadInput(problem = "Answer the pending prompt before sending.")
         val text = when (target) {
             "codex" -> AgentScreenReader.editor(emulator, target)?.text
                 ?: ScreenReader.codexChatInput(emulator, allowMultiline = true)
@@ -1407,7 +1416,9 @@ internal class ChatPaneInput(
 
     /** Whether Stop can send now: the pane can take an interrupt and no Escape is still settling. */
     fun stopEnabled(screen: ScreenInfo, working: Boolean): Boolean =
-        working && pane?.stopGuardActive == false && canStop(screen)
+        working && pane?.stopGuardActive == false && canStop(screen) && terminal?.let {
+            chatCanInterrupt(paneAgent(it.blockId), conn.state.value.blocks[it.blockId]?.status?.state, screen)
+        } == true
 
     fun canStop(screen: ScreenInfo): Boolean {
         if (!acceptsInput || paneSwitch.inputBlocked || pane?.shown != true ||
@@ -1425,20 +1436,31 @@ internal class ChatPaneInput(
         // A tap already in flight when the first Escape went out must not send another.
         if (chat.stopGuardActive) return
         if (!canStop(remote.screenInfo.value)) return
-        if (!canInterruptCurrentFrame(remote)) return
-        remote.guardedKey(RemoteKey.ESCAPE) {
-            remote.refreshPromptInfo()?.let(::canStop) == true && canInterruptCurrentFrame(remote)
+        val target = paneAgent(remote.blockId)
+        if (!canInterruptCurrentFrame(remote, target)) return
+        if (usesLegacyChatStop(target)) interrupt()
+        else remote.guardedKey(RemoteKey.ESCAPE) {
+            paneAgent(remote.blockId) == target &&
+                remote.refreshPromptInfo()?.let(::canStop) == true && canInterruptCurrentFrame(remote, target)
         } ?: return
         chat.markStopSent(SystemClock.uptimeMillis())
     }
 
-    private fun canInterruptCurrentFrame(remote: RemoteTerminal): Boolean {
+    private fun canInterruptCurrentFrame(remote: RemoteTerminal, target: String?): Boolean {
         val emulator = remote.session.emulator ?: return false
-        val target = paneAgent(remote.blockId) ?: return false
         val screen = ScreenReader.read(emulator, target)
-        return screen.prompt == null && screen.survey == null && screen.interruptible
+        return chatCanInterrupt(target, conn.state.value.blocks[remote.blockId]?.status?.state, screen)
     }
 }
+
+private fun usesLegacyChatStop(agent: String?) = agent == "claude" || agent == "pi"
+
+internal fun chatCanInterrupt(agent: String?, status: String?, screen: ScreenInfo): Boolean =
+    screen.prompt == null && screen.survey == null && when {
+        usesLegacyChatStop(agent) -> agentWorking(true, status, screen.interruptible)
+        agent == "codex" || agent == "omp" || agent == "antigravity" -> screen.interruptible
+        else -> false
+    }
 
 private val OutlinedStop: ImageVector by lazy {
     ImageVector.Builder("OutlinedStop", 24.dp, 24.dp, 24f, 24f).apply {

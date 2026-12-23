@@ -145,14 +145,17 @@ internal class ChatTimeline private constructor(
                 reset(generation)
                 seq = null
                 val waitingForAntigravity = event.reason == "No Antigravity transcript is owned by the pane process"
+                val waitingForOmp = event.reason == "No OMP session matches the process"
                 agent = when {
                     event.waiting -> "codex"
                     waitingForAntigravity -> "antigravity"
+                    waitingForOmp -> "omp"
                     else -> null
                 }
                 status = when {
                     event.waiting -> ChatFeedStatus.WaitingForCodex(event.reason)
                     waitingForAntigravity -> ChatFeedStatus.WaitingForAntigravity("Send a message to start the Antigravity conversation.")
+                    waitingForOmp -> ChatFeedStatus.WaitingForOmp("Send a message to start the oh-my-pi conversation.")
                     else -> ChatFeedStatus.Unsupported(event.reason)
                 }
             }

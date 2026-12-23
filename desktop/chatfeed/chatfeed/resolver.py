@@ -406,10 +406,9 @@ class Resolver:
                       if safe_id(lock.stem) and self.lock_matches(lock, keys))
             ident = next(locked, None)
             if next(locked, None) is not None:
-                raise Unsupported(
-                    "Codex has multiple open threads and Rex has not identified the active one. "
-                    "After /new, send the first message in Rex. If chat is still unavailable, "
-                    "exit Codex and reopen the intended thread with codex resume <thread-id>."
+                raise WaitingForCodex(
+                    "Rex has not identified the active Codex thread. You can send a message to start it. "
+                    "If the transcript stays unavailable, reopen the intended thread with codex resume <thread-id>."
                 )
             if ident is not None:
                 session = unique(exact_rollouts(ident), "Codex", "session file")

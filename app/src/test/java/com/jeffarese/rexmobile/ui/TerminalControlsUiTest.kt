@@ -83,6 +83,15 @@ class TerminalControlsUiTest {
     }
 
     @Test
+    fun chatStopForClaudeAndPiUsesTheUnmodifiedEscapeKey() {
+        for (agent in listOf("claude", "pi")) {
+            assertTrue(chatCanInterrupt(agent, "working", com.jeffarese.rexmobile.terminal.ScreenInfo()))
+            controls.interrupt()
+        }
+        assertEquals(List(2) { "key ${KeyEvent.KEYCODE_ESCAPE}" }, sink.sent)
+    }
+
+    @Test
     fun releasingAHeldKeyPressesNothingMore() {
         rule.setContent { RexTheme { KeyBar(controls, directTyping = false, onPaste = {}, onToggleTyping = {}) } }
         val backspace = "key ${KeyEvent.KEYCODE_DEL}"

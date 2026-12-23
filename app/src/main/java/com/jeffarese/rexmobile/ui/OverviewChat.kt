@@ -80,6 +80,7 @@ internal data class ChatComposerPreview(
     val composerCovered: Boolean,
     val suggestion: String?,
     val isClaude: Boolean,
+    val slashCommands: List<SlashCommand> = emptyList(),
 )
 
 internal data class OverviewChat(
@@ -183,6 +184,7 @@ private fun OverviewChatSurface(chat: OverviewChat) {
                     composer?.stopEnabled ?: false, {}, suggestion = composer?.suggestion,
                     controls = chat.inputs.controls,
                     readOnly = true, isClaude = composer?.isClaude ?: (chat.state.agent == "claude"),
+                    slashCommands = composer?.slashCommands.orEmpty(),
                     previewBottomInset = with(density) {
                         ((chat.composerHeight ?: 0) - (chat.composerContentHeight ?: chat.composerHeight ?: 0)).coerceAtLeast(0).toDp()
                     },

@@ -1,6 +1,7 @@
 package com.jeffarese.rexmobile.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,6 +22,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
+import java.time.Instant
 
 @Composable
 internal fun rememberAgentControls(
@@ -33,7 +35,7 @@ internal fun rememberAgentControls(
     // Keep the sheets live when the terminal's recognized editor or prompt changes.
     val screen by terminal.screenInfo.collectAsState()
     val controller = remember(agent, terminal) { TerminalAgentControls(agent, terminal, { latestItems }, { enabled }) }
-    controller.observedScreen = screen
+    SideEffect { controller.observe(screen) }
     return controller
 }
 
@@ -51,10 +53,60 @@ internal fun rememberAgentSlashCommands(program: String?): List<SlashCommand> {
     }
 }
 
+internal fun agentSlashSuggestions(text: String, commands: List<SlashCommand>, efforts: List<AgentOption>): List<Suggestion>? {
+    if (commands.isEmpty() || !text.startsWith('/')) return null
+    val body = text.drop(1)
+    val space = body.indexOfFirst(Char::isWhitespace)
+    if (space >= 0) {
+        if (body.substring(0, space) != "effort" || commands.none { it.name == "effort" }) return null
+        val prefix = body.substring(space).trim().lowercase()
+        return efforts.filter { it.id.startsWith(prefix) }.map { Suggestion(it.id, "/effort ${it.id}", true) }
+            .takeIf { it.isNotEmpty() }
+    }
+    val query = body.lowercase()
+    return commands.filter { query in it.name }.sortedBy { !it.name.startsWith(query) }.map {
+        Suggestion("/${it.name}", "/${it.name}${if (it.takesArgs) " " else ""}", !it.takesArgs, it.description)
+    }.takeIf { it.isNotEmpty() }
+}
+
+/** A footer change is newer than historical metadata; only a dated, later item can supersede it. */
+internal class AgentControlValue {
+    private data class Local(val value: String, val since: Instant)
+    private var footer by mutableStateOf<String?>(null)
+    private var local by mutableStateOf<Local?>(null)
+
+    fun observe(value: String?, now: Instant) {
+        if (value == null || value == footer) return
+        if (footer != null) confirm(value, now)
+        footer = value
+    }
+
+    fun confirm(value: String, now: Instant) {
+        local = Local(value, now)
+    }
+
+    fun current(items: List<ChatItem>, valueOf: (ChatItem) -> String?): String? {
+        val observed = local
+        for (index in items.indices.reversed()) {
+            val item = items[index]
+            val value = valueOf(item)?.takeIf(String::isNotBlank) ?: continue
+            if (observed == null || item.ts?.let { runCatching { Instant.parse(it).isAfter(observed.since) }.getOrDefault(false) } == true) {
+                return value
+            }
+        }
+        return observed?.value ?: footer
+    }
+}
+
 private val controlledAgents = setOf("codex", "omp", "antigravity")
 private val commandsWithArgs = setOf("add-dir", "btw", "cd", "effort", "goal", "mcp", "mention", "model", "open", "rename", "queue", "schedule", "skill:", "title")
 private val codexModels = listOf("gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna")
 private val agyModels = listOf("Gemini Helium", "Gemini Hydrogen", "Gemini Carbon", "Gemini Neon", "Claude Opus 5.5", "Claude Sonnet 5.5")
+// The app cannot run `omp models` on the host. Supplement feed IDs with a short local catalog.
+private val ompModels = listOf(
+    "openai-codex/gpt-6.3-astra", "openai-codex/gpt-6.2-sol", "openai-codex/gpt-6.2-astra",
+    "openai-codex/gpt-6.1-sol", "openai-codex/gpt-6-luna", "local/Qwen4-35B-A3B",
+)
 private val codexModes = listOf(AgentOption("ask", "Ask for approval"), AgentOption("approve", "Approve for me"),
     AgentOption("full", "Full Access", warning = true), AgentOption("read-only", "Read Only"), AgentOption("plan", "Plan"))
 private val agyModes = listOf(AgentOption("default", "Ask for approval"), AgentOption("accept-edits", "Accept edits"),
@@ -83,7 +135,22 @@ private class TerminalAgentControls(
 ) : AgentControls {
     private val mutex = Mutex()
     private var lastPermissions by mutableStateOf<AgentOption?>(null)
-    var observedScreen = ScreenInfo()
+    private var observedScreen by mutableStateOf(ScreenInfo())
+    private val model = AgentControlValue()
+    private val effort = AgentControlValue()
+    private var mode by mutableStateOf<String?>(null)
+
+    fun observe(screen: ScreenInfo) {
+        if (observedScreen == screen) return
+        observedScreen = screen
+        if (screen.prompt != null || screen.survey != null) return
+        val current = editor()
+        val codex = if (agent == "codex") codexCurrent(current) else null
+        val now = Instant.now()
+        model.observe(current?.model?.let { if (agent == "omp") ompModelId(it) else it } ?: codex?.first, now)
+        effort.observe(current?.effort ?: codex?.second, now)
+        mode = current?.mode
+    }
 
     private fun editor() = terminal.session.emulator?.let { AgentScreenReader.editor(it, agent) }
     private fun screenLines() = terminal.session.emulator?.let(ScreenReader::visibleLines).orEmpty()
@@ -93,24 +160,33 @@ private class TerminalAgentControls(
 
     override val agentName get() = when (agent) { "codex" -> "Codex"; "omp" -> "oh-my-pi"; else -> "Antigravity" }
     override val canChange get() = paneReady() && observedScreen.prompt == null &&
-        !observedScreen.interruptible && observedScreen.agentInput == ""
+        observedScreen.survey == null && !observedScreen.interruptible && observedScreen.agentInput == ""
     override val modelPersistsGlobally get() = agent == "antigravity"
     override val modes get() = when (agent) { "codex" -> codexModes; "omp" -> ompModes; else -> agyModes }
     override val currentMode: AgentOption? get() {
-        val mode = editor()?.mode ?: return null
+        val mode = mode ?: return null
         return if (agent == "codex" && mode != "plan") lastPermissions else modes.firstOrNull { it.id == mode }
     }
-    private val feedModel get() = items().lastOrNull { !it.model.isNullOrBlank() }?.model
-    private val feedEffort get() = items().lastOrNull { !it.effort.isNullOrBlank() }?.effort
-    private fun codexCurrent() = editor()?.let { editor ->
+    private fun codexCurrent(editor: AgentScreenReader.Editor? = editor()) = editor?.let { editor ->
         codexFooter.find(editor.footer)?.destructured?.let { (model, effort) -> model.replace(' ', '-').lowercase() to effort.lowercase() }
             ?: screenLines().take(editor.top).takeLast(3).firstNotNullOfOrNull { line ->
                 codexConfirmation.matchEntire(line.trim())?.destructured?.let { (model, effort) -> model to effort }
             }
     }
-    override val currentModel: AgentOption? get() = (feedModel ?: editor()?.model ?: codexCurrent()?.first)?.let { AgentOption(it, agentModelLabel(it)) }
-    override val currentEffort: AgentOption? get() = (feedEffort ?: feedModel?.let { geminiName.matchEntire(it)?.groupValues?.get(3)?.ifEmpty { null } }
-        ?: editor()?.effort ?: codexCurrent()?.second)?.let(::effortOption)
+    private fun ompModelId(name: String): String {
+        if (name.matches(providerArg)) return name
+        val catalog = items().asReversed().asSequence().mapNotNull(ChatItem::model).filter(providerArg::matches) + ompModels.asSequence()
+        return catalog.firstOrNull {
+            agentModelLabel(it) == name || it.substringAfter('/') == name || "${it.substringAfter('/')} (${it.substringBefore('/')})" == name
+        } ?: name
+    }
+
+    override val currentModel: AgentOption? get() = model.current(items()) {
+        it.model?.let { id -> if (agent == "omp") ompModelId(id) else id }
+    }?.let { AgentOption(it, agentModelLabel(it)) }
+    override val currentEffort: AgentOption? get() = effort.current(items()) {
+        it.effort ?: it.model?.let { id -> geminiName.matchEntire(id)?.groupValues?.get(3)?.ifEmpty { null } }
+    }?.let(::effortOption)
     override val efforts get() = when (agent) {
         "codex" -> listOf("low", "medium", "high", "xhigh", "max", "ultra")
         "omp" -> listOf("off", "auto", "low", "medium", "high", "xhigh", "max", "persistent")
@@ -118,28 +194,49 @@ private class TerminalAgentControls(
     }.map(::effortOption)
     override val models get() = when (agent) {
         "codex" -> codexModels
-        "omp" -> listOf("openai-codex/gpt-6.3-astra")
+        "omp" -> ompModels
         else -> agyModels
-    }.let { catalog -> (listOfNotNull(feedModel) + catalog).distinct() }.map { AgentOption(it, agentModelLabel(it)) }
+    }.let { catalog ->
+        val compatible: (String) -> Boolean = when (agent) {
+            "omp" -> providerArg::matches
+            "codex" -> modelArg::matches
+            else -> { id -> agyName(id) != null }
+        }
+        buildSet {
+            currentModel?.id?.takeIf(compatible)?.let(::add)
+            addAll(catalog)
+            items().forEach { it.model?.takeIf(compatible)?.let(::add) }
+        }
+    }.map { AgentOption(it, agentModelLabel(it)) }
 
     override suspend fun setModel(option: AgentOption): Boolean = change {
         if (option.id !in models.map(AgentOption::id)) return@change false
-        when (agent) {
+        val confirmed = when (agent) {
             "codex" -> setCodexModel(option.id, currentEffort?.id ?: return@change false)
             "omp" -> option.id.matches(providerArg) && command("/model ${option.id}") &&
-                waitFor { editor()?.let { state -> state.text == "" &&
-                    recent(state).any { it.startsWith("Session-only model: ${option.id}. ") } } == true }
+                waitFor { editor()?.let { state -> state.text == "" && (state.model?.let(::ompModelId) == option.id ||
+                    recent(state).any { it.startsWith("Session-only model: ${option.id}. ") }) } == true }
             else -> {
-                val model = agyName(option.id) ?: return@change false
-                command("/model $model") && waitFor { editor()?.let { it.text == "" && it.model == model } == true }
+                val name = agyName(option.id) ?: return@change false
+                command("/model $name") && waitFor { editor()?.let { it.text == "" && it.model == name } == true }
             }
         }
+        if (confirmed) {
+            terminal.refreshPromptInfo()?.let(::observe)
+            model.confirm(option.id, Instant.now())
+        }
+        confirmed
     }
 
     override suspend fun setEffort(option: AgentOption): Boolean = change {
         if (efforts.none { it.id == option.id }) return@change false
-        if (agent == "codex") setCodexModel(currentModel?.id ?: return@change false, option.id)
+        val confirmed = if (agent == "codex") setCodexModel(currentModel?.id ?: return@change false, option.id)
         else command("/effort ${option.id}") && waitFor { editor()?.let { it.text == "" && it.effort == option.id } == true }
+        if (confirmed) {
+            terminal.refreshPromptInfo()?.let(::observe)
+            effort.confirm(option.id, Instant.now())
+        }
+        confirmed
     }
 
     override suspend fun setMode(option: AgentOption): Boolean = change {

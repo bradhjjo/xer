@@ -11,7 +11,11 @@ internal object AgentScreenReader {
     private val agyQueue = Regex("""▸ .+ \(alt\+m to send immediately\)""")
     private val spinner = Regex("""[\u2800-\u28ff] .+""")
     private val media = Regex("""\s*▸ 📎 (\d+) media attached \(file, .+, image/[\w.+-]+\).*""")
-    private val placeholder = Regex("""(?:Auto mode: edits & safe commands auto-approved|Plan mode: research & plan only|Accept-edits mode: file edits auto-approved) \(shift\+.*""")
+    private val agyPlaceholders = listOf(
+        "Auto mode: edits & safe commands auto-approved",
+        "Plan mode: research & plan only",
+        "Accept-edits mode: file edits auto-approved",
+    )
     private val codexPlaceholder = "Ask Codex to do anything"
     private val codexWorking = Regex("""• Working \(\d+s • esc to interrupt\)""")
     private val rowOption = Regex("""\s*([›>])?\s*(\d+)\. (.+)""")
@@ -75,7 +79,7 @@ internal object AgentScreenReader {
                 TextStyle.decodeEffect(ScreenReader.styleAt(emulator, first, it)) and TextStyle.CHARACTER_ATTRIBUTE_DIM != 0
             } -> head
             agent == "omp" && head == "Try again." && styled(0xff9786a6.toInt()) -> head
-            agent == "antigravity" && placeholder.matches(head) && styled(0xff7e86ad.toInt()) -> head
+            agent == "antigravity" && styled(0xff7e86ad.toInt()) && agyPlaceholder(head) -> head
             else -> null
         }
         val attachment = if (agent == "antigravity") media.matchEntire(above)?.groupValues?.get(1)?.toIntOrNull() else null
@@ -103,9 +107,15 @@ internal object AgentScreenReader {
             } } } ?: agy?.groupValues?.get(3),
             mode = when (agent) {
                 "codex" -> if (lines.subList(bottom + 1, last + 1).any { "Plan mode" in it }) "plan" else "default"
-                "omp" -> if (omp!!.groupValues[4].split(" · ").any { it == "🗺 Plan" }) "plan" else "default"
+                "omp" -> if (omp!!.groupValues[4].split(" · ").any { it == "🗺 Plan" || it == "🗺️ Plan" }) "plan" else "default"
                 else -> agy?.groupValues?.get(1)?.ifEmpty { "default" }
             })
+    }
+
+    private fun agyPlaceholder(text: String): Boolean = agyPlaceholders.any { message ->
+        val full = "$message (shift+tab to cycle)"
+        text.startsWith("$message (shift+") || text.endsWith("...") &&
+            text.length > message.indexOf(':') + 4 && full.startsWith(text.dropLast(3))
     }
 
     fun prompt(lines: List<String>, editor: Editor?): ScreenPrompt? {
@@ -152,13 +162,16 @@ internal object AgentScreenReader {
     private fun codexPrompt(rows: List<String>): ScreenPrompt? {
         val command = rows.indexOfFirst { it.startsWith("$ ") }
         val first = rows.indexOfFirst { rowOption.matches(it) }
-        if (command < 3 || first <= command || !rows[1].startsWith("Environment: ") || !rows[2].startsWith("Reason: ")) return null
+        if (command < 2 || first <= command || !rows[1].startsWith("Environment: ") ||
+            command > 2 && !rows[2].startsWith("Reason: ")) return null
         val options = numbered(rows.drop(first)) ?: return null
         if (options.size != 3 || options[0].label != "Yes, proceed (y)" ||
             !options[1].label.matches(Regex("""Yes, and don't ask again for commands that start with `.+` \(p\)""")) ||
             options[2].label != "No, and tell Codex what to do differently (esc)") return null
         val subject = rows.subList(command, first).joinToString(" ").removePrefix("$ ")
-        return menu(rows[0], listOf("Bash command", subject, rows[1], rows.subList(2, command).joinToString(" ")), options,
+        val context = listOf("Bash command", subject, rows[1]) +
+            listOfNotNull(rows.subList(2, command).takeIf { it.isNotEmpty() }?.joinToString(" "))
+        return menu(rows[0], context, options,
             ScreenPrompt.AgentMenu.CODEX_APPROVAL)
     }
 

@@ -467,7 +467,7 @@ internal fun TerminalScreen(
         onDispose { if (speechEnabled) model.readAloud.stop(speechOwner) }
     }
     if (chatShown) SideEffect { noteChatSupport(chatPane, chat?.status, chatControls.host, programOf(meta)) }
-    val chatInput = ChatPaneInput(terminal, conn, chatPane, acceptsInput, paneSwitch, chat?.agent)
+    val chatInput = ChatPaneInput(terminal, conn, chatPane, acceptsInput, paneSwitch, chat?.agent, controls::interrupt)
 
     fun copy(text: String) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -540,7 +540,14 @@ internal fun TerminalScreen(
             chat?.items?.takeIf { chatShown })
         val claudeAgentControls = rememberClaudeAgentControls(claudePicker, info, chatPane, chatInput,
             chatShown && waiting == null && !catchingUp && !working, controls::cycleMode)
-        val composerControls = claudeAgentControls.takeIf { chat?.agent?.let { it == "claude" } ?: isClaude }
+        val composerProgram = programOf(meta)
+        val useClaudeControls = chatPaneAgent(composerProgram)?.let { it == "claude" } ?: (chat?.agent == "claude" || isClaude)
+        val agentControls = rememberAgentControls(composerProgram, terminal, chat?.items.orEmpty(),
+            chatShown && acceptsInput && live && ready && waiting == null && !syncing && !catchingUp && !working,
+            chatPane?.let { it.draft.isNotEmpty() || it.attachments.files.isNotEmpty() || it.attachments.uploading ||
+                it.attachments.picking || it.attachments.menu || it.attachments.submissionUnconfirmed } == true)
+        val composerControls = if (useClaudeControls) claudeAgentControls else agentControls
+        val composerCommands = rememberAgentSlashCommands(composerProgram)
         // A newly selected pane or overview handoff already owns its mode. Only toggles in the same pane pull focus.
         val chatMotion = rememberChatModeMotion(chatShown, startSettled = true, bounds = chatPane?.modeBounds)
         ChatCurtainLayout(chatShown, Modifier.weight(1f).fillMaxWidth(), mode = chatMotion, blurredChat = blurredChat, terminal = {
@@ -663,8 +670,8 @@ internal fun TerminalScreen(
                             ChatBottom(chatPane, chatInput, chatShown && acceptsInput,
                                 composerCovered = placement.composerCovered(info.value.prompt),
                                 working = working, screen = info.value,
-                                controls = composerControls, feed = chat,
-                                connectorCommand = "/mcp".takeIf { composerControls != null },
+                                controls = composerControls, feed = chat, slashCommands = composerCommands,
+                                connectorCommand = "/mcp".takeIf { useClaudeControls || agentControls != null },
                                 onReviewTerminal = switchChat, glass = blurredChat)
                         } else {
                             Spacer(Modifier.navigationBarsPadding().onSizeChanged { chatPane.preview.composerHeight = it.height })
@@ -673,8 +680,7 @@ internal fun TerminalScreen(
                 ) { openingElapsed ->
                     ChatCardLayout(Modifier.fillMaxSize(), preview = chatPane.preview, transcript = { cardBelow ->
                         ChatView(
-                            chat, chatPane.scroll, working = if (backgroundTaskLabel(live, isClaude, info.value, meta?.status) != null)
-                                working else meta?.status?.state == "working" && live,
+                            chat, chatPane.scroll, working = working,
                             backgroundTask = backgroundTaskLabel(live, isClaude, info.value, meta?.status),
                             onTerminal = { if (chatPane.shown) switchChat() }, onHostSettings = chatControls.editFeed,
                             modifier = Modifier.fillMaxSize(),
@@ -696,7 +702,7 @@ internal fun TerminalScreen(
                                 modifier = Modifier.background(ChatLook.panel),
                                 mode = placement.chatLowerOverlay,
                                 answers = controls.promptAnswers, onReviewInTerminal = switchChat,
-                                claudeApprovals = isClaude || chat.agent == "claude",
+                                claudeApprovals = useClaudeControls,
                                 chatToolName = chat.takeIf { it.status == ChatFeedStatus.Live }?.items
                                     ?.lastOrNull { it.tool?.status == "running" }?.tool?.name,
                                 chatContext = { p -> p.context.ifEmpty { p.recoveredContext } },
@@ -734,7 +740,9 @@ internal fun TerminalScreen(
                 mode = placement.floatingOverlay,
                 answers = controls.promptAnswers,
                 onReviewInTerminal = switchChat.takeIf { chatShown },
-                chatCanChoose = { (chatPane?.shown == true) == chatShown },
+                claudeApprovals = chatShown && useClaudeControls,
+                chatCanChoose = { (chatPane?.shown == true) == chatShown &&
+                    (!chatShown || useClaudeControls || it.agentMenu != null) },
                 chatWorkingDirectory = meta?.pwd,
             )
             commandsOverlay.content?.takeUnless { chatShown }?.let { panel ->

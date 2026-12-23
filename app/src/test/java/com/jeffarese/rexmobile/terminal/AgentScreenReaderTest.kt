@@ -62,6 +62,19 @@ class AgentScreenReaderTest {
         assertEquals("Try again.", AgentScreenReader.editor(omp.emulator, "omp")?.text)
     }
 
+    @Test fun agyTruncatedPlaceholderIsAnEmptyComposerOnlyInSuggestionStyle() {
+        val text = "Auto mode: edits & safe commands auto-approved (shif..."
+        val terminal = TestSession(58, 12).apply {
+            print("──────────────────────────────────────────────────────────\r\n" +
+                "> \u001b[38;2;126;134;173m$text\u001b[0m\r\n" +
+                "──────────────────────────────────────────────────────────\r\n" +
+                "? for shortcuts                auto · Gemini Neon · medium\u001b[2;3H")
+        }
+        assertEquals("", AgentScreenReader.editor(terminal.emulator, "antigravity")?.text)
+        terminal.print("\u001b[2;3H$text\u001b[2;3H")
+        assertEquals(text, AgentScreenReader.editor(terminal.emulator, "antigravity")?.text)
+    }
+
     @Test fun exactPasteCountsAndMediaAreRequired() {
         val image = UploadedChatFile("/tmp/test.png", true)
         for (agent in agents) {
@@ -92,14 +105,52 @@ class AgentScreenReaderTest {
             assertEquals(listOf(RemoteKey.DOWN, RemoteKey.ENTER), prompt.menuKeys(1))
         }
         assertTrue(chatApproval(codex, null)!!.actions[1].label.contains("curl -sI"))
-        assertTrue(chatApproval(omp, null)!!.actions[1].label.endsWith("for this session"))
-        assertTrue(chatApproval(agy, null)!!.actions[1].label.contains("in this conversation"))
+        assertEquals("Always allow for this session", chatApproval(omp, null)!!.actions[1].label)
+        assertEquals("Always allow for this session", chatApproval(agy, null)!!.actions[1].label)
         assertTrue(chatApproval(agy, null)!!.actions[2].label.contains("Persist to settings.json"))
         for (agent in listOf("omp", "antigravity")) {
             val approval = chatApproval(read(agent, "09_edit_approval").prompt!!, null)!!
             assertTrue(approval.subject.contains(".txt"))
         }
         assertNull(read("codex", "09_edit_approval_timeout").prompt)
+    }
+
+    @Test fun codexApprovalCanOmitReasonButStillRequiresTheObservedLayout() {
+        // Codex 0.179.0 scratch capture; the persistent-rule option wraps on an 80-column pane.
+        val rows = listOf(
+            "  Would you like to run the following command?",
+            "",
+            "  Environment: local",
+            "",
+            "  $ echo xer-approval-probe",
+            "",
+            "",
+            "› 1. Yes, proceed (y)",
+            "  2. Yes, and don't ask again for commands that start with `echo xer-approval-",
+            "     probe` (p)",
+            "  3. No, and tell Codex what to do differently (esc)",
+            "",
+            "  Press enter to confirm or esc to cancel",
+        )
+        val prompt = AgentScreenReader.prompt(rows, null)!!
+        val approval = chatApproval(prompt, null)!!
+        assertEquals("echo xer-approval-probe", approval.subject)
+        assertEquals(listOf("Bash command", "echo xer-approval-probe", "Environment: local"), prompt.context)
+        assertEquals("Allow once", approval.actions.first().label)
+        assertEquals(ScreenPrompt.AgentMenu.UNVERIFIED, AgentScreenReader.prompt(rows.filterNot { "Environment:" in it }, null)?.agentMenu)
+    }
+
+    @Test fun genericTerminalPromptRemainsVisibleForEveryAgentWithoutChatChoices() {
+        val terminal = TestSession(80, 24).apply {
+            print("Do you want to proceed?\r\n❯ 1. Yes\r\n  2. No\r\n\r\nEsc to cancel")
+        }
+        val generic = ScreenReader.read(terminal.emulator)
+        assertEquals(listOf("Yes", "No"), generic.prompt?.options?.map { it.label })
+        for (agent in agents) {
+            val prompt = checkNotNull(ScreenReader.read(terminal.emulator, agent).prompt)
+            assertEquals(generic.prompt, prompt)
+            assertTrue(com.jeffarese.rexmobile.ui.unreadableChatApproval(prompt, allowDeny = false).actions.isEmpty())
+        }
     }
 
     @Test fun agyQuestionRequiresTheVerifiedChoiceAndNotWriteIn() {
@@ -120,6 +171,14 @@ class AgentScreenReaderTest {
         assertEquals(listOf("Ask for approval", "Approve for me", "Full Access", "Read Only"), menu.options.map { it.label })
         assertEquals("Ask for approval", menu.options.single { it.detail == "current" }.label)
         assertNull(chatApproval(menu, null))
+    }
+
+    @Test fun ompPlanFooterAcceptsTheLiveEmojiPresentation() {
+        val terminal = TestSession(58, 12).apply {
+            print("──────────────────────────────────────────────────────────\r\n❯\r\n" +
+                "──────────────────────────────────────────────────────────\r\n π · ⬢ GPT-6.2 Sol · ◒ high · 🗺️ Plan · 🗑️ …VHQw\u001b[2;3H")
+        }
+        assertEquals("plan", AgentScreenReader.editor(terminal.emulator, "omp")?.mode)
     }
 
     @Test fun modelIdsOnlyPrettyPrintRecognizedFamilies() {

@@ -113,9 +113,9 @@ private fun agentChatApproval(prompt: ScreenPrompt): ChatApproval? {
     val labels = when (prompt.agentMenu) {
         ScreenPrompt.AgentMenu.CODEX_APPROVAL -> listOf("Allow once", raw[1].removePrefix("Yes, and don't ask again ").removeSuffix(" (p)")
             .replaceFirstChar(Char::uppercase) + " (Always allow)", "Deny")
-        ScreenPrompt.AgentMenu.OMP_APPROVAL -> listOf("Allow once", "Allow $tool for this session", "Deny")
+        ScreenPrompt.AgentMenu.OMP_APPROVAL -> listOf("Allow once", "Always allow for this session", "Deny")
         ScreenPrompt.AgentMenu.AGY_APPROVAL -> if (tool == "Create file") listOf("Allow once", "Deny") else listOf(
-            "Allow once", raw[1].removePrefix("Yes, and ").replaceFirstChar(Char::uppercase),
+            "Allow once", "Always allow for this session",
             raw[2].removePrefix("Yes, and ").replaceFirstChar(Char::uppercase), "Deny",
         )
         else -> return null
@@ -145,10 +145,10 @@ private fun ScreenPrompt.denial(): PromptOption? {
 }
 
 /** An unverified menu never falls through to the terminal's tappable choices in Chat. */
-internal fun unreadableChatApproval(prompt: ScreenPrompt) = ChatApproval(
+internal fun unreadableChatApproval(prompt: ScreenPrompt, allowDeny: Boolean = true) = ChatApproval(
     prompt.question ?: "Review this prompt",
     prompt.context.joinToString("\n"),
-    if (prompt.agentMenu == null) listOfNotNull(prompt.denial()?.let { ChatApproval.Action("Deny", it) }) else emptyList(),
+    if (allowDeny && prompt.agentMenu == null) listOfNotNull(prompt.denial()?.let { ChatApproval.Action("Deny", it) }) else emptyList(),
 )
 
 @Composable

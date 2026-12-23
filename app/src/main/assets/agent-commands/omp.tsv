@@ -1,6 +1,6 @@
 /skill:	✦ 14 skills
 /exit	❯ Exit the application
-/model	⬢ Model: openai-codex/gpt-6.3-astra
+/model	⬢ Choose a model
 /resume	🕘 Resume a different session
 /new	✚ Start a new session
 /extensions	🧩 Open Extension Control Center dashboard
@@ -9,7 +9,7 @@
 /clear	🧹 Clear: drop context, keep session
 /logout	⤴ Logout from OAuth provider
 /changelog	📰 Show changelog entries
-/context	◫ Context: 4% (11,341/272,000)
+/context	◫ Show context usage
 /skills	✦ Search, install, and update
 /security	🛡 Plan, run, inspect, import, and compare OMP-native security scans
 /setup	⚙ Open provider setup
@@ -20,32 +20,32 @@
 /goal	🎯 Goal: off
 /guided-goal	🧭 Have the agent interview you in chat, then set up goal mode
 /loop	↻ Loop: off
-/queue	📥 Queue a message for after the
-/switch	⇄ Model: openai-codex/gpt-6.3-astra
+/queue	📥 Queue a message for after the turn
+/switch	⇄ Switch models
 /fast	⚡ Fast: off
 /ultrafast	🚀 Ultrafast: off
-/slow	⚡ Toggle slow mode: flex tier on OpenAI/Google; on Anthropic, …
+/slow	⚡ Toggle slow mode
 /skillful	🧭 Skill listing: on
 /extended-context	⤢ Extended context: off
-/computer	🖥 Toggle computer use for this
-/ratchet	↻ Build (or reuse) an eval for an
-/prewalk	🏃 Arm, restart, or cancel a one-shot
+/computer	🖥 Toggle computer use
+/ratchet	↻ Build or reuse an evaluation
+/prewalk	🏃 Manage the next prewalk
 /modelpreset	⬢ Presets: none saved
-/sampling	⚡ Show or set sampling overrides for this session (provider support …
-/effort	⚡ Thinking: medium
+/sampling	⚡ View or set session sampling overrides
+/effort	⚡ Set reasoning effort
 /advisor	👁 Advisor: off
 /export	📤 Export session to HTML file
 /trace	📊 Open this session's trace in the stats dashboard
-/dump	📋 Copy session transcript to clipboard (and write LLM request …
-/share	↗ Share session via an encrypted
+/dump	📋 Copy the session transcript
+/share	↗ Share an encrypted session link
 /collab	📡 Collab: off
 /join	⤵ Join a shared collab session
 /leave	⤴ Leave collab: not in collab
 /browser	🌐 Browser: headless
 /copy	⧉ Pick text or code from the conversation to copy
-/open	🌐 Open the last link from the conversation in your browser (or …
+/open	🌐 Open the last conversation link
 /secrets	🔒 Manage saved and session secrets (list, add, rm)
-/schedule	🕘 Send a prompt later: after a
+/schedule	🕘 Schedule a prompt
 /todo	☑ Todos: none
 /session	🆔 Session management commands
 /jobs	⚙ Jobs: none
@@ -54,24 +54,24 @@
 /perf	⚡ Show the CPU sampling report: top
 /hotkeys	⌨ Show all keyboard shortcuts
 /tools	🛠 Tools: 11 active / 22 available
-/agents	👥 Open the agents hub (per-agent
-/git	⑂ Open the git UI (split diff
-/local	✏ Open a session local:// file in
-/hub	👥 Open the live Agent Hub (subagents, including finished …
-/branch	⑂ Rewind to a previous message,
+/agents	👥 Open the agents hub
+/git	⑂ Open the Git UI
+/local	✏ Open a session-local file
+/hub	👥 View live and finished agents
+/branch	⑂ Rewind to a previous message
 /fork	⑂ Fork this session, or open it in a multiplexer pane or window
 /tree	🌳 Navigate session tree (switch branches)
 /mcp	🔌 Manage MCP servers (add, list, remove, test)
 /commit	⑂ Commit only the changes this agent and its subagents made
 /ssh	🖥 Manage SSH hosts (add, list, remove)
 /fresh	↻ Fresh: ready
-/delete	🗑 Delete the current session and
-/compact	🗜 Compact: context 4% used
+/delete	🗑 Delete the current session
+/compact	🗜 Compact the conversation
 /shake	📳 Drop heavy content from context (tool results, large blocks)
-/handoff	➦ Compact with a handoff summary, or export a model-free continuation …
+/handoff	➦ Create or export a handoff
 /pin	📌 Pin or unpin a session at the top of the resume list
-/unpin	📌 Unpin a session from the top of
-/btw	❓ Ask a side question, or browse
+/unpin	📌 Unpin a session
+/btw	❓ Ask or browse side questions
 /tan	🚀 Run a full background agent on tangential work
 /omfg	⚖ Forge a TTSR rule from a complaint to stop a recurring behavior
 /cleanse	🩺 Detect and fix project diagnostics with weighted parallel subagents
@@ -81,21 +81,21 @@
 /rename	✏ Rename the current session (omit title to generate)
 /move	📂 Move the current session to a different directory
 /wt	📂 Move this session into a new worktree, changes included
-/add-dir	📁 Add a workspace directory to this
-/remove-dir	📁 Remove a workspace directory from this session
+/add-dir	📁 Add a workspace directory
+/remove-dir	📁 Remove a workspace directory
 /dirs	❯ List this session's workspace directories
-/restart	↻ Restart omp with the same launch flags, resuming this session and …
+/restart	↻ Restart omp and resume the session
 /marketplace	🛒 Manage marketplace plugin sources and installed plugins
 /plugins	📦 View and manage installed plugins
-/reload-plugins	↻ Reload plugin skills, commands,
+/reload-plugins	↻ Reload plugins
 /force	🔨 Force: 11 active tools
 /live	🎤 Start Codex-backed realtime voice mode
-/record	📤 Start or stop recording this screen to a replayable file (omp …
+/record	📤 Start or stop a replayable recording
 /pause	⏸ Freeze all agents (main, subagents, advisor) until resumed
-/forget-approvals	🗑 Forget every file and folder
+/forget-approvals	🗑 Forget saved file and folder approvals
 /quit	⏻ Quit the application
-/autoresearch	🧩 Toggle builtin autoresearch mode,
+/autoresearch	🧩 Toggle built-in autoresearch
 /green	✎ Generate a prompt to iterate on CI
 /review	✎ Launch interactive code review
-/annotate	✎ Annotate a diff or text from a
-/init	✎ Generate AGENTS.md for current
+/annotate	✎ Annotate a diff or text
+/init	✎ Generate AGENTS.md

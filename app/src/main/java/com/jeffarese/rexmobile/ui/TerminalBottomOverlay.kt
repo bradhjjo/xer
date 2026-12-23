@@ -210,7 +210,7 @@ internal fun BottomOverlay(
         chatPreview.approval = shown?.takeUnless { collapsed }?.let { p ->
             val display = p.copy(context = chatContextNow ?: p.context)
             ChatApprovalPreview(if (claudeApprovals || p.agentMenu != null) chatApproval(display, chatToolName) else null,
-                unreadableChatApproval(display), chatWorkingDirectory)
+                unreadableChatApproval(display, allowDeny = claudeApprovals), chatWorkingDirectory)
         }
     }
 
@@ -239,7 +239,7 @@ internal fun BottomOverlay(
                     val displayPrompt = p.copy(context = context)
                     val approval = if (claudeApprovals || p.agentMenu != null) chatApproval(displayPrompt, chatToolName) else null
                     fun live() = ready && !answers.blocks(p) && info.value.prompt == p && latestLive && latestCanChoose(p) &&
-                        (!inChat || !collapsed && latestCardToken === cardToken &&
+                        (!inChat || (claudeApprovals || p.agentMenu != null) && !collapsed && latestCardToken === cardToken &&
                             (!claudeApprovals || latestContext(p) == context && chatApproval(displayPrompt, latestToolName) == approval))
                     val choose: (PromptOption) -> Unit = choose@{ option ->
                         if (!live() || answers.blocksToggle(p, option)) return@choose
@@ -248,7 +248,7 @@ internal fun BottomOverlay(
                         answers.markChoice(p, option, delivery)
                     }
                     when {
-                        p.chatQuestion -> QuestionCard(
+                        p.chatQuestion && (!inChat || claudeApprovals || p.agentMenu != null) -> QuestionCard(
                             p,
                             onChoose = choose,
                             // Shows another option's preview: no answer, so the card stays.
@@ -272,7 +272,7 @@ internal fun BottomOverlay(
                             modifier = Modifier.keepTapsOffTerminal(),
                         )
                         onReviewInTerminal != null -> ChatApprovalCard(
-                            approval, fallback = unreadableChatApproval(displayPrompt), onChoose = choose,
+                            approval, fallback = unreadableChatApproval(displayPrompt, allowDeny = claudeApprovals), onChoose = choose,
                             modifier = Modifier.keepTapsOffTerminal(), enabled = ready && !answers.blocks(p),
                             onReviewInTerminal = onReviewInTerminal,
                             onCollapse = { collapsed = true },
