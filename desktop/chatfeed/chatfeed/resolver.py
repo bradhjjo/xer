@@ -12,6 +12,8 @@ import stat
 import subprocess
 import time
 
+from .images import open_log
+
 
 class Unsupported(Exception):
     pass
@@ -45,7 +47,8 @@ class Process:
                 elif not arg.startswith("-"):
                     name = Path(arg).stem
                     break
-        return name if name in {"claude", "codex", "pi"} else None
+        name = {"oh-my-pi": "omp", "agy": "antigravity"}.get(name, name)
+        return name if name in {"claude", "codex", "pi", "omp", "antigravity"} else None
 
     def option(self, *names):
         for index, arg in enumerate(self.argv[1:], 1):
@@ -59,7 +62,9 @@ class Process:
         return None
 
     def directory(self, value):
-        return (self.cwd / Path(value).expanduser()).resolve()
+        value = os.fspath(value)
+        path = self.home / value[2:] if value.startswith("~/") else Path(value).expanduser()
+        return path.resolve() if path.is_absolute() else (self.cwd / path).resolve()
 
     @property
     def home(self):
@@ -128,6 +133,41 @@ class Proc:
                 continue
 
 
+    def flock_matches(self, path, keys):
+        info = path.stat()
+        if not stat.S_ISREG(info.st_mode) or not any(key[2] == info.st_ino for key in keys):
+            return False
+        if (os.major(info.st_dev), os.minor(info.st_dev), info.st_ino) in keys:
+            return True
+        # On btrfs stat reports the subvolume's anonymous device, whereas
+        # /proc/locks uses the underlying superblock device from mountinfo.
+        with open_log(path) as source:
+            current = os.fstat(source.fileno())
+            if (current.st_dev, current.st_ino) != (info.st_dev, info.st_ino):
+                return False
+            with (Path("/proc/self/fdinfo") / str(source.fileno())).open() as fdinfo:
+                mount = next((line.split()[1] for line in fdinfo if line.startswith("mnt_id:")), None)
+            with Path("/proc/self/mountinfo").open() as mounts:
+                for line in mounts:
+                    data, _, filesystem = line.partition(" - ")
+                    fields = data.split()
+                    if fields[0] != mount or not filesystem.startswith("btrfs "):
+                        continue
+                    major, minor = map(int, fields[2].split(":"))
+                    return (major, minor, info.st_ino) in keys
+        return False
+
+    def flock_keys(self, pid):
+        keys = set()
+        with Path("/proc/locks").open() as locks:
+            for line in locks:
+                parts = line.split()
+                if len(parts) >= 8 and parts[1] == "FLOCK" and parts[4] == str(pid):
+                    major, minor, inode = parts[5].split(":")
+                    keys.add((int(major, 16), int(minor, 16), int(inode)))
+        return keys
+
+
 def run_json(args, env=None):
     result = subprocess.run(args, env=env, check=True, capture_output=True, timeout=1.5)
     return json.loads(result.stdout)
@@ -142,6 +182,26 @@ def head(path):
     except (OSError, ValueError, RecursionError):
         return {}
     return record if isinstance(record, dict) else {}
+
+
+def omp_header(path):
+    # OMP can reserve its first line for the mutable title.
+    try:
+        with open_log(path) as source:
+            if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                return {}
+            for _ in range(2):
+                line = source.readline(1024 * 1024)
+                if not line.endswith(b"\n"):
+                    return {}
+                record = json.loads(line)
+                if not isinstance(record, dict) or record.get("type") not in ("session", "title"):
+                    return {}
+                if record["type"] == "session":
+                    return record
+    except (OSError, ValueError, RecursionError):
+        pass
+    return {}
 
 
 def mtime(path):
@@ -324,20 +384,37 @@ class Resolver:
             if process.cwd is None:
                 raise Unsupported("Chat feed needs an absolute CODEX_HOME")
             home = process.directory(home)
+
+        def exact_rollouts(ident, cwd=None):
+            for path in (home / "sessions").rglob(f"rollout-*-{ident}.jsonl"):
+                session, meta = read_rollout(path)
+                if session is not None and session.session == ident and (cwd is None or meta.get("cwd") == cwd):
+                    yield session
+
         if resume is not None:
             ident, cwd = resume
             # The Rex command is metadata, never executed. Verify the log header against it.
-            def exact_rollouts():
-                for path in (home / "sessions").rglob(f"rollout-*-{ident}.jsonl"):
-                    session, meta = read_rollout(path)
-                    if session is not None and session.session == ident and meta.get("cwd") == cwd:
-                        yield session
-
-            session = unique(exact_rollouts(), "Codex", "session file")
+            session = unique(exact_rollouts(ident, cwd), "Codex", "session file")
             if session is None:
                 raise WaitingForCodex("Waiting for the Codex transcript. Check CODEX_HOME if chat stays empty.")
             return session
         if process.cwd is None:
+            # Newer CLI builds can keep a per-thread writer lock even when
+            # Rex has no resume record and procfs hides the rollout fd.
+            keys = self.proc.flock_keys(process.pid)
+            locked = (lock.stem for lock in (home / "thread-writer-locks").glob("*.lock")
+                      if safe_id(lock.stem) and self.lock_matches(lock, keys))
+            ident = next(locked, None)
+            if next(locked, None) is not None:
+                raise Unsupported(
+                    "Codex has multiple open threads and Rex has not identified the active one. "
+                    "After /new, send the first message in Rex. If chat is still unavailable, "
+                    "exit Codex and reopen the intended thread with codex resume <thread-id>."
+                )
+            if ident is not None:
+                session = unique(exact_rollouts(ident), "Codex", "session file")
+                if session is not None:
+                    return session
             if has_resume_records:
                 raise WaitingForCodex("Send a message to start the Codex transcript.")
             raise Unsupported("This Codex version needs Rex resume records to find its transcript")
@@ -358,6 +435,130 @@ class Resolver:
                 raise WaitingForCodex("Send a message to start the Codex transcript.")
             raise Unsupported("No Codex rollout matches the working directory and process start")
         return session
+
+    def omp(self, process):
+        if "--no-session" in process.argv:
+            raise Unsupported("OMP was started without session logging")
+        cwd = process.directory(process.option("--cwd") or process.cwd)
+        configured = process.option("--session-dir") or process.env.get("PI_CODING_AGENT_SESSION_DIR")
+        if configured:
+            base = process.directory(configured)
+            directories = (base,)
+        else:
+            root = process.home / (process.env.get("PI_CONFIG_DIR") or ".omp")
+            profile = process.option("--profile") or process.env.get("OMP_PROFILE", process.env.get("PI_PROFILE"))
+            if profile and profile != "default":
+                if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", profile):
+                    raise Unsupported("Invalid OMP profile")
+                root = root / "profiles" / profile
+            base = process.directory(process.env.get("PI_CODING_AGENT_DIR") or root / "agent") / "sessions"
+
+            def relative_dir(prefix, root):
+                relative = os.path.relpath(cwd, root.resolve())
+                if relative == ".":
+                    return prefix
+                if relative.startswith(".."):
+                    return None
+                return prefix.rstrip("-") + "-" + re.sub(r"[/\\:]", "-", relative)
+
+            tmp = next((process.env[key] for key in ("TMPDIR", "TMP", "TEMP") if process.env.get(key)), "/tmp")
+            escaped = re.sub(r"[/\\:]", "-", str(cwd).lstrip("/\\"))
+            # OMP prefers temp-relative names, then home-relative names; retain
+            # both lookup forms when HOME is itself under the temp directory.
+            names = (relative_dir("-tmp", process.directory(tmp)), relative_dir("-", process.home),
+                     f"--{escaped}--", re.sub(r"[/\\:]", "-", str(cwd)))
+            directories = tuple(base / name for name in names if name is not None)
+
+        resume = process.option("--resume", "-r", "--restore")
+        pinned = process.option("--session-id")
+        explicit_path = None
+        if resume and resume.endswith(".jsonl"):
+            explicit_path = process.directory(resume)
+
+        def session(path, require_cwd=True):
+            meta = omp_header(path)
+            if safe_id(meta.get("id")) and (not require_cwd or meta.get("cwd") == str(cwd)):
+                return SessionFile("omp", meta["id"], path), meta
+            return None, {}
+
+        opened = unique((path for path in set(self.proc.fds(process.pid)) if path.suffix == ".jsonl"
+                         and (path == explicit_path or base in path.parents) and omp_header(path)),
+                        "OMP", "open session file")
+        if opened:
+            return session(opened, require_cwd=False)[0] or self.no_omp()
+        if explicit_path:
+            return session(explicit_path, require_cwd=False)[0] or self.no_omp()
+
+        exact = pinned or resume
+        if exact and not safe_id(exact):
+            raise Unsupported("Invalid OMP resume identifier")
+
+        def candidates():
+            for directory in dict.fromkeys(directories):
+                for path in directory.glob("*.jsonl"):
+                    found, meta = session(path)
+                    if not found:
+                        continue
+                    if exact:
+                        if found.session == pinned or (not pinned and found.session.startswith(exact)):
+                            yield found
+                    elif epoch(meta.get("timestamp")) >= process.started and mtime(path) >= process.started:
+                        yield found
+
+        return unique(candidates(), "OMP") or self.no_omp()
+
+    @staticmethod
+    def no_omp():
+        raise Unsupported("No OMP session matches the process")
+
+    def lock_matches(self, path, keys):
+        if not keys:
+            return False
+        try:
+            return self.proc.flock_matches(path, keys)
+        except OSError:
+            return False
+
+    def antigravity(self, process):
+        root = process.home / ".gemini/antigravity-cli"
+        brain, presence = root / "brain", root / "presence"
+        if "--remote-agent" in process.argv:
+            raise Unsupported("Remote Antigravity has no local transcript")
+
+        def opened_conversations():
+            for path in self.proc.fds(process.pid):
+                if path.parent == presence and path.suffix == ".lock" and safe_id(path.stem):
+                    if self.lock_matches(path, keys):
+                        yield path.stem
+                    continue
+                if path.name not in ("transcript.jsonl", "transcript_full.jsonl"):
+                    continue
+                logs = path.parent
+                if logs.name == "logs" and logs.parent.name == ".system_generated":
+                    conversation = logs.parent.parent
+                    if conversation.parent == brain and safe_id(conversation.name):
+                        yield conversation.name
+
+        keys = self.proc.flock_keys(process.pid)
+        opened = set(opened_conversations())
+
+        def conversations():
+            yield from opened
+            if keys:
+                for lock in presence.glob("*.lock"):
+                    if lock.stem not in opened and safe_id(lock.stem) and self.lock_matches(lock, keys):
+                        yield lock.stem
+
+        ident = unique(conversations(), "Antigravity", "owned conversation")
+        if ident:
+            logs = brain / ident / ".system_generated" / "logs"
+            # Both are live; the full projection omits fewer fields. Never join chunks
+            # because the projected transcript already includes their records.
+            for name in ("transcript_full.jsonl", "transcript.jsonl"):
+                path = logs / name
+                if mtime(path) != float("-inf"):
+                    return SessionFile("antigravity", ident, path)
+        raise Unsupported("No Antigravity transcript is owned by the pane process")
 
     def pi(self, process):
         if "--no-session" in process.argv:

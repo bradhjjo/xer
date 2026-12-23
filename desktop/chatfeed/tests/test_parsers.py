@@ -424,7 +424,9 @@ class ParserTest(unittest.TestCase):
                         "content": [{"type": "Text", "text": "Still visible"}],
                     }),
                 ))
-                self.assertEqual(parser.feed(lines(end)), [])
+                changes = parser.feed(lines(end))
+                self.assertEqual([row["noticeKind"] for row in changes],
+                                 ["turn_interrupted"] if end["payload"]["type"] == "turn_aborted" else [])
                 self.assertEqual(parser.items["shared"]["text"], "Still visible")
 
     def test_pi_removes_binary_content_not_literal_json_or_argument_keys(self):

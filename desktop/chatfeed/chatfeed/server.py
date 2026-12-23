@@ -15,9 +15,10 @@ from threading import BoundedSemaphore, Lock
 import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from .detail import utf8_prefix
+from .detail import DETAIL_KEYS, utf8_prefix
 from .images import open_log, read_image
 from .parsers import Parser
+from .pi import TreeLimit
 from .resolver import Resolver, Unsupported, WaitingForCodex, run_json
 from .usage import UsageCache, usage
 
@@ -64,6 +65,10 @@ def fit_item(row):
     if size > MAX_EVENT_BYTES:
         prefix, clipped = utf8_prefix(row['text'], 8 * 1024)
         row['text'] = prefix + ('…' if clipped else '')
+        size = len(encode_sse('item', row))
+    if size > MAX_EVENT_BYTES and row['tool'] is not None:
+        for key in DETAIL_KEYS:
+            row['tool'].pop(key, None)
         size = len(encode_sse('item', row))
     return row, size
 
@@ -126,6 +131,7 @@ class Pane:
         self.history_bytes = 0
         self.seq = 0
         self.carried_clear = False
+        self.limited = None
         self.images = OrderedDict()
         self.image_key = os.urandom(16)
 
@@ -145,7 +151,8 @@ class Pane:
         if refs:
             images = []
             for ref in refs:
-                key = f"{self.generation}:{ref.offset}:{ref.index}:".encode() + ref.digest
+                key = f"{self.generation}:{ref.offset}:{ref.index}:{ref.group or ''}:".encode(
+                    "utf-8", errors="backslashreplace") + ref.digest
                 ident = blake2b(key, key=self.image_key, digest_size=16).hexdigest()
                 self.images[ident] = ref
                 self.images.move_to_end(ident)
@@ -204,6 +211,12 @@ class Pane:
 
         try:
             self.read_log(carried)
+        except TreeLimit:
+            self.session = self.parser = None
+            self.reason = "Session tree exceeds the chat feed limit"
+            self.history.clear()
+            self.history_bytes = 0
+            self.images.clear()
         except OSError:
             self.session = None
             self.reason = "Session log is unavailable"
@@ -215,6 +228,8 @@ class Pane:
             if not stat.S_ISREG(info.st_mode):
                 raise OSError("Session log is not a regular file")
             identity = info.st_dev, info.st_ino
+            if self.limited == (self.session, identity) and info.st_size >= self.offset:
+                raise TreeLimit
             same_file = self.identity == identity and info.st_size >= self.offset
             if same_file and self.anchor:
                 source.seek(self.offset - len(self.anchor))
@@ -238,15 +253,19 @@ class Pane:
                 self.offset += len(data)
                 self.anchor = (self.anchor + data)[-64:]
                 remaining -= len(data)
-                for row in self.parser.iter_updates(data):
-                    if row is None:
-                        self.start_generation()
-                        continue
-                    if self.carried_clear:
-                        self.carried_clear = False
-                        if row.get("noticeKind") == "context_cleared":
+                try:
+                    for row in self.parser.iter_updates(data):
+                        if row is None:
+                            self.start_generation()
                             continue
-                    self.append(row)
+                        if self.carried_clear:
+                            self.carried_clear = False
+                            if row.get("noticeKind") == "context_cleared":
+                                continue
+                        self.append(row)
+                except TreeLimit:
+                    self.limited = self.session, identity
+                    raise
 
     def image(self, ident, original):
         with self.lock:

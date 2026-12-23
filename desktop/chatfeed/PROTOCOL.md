@@ -62,7 +62,7 @@ Response: `text/event-stream` (Server-Sent Events, UTF-8). Each event has an `ev
 
 | event | data | meaning |
 |---|---|---|
-| `hello` | `{"pane","agent","session","generation"}` | The pane runs a supported agent (`claude`, `codex`, `pi`) and this is its current session. Sent first, and again when the session changes. |
+| `hello` | `{"pane","agent","session","generation"}` | The pane runs a supported agent (`claude`, `codex`, `pi`, `omp`, `antigravity`) and this is its current session. Sent first, and again when the session changes. |
 | `reset` | `{"generation"}` | Drop every item you have: a new session (such as `/clear`) or a resume that can't continue from `since`. Items of the new generation follow. |
 | `item` | a chat item (below) | Add it, or replace the item with the same `id`. |
 | `synced` | `{"generation","seq"}` | The backlog has been sent; later items are live. |
@@ -102,10 +102,10 @@ IDs expire when the generation changes or the pane's 4,096 most recent image ref
  "ts": "ISO-8601 or null", "partial": false, "seq": 12}
 ```
 
-User items can carry `imageCount` and `images`, an ordered list of up to four descriptors:
+User and tool items can carry `imageCount` and `images`, an ordered list of up to four descriptors:
 `{"id":"<opaque>","mediaType":"image/png","width":1200,"height":800}`. Pixel dimensions
 describe the original and are omitted if unavailable. The feed only exposes inline JPEG,
-PNG, WebP and GIF bytes embedded in supported user-message records (Claude Code, Codex and Pi).
+PNG, WebP and GIF bytes embedded in known user-message or tool-result records.
 It never opens paths or follows URLs in a log. It skips incomplete records and records above
 **48 MiB**. The SSE frame never contains attachment bytes. Image-only items have empty `text`;
 older clients ignore the new fields, and newer clients show text only when the fields are absent.
@@ -113,12 +113,13 @@ older clients ignore the new fields, and newer clients show text only when the f
 User items may also carry `durationMs` (elapsed turn time) and `thinkingDurationMs` (total reported
 thinking time), non-negative integers in milliseconds. The item is replaced by the same `id` as the
 agent records the timings. For Claude Code these come from `system/turn_duration.durationMs` and
-assistant records' `thinkingDurationMs`. Both fields are optional: old clients ignore them, and new
-clients can use item timestamps for elapsed time when a feed omits it.
+assistant records' `thinkingDurationMs`. For Codex the feed uses task duration and timed reasoning
+items; other agents supply explicit timings when present. Both fields are optional: old clients
+ignore them, and new clients can use item timestamps for elapsed time when a feed omits it.
 
-Claude assistant and tool items may carry `model` (the API model id, such as `claude-opus-5-5`) and
-`effort` (such as `medium`) from the record that produced them, so a client can show the session's
-model and effort when Claude Code's status line is cut off. Both are optional; old clients ignore them.
+Assistant and tool items may carry `model` (the raw API model id, such as `claude-opus-5-5`) and
+`effort` (such as `medium`) when recorded. For Antigravity, a known model suffix supplies effort
+without changing the model id. Both fields are optional.
 
 Session notices are ordinary `role: "notice"` items with plain `text` and an optional `noticeKind`:
 `context_cleared`, `context_compacted`, or `turn_interrupted`. Older clients can display their text
@@ -128,10 +129,15 @@ can lead the new generation's backlog. Compaction and interruption do not reset 
 
 Only what the agent's own TUI shows as conversation is sent: no system prompts, injected context,
 hooks, thinking content, or structured file attachments. `input` and `output` are the legacy
-summaries (Claude: at most 160 and 200 characters respectively; Codex and Pi: 240 each).
-Claude tools can carry an optional `description` from the call's input (one line, at most 160
-characters) for use as a row label. The `input` and `inputDetail` still describe the command itself.
-Old clients ignore the new field; new clients fall back to the name and input when it is absent.
+summaries (Claude: at most 160 and 200 characters respectively; all other agents: 240 each).
+Tools may carry `kind`: `read`, `search`, `edit`, `command`, `web_search`, `fetch`, `agent`,
+`question`, or `other`. A tool may carry `description` (one line, at most 160 characters) from
+the call description, omp intent or Antigravity tool summary. `input` and `inputDetail` still
+describe the command itself. Finished edits may carry integer `addedLines` and `removedLines`
+when the log establishes both counts. Answered question tools may carry
+`questions: [{"question":"…","answers":["…"]}]`; at most eight questions and eight answers per
+question, with question text limited to 256 characters and each answer to 160. Unanswered or
+unparseable answers are omitted. All these fields are optional in protocol 1.
 
 A tool may also have `inputDetail` and/or `outputDetail`: text from the same display sources as the
 summaries, with whitespace and literal text preserved (including JSON and tags inside tool text).
@@ -156,4 +162,9 @@ agent is still answering from Rex's program status, not from the feed.
 3. The session file is found per agent (open file descriptors, session-id naming, cwd and start
    time), and checked again every 2 s so `/clear`, `/new` or `/resume` switch to the new file.
    When it is ambiguous (two candidates), the service picks none and sends `unsupported` with the
-   reason rather than showing another conversation.
+   reason rather than showing another conversation. omp prefers an open log, then an explicit
+   resume or a matching session header, working directory and creation time. Antigravity
+   uses the pane process's open transcript or owned presence lock, never the newest conversation
+   in the profile. If Codex holds multiple thread writer locks, lock ownership alone cannot
+   identify the current thread; an open rollout or a matching Rex resume record can disambiguate.
+   An unresolvable or over-limit session is unsupported.
