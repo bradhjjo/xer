@@ -1,0 +1,18 @@
+cursor=2,13 bracket_paste=1 alt=0 size=60x45
+
+  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m (v0.179.0)[0m
+     [2m/fixture/tui/sandbox/codex[0m
+
+  [1m[38;2;243;139;168mTip:[0m Visit the [4m[38;2;137;180;250m]8;;https://community.openai.com/c/codex/37\OpenAI Developer Community[0m]8;;\
+  ([4m[38;2;137;180;250m]8;;https://community.openai.com/c/codex/37\https://community.openai.com/c/codex/37[0m]8;;\) to share ideas
+  with other Codex users.
+
+[1m⚠ Heads up, you have less than 25% of your weekly limit[0m
+  [1mleft. Run /status for a breakdown.[0m
+
+  Local  [1m^x b[0;2m cycle[0m
+[38;2;128;128;128m────────────────────────────────────────────────────────────
+[1m[39m›[0m [2mAsk Codex to do anything[0m
+[38;2;128;128;128m────────────────────────────────────────────────────────────
+[39m  [38;2;143;179;239mmaster[39m · [38;2;242;181;144mContext 0% used[39m · [38;2;233;144;169m5h 73% left[39m · [38;2;246;226;183mGPT-6.2-Sol medi…
+[39m  [1m←[0m for agents · [1m?[0m for shortcuts   ⚠ [38;2;196;167;103m1 warning[39m · [1mf2[0m to view

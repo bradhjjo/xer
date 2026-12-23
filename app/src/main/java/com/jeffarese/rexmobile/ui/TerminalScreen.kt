@@ -467,7 +467,7 @@ internal fun TerminalScreen(
         onDispose { if (speechEnabled) model.readAloud.stop(speechOwner) }
     }
     if (chatShown) SideEffect { noteChatSupport(chatPane, chat?.status, chatControls.host, programOf(meta)) }
-    val chatInput = ChatPaneInput(terminal, conn, chatPane, acceptsInput, paneSwitch, chat?.agent, controls)
+    val chatInput = ChatPaneInput(terminal, conn, chatPane, acceptsInput, paneSwitch, chat?.agent)
 
     fun copy(text: String) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager

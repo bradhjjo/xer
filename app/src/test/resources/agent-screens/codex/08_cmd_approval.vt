@@ -1,0 +1,46 @@
+cursor=1,43 bracket_paste=1 alt=0 size=60x45
+[48;2;68;68;68m
+[1;2m[38;2;238;238;238m› [0m[38;2;238;238;238m[48;2;68;68;68mqueued hello[39m
+
+
+[2m[49m• [0m셸에서 실행해서 결과를 확인할게.
+
+[1m[38;5;1m•[0m [1mRan[0m [38;2;137;180;250mrex[38;2;205;214;244m session rename test-shell-command[39m
+[2m  └ Error: session target default not found: no sessions[0m
+
+■ Conversation interrupted - use /feedback if something went
+wrong
+
+[48;2;68;68;68m
+[1;2m[38;2;238;238;238m› [0m[38;2;238;238;238m[48;2;68;68;68mUse the shell tool to run: curl -sI --max-time 2[39m
+[38;2;238;238;238m  ]8;;https://example.com\https://example.com]8;;\ | head -n 1[39m
+
+
+[2m[49m• [0m요청한 명령을 셸에서 실행해서 HTTP 상태 줄을 확인할게.
+
+[1m[38;5;2m•[0m [1mRan[0m [38;2;137;180;250mcurl[38;2;147;153;178m -[38;2;235;160;172msI[38;2;147;153;178m --[38;2;235;160;172mmax-time[38;2;205;214;244m 2 https://example.com [38;2;148;226;213m|[38;2;205;214;244m [38;2;137;180;250mhead[38;2;147;153;178m -[38;2;235;160;172mn[38;2;205;214;244m 1[39m
+[2m  └ (no output)
+
+[0;1m[38;5;2m•[0m [1mRan[0m [38;2;137;180;250mcurl[38;2;147;153;178m -[38;2;235;160;172msSI[38;2;147;153;178m --[38;2;235;160;172mmax-time[38;2;205;214;244m 2 https://example.com [38;2;148;226;213m|[38;2;205;214;244m [38;2;137;180;250mhead[38;2;147;153;178m -[38;2;235;160;172mn[38;2;205;214;244m 1
+[2m[39m  └ curl: (6) Could not resolve host: example.com[0m
+
+[1m[38;2;128;128;128m•[0m [1mRunning[0m [38;2;137;180;250mcurl[38;2;147;153;178m -[38;2;235;160;172msI[38;2;147;153;178m --[38;2;235;160;172mmax-time[38;2;205;214;244m 2 https://example.com [38;2;148;226;213m|[38;2;205;214;244m [38;2;137;180;250mhead[39m
+[2m  │ [0m[38;2;147;153;178m-[38;2;235;160;172mn[38;2;205;214;244m 1[39m
+
+
+  [1mWould you like to run the following command?[0m
+
+  Environment: [1mlocal[0m
+
+  Reason: [3mexample.com의 HTTP 상태 줄을 확인할 수 있게[0m
+  [3m샌드박스 밖에서 이 명령을 실행할까?[0m
+
+  $ [38;2;137;180;250mcurl[38;2;147;153;178m -[38;2;235;160;172msI[38;2;147;153;178m --[38;2;235;160;172mmax-time[38;2;205;214;244m 2 ]8;;https://example.com\https://example.com]8;;\ [38;2;148;226;213m|[38;2;205;214;244m [38;2;137;180;250mhead[38;2;147;153;178m -[38;2;235;160;172mn[38;2;205;214;244m 1[39m
+
+
+[1;7m› 1. Yes, proceed (y)
+[0m  2. Yes, and don't ask again for commands that start with
+     `curl -sI --max-time 2 ]8;;https://example.com`\https://example.com`]8;;\ ([1mp[0m)
+  3. No, and tell Codex what to do differently ([1mesc[0m)
+
+  [2mPress [0;1menter[0;2m to confirm or [0;1mesc[0;2m to cancel

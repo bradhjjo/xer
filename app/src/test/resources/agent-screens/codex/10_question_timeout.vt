@@ -1,0 +1,43 @@
+cursor=2,38 bracket_paste=1 alt=0 size=60x45
+[2m  Worked for 4s • 7:47 PM[0m
+
+[2m• [0mPermission selection requested: Ask for approval
+
+[48;2;68;68;68m
+[1;2m[38;2;238;238;238m› [0m[38;2;238;238;238m[48;2;68;68;68mUse apply_patch to create /fixture/[39m
+[38;2;238;238;238m  tui/codex_edit_probe.txt with content: hi. Do not ask me[39m
+[38;2;238;238;238m  in text, just call apply_patch.[39m
+
+
+[2m[49m• [0m[38;2;166;227;161mcodex_edit_probe.txt[39m의 경로는 쓰기 허용 범위 밖이야.
+  [38;2;166;227;161mapply_patch[39m는 권한 승격을 지원하지 않아서 파일을 만들지 못
+  했어.
+
+[2m  Worked for 3s • 7:48 PM[0m
+
+[48;2;68;68;68m
+[1;2m[38;2;238;238;238m› [0m[38;2;238;238;238m[48;2;68;68;68mCall your request_user_input tool to ask me one multiple-[39m
+[38;2;238;238;238m  choice question with 2 options (Option A and Option B)[39m
+[38;2;238;238;238m  about which color to use.[39m
+
+
+[49m■ Conversation interrupted - use /feedback if something went
+wrong
+
+[48;2;68;68;68m
+[1;2m[38;2;238;238;238m› [0m[38;2;238;238;238m[48;2;68;68;68mUse request_user_input to ask me one choice question with[39m
+[38;2;238;238;238m  two options: Red and Blue. Call the tool directly.[39m
+
+
+[38;2;99;168;248m[49m? 어떤 색을 쓸까?[39m
+
+  [38;2;148;226;213m• [39mRed
+  [38;2;148;226;213m• [39mBlue
+
+[2m  Worked for 3s • 7:49 PM[0m
+
+[38;2;128;128;128m────────────────────────────────────────────────────────────
+[1m[39m›[0m [2mAsk Codex to do anything[0m
+[38;2;128;128;128m────────────────────────────────────────────────────────────
+[39m  [38;2;143;179;239mmaster[39m · [38;2;242;181;144mContext 3% used[39m · [38;2;233;144;169m5h 66% left[39m · [38;2;246;226;183mGPT-6.2-Sol medi…
+[39m  [1m←[0m for agents         [38;5;5mPlan mode[39m · ⚠ [38;2;196;167;103m1 warning[39m · [1mf2[0m to view

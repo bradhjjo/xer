@@ -147,7 +147,8 @@ private fun QuestionTabs(prompt: ScreenPrompt, onTab: (Int) -> Unit) {
 @Composable
 private fun QuestionBody(prompt: ScreenPrompt, onChoose: (PromptOption) -> Unit, onOwn: (String) -> Unit) {
     val multi = prompt.multiSelect
-    val answers = prompt.options.filter { it.role == PromptOption.Role.ANSWER }
+    val answers = prompt.options.filter { it.role == PromptOption.Role.ANSWER &&
+        (prompt.agentMenu != ScreenPrompt.AgentMenu.AGY_QUESTION || it.label != "Write-in...") }
     val own = prompt.options.firstOrNull { it.role == PromptOption.Role.OWN }
     val submit = prompt.options.firstOrNull { it.role == PromptOption.Role.SUBMIT }
     val chat = prompt.options.firstOrNull { it.role == PromptOption.Role.CHAT }

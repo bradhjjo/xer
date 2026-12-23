@@ -19,8 +19,20 @@ object ScreenReader {
     fun read(lines: List<String>, cursorRow: Int): ScreenInfo = read(lines, cursorRow, null, lines.maxOfOrNull { it.length } ?: 0, null)
 
     /** Reads the emulator's visible screen. Call it on the thread that feeds the emulator. */
-    fun read(emulator: TerminalEmulator): ScreenInfo {
+    fun read(emulator: TerminalEmulator): ScreenInfo = read(emulator, null)
+
+    internal fun read(emulator: TerminalEmulator, agent: String?): ScreenInfo {
         val lines = visibleLines(emulator)
+        if (agent == "codex" || agent == "omp" || agent == "antigravity") {
+            val editor = AgentScreenReader.editor(emulator, agent, lines)
+            return ScreenInfo(
+                prompt = AgentScreenReader.prompt(lines, editor),
+                interruptible = editor?.working == true,
+                fullscreen = emulator.isAlternateBufferActive,
+                agentInput = editor?.text,
+                agentFooter = editor?.footer,
+            )
+        }
         val read = read(lines, emulator.cursorRow, cursorLine(emulator), emulator.mColumns) { row, index -> styleAt(emulator, row, index) }
             .copy(fullscreen = emulator.isAlternateBufferActive && emulator.isMouseTrackingActive)
         val prompt = read.prompt
@@ -45,7 +57,7 @@ object ScreenReader {
      * A menu, a disabled composer, or an unrecognized layout cannot prove the input is empty.
      */
     internal fun codexChatInput(emulator: TerminalEmulator, allowMultiline: Boolean = false): String? {
-        if (!emulator.isCursorEnabled) return null
+        if (!emulator.isCursorEnabled || emulator.isAlternateBufferActive) return null
         val lines = visibleLines(emulator)
         val cursor = emulator.cursorRow
         val last = lines.indexOfLast { it.isNotBlank() }
@@ -71,7 +83,8 @@ object ScreenReader {
             if (rest.any { it.isNotEmpty() && !it.startsWith("  ") }) return null
             return (listOf(text) + rest.map { it.drop(2) }).joinToString("\n")
         }
-        if (text != "Ask Codex to do anything") return text.takeIf { it.isNotBlank() }
+        if (text.isEmpty()) return "".takeIf { emulator.cursorCol == 2 }
+        if (text != "Ask Codex to do anything") return text
         val hint = (2 until line.length).all { dimAt(emulator, first, it) }
         return if (hint && emulator.cursorCol == 2) "" else text
     }
@@ -166,7 +179,7 @@ object ScreenReader {
     }
 
     /** The style of the cell under character [index] of screen row [row]'s text, as the terminal laid it out. */
-    private fun styleAt(emulator: TerminalEmulator, row: Int, index: Int): Long {
+    internal fun styleAt(emulator: TerminalEmulator, row: Int, index: Int): Long {
         val line = emulator.screen.allocateFullLineIfNecessary(row)
         return line.getStyle(line.findColumnOfIndex(index).coerceIn(0, emulator.mColumns - 1))
     }

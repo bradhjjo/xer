@@ -1,0 +1,46 @@
+cursor=2,41 bracket_paste=1 alt=0 size=60x45
+[48;2;68;68;68m
+[1;2m[38;2;238;238;238m› [0m[38;2;238;238;238m[48;2;68;68;68mUse the shell tool to run: curl -sI --max-time 2[39m
+[38;2;238;238;238m  ]8;;https://example.com\https://example.com]8;;\ | head -n 1[39m
+
+
+[2m[49m• [0m요청한 명령을 셸에서 실행해서 HTTP 상태 줄을 확인할게.
+
+[1m[38;5;2m•[0m [1mRan[0m [38;2;137;180;250mcurl[38;2;147;153;178m -[38;2;235;160;172msI[38;2;147;153;178m --[38;2;235;160;172mmax-time[38;2;205;214;244m 2 https://example.com [38;2;148;226;213m|[38;2;205;214;244m [38;2;137;180;250mhead[38;2;147;153;178m -[38;2;235;160;172mn[38;2;205;214;244m 1[39m
+[2m  └ (no output)
+
+[0;1m[38;5;2m•[0m [1mRan[0m [38;2;137;180;250mcurl[38;2;147;153;178m -[38;2;235;160;172msSI[38;2;147;153;178m --[38;2;235;160;172mmax-time[38;2;205;214;244m 2 https://example.com [38;2;148;226;213m|[38;2;205;214;244m [38;2;137;180;250mhead[38;2;147;153;178m -[38;2;235;160;172mn[38;2;205;214;244m 1
+[2m[39m  └ curl: (6) Could not resolve host: example.com[0m
+
+[38;5;1m✗ [39mYou [1mcanceled[0m the request to run [2mcurl -sI --max-time 2[0m
+  [2mhttps://example.com | head -n 1[0m
+
+[1m[38;5;1m•[0m [1mRan[0m [38;2;137;180;250mcurl[38;2;147;153;178m -[38;2;235;160;172msI[38;2;147;153;178m --[38;2;235;160;172mmax-time[38;2;205;214;244m 2 https://example.com [38;2;148;226;213m|[38;2;205;214;244m [38;2;137;180;250mhead[38;2;147;153;178m -[38;2;235;160;172mn[38;2;205;214;244m 1[39m
+[2m  └ (no output)
+
+[0m■ Conversation interrupted - use /feedback if something went
+wrong
+
+[48;2;68;68;68m
+[1;2m[38;2;238;238;238m› [0m[38;2;238;238;238m[48;2;68;68;68mUse apply_patch to create /tmp/xertui-codex-edit-test.txt[39m
+[38;2;238;238;238m  with content: hi[39m
+
+
+[2m[49m• [0m[38;2;166;227;161mapply_patch[39m로 파일을 만들고 내용이 [38;2;166;227;161mhi[39m인지 확인할게.
+
+[2m• [0;1mAdded[0m /tmp/xertui-codex-edit-test.txt ([38;5;2m+1[39m [38;5;1m-0[39m)
+[48;2;33;58;43m    [2m1 [0m[38;5;2m[48;2;33;58;43m+[38;2;205;214;244mhi[39m
+
+[2m[49m•[0m [1mExplored[0m
+[2m  └ [0m[38;2;99;168;248mRead[39m xertui-codex-edit-test.txt
+
+[2m• [0m[38;2;166;227;161mapply_patch[39m로 xertui-codex-edit-test.txt ([38;2;166;227;161m/tmp/xertui-[39m
+  [38;2;166;227;161mcodex-edit-test.txt[39m)를 만들고, 내용이 [38;2;166;227;161mhi[39m인 걸 확인했어.
+
+[2m  Worked for 6s • 7:47 PM[0m
+
+[38;2;128;128;128m────────────────────────────────────────────────────────────
+[1m[39m›[0m [2mAsk Codex to do anything[0m
+[38;2;128;128;128m────────────────────────────────────────────────────────────
+[39m  [38;2;143;179;239mmaster[39m · [38;2;242;181;144mContext 2% used[39m · [38;2;233;144;169m5h 68% left[39m · [38;2;246;226;183mGPT-6.2-Sol medi…
+[39m  [1m←[0m for agents · [1m?[0m for shortcuts   ⚠ [38;2;196;167;103m1 warning[39m · [1mf2[0m to view

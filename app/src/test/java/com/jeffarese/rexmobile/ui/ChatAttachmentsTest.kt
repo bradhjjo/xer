@@ -271,12 +271,14 @@ class ChatAttachmentsTest {
         assertFalse(claude[1].visibleIn("$image $escaped replyplease", image))
         assertFalse(claude[1].visibleIn("$image $escaped reply please plus my other draft", image))
         assertFalse(claude[1].visibleIn("[Image #4] $escaped reply please", image))
-        for (agent in listOf("codex", "pi")) {
-            val step = chatPasteSteps(files, "reply please", agent).single()
-            assertTrue(step.visibleIn("$first\n$escaped reply please", ""))
-            assertFalse(step.visibleIn("$escaped $first reply please", ""))
-            assertFalse(step.visibleIn("[Pasted Content ${step.text.length} chars]", ""))
-        }
+        val codex = chatPasteSteps(files, "reply please", "codex")
+        assertTrue(codex[0].visibleIn(image, ""))
+        assertFalse(codex[0].visibleIn(first, ""))
+        assertTrue(codex[1].visibleIn("$image $escaped reply please", image))
+        assertFalse(codex[1].visibleIn("$image $escaped reply please", "[Image #4]"))
+        val pi = chatPasteSteps(files, "reply please", "pi").single()
+        assertTrue(pi.visibleIn("$first\n$escaped reply please", ""))
+        assertFalse(pi.visibleIn("$escaped $first reply please", ""))
     }
 
     @Test fun tenLongPathsAreVerifiedInOrderBeforeOneEnter() = runBlocking {

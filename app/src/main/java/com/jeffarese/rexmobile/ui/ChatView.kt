@@ -148,8 +148,10 @@ import com.jeffarese.rexmobile.chat.ChatImageSource
 import com.jeffarese.rexmobile.chat.ChatItem
 import com.jeffarese.rexmobile.chat.answeredQuestions
 import com.jeffarese.rexmobile.chat.latestTurnDone
-import com.jeffarese.rexmobile.model.AgentProgram
 import com.jeffarese.rexmobile.model.agentProgramOf
+import com.jeffarese.rexmobile.model.programOf
+import com.jeffarese.rexmobile.terminal.AgentScreenReader
+import com.jeffarese.rexmobile.terminal.RemoteKey
 import com.jeffarese.rexmobile.tts.ReadAloudController
 import com.jeffarese.rexmobile.tts.SpeechAnswer
 import com.jeffarese.rexmobile.tts.SpeechState
@@ -206,6 +208,7 @@ internal fun observeChatFeed(
         var waitingForInitialSync = initial?.synced == true
         opened.state.collect {
             if (it.synced || it.status is ChatFeedStatus.Unsupported || it.status is ChatFeedStatus.WaitingForCodex ||
+                it.status is ChatFeedStatus.WaitingForAntigravity ||
                 it.status == ChatFeedStatus.NotConfigured
             ) waitingForInitialSync = false
             if (!waitingForInitialSync) snapshot = it
@@ -318,6 +321,7 @@ internal fun ChatView(
                 when (val status = state.status) {
                     ChatFeedStatus.NotConfigured -> ChatExplanation("Chat isn’t configured for this host.", "Set up chat", onHostSettings.takeUnless { readOnly })
                     is ChatFeedStatus.WaitingForCodex -> ChatExplanation(status.reason)
+                    is ChatFeedStatus.WaitingForAntigravity -> ChatExplanation(status.reason)
                     is ChatFeedStatus.Unsupported -> ChatExplanation(
                         status.reason.ifBlank { "No supported agent in this pane." }, "Terminal view", onTerminal.takeUnless { readOnly },
                     )
@@ -1246,16 +1250,13 @@ internal fun noteChatSupport(pane: PaneChatState?, status: ChatFeedStatus?, host
     if (pane == null) return
     when (status) {
         is ChatFeedStatus.Unsupported -> pane.unsupportedFor = host.chatFeedUrl to program
-        ChatFeedStatus.Live, is ChatFeedStatus.WaitingForCodex -> pane.unsupportedFor = null
+        ChatFeedStatus.Live, is ChatFeedStatus.WaitingForCodex, is ChatFeedStatus.WaitingForAntigravity -> pane.unsupportedFor = null
         else -> Unit
     }
 }
 
 internal fun canOfferChat(program: String, isClaude: Boolean): Boolean =
-    isClaude || program.isEmpty() || when (agentProgramOf(program)) {
-        AgentProgram.CODEX, AgentProgram.PI -> true
-        else -> false
-    }
+    isClaude || program.isEmpty() || agentProgramOf(program) != null
 
 /** Why the palette's Chat view can't help in this pane, or null when it can. */
 internal fun chatUnavailable(pane: PaneChatState, host: HostConfig, program: String, isClaude: Boolean): String? = when {
@@ -1278,10 +1279,7 @@ internal fun shouldObserveChatFeed(
 private fun RemoteTerminal.chatInputReady() =
     streamState.value == StreamState.LIVE && !syncing.value && !catchingUp.value && !session.isUpdateHeld
 
-internal fun chatPaneAgent(program: String?): String = when (val agent = agentProgramOf(program)) {
-    AgentProgram.PI, AgentProgram.CODEX -> agent.usageId
-    else -> AgentProgram.CLAUDE.usageId
-}
+internal fun chatPaneAgent(program: String?): String? = agentProgramOf(program)?.usageId
 
 internal class ChatPaneInput(
     private val terminal: RemoteTerminal?,
@@ -1290,7 +1288,6 @@ internal class ChatPaneInput(
     private val acceptsInput: Boolean,
     private val paneSwitch: PaneSwitchState,
     private val agent: String?,
-    private val controls: TerminalControls,
 ) {
     fun samePane(other: ChatPaneInput): Boolean = terminal === other.terminal && pane === other.pane &&
         conn === other.conn && agent == other.agent && acceptsInput
@@ -1302,8 +1299,8 @@ internal class ChatPaneInput(
 
     private data class ReadInput(val text: String? = null, val problem: String? = null)
 
-    private fun paneAgent(blockId: String): String =
-        chatPaneAgent(agent ?: conn.state.value.blocks[blockId]?.process?.substringAfterLast('/'))
+    private fun paneAgent(blockId: String): String? =
+        chatPaneAgent(agent ?: programOf(conn.state.value.blocks[blockId]))
 
     private fun currentInput(allowPasted: Boolean = false, needsBracketedPaste: Boolean = false): ReadInput {
         val remote = terminal ?: return ReadInput(problem = "The pane isn’t ready.")
@@ -1318,11 +1315,15 @@ internal class ChatPaneInput(
         if (needsBracketedPaste && !emulator.isBracketedPasteMode) {
             return ReadInput(problem = "The agent isn’t ready for a multiline paste.")
         }
-        val screen = ScreenReader.read(emulator)
-        val text = when (paneAgent(remote.blockId)) {
-            "codex" -> ScreenReader.codexChatInput(emulator, allowMultiline = allowPasted)
+        val target = paneAgent(remote.blockId)
+        val screen = ScreenReader.read(emulator, target)
+        val text = when (target) {
+            "codex" -> AgentScreenReader.editor(emulator, target)?.text
+                ?: ScreenReader.codexChatInput(emulator, allowMultiline = true)
+            "omp", "antigravity" -> AgentScreenReader.editor(emulator, target)?.text
             "pi" -> attachmentPiInput(emulator)
-            else -> screen.claudeInput
+            "claude" -> screen.claudeInput
+            else -> null
         }
         return ReadInput(text, chatSendProblem(false, screen, if (allowPasted) "" else text))
     }
@@ -1331,7 +1332,7 @@ internal class ChatPaneInput(
         files: List<TerminalUploadFile>, text: String, onProgress: (ChatSendProgress) -> Unit, stillActive: () -> Boolean,
     ) {
         val remote = terminal ?: throw IOException("The pane isn’t ready.")
-        val targetAgent = paneAgent(remote.blockId)
+        val targetAgent = paneAgent(remote.blockId) ?: throw IOException("No supported agent detected.")
         val sender = currentCoroutineContext()
         fun checked(allowPasted: Boolean, needsBracketedPaste: Boolean = false): String? {
             sender.ensureActive()
@@ -1347,6 +1348,43 @@ internal class ChatPaneInput(
         val steps = chatPasteSteps(paths, text, targetAgent)
         val needsBracketedPaste = steps.any { step -> step.mayCollapse || step.text.any { it == '\n' || it == '\t' } }
         remote.sendChat(steps, { checked(it, needsBracketedPaste) }, onProgress)
+    }
+
+    /** Explicit clear, never part of Send. Ctrl+C can exit Codex and Antigravity. */
+    suspend fun clearTerminalDraft(): Boolean {
+        val remote = terminal ?: return false
+        val target = paneAgent(remote.blockId)?.takeIf { it in setOf("codex", "omp", "antigravity") } ?: return false
+        fun read() = currentInput(allowPasted = true).let { if (it.problem == null) it.text else null }
+        fun editor() = remote.session.emulator?.let { AgentScreenReader.editor(it, target) }
+        suspend fun press(key: RemoteKey, guard: () -> Boolean): Boolean {
+            val result = remote.guardedKey(key) {
+                paneAgent(remote.blockId) == target && remote.refreshPromptInfo() != null && editor()?.working == false && guard()
+            } ?: return false
+            return try { result.await() } finally { result.cancel() }
+        }
+        var before = read() ?: return false
+        if (before.startsWith("[Agy media #")) return false // Removing media via keys is not verified.
+        repeat(remote.session.emulator?.mRows ?: return false) {
+            if (before.isEmpty()) return true
+            // End of the current logical line, then kill backward. If already on an empty
+            // continuation, Backspace joins it to the line above without submitting anything.
+            if (!press(RemoteKey.ctrl('e')) { read() == before }) return false
+            val emulator = remote.session.emulator ?: return false
+            val state = editor() ?: return false
+            val join = emulator.cursorRow > state.top + 1 && emulator.cursorCol == 2 &&
+                ScreenReader.visibleLines(emulator)[emulator.cursorRow].isBlank()
+            val key = if (join) RemoteKey("backspace", codepoint = 127) else RemoteKey.ctrl('u')
+            if (!press(key) { read() == before }) return false
+            before = withTimeoutOrNull(1_000) {
+                var next = read()
+                while (next == before) {
+                    kotlinx.coroutines.delay(40)
+                    next = read()
+                }
+                next
+            } ?: return false
+        }
+        return before.isEmpty()
     }
 
     /** Close a survey over Claude's input box with its Dismiss answer and wait for it to go. */
@@ -1379,15 +1417,17 @@ internal class ChatPaneInput(
         if (chat.stopGuardActive) return
         if (!canStop(remote.screenInfo.value)) return
         if (!canInterruptCurrentFrame(remote)) return
-        controls.interrupt()
+        remote.guardedKey(RemoteKey.ESCAPE) {
+            remote.refreshPromptInfo()?.let(::canStop) == true && canInterruptCurrentFrame(remote)
+        } ?: return
         chat.markStopSent(SystemClock.uptimeMillis())
     }
 
     private fun canInterruptCurrentFrame(remote: RemoteTerminal): Boolean {
         val emulator = remote.session.emulator ?: return false
-        val screen = ScreenReader.read(emulator)
-        val state = conn.state.value.blocks[remote.blockId]?.status?.state
-        return screen.prompt == null && screen.survey == null && agentWorking(true, state, screen.interruptible)
+        val target = paneAgent(remote.blockId) ?: return false
+        val screen = ScreenReader.read(emulator, target)
+        return screen.prompt == null && screen.survey == null && screen.interruptible
     }
 }
 

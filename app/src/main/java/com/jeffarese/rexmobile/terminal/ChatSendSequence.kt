@@ -9,6 +9,7 @@ internal class ChatPasteStep(
     val text: String,
     val mayCollapse: Boolean = false,
     val verifyBeforeUncountedPaste: ((String?) -> Boolean)? = null,
+    val settleBeforeEnterMs: Long = 0,
     private val matches: (input: String?, before: String?, markerFloor: BigInteger?) -> Boolean,
 ) {
     fun visibleIn(input: String?, before: String?, markerFloor: BigInteger? = null): Boolean =
@@ -47,6 +48,7 @@ internal suspend fun sendChatSequence(
             }
             input
         } ?: unverified()
+        if (index == steps.lastIndex && step.settleBeforeEnterMs > 0) delay(step.settleBeforeEnterMs)
         val latest = read(true)
         // A different marker with the same count (or a changed prefix) is not the paste we saw.
         if (!step.visibleIn(latest, before, markerFloor) || (step.mayCollapse && latest != seen)) unverified()

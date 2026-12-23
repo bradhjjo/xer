@@ -64,7 +64,8 @@ private val permissionQuestion = Regex(
 /** Only relabel the unambiguous one-time approval and denial. Other choices keep the scope
  * and order stated by the terminal. The feed can identify a tool, but not its complete input. */
 internal fun chatApproval(prompt: ScreenPrompt, runningToolName: String?): ChatApproval? {
-    if (prompt.kind != ScreenPrompt.Kind.MENU || prompt.claudeQuestion || prompt.multiSelect) return null
+    if (prompt.kind != ScreenPrompt.Kind.MENU || prompt.chatQuestion || prompt.multiSelect) return null
+    if (prompt.agentMenu != null) return agentChatApproval(prompt)
     val question = prompt.question?.trim()?.replace(Regex("\\s+"), " ") ?: return null
     if (!permissionQuestion.matches(question)) return null
     if (prompt.options.any { it.hidden || it.label.isBlank() || it.role != PromptOption.Role.ANSWER || it.number !in 1..9 } ||
@@ -105,6 +106,31 @@ internal fun chatApproval(prompt: ScreenPrompt, runningToolName: String?): ChatA
     }, additionalContext, question = question.takeUnless { it.equals("Do you want to proceed?", ignoreCase = true) })
 }
 
+private fun agentChatApproval(prompt: ScreenPrompt): ChatApproval? {
+    val (tool, subject) = prompt.context.takeIf { it.size >= 2 } ?: return null
+    if (subject.isBlank() || prompt.context.any(String::isElided) || prompt.options.any { it.label.isElided() }) return null
+    val raw = prompt.options.map(PromptOption::label)
+    val labels = when (prompt.agentMenu) {
+        ScreenPrompt.AgentMenu.CODEX_APPROVAL -> listOf("Allow once", raw[1].removePrefix("Yes, and don't ask again ").removeSuffix(" (p)")
+            .replaceFirstChar(Char::uppercase) + " (Always allow)", "Deny")
+        ScreenPrompt.AgentMenu.OMP_APPROVAL -> listOf("Allow once", "Allow $tool for this session", "Deny")
+        ScreenPrompt.AgentMenu.AGY_APPROVAL -> if (tool == "Create file") listOf("Allow once", "Deny") else listOf(
+            "Allow once", raw[1].removePrefix("Yes, and ").replaceFirstChar(Char::uppercase),
+            raw[2].removePrefix("Yes, and ").replaceFirstChar(Char::uppercase), "Deny",
+        )
+        else -> return null
+    }
+    val title = when (tool.lowercase()) {
+        "bash", "bash command" -> ApprovalTool.BASH.title
+        "write", "create file" -> ApprovalTool.WRITE.title
+        "edit" -> ApprovalTool.EDIT.title
+        else -> "$tool wants approval:"
+    }
+    return ChatApproval(title, subject, prompt.options.zip(labels).mapIndexed { i, (option, label) ->
+        ChatApproval.Action(label, option, primary = i == 0)
+    }, prompt.context.drop(2).joinToString("\n").ifBlank { null }, prompt.question)
+}
+
 private fun String.isElided() = '…' in this || "..." in this
 private fun PromptOption.meaning() = label.trim().replace('’', '\'').replace(Regex("\\s+"), " ").lowercase()
 
@@ -122,7 +148,7 @@ private fun ScreenPrompt.denial(): PromptOption? {
 internal fun unreadableChatApproval(prompt: ScreenPrompt) = ChatApproval(
     prompt.question ?: "Review this prompt",
     prompt.context.joinToString("\n"),
-    listOfNotNull(prompt.denial()?.let { ChatApproval.Action("Deny", it) }),
+    if (prompt.agentMenu == null) listOfNotNull(prompt.denial()?.let { ChatApproval.Action("Deny", it) }) else emptyList(),
 )
 
 @Composable

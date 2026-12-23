@@ -15,26 +15,26 @@ class AgentProgramTest {
         val display: String,
         val glyph: String?,
         val usage: String?,
-        val chat: String = "claude",
+        val chat: String? = null,
         val readsPrompt: Boolean = false,
     )
 
     private val cases = listOf(
-        Case("claude", "Claude", "claude", "claude", readsPrompt = true),
-        Case("claude-code", "Claude", "claude", "claude", readsPrompt = true),
-        Case("Claude", "Claude", "claude", "claude", readsPrompt = true),
-        Case("claude-CLI", "Claude", "claude", "claude", readsPrompt = true),
+        Case("claude", "Claude", "claude", "claude", chat = "claude", readsPrompt = true),
+        Case("claude-code", "Claude", "claude", "claude", chat = "claude", readsPrompt = true),
+        Case("Claude", "Claude", "claude", "claude", chat = "claude", readsPrompt = true),
+        Case("claude-CLI", "Claude", "claude", "claude", chat = "claude", readsPrompt = true),
         Case("codex", "Codex", "codex", "codex", chat = "codex"),
         Case("codex-cli", "Codex", null, "codex", chat = "codex"),
         Case("codex-CLI", "Codex", null, "codex", chat = "codex"),
         Case("Codex", "Codex", null, "codex", chat = "codex"),
         Case("pi", "pi", "pi", "pi", chat = "pi"),
         Case("PI", "pi", null, "pi", chat = "pi"),
-        Case("omp", "omp", "omp", "omp"),
-        Case("oh-my-pi", "oh-my-pi", "omp", "omp"),
-        Case("Oh-My-Pi", "oh-my-pi", "omp", "omp"),
-        Case("agy", "agy", null, "antigravity"),
-        Case("antigravity", "antigravity", "antigravity", "antigravity"),
+        Case("omp", "omp", "omp", "omp", chat = "omp"),
+        Case("oh-my-pi", "oh-my-pi", "omp", "omp", chat = "omp"),
+        Case("Oh-My-Pi", "oh-my-pi", "omp", "omp", chat = "omp"),
+        Case("agy", "agy", null, "antigravity", chat = "antigravity"),
+        Case("antigravity", "antigravity", "antigravity", "antigravity", chat = "antigravity"),
         Case("hermes", "hermes", "hermes", null),
         Case("hermes-agent", "hermes-agent", "hermes", null),
         Case("nvim", "Neovim", "neovim", null),
@@ -65,12 +65,10 @@ class AgentProgramTest {
     fun chatAvailabilityStillRequiresFeedSupportOrAChatAgent() {
         val host = HostConfig(label = "Studio", url = "https://studio.test", chatFeedUrl = "https://chat.test")
         val pane = PaneChatState()
-        for (program in listOf("codex", "codex-cli", "pi", "")) {
+        for (program in listOf("codex", "codex-cli", "pi", "omp", "oh-my-pi", "agy", "antigravity", "")) {
             assertEquals(program, null, chatUnavailable(pane, host, program, isClaude = false))
         }
-        for (program in listOf("omp", "oh-my-pi", "agy", "antigravity", "zsh")) {
-            assertEquals(program, "No supported agent detected", chatUnavailable(pane, host, program, isClaude = false))
-        }
+        assertEquals("No supported agent detected", chatUnavailable(pane, host, "zsh", isClaude = false))
         assertEquals(null, chatUnavailable(pane, host, "claude", isClaude = true))
         pane.unsupportedFor = host.chatFeedUrl to "codex"
         assertEquals("No supported agent in this pane", chatUnavailable(pane, host, "codex", isClaude = false))

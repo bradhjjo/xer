@@ -1,0 +1,19 @@
+cursor=2,14 bracket_paste=1 alt=0 size=60x45
+
+  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m (v0.179.0)[0m
+     [2m/fixture/tui/sandbox/codex[0m
+
+  [1m[38;2;243;139;168mTip:[0m Use [38;2;166;227;161m/rename[39m with no arguments to get a suggested name
+  for the current thread.
+
+[48;2;68;68;68m
+[1;2m[38;2;238;238;238m› [0m[38;2;238;238;238m[48;2;68;68;68m0 && echo ok[39m
+
+[49m
+[1m[38;2;128;128;128m•[0m [2mWorking[0m [2m(0s • [0;1mesc[0;2m to interrupt)[0m
+
+[38;2;128;128;128m────────────────────────────────────────────────────────────
+[1m[39m›[0m [2mAsk Codex to do anything[0m
+[38;2;128;128;128m────────────────────────────────────────────────────────────
+[39m  [38;2;143;179;239mmaster[39m · [38;2;242;181;144mContext 0% used[39m · [38;2;233;144;169m5h 71% left[39m · [38;2;246;226;183mGPT-6.2-Sol medi…
+[39m  [1m←[0m for agents · [1m?[0m for shortcuts

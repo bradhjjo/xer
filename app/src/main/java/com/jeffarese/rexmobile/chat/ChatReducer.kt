@@ -144,9 +144,17 @@ internal class ChatTimeline private constructor(
             is ChatEvent.Unsupported -> {
                 reset(generation)
                 seq = null
-                agent = if (event.waiting) "codex" else null
-                status = if (event.waiting) ChatFeedStatus.WaitingForCodex(event.reason)
-                    else ChatFeedStatus.Unsupported(event.reason)
+                val waitingForAntigravity = event.reason == "No Antigravity transcript is owned by the pane process"
+                agent = when {
+                    event.waiting -> "codex"
+                    waitingForAntigravity -> "antigravity"
+                    else -> null
+                }
+                status = when {
+                    event.waiting -> ChatFeedStatus.WaitingForCodex(event.reason)
+                    waitingForAntigravity -> ChatFeedStatus.WaitingForAntigravity("Send a message to start the Antigravity conversation.")
+                    else -> ChatFeedStatus.Unsupported(event.reason)
+                }
             }
         }
         return ChatTimeline(ChatFeedState(status, agent, generation, editedItems ?: items, synced), seq,

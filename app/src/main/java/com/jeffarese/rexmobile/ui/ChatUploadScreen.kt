@@ -48,7 +48,7 @@ internal fun piEditorInput(lines: List<String>, columns: Int, hasCursor: (Int) -
  * Filenames are already sanitized; refuse unsupported characters in the server's home path.
  */
 internal fun chatPasteSteps(files: List<UploadedChatFile>, draft: String, agent: String): List<ChatPasteStep> {
-    val (images, regular) = files.partition { agent == "claude" && it.image }
+    val (images, regular) = files.partition { agent != "pi" && it.image }
     fun escaped(file: UploadedChatFile): String {
         if (!file.path.matches(safePath)) throw IOException("The upload path can’t be pasted safely.")
         return file.path.replace(" ", "\\ ")
@@ -58,12 +58,12 @@ internal fun chatPasteSteps(files: List<UploadedChatFile>, draft: String, agent:
     val paths = regular.map(::escaped)
     val message = body.takeUnless(String::isBlank).orEmpty()
     return buildList {
-        // Claude only converts a standalone image path paste to an actual image. Keep them in
-        // the same queued send, ahead of the regular paths and draft, without submitting midway.
+        // Paste images one path at a time so each new attachment can be verified.
         images.forEachIndexed { index, file ->
-            add(ChatPasteStep(escaped(file)) { input, before, _ ->
-                val old = composer(before, index)
-                val new = composer(input, index + 1)
+            val path = escaped(file)
+            add(ChatPasteStep(if (agent == "claude") path else file.path, settleBeforeEnterMs = settleMs(agent)) { input, before, _ ->
+                val old = composer(before, index, agent)
+                val new = composer(input, index + 1, agent)
                 old?.text == "" && new?.text == "" && new.images.dropLast(1) == old.images &&
                     new.images.last() !in old.images
             })
@@ -75,7 +75,7 @@ internal fun chatPasteSteps(files: List<UploadedChatFile>, draft: String, agent:
         val combined = lead + tail
         val marker = collapsedPaste(agent, combined)
         if (paths.isEmpty() || marker == null) {
-            add(bodyStep(combined, images.size, "", tail, marker))
+            add(bodyStep(agent, combined, images.size, "", tail, marker))
             return@buildList
         }
 
@@ -85,7 +85,7 @@ internal fun chatPasteSteps(files: List<UploadedChatFile>, draft: String, agent:
         var batch = lead
         fun flushPaths() {
             val next = (prefix + batch).trimStart()
-            add(bodyStep(batch, images.size, prefix, next))
+            add(bodyStep(agent, batch, images.size, prefix, next))
             prefix = next
             batch = ""
         }
@@ -100,18 +100,20 @@ internal fun chatPasteSteps(files: List<UploadedChatFile>, draft: String, agent:
         flushPaths()
         if (message.isNotEmpty()) {
             val paste = " $message"
-            add(bodyStep(paste, images.size, prefix, tail, collapsedPaste(agent, paste)))
+            add(bodyStep(agent, paste, images.size, prefix, tail, collapsedPaste(agent, paste)))
         }
     }
 }
 
-private fun bodyStep(paste: String, images: Int, prefix: String, text: String, marker: CollapsedPaste? = null): ChatPasteStep {
+private fun settleMs(agent: String) = if (agent == "codex") 400L else 0L
+
+private fun bodyStep(agent: String, paste: String, images: Int, prefix: String, text: String, marker: CollapsedPaste? = null): ChatPasteStep {
     val verifyBefore: ((String?) -> Boolean)? = if (marker?.requiresFreshNumber == true) {
-        { input -> composer(input, images)?.let { matchesText(it.text, prefix) } == true }
+        { input -> composer(input, images, agent)?.let { matchesText(it.text, prefix) } == true }
     } else null
-    return ChatPasteStep(paste, mayCollapse = marker != null, verifyBeforeUncountedPaste = verifyBefore) { input, before, floor ->
-        val old = composer(before, images)
-        val new = composer(input, images)
+    return ChatPasteStep(paste, mayCollapse = marker != null, verifyBeforeUncountedPaste = verifyBefore, settleBeforeEnterMs = settleMs(agent)) { input, before, floor ->
+        val old = composer(before, images, agent)
+        val new = composer(input, images, agent)
         if (old == null || new == null || old.images != new.images || !matchesText(old.text, prefix)) {
             false
         } else if (matchesText(new.text, text)) {
@@ -125,13 +127,17 @@ private fun bodyStep(paste: String, images: Int, prefix: String, text: String, m
 
 private data class Composer(val images: List<String>, val text: String)
 
-private fun composer(input: String?, imageCount: Int): Composer? {
+private fun composer(input: String?, imageCount: Int, agent: String): Composer? {
     if (input == null) return null
     val rendered = input.lineSequence().map { it.trim().replace(spaces, " ") }.joinToString("\n").trim()
     val images = mutableListOf<String>()
     var offset = 0
     repeat(imageCount) {
-        val token = imageToken.matchAt(rendered, offset) ?: return null
+        val token = when (agent) {
+            "omp" -> ompImage
+            "antigravity" -> agyImage
+            else -> imageToken
+        }.matchAt(rendered, offset) ?: return null
         images += token.value
         offset += token.value.length
         while (rendered.getOrNull(offset)?.isWhitespace() == true) offset++
@@ -162,6 +168,16 @@ private fun collapsedPaste(agent: String, paste: String): CollapsedPaste? {
         }
         "codex" -> paste.codePointCount(0, paste.length).takeIf { it > 1_000 }
             ?.let { CollapsedPaste("[Pasted Content $it chars]") }
+        "omp" -> when {
+            newlines >= 10 -> CollapsedPaste("[OMP paste #", " +${newlines + 1} lines]")
+            paste.length > 1_000 -> CollapsedPaste("[OMP paste #", " ${paste.length} chars]")
+            else -> null
+        }
+        "antigravity" -> when {
+            newlines >= 15 -> CollapsedPaste("[Pasted text #", " +${newlines + 1} lines]")
+            paste.length > 1_000 -> CollapsedPaste("[Pasted text #", " ${paste.length} chars]")
+            else -> null
+        }
         "pi" -> {
             val length = paste.length + 3 * paste.count { it == '\t' } // pi expands each tab to four spaces.
             when {
@@ -199,3 +215,5 @@ private val safePath = Regex("/[\\p{L}\\p{N}/._ -]+")
 private val spaces = Regex("[ \\t\\u00a0]+")
 private val whitespace = Regex("[\\s\\u00a0]+")
 private val imageToken = Regex("""\[Image #[0-9]+]""")
+private val ompImage = Regex("""📷 #[0-9]+""")
+private val agyImage = Regex("""\[Agy media #[0-9]+]""")

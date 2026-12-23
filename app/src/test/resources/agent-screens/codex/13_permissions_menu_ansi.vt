@@ -1,0 +1,46 @@
+cursor=60,44 bracket_paste=1 alt=0 size=60x45
+[1m[38;5;1m•[0m [1mRan[0m [38;2;137;180;250mcurl[38;2;147;153;178m -[38;2;235;160;172msI[38;2;147;153;178m --[38;2;235;160;172mmax-time[38;2;205;214;244m 2 https://example.com [38;2;148;226;213m|[38;2;205;214;244m [38;2;137;180;250mhead[38;2;147;153;178m -[38;2;235;160;172mn[38;2;205;214;244m 1[39m
+[2m  └ (no output)
+
+[0m■ Conversation interrupted - use /feedback if something went
+wrong
+
+[48;2;68;68;68m
+[1;2m[38;2;238;238;238m› [0m[38;2;238;238;238m[48;2;68;68;68mUse apply_patch to create /tmp/xertui-codex-edit-test.txt[39m
+[38;2;238;238;238m  with content: hi[39m
+
+
+[2m[49m• [0m[38;2;166;227;161mapply_patch[39m로 파일을 만들고 내용이 [38;2;166;227;161mhi[39m인지 확인할게.
+
+[2m• [0;1mAdded[0m /tmp/xertui-codex-edit-test.txt ([38;5;2m+1[39m [38;5;1m-0[39m)
+[48;2;33;58;43m    [2m1 [0m[38;5;2m[48;2;33;58;43m+[38;2;205;214;244mhi[39m
+
+[2m[49m•[0m [1mExplored[0m
+[2m  └ [0m[38;2;99;168;248mRead[39m xertui-codex-edit-test.txt
+
+[2m• [0m[38;2;166;227;161mapply_patch[39m로 xertui-codex-edit-test.txt ([38;2;166;227;161m/tmp/xertui-[39m
+  [38;2;166;227;161mcodex-edit-test.txt[39m)를 만들고, 내용이 [38;2;166;227;161mhi[39m인 걸 확인했어.
+
+[2m  Worked for 6s • 7:47 PM[0m
+
+
+  [1mUpdate Model Permissions[0m
+
+
+[1;7m› 1. Ask for approval (current)  [0;7mRead and edit workspace[1m
+                                 [0;7mfiles and run commands,[1m
+                                 [0;7mwith approval required for[1m
+                                 [0;7minternet access or edits[1m
+                                 [0;7moutside the workspace[1m
+[0m  2. Approve for me              [2mOnly ask for actions[0m
+                                 [2mdetected as potentially[0m
+                                 [2munsafe[0m
+  3. Full Access                 [2mUse with caution: Codex can
+[0m                                 [2medit files outside this[0m
+                                 [2mworkspace and access the[0m
+                                 [2minternet without approval[0m
+  4. Read Only                   [2mRead workspace files, with[0m
+                                 [2mapproval required for edits
+[0m                                 [2mor internet access[0m
+
+  [1menter[0;2m select · [0;1mesc[0;2m back

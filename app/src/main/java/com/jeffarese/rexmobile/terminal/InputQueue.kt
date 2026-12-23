@@ -70,6 +70,11 @@ internal class InputQueue(private val link: Link) {
         class Bytes(val data: ByteArray) : Item
         class Paste(val text: String) : Item
         class Key(val key: RemoteKey) : Item
+        class GuardedKey(
+            val key: RemoteKey,
+            val allowed: () -> Boolean,
+            val settled: CompletableDeferred<Boolean>,
+        ) : Item
         class Chat(
             val steps: List<ChatPasteStep>,
             val read: (Boolean) -> String?,
@@ -87,6 +92,7 @@ internal class InputQueue(private val link: Link) {
     private val items = Channel<Item>(Channel.UNLIMITED, onUndeliveredElement = {
         if (it is Item.Answer) it.settled.complete(AnswerDelivery.NOT_SENT)
         if (it is Item.Chat) it.settled.completeExceptionally(java.io.IOException("The pane isn’t ready."))
+        if (it is Item.GuardedKey) it.settled.complete(false)
     })
     /** The last event sent; once it is answered, so are the ones before it. */
     private var lastEvent: Job? = null
@@ -124,6 +130,21 @@ internal class InputQueue(private val link: Link) {
                     is Item.Key -> {
                         sendText(leftover)
                         key(item.key)
+                    }
+                    is Item.GuardedKey -> try {
+                        sendText(leftover)
+                        awaitEvents()
+                        val wire = link.answerLink()
+                        withContext(Dispatchers.Main.immediate) {
+                            if (item.settled.isActive && item.allowed()) {
+                                wire.key(item.key)
+                                item.settled.complete(true)
+                            }
+                        }
+                    } catch (_: Exception) {
+                        currentCoroutineContext().ensureActive()
+                    } finally {
+                        item.settled.complete(false)
                     }
                     is Item.Chat -> try {
                         sendText(leftover)
@@ -220,8 +241,10 @@ internal class InputQueue(private val link: Link) {
                 attempt = wire
                 var expected: ScreenPrompt = prompt
                 for ((index, step) in steps.withIndex()) {
+                    if (prompt.agentMenu != null && item.read()?.prompt != expected) break
                     when (step) {
-                        is AnswerStep.Key -> wire.key(step.key)
+                        is AnswerStep.Key -> if (prompt.agentMenu == null) wire.key(step.key)
+                            else wire.event("key", keyPayload(step.key, "press"))
                         is AnswerStep.Text -> wire.write(step.text)
                         is AnswerStep.YesNo -> answer(wire, step.text, start, item.read)
                     }

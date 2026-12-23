@@ -120,7 +120,7 @@ internal fun BottomOverlay(
     chatPreview: ChatPreviewState? = null,
     chatWorkingDirectory: String? = null,
 ) {
-    val current = info.value.prompt?.takeIf { mode.showsPrompt(it.claudeQuestion) }
+    val current = info.value.prompt?.takeIf { mode.showsPrompt(it.chatQuestion) }
     val prompt = current?.takeIf { live }
     val latestLive by rememberUpdatedState(live)
     val latestCanChoose by rememberUpdatedState(chatCanChoose)
@@ -203,13 +203,13 @@ internal fun BottomOverlay(
         delay(CARD_ARM_MS)
         ready = true
     }
-    val shown = prompt?.takeIf { p -> (onReviewInTerminal != null && !p.claudeQuestion) || !answers.blocks(p) }
+    val shown = prompt?.takeIf { p -> (onReviewInTerminal != null && !p.chatQuestion) || !answers.blocks(p) }
     val lastShown = remember { arrayOfNulls<ScreenPrompt>(1) }
     if (shown != null) lastShown[0] = shown
     if (chatPreview != null) SideEffect {
         chatPreview.approval = shown?.takeUnless { collapsed }?.let { p ->
             val display = p.copy(context = chatContextNow ?: p.context)
-            ChatApprovalPreview(if (claudeApprovals) chatApproval(display, chatToolName) else null,
+            ChatApprovalPreview(if (claudeApprovals || p.agentMenu != null) chatApproval(display, chatToolName) else null,
                 unreadableChatApproval(display), chatWorkingDirectory)
         }
     }
@@ -237,7 +237,7 @@ internal fun BottomOverlay(
                     // Only the card the screen still shows, once settled, and not after it was answered.
                     val context = chatContextNow ?: p.context
                     val displayPrompt = p.copy(context = context)
-                    val approval = if (claudeApprovals) chatApproval(displayPrompt, chatToolName) else null
+                    val approval = if (claudeApprovals || p.agentMenu != null) chatApproval(displayPrompt, chatToolName) else null
                     fun live() = ready && !answers.blocks(p) && info.value.prompt == p && latestLive && latestCanChoose(p) &&
                         (!inChat || !collapsed && latestCardToken === cardToken &&
                             (!claudeApprovals || latestContext(p) == context && chatApproval(displayPrompt, latestToolName) == approval))
@@ -248,7 +248,7 @@ internal fun BottomOverlay(
                         answers.markChoice(p, option, delivery)
                     }
                     when {
-                        p.claudeQuestion -> QuestionCard(
+                        p.chatQuestion -> QuestionCard(
                             p,
                             onChoose = choose,
                             // Shows another option's preview: no answer, so the card stays.

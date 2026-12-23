@@ -1556,6 +1556,30 @@ class ChatViewTest {
     }
 
     @Test
+    fun antigravityChatSendsFirstMessageAfterClearAndShowsTheNewTranscript() = withTerminal(program = "agy", agent = "antigravity") { fixture ->
+        val waiting = "Send a message to start the Antigravity conversation."
+        fixture.feed.state.value = ChatFeedState(ChatFeedStatus.WaitingForAntigravity(waiting), agent = "antigravity")
+        fun drawEditor(content: String) {
+            val border = "─".repeat(24)
+            fixture.rex.datas.last().output("\u001b[2J\u001b[H$border\r\n> $content\r\n$border\r\n  Gemini Neon · medium\u001b[2;3H\u001b[?25h".toByteArray())
+        }
+        val events = recordInput(fixture, echo = ::drawEditor)
+        drawEditor("")
+        waitUntil { fixture.terminal.screenInfo.value.agentInput == "" }
+        rule.onNodeWithContentDescription("More").performClick()
+        rule.onNodeWithText("Chat view").performClick()
+        rule.onNodeWithText(waiting).assertIsDisplayed()
+        rule.onNode(hasSetTextAction()).performTextInput("Start the new conversation")
+        rule.onNodeWithContentDescription("Send chat message").performClick()
+        waitUntil { events.size >= 2 }
+        assertEquals(listOf("paste:Start the new conversation", "press:${RemoteKey.ENTER.key}"), events.toList())
+        fixture.feed.state.value = ChatFeedState(ChatFeedStatus.Live, agent = "antigravity", generation = 2,
+            items = listOf(ChatItem("u", role = "user", text = "Start the new conversation")))
+        waitUntil { rule.onAllNodesWithText(waiting).fetchSemanticsNodes().isEmpty() }
+        rule.onNodeWithText("Start the new conversation").assertIsDisplayed()
+    }
+
+    @Test
     fun approvalAndDesktopDraftBlockSendingUntilTheWorkingComposerIsSafe() = withTerminal { fixture ->
         fun drawEditor(draft: String) {
             fixture.rex.datas.last().output("\u001b[2J\u001b[H✶ Musing… (3s · thinking with high effort)\r\n${"─".repeat(40)}\r\n❯ $draft\r\n${"─".repeat(40)}".toByteArray())

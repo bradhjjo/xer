@@ -1,0 +1,46 @@
+cursor=2,26 bracket_paste=1 alt=0 size=60x45
+
+[1m[38;2;122;162;247m> /model[0m
+[1m[38;2;122;162;247m  ⎿  [0m[38;2;154;165;206mExited /model command[39m
+
+[1m[38;2;122;162;247m> /effort[0m
+[1m[38;2;122;162;247m  ⎿  [0m[38;2;154;165;206mExited /effort command[39m
+
+[1m[38;2;122;162;247m> /effort[0m
+[1m[38;2;122;162;247m  ⎿  [0m[38;2;154;165;206mEffort set to high[39m
+
+[1m[38;2;122;162;247m> /model[0m
+[1m[38;2;122;162;247m  ⎿  [0m[38;2;154;165;206mModel already set to Gemini Helium (High)[39m
+
+[38;2;65;72;104m─────────────────────────────────────────────────────────[39m
+[1m[38;2;122;162;247m> /help[0m
+
+[38;2;65;72;104m─────────────────────────────────────────────────────────[39m
+[1m[38;2;122;162;247m> Run the bash command: sleep 10 && echo ok[0m
+
+[38;2;154;165;206m▸ Thought for 3s, 230 tokens[39m
+[38;2;154;165;206m  Queue contains conflicting commands including a shell...[39m
+
+[38;2;65;72;104m─────────────────────────────────────────────────────────[39m
+[1m[38;2;122;162;247m> Use run_command to run: echo approve_test[0m
+
+[38;2;154;165;206m○[39m [38;2;154;165;206mThought for 4.3s[39m [38;2;154;165;206m(User requested help commands, follo...)[39m
+[38;2;158;206;106m●[39m [1m[38;2;224;175;104mExplored[0m [38;2;192;202;245m1 file[39m [38;2;154;165;206m(SKILL.md)[39m
+[38;2;224;175;104m●[39m [1m[38;2;224;175;104mRan[0m [38;2;192;202;245m2 commands[39m [38;2;154;165;206m(sleep 10 && echo...)[39m [38;2;154;165;206m(ctrl+o to expand)[39m
+
+[1m[38;2;224;175;104mCommand[0m
+[38;2;65;72;104m────────────────────────────────────────────────────────────
+
+[1m[38;2;154;165;206mRequesting permission for:[0m
+[38;2;154;165;206m   echo approve_test[39m
+
+[1mRun this command?[0m
+[38;2;122;162;247m> 1. Yes, run command[39m
+  2. Yes, and always allow in this conversation for commands
+that start with 'echo'
+  3. Yes, and always allow for commands that start with
+'echo' (Persist to settings.json)
+  4. No, cancel
+
+  [1m[38;2;122;162;247m↑/↓[0m[38;2;126;134;173m Navigate · [1m[38;2;122;162;247mtab[0m[38;2;126;134;173m Amend · [1m[38;2;122;162;247mctrl+g[0m[38;2;126;134;173m edit/expand command[39m
+[38;2;126;134;173mesc to cancel[39m				[38;2;126;134;173mGemini Helium · high

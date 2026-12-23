@@ -28,7 +28,7 @@ internal data class PromptPlacement(
     val hasComposerSlot: Boolean get() = chatLowerOverlay != null
 
     fun composerCovered(prompt: ScreenPrompt?): Boolean =
-        chatLowerLive && prompt?.claudeQuestion == false
+        chatLowerLive && prompt?.chatQuestion == false
 }
 
 internal fun promptPlacement(

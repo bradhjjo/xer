@@ -1,0 +1,234 @@
+package com.jeffarese.rexmobile.terminal
+
+import com.jeffarese.rexmobile.terminal.emulator.TerminalEmulator
+import com.jeffarese.rexmobile.terminal.emulator.TextStyle
+
+internal object AgentScreenReader {
+    private val rule = Regex("─{3,}")
+    private val context = Regex("""\bContext \d+(?:\.\d+)?% (?:used|left)\b""")
+    private val ompStatus = Regex("""\s*(π|[\u2800-\u28ff] \d+[smh](?:\d+[sm])?) · ⬢ (.+?) · (\S+(?: \w+)?)(?: · (.*))?""")
+    private val agyStatus = Regex("""(?:(auto|plan|accept-edits) · )?([^·]+) · (none|low|medium|high|xhigh|max)(?: · ⚑ .*)?$""")
+    private val agyQueue = Regex("""▸ .+ \(alt\+m to send immediately\)""")
+    private val spinner = Regex("""[\u2800-\u28ff] .+""")
+    private val media = Regex("""\s*▸ 📎 (\d+) media attached \(file, .+, image/[\w.+-]+\).*""")
+    private val placeholder = Regex("""(?:Auto mode: edits & safe commands auto-approved|Plan mode: research & plan only|Accept-edits mode: file edits auto-approved) \(shift\+.*""")
+    private val codexPlaceholder = "Ask Codex to do anything"
+    private val codexWorking = Regex("""• Working \(\d+s • esc to interrupt\)""")
+    private val rowOption = Regex("""\s*([›>])?\s*(\d+)\. (.+)""")
+    private val ompPasteId = Regex("""📄 #(\d+)""")
+    private val ompPasteCount = Regex("""╰ [─ ]*((?:\d+ chars|\+\d+ lines))[─ ]*╯""")
+    private val codexApproval = "Would you like to run the following command?"
+    private val permissionNames = listOf("Ask for approval", "Approve for me", "Full Access", "Read Only")
+
+    data class Editor(
+        val text: String?,
+        val working: Boolean,
+        val footer: String,
+        val top: Int,
+        val bottom: Int,
+        val suggestion: String? = null,
+        val model: String? = null,
+        val effort: String? = null,
+        val mode: String? = null,
+    )
+
+    fun editor(emulator: TerminalEmulator, agent: String, lines: List<String> = ScreenReader.visibleLines(emulator)): Editor? {
+        if (emulator.isAlternateBufferActive) return null
+        val last = lines.indexOfLast(String::isNotBlank)
+        if (last < 3) return null
+        val prefix = when (agent) { "codex" -> "›"; "omp" -> "❯"; "antigravity" -> ">"; else -> return null }
+        val footer = lines[last].trim()
+        val omp = if (agent == "omp") ompStatus.matchEntire(lines[last]) ?: return null else null
+        val agy = if (agent == "antigravity") agyStatus.find(footer.removePrefix("? for shortcuts").removePrefix("esc to cancel").trim()) else null
+        val queued = agent == "antigravity" && footer == "Press up to edit queued messages"
+        if (agent == "antigravity" && agy == null && !queued) return null
+        val bottom = if (agent == "codex") {
+            (last - 1 downTo maxOf(2, last - 4)).firstOrNull { row ->
+                rule.matches(lines[row]) && lines.subList(row + 1, last + 1).all { it.isBlank() || it.startsWith("  ") } &&
+                    lines.subList(row + 1, last + 1).any { context.containsMatchIn(it) || it.contains("? for shortcuts") || it.contains("Plan mode") }
+            } ?: return null
+        } else (last - 1).takeIf { rule.matches(lines[it]) } ?: return null
+        val first = (bottom - 1 downTo 1).firstOrNull { lines[it] == prefix || lines[it].startsWith("$prefix ") } ?: return null
+        var top = first - 1
+        // Agy sometimes splits the upper rule across two rows. Omp can put its activity badge on it.
+        if (!rule.matches(lines[top]) && !(agent == "omp" && lines[top].startsWith("───") && lines[top].endsWith("─"))) return null
+        if (agent == "antigravity" && lines[top].length < lines[bottom].length && top > 0 &&
+            rule.matches(lines[top - 1]) && lines[top - 1].length + lines[top].length == lines[bottom].length) top--
+        if ((first + 1 until bottom).any { lines[it].isNotEmpty() && !lines[it].startsWith("  ") }) return null
+        val aboveRow = (top - 1 downTo maxOf(0, top - 3)).firstOrNull { lines[it].isNotBlank() }
+        val above = aboveRow?.let(lines::get).orEmpty()
+        val working = when (agent) {
+            "codex" -> codexWorking.matches(above.trim())
+            "omp" -> omp!!.groupValues[1] != "π" && above.trimStart().startsWith("⎋ ")
+            else -> footer.startsWith("esc to cancel") || queued && agyQueue.matches(above) &&
+                lines.getOrNull(top - 2)?.matches(spinner) == true
+        }
+        val atEditor = emulator.isCursorEnabled && emulator.cursorRow in first until bottom
+        val origin = emulator.cursorRow == first && emulator.cursorCol == 2
+        val head = lines[first].drop(2)
+        fun styled(color: Int) = head.isNotEmpty() && (2 until lines[first].length).all {
+            TextStyle.decodeForeColor(ScreenReader.styleAt(emulator, first, it)) == color
+        }
+        val suggestion = when {
+            !origin || first != bottom - 1 -> null
+            agent == "codex" && head == codexPlaceholder && (2 until lines[first].length).all {
+                TextStyle.decodeEffect(ScreenReader.styleAt(emulator, first, it)) and TextStyle.CHARACTER_ATTRIBUTE_DIM != 0
+            } -> head
+            agent == "omp" && head == "Try again." && styled(0xff9786a6.toInt()) -> head
+            agent == "antigravity" && placeholder.matches(head) && styled(0xff7e86ad.toInt()) -> head
+            else -> null
+        }
+        val attachment = if (agent == "antigravity") media.matchEntire(above)?.groupValues?.get(1)?.toIntOrNull() else null
+        val text = if (!atEditor) null else buildString {
+            repeat(attachment ?: 0) {
+                if (it > 0) append(' ')
+                append("[Agy media #${it + 1}]")
+            }
+            if (attachment != null && suggestion == null && head.isNotEmpty()) append(' ')
+            if (suggestion == null) append(if (agent == "omp") ompPasteId.replace(head) { match ->
+                val card = (top - 1 downTo maxOf(0, top - 25)).firstOrNull {
+                    lines[it].startsWith("╭── ${match.value} ─")
+                }
+                val count = card?.let {
+                    (it + 1 until top).firstOrNull { row -> !lines[row].startsWith('│') }
+                }?.let { ompPasteCount.matchEntire(lines[it]) }?.groupValues?.get(1)
+                if (count == null) match.value else "[OMP paste #${match.groupValues[1]} $count]"
+            } else head)
+            for (row in first + 1 until bottom) append('\n').append(lines[row].drop(2))
+        }.ifEmpty { " ".repeat((emulator.cursorCol - 2).coerceAtLeast(0)) }
+        return Editor(text, working, lines.subList(bottom + 1, last + 1).joinToString("\n"), top, bottom, suggestion,
+            model = omp?.groupValues?.get(2) ?: agy?.groupValues?.get(2)?.trim(),
+            effort = omp?.groupValues?.get(3)?.let { it.substringAfter(' ', it).let { value -> when (value) {
+                "med" -> "medium"; "∞" -> "persistent"; else -> value
+            } } } ?: agy?.groupValues?.get(3),
+            mode = when (agent) {
+                "codex" -> if (lines.subList(bottom + 1, last + 1).any { "Plan mode" in it }) "plan" else "default"
+                "omp" -> if (omp!!.groupValues[4].split(" · ").any { it == "🗺 Plan" }) "plan" else "default"
+                else -> agy?.groupValues?.get(1)?.ifEmpty { "default" }
+            })
+    }
+
+    fun prompt(lines: List<String>, editor: Editor?): ScreenPrompt? {
+        val end = lines.indexOfLast(String::isNotBlank)
+        if (end < 0) return null
+        val last = lines[end].trim()
+        val rows = lines.take(end + 1).map(String::trim)
+        if (last == "Press enter to confirm or esc to cancel") {
+            val start = rows.indexOfLast { it == codexApproval }
+            if (start >= 0) return verified(codexPrompt(rows.subList(start, end).filter(String::isNotBlank)),
+                lines.subList(start, end), codexApproval)
+        }
+        if (last == "enter select · esc back") {
+            val start = rows.indexOfLast { it == "Update Model Permissions" }
+            if (start >= 0) {
+                val options = numbered(rows.subList(start + 1, end))?.mapIndexed { i, option ->
+                    val name = permissionNames.getOrNull(i) ?: return unverified(rows[start])
+                    if (!option.label.startsWith("$name ") && option.label != name) return unverified(rows[start])
+                    option.copy(label = name, detail = if (option.label.removePrefix(name).trimStart().startsWith("(current)")) "current" else null)
+                }
+                if (options?.size == permissionNames.size) return menu(rows[start], emptyList(), options, ScreenPrompt.AgentMenu.CODEX_PERMISSIONS)
+                return unverified(rows[start])
+            }
+        }
+        if (last.startsWith("esc to cancel") && end >= 3) {
+            val hint = rows[end - 1]
+            if (hint.startsWith("↑/↓ Navigate · ")) {
+                val start = (end - 2 downTo 0).firstOrNull { rows[it] in setOf("Command", "Create file", "Question") &&
+                    rows.getOrNull(it + 1)?.matches(rule) == true }
+                if (start != null) return verified(agyPrompt(rows.subList(start, end - 1).filter(String::isNotBlank), hint),
+                    lines.subList(start, end - 1), rows[start])
+            }
+        }
+        if (editor != null && editor.top >= 2 && rows[editor.top - 1].startsWith("╰─")) {
+            val start = (editor.top - 2 downTo 0).firstOrNull { rows[it].startsWith("╭─ Allow tool: ") || rows[it].startsWith("╭") }
+            if (start != null && rows[start].startsWith("╭─ Allow tool: ")) {
+                return verified(ompPrompt(rows.subList(start, editor.top)), lines.subList(start, editor.top),
+                    rows[start].trim('╭', '─', '╮', ' '))
+            }
+        }
+        return null
+    }
+
+    private fun codexPrompt(rows: List<String>): ScreenPrompt? {
+        val command = rows.indexOfFirst { it.startsWith("$ ") }
+        val first = rows.indexOfFirst { rowOption.matches(it) }
+        if (command < 3 || first <= command || !rows[1].startsWith("Environment: ") || !rows[2].startsWith("Reason: ")) return null
+        val options = numbered(rows.drop(first)) ?: return null
+        if (options.size != 3 || options[0].label != "Yes, proceed (y)" ||
+            !options[1].label.matches(Regex("""Yes, and don't ask again for commands that start with `.+` \(p\)""")) ||
+            options[2].label != "No, and tell Codex what to do differently (esc)") return null
+        val subject = rows.subList(command, first).joinToString(" ").removePrefix("$ ")
+        return menu(rows[0], listOf("Bash command", subject, rows[1], rows.subList(2, command).joinToString(" ")), options,
+            ScreenPrompt.AgentMenu.CODEX_APPROVAL)
+    }
+
+    private fun ompPrompt(rows: List<String>): ScreenPrompt? {
+        val tool = rows[0].substringAfter("Allow tool: ").substringBefore(' ')
+        if (!tool.matches(Regex("[A-Za-z0-9_-]+"))) return null
+        val body = rows.drop(1).takeWhile { it.startsWith('│') }.map { it.trim('│', ' ') }
+        val labels = listOf("Approve", "Approve $tool for this session", "Deny")
+        if (body.size < 4 || body.takeLast(3).map { it.removePrefix("❯ ") } != labels ||
+            !rows.any { it.contains("↑/↓ choose · ⏎ select") }) return null
+        val options = body.takeLast(3).mapIndexed { i, row -> PromptOption(i + 1, labels[i], selected = row.startsWith("❯ ")) }
+        return menu("Allow tool: $tool", listOf(tool, body.dropLast(3).joinToString("\n")), options, ScreenPrompt.AgentMenu.OMP_APPROVAL)
+    }
+
+    private fun agyPrompt(rows: List<String>, hint: String): ScreenPrompt? {
+        val first = rows.indexOfFirst { rowOption.matches(it) }
+        if (first < 3) return null
+        val question = rows[first - 1]
+        val options = numbered(rows.drop(first)) ?: return null
+        val labels = options.map(PromptOption::label)
+        return when (rows[0]) {
+            "Command" -> {
+                if (!hint.contains("tab Amend") || rows.getOrNull(2) != "Requesting permission for:" || question != "Run this command?" ||
+                    labels.size != 4 || labels[0] != "Yes, run command" || !labels[1].startsWith("Yes, and always allow in this conversation ") ||
+                    !labels[2].startsWith("Yes, and always allow for ") || !labels[2].endsWith(" (Persist to settings.json)") ||
+                    labels[3] != "No, cancel") return null
+                menu(question, listOf("Bash command", rows.subList(3, first - 1).joinToString("\n")), options, ScreenPrompt.AgentMenu.AGY_APPROVAL)
+            }
+            "Create file" -> {
+                if (!hint.contains("f full diff") || first < 4 || question != "Allow creation of this file?" ||
+                    labels != listOf("Yes, allow creation", "No, deny creation")) return null
+                menu(question, listOf("Create file") + rows.subList(2, first - 1), options, ScreenPrompt.AgentMenu.AGY_APPROVAL)
+            }
+            "Question" -> {
+                if (hint != "↑/↓ Navigate · enter Select · esc Skip" || first != 3 || labels.last() != "Write-in..." ||
+                    !question.matches(Regex("""Question \d+/\d+: .+"""))) return null
+                menu(question, emptyList(), options, ScreenPrompt.AgentMenu.AGY_QUESTION)
+            }
+            else -> null
+        }
+    }
+
+    private fun numbered(rows: List<String>): List<PromptOption>? {
+        val options = mutableListOf<PromptOption>()
+        for (row in rows.filter(String::isNotBlank)) {
+            val match = rowOption.matchEntire(row)
+            if (match != null) {
+                val (focus, number, label) = match.destructured
+                if (number.toIntOrNull() != options.size + 1) return null
+                options += PromptOption(number.toInt(), label, selected = focus.isNotEmpty())
+            } else {
+                val previous = options.lastOrNull() ?: return null
+                options[options.lastIndex] = previous.copy(label = "${previous.label} $row")
+            }
+        }
+        return options.takeIf { it.size >= 2 && it.count(PromptOption::selected) == 1 }
+    }
+
+    private fun verified(prompt: ScreenPrompt?, raw: List<String>, title: String): ScreenPrompt {
+        fun cut(text: String) = '…' in text || "..." in text
+        if (prompt == null || prompt.question?.let(::cut) == true || prompt.context.any(::cut) ||
+            prompt.options.any { it.label != "Write-in..." && cut(it.label) }) return unverified(title)
+        // Preserve command whitespace and wrapping exactly. Exclude only the rows whose focus marker can change.
+        val identity = raw.takeWhile { line -> !rowOption.matches(line.trim()) &&
+            !(line.trim().startsWith('│') && line.trim('│', ' ').removePrefix("❯ ") == "Approve") }
+        return prompt.copy(agentIdentity = identity)
+    }
+
+    private fun unverified(question: String) = menu(question, emptyList(), emptyList(), ScreenPrompt.AgentMenu.UNVERIFIED)
+
+    private fun menu(question: String, context: List<String>, options: List<PromptOption>, type: ScreenPrompt.AgentMenu) =
+        ScreenPrompt(ScreenPrompt.Kind.MENU, question, options, context, agentMenu = type)
+}

@@ -16,6 +16,8 @@ data class ScreenInfo(
     val claudeInput: String? = null,
     /** The next prompt Claude Code suggests, dimmed in its empty input box; null if none, or if something is typed. */
     val claudeSuggestion: String? = null,
+    val agentInput: String? = null,
+    val agentFooter: String? = null,
     /**
      * True while the program draws on the alternate screen and takes the mouse, as Claude Code's
      * fullscreen mode does: the terminal keeps no history of it, so scrolling goes to the program.
@@ -166,7 +168,12 @@ data class ScreenPrompt(
     val contextHasTopRule: Boolean = true,
     /** Context separated from the menu by a Bash approval notice. */
     internal val recoveredContext: List<String> = emptyList(),
+    val agentMenu: AgentMenu? = null,
+    internal val agentIdentity: List<String> = emptyList(),
 ) {
+    enum class AgentMenu { CODEX_APPROVAL, OMP_APPROVAL, AGY_APPROVAL, AGY_QUESTION, CODEX_PERMISSIONS, UNVERIFIED }
+
+    val chatQuestion: Boolean get() = claudeQuestion || agentMenu == AgentMenu.AGY_QUESTION
     /** Highlights and their previews can change without changing what the card answers. */
     internal fun sameAnswerMenu(other: ScreenPrompt, ignoreChecks: Boolean = false): Boolean =
         this == other || withoutHighlight(ignoreChecks) == other.withoutHighlight(ignoreChecks)
@@ -225,6 +232,11 @@ data class ScreenPrompt(
      */
     fun menuKeys(index: Int): List<RemoteKey>? {
         val number = (options.getOrNull(index) ?: return null).number
+        if (agentMenu != null) {
+            if (agentMenu == AgentMenu.UNVERIFIED ||
+                agentMenu == AgentMenu.AGY_QUESTION && options[index].label == "Write-in...") return null
+            return moveKeys(index)?.plus(RemoteKey.ENTER)
+        }
         if (preview == null && number != null && number in 1..9) return listOf(RemoteKey.digit(number))
         return moveKeys(index)?.plus(RemoteKey.ENTER)
     }

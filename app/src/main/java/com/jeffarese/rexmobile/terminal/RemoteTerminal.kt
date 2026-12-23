@@ -52,6 +52,8 @@ import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+import com.jeffarese.rexmobile.model.agentProgramOf
+import com.jeffarese.rexmobile.model.programOf
 import okhttp3.OkHttpClient
 import java.io.ByteArrayOutputStream
 import kotlin.math.abs
@@ -266,7 +268,7 @@ class RemoteTerminal(
         if (session.isUpdateHeld) return@Runnable scheduleScreenRead()
         val emulator = session.emulator
         if (phase == Phase.LIVE && streamLive && emulator != null) {
-            val read = withFyiSoFar(ScreenReader.read(emulator))
+            val read = withFyiSoFar(ScreenReader.read(emulator, screenAgent()))
             publishScreenInfo(read, live = promptStreamLive() && !promptOutputPending())
         }
     }
@@ -870,6 +872,8 @@ class RemoteTerminal(
     private fun promptOutputPending() = (waitingForResizeOutput && SystemClock.uptimeMillis() < resizeOutputDeadline) ||
         synchronized(pending) { freshPending || resizesQueued > 0 || pending.size() > 0 }
 
+    private fun screenAgent() = agentProgramOf(programOf(host.state.value.blocks[blockId]))?.usageId
+
     /** Read a whole live frame, including output already queued to the main thread, and update the card. */
     internal fun refreshPromptInfo(): ScreenInfo? {
         check(Looper.myLooper() == Looper.getMainLooper())
@@ -877,7 +881,7 @@ class RemoteTerminal(
         flush()
         if (session.isUpdateHeld || promptOutputPending()) return null
         val emulator = session.emulator ?: return null
-        val read = withFyiSoFar(ScreenReader.read(emulator))
+        val read = withFyiSoFar(ScreenReader.read(emulator, screenAgent()))
         if (promptOutputPending() || !promptStreamLive()) return null
         main.removeCallbacks(readScreenInfo)
         readBy = 0L
@@ -1121,6 +1125,13 @@ class RemoteTerminal(
     fun sendKey(key: RemoteKey) {
         wheel.stopWheel()
         input.offer(InputQueue.Item.Key(key))
+    }
+
+    /** A single input key whose guard is evaluated on a fresh screen after prior input drains. */
+    internal fun guardedKey(key: RemoteKey, allowed: () -> Boolean): Deferred<Boolean>? {
+        val settled = CompletableDeferred<Boolean>()
+        wheel.stopWheel()
+        return settled.takeIf { inputPump.isActive && input.offer(InputQueue.Item.GuardedKey(key, allowed, it)) }
     }
 
     // ---- Wheel ----

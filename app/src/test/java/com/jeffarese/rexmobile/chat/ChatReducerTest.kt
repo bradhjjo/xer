@@ -34,6 +34,18 @@ class ChatReducerTest {
         assertEquals(listOf("new"), live.state.items.map { it.id })
     }
 
+    @Test fun `Antigravity clear drops the old transcript while the first message can start another`() {
+        val before = ChatTimeline().reduce(listOf(ChatEvent.Hello("antigravity", 1), item("old", 1), ChatEvent.Synced(1, 1)))
+        val waiting = before.reduce(ChatEvent.Unsupported("No Antigravity transcript is owned by the pane process"))
+        assertTrue(waiting.state.status is ChatFeedStatus.WaitingForAntigravity)
+        assertEquals("antigravity", waiting.state.agent)
+        assertTrue(waiting.state.items.isEmpty())
+        assertNull(waiting.cursor)
+        val live = waiting.reduce(listOf(ChatEvent.Hello("antigravity", 2), item("new", 1), ChatEvent.Synced(2, 1)))
+        assertEquals(ChatFeedStatus.Live, live.state.status)
+        assertEquals(listOf("new"), live.state.items.map { it.id })
+    }
+
     @Test fun `old app ignores new image metadata while new app reads it`() {
         val frame = """{"id":"u","role":"user","text":"Two views","seq":1,"imageCount":2,"images":[
             {"id":"one","mediaType":"image/png","width":800,"height":600},
