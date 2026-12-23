@@ -112,7 +112,7 @@ internal fun ChatToolRow(
 @Composable
 internal fun ToolChevron() {
     val direction = LocalLayoutDirection.current
-    Icon(ChatChevron, null, Modifier.padding(start = 6.dp).size(6.dp, 11.dp)
+    Icon(ChatChevron, null, Modifier.padding(start = 6.dp).size(5.8.dp, 9.7.dp)
         .scale(scaleX = if (direction == LayoutDirection.Ltr) 1f else -1f, scaleY = 1f), tint = ChatLook.icon)
 }
 
@@ -147,8 +147,8 @@ internal fun toolRowLabel(tools: List<ChatTool>, @Suppress("UNUSED_PARAMETER") w
 
 internal val CommandGlyph = ImageVector.Builder("Command", 24.dp, 24.dp, 24f, 24f).apply {
     addPath(
-        pathData = PathParser().parsePathString("M1 5l7 7-7 7M11 19h12").toNodes(),
-        stroke = SolidColor(androidx.compose.ui.graphics.Color.White), strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round,
+        pathData = PathParser().parsePathString("M.95 4.9l6 6.5-6 6.5M9.8 17.9h7.2").toNodes(),
+        stroke = SolidColor(androidx.compose.ui.graphics.Color.White), strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round,
     )
 }.build()
 

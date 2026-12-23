@@ -4,6 +4,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.IconButton
@@ -16,7 +17,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -120,17 +125,17 @@ internal fun rememberAgentGauge(model: AppModel, hostId: String?, program: Strin
 
 /** A round button with the week ring outside, the five hours inside, and used percent in the middle. */
 @Composable
-internal fun UsageGaugeButton(gauge: AgentGauge, onClick: () -> Unit, size: Dp = 40.dp, background: Color = Rex.surfaceHigh, shape: Shape = CircleShape, segmented: Boolean = false) {
+internal fun UsageGaugeButton(gauge: AgentGauge, onClick: () -> Unit, size: Dp = 40.dp, background: Color = Rex.surfaceHigh, shape: Shape = CircleShape, segmented: Boolean = false, cellOffset: Dp = 0.dp) {
     val label: @Composable () -> Unit = {
         Box(
-            Modifier.size(size, if (segmented) 44.dp else size).background(background, shape).semantics { contentDescription = gauge.description },
+            Modifier.offset(x = cellOffset).size(size, if (segmented) HeaderCellHeight else size).background(background, shape).semantics { contentDescription = gauge.description },
             contentAlignment = Alignment.Center,
         ) {
-            if (segmented) HeaderGaugeRing(gauge, Modifier.size(24.dp))
+            if (segmented) HeaderGaugeRing(gauge, Modifier.offset(x = 1.8.dp, y = (-0.3).dp).size(28.7.dp))
             else GaugeRings(gauge, Modifier.size(size - 6.dp))
             val redCenter = gauge.out || (!gauge.pool && (gauge.center.toIntOrNull() ?: 0) >= USAGE_RED_PERCENT)
             Text(
-                gauge.center, color = if (redCenter) Rex.error else Rex.text,
+                gauge.center, Modifier.offset(x = if (segmented) 1.8.dp else 0.dp), color = if (redCenter) Rex.error else Rex.text,
                 fontSize = if (!segmented && gauge.center.length > 2) 9.sp else 11.sp,
                 fontFamily = if (segmented) ChatLook.font else Rex.mono,
                 fontWeight = if (segmented) FontWeight.Medium else FontWeight.SemiBold,
@@ -167,6 +172,21 @@ private fun HeaderGaugeRing(gauge: AgentGauge, modifier: Modifier) {
         else -> ChatLook.activityLink
     }
     Canvas(modifier) {
-        drawUsageRing(fraction, color, ChatLook.icon.copy(alpha = 0.38f), 2.5.dp.toPx(), 0f)
+        val width = 2.4.dp.toPx()
+        val start = Offset(width / 2, width / 2)
+        val diameter = Size(size.width - width, size.height - width)
+        val stroke = Stroke(width, cap = StrokeCap.Round)
+        val sweep = 360f * fraction
+        // Leave room for the two round caps and keep the remaining track visible near 100%.
+        val gap = minOf(22f, (360f - sweep) / 3f)
+        val track = ChatLook.icon.copy(alpha = 0.38f)
+        when {
+            sweep == 0f -> drawCircle(track, diameter.width / 2, style = stroke)
+            sweep == 360f -> drawCircle(color, diameter.width / 2, style = stroke)
+            else -> {
+                drawArc(track, -90f + sweep + gap, 360f - sweep - 2 * gap, false, start, diameter, style = stroke)
+                drawArc(color, -90f, sweep, false, start, diameter, style = stroke)
+            }
+        }
     }
 }

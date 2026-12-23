@@ -3,6 +3,7 @@ package com.jeffarese.rexmobile.ui
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.style.TextGeometricTransform
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
@@ -232,7 +233,12 @@ private fun AnnotatedString.Builder.appendCodeChip(code: String) {
     } else code
     pushStringAnnotation(CHIP, "")
     // The chip moves to the next line as a unit.
-    withStyle(ChatLook.inlineCode) { append(CHIP_PAD + content.replace(' ', '\u00a0') + CHIP_PAD) }
+    withStyle(ChatLook.inlineCode) {
+        val padding = SpanStyle(textGeometricTransform = TextGeometricTransform(scaleX = 1.8f))
+        withStyle(padding) { append(CHIP_PAD) }
+        append(content.replace(' ', '\u00a0'))
+        withStyle(padding) { append(CHIP_PAD) }
+    }
     pop()
 }
 

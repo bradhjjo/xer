@@ -44,7 +44,6 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Warning
-import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Stop
@@ -309,7 +308,8 @@ internal fun ChatView(
     ChatFontScope {
         Box(modifier.then(if (glassTranscript) Modifier else Modifier.background(ChatLook.outside))
             .then(if (readOnly) Modifier else Modifier.keepTapsOffTerminal())) {
-            val panelShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+            val panelRadius = 27.dp
+            val panelShape = RoundedCornerShape(topStart = panelRadius, topEnd = panelRadius)
             Box(
                 // Clipped while drawing, not as a layer: a clipping layer also clips touches to its outline.
                 Modifier.fillMaxSize().then(if (glassTranscript) Modifier else Modifier.drawWithContent {
@@ -318,7 +318,7 @@ internal fun ChatView(
                         val path = Path().apply { addOutline(outline) }
                         drawPath(path, ChatLook.panel)
                         clipPath(path) { this@drawWithContent.drawContent() }
-                        clipRect(bottom = 26.dp.toPx()) {
+                        clipRect(bottom = panelRadius.toPx()) {
                             drawPath(path, ChatLook.panelEdge, style = Stroke(width = 1f))
                         }
                     }),
@@ -660,7 +660,7 @@ private fun Modifier.transcriptFade(): Modifier =
     }
 
 /** Room under the conversation for the floating composer, so the last message can scroll clear of it. */
-private val COMPOSER_CLEARANCE = 11.dp
+private val COMPOSER_CLEARANCE = 7.8.dp
 
 @Composable
 private fun ChatTranscript(
@@ -822,7 +822,8 @@ private val TURN_ROLES = setOf("user", "assistant", "tool")
 /** Gaps between entries measured from the Claude app: about 16dp, a little less after a bubble's answer. */
 private fun entryGap(previous: ChatItem, item: ChatItem) = when {
     previous.role == "user" && item.role == "assistant" -> 11.dp
-    previous.role == "tool" || item.role == "tool" -> 24.dp
+    item.role == "tool" -> 21.5.dp
+    previous.role == "tool" -> 21.dp
     previous.role == "assistant" && item.role == "user" -> 11.5.dp
     else -> 16.dp
 }
@@ -854,7 +855,7 @@ private fun ChatEntry(
             }
         }
         "assistant" -> Column(modifier.fillMaxWidth()) {
-            ChatMarkdown(item.text, Modifier.fillMaxWidth().padding(horizontal = 4.dp)
+            ChatMarkdown(item.text, Modifier.fillMaxWidth().padding(start = 4.dp, end = 10.dp)
                 .chatAnswerReveal(item.liveArrivalNanos, mounted, readOnly),
                 readOnly = readOnly, glass = glass)
             if (turnEnd) ChatActions(item.text, speech, speak?.let { { it(item) } }, readOnly, showReadAloud)
@@ -873,7 +874,7 @@ internal fun userText(item: ChatItem): String =
 @Composable
 private fun ChatActions(text: String, speech: SpeechState?, speak: (() -> Unit)?, readOnly: Boolean, showReadAloud: Boolean) {
     val context = LocalContext.current
-    Row(Modifier.padding(top = 1.dp).testTag("chat-turn-actions"),
+    Row(Modifier.padding(top = 2.6.dp).testTag("chat-turn-actions"),
         verticalAlignment = Alignment.CenterVertically) {
         ChatAction(ChatCopy, "Copy", if (readOnly) null else { { copyText(context, text) } })
         if (showReadAloud) {
@@ -887,7 +888,12 @@ private fun ChatActions(text: String, speech: SpeechState?, speak: (() -> Unit)?
 @Composable
 private fun ChatAction(icon: ImageVector, label: String, onClick: (() -> Unit)?) {
     Box(Modifier.size(34.dp, 48.dp).then(if (onClick == null) Modifier else Modifier.roundClickable(label, onClick = onClick)), contentAlignment = Alignment.Center) {
-        Icon(icon, if (onClick == null) null else label, tint = ChatLook.icon, modifier = Modifier.size(17.dp))
+        val glyph = when (icon) {
+            ChatCopy -> Modifier.offset(x = (-4.3).dp).size(12.5.dp)
+            OutlinedPlay -> Modifier.offset(x = (-6).dp).size(11.5.dp, 12.5.dp)
+            else -> Modifier.size(17.dp)
+        }
+        Icon(icon, if (onClick == null) null else label, tint = ChatLook.icon, modifier = glyph)
     }
 }
 
@@ -965,7 +971,7 @@ internal fun ChatComposer(
                 button = button)
         }
     }
-    val fieldSize = 17.sp
+    val fieldSize = 17.3.sp
     val fieldLine = 22.sp
     // One Escape per Stop tap: the button stays dimmed until the interrupted turn ends or the guard
     // lapses, so a second tap can't pull Claude Code's queued message back into the terminal.
@@ -1046,7 +1052,7 @@ internal fun ChatComposer(
                                 }
                             }
                         }
-                        val fieldModifier = Modifier.weight(1f).padding(horizontal = if (inlineLandscape) 6.dp else 12.dp)
+                        val fieldModifier = Modifier.weight(1f).padding(horizontal = if (inlineLandscape) 6.dp else if (compact) 12.dp else 8.dp)
                         val hint = suggested ?: if (working) "Queue a message" else "Reply"
                         if (dictation?.recording == true) Text(
                             dictation.partial.ifBlank { pane.draft.ifEmpty { hint } },
@@ -1081,7 +1087,7 @@ internal fun ChatComposer(
                 Column(
                     Modifier.fillMaxWidth().heightIn(min = if (compact) 48.dp else 52.dp)
                         .glassComposerPill(glass && !readOnly).testTag("chat-composer-pill")
-                        .padding(horizontal = if (compact) 2.dp else 4.dp, vertical = if (compact) 0.dp else 2.dp),
+                        .padding(start = if (compact) 2.dp else 4.dp, end = if (compact) 2.dp else 4.dp, top = if (compact) 0.dp else 2.3.dp, bottom = if (compact) 0.dp else 4.dp),
                     verticalArrangement = Arrangement.Center,
                 ) {
                     val modelPill: @Composable (Modifier) -> Unit = { space ->
@@ -1096,7 +1102,7 @@ internal fun ChatComposer(
                             DictationMeter(dictation.level)
                             ComposerCircle(Icons.Filled.Stop, "Stop dictation", ChatLook.composerButton, ChatLook.text,
                                 !dictation.finishing, onClick = { dictation.finish() })
-                            ComposerCircle(Icons.Outlined.ArrowUpward, "Send dictation", ChatLook.actionFill, ChatLook.actionInk,
+                            ComposerCircle(ChatSend, "Send dictation", ChatLook.actionFill, ChatLook.actionInk,
                                 !dictation.finishing && !attachments.submissionUnconfirmed, onClick = {
                                     dictation.finish { startSend(fromDictation = true) }
                                 })
@@ -1110,7 +1116,7 @@ internal fun ChatComposer(
                                 val canSend = canSubmit && (pane.draft.isNotBlank() || attachments.files.isNotEmpty())
                                 val fill by animateColorAsState(if (canSend) ChatLook.actionFill else ChatLook.disabledFill, tween(120), label = "Send fill")
                                 val tint by animateColorAsState(if (canSend) ChatLook.actionInk else ChatLook.disabledText, tween(120), label = "Send arrow")
-                                ComposerCircle(Icons.Outlined.ArrowUpward, "Send chat message",
+                                ComposerCircle(ChatSend, "Send chat message",
                                     fill, tint, canSend, onClick = if (readOnly) null else ({ startSend() }))
                             }
                         }
@@ -1132,7 +1138,7 @@ internal fun ChatComposer(
                         }
                     } else {
                         Column(Modifier.fillMaxWidth()) {
-                            Box(Modifier.fillMaxWidth().heightIn(min = if (compact) 32.dp else 52.dp).padding(top = 4.dp),
+                            Box(Modifier.fillMaxWidth().heightIn(min = if (compact) 32.dp else 50.dp).padding(top = if (compact) 4.dp else 2.dp),
                                 contentAlignment = Alignment.CenterStart) { movableField(field, Modifier.fillMaxWidth()) }
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 add()
@@ -1219,10 +1225,10 @@ private fun ChatSendFeedback(
 
 @Composable
 private fun Modifier.glassComposerPill(glass: Boolean): Modifier {
-    val radius = 22.dp
+    val radius = 24.dp
     val shape = RoundedCornerShape(radius)
     val surface = if (glass) ChatLook.composer.copy(alpha = ChatLook.glassComposerAlpha) else ChatLook.composer
-    return clip(shape).background(surface).border(1.dp, ChatLook.composerEdge, shape)
+    return clip(shape).background(surface).border(0.5.dp, ChatLook.hairlineEdge, shape)
 }
 
 /**

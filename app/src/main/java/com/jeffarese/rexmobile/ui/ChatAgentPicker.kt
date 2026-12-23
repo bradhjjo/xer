@@ -94,11 +94,11 @@ internal fun AgentPickerButtons(
                 .then(if (readOnly) Modifier else Modifier.roundClickable("Model and effort") { open(AgentPage.MODEL) }
                     .semantics { contentDescription = "Model and effort" }),
                 contentAlignment = Alignment.Center) {
-                Row(Modifier.height(36.dp).background(ChatLook.composerButton, CircleShape)
+                Row(Modifier.heightIn(min = 36.dp).background(ChatLook.composerButton, CircleShape)
                     .layout { measurable, constraints ->
                         // Keep the reference padding unless less of it would save text.
                         val wanted = measurable.maxIntrinsicWidth(constraints.maxHeight)
-                        val side = ((constraints.maxWidth - wanted) / 2).coerceIn(8.dp.roundToPx(), 16.dp.roundToPx())
+                        val side = ((constraints.maxWidth - wanted) / 2).coerceIn(8.dp.roundToPx(), 15.5.dp.roundToPx())
                             .coerceAtMost(constraints.maxWidth / 2)
                         val text = measurable.measure(constraints.copy(maxWidth = constraints.maxWidth - 2 * side))
                         layout(text.width + 2 * side, text.height) { text.placeRelative(side, 0) }
@@ -106,9 +106,9 @@ internal fun AgentPickerButtons(
                     val effort = controls.currentEffort
                     Text(controls.currentModel?.label ?: "Model",
                         if (effort != null) Modifier.weight(1f, fill = false) else Modifier,
-                        color = ChatLook.pillModel, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        color = ChatLook.pillModel, fontSize = 13.3.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (effort != null) Text(effort.label, Modifier.padding(start = 4.dp),
-                        color = ChatLook.pillEffort, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        color = ChatLook.pillEffort, fontSize = 13.3.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

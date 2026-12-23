@@ -43,6 +43,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.lerp
@@ -126,7 +127,7 @@ internal object ChatLook {
     val bubble get() = if (defaultDark) Color(0xFF1C2C44) else lerp(Rex.surfaceHigh, Rex.accent, 0.13f)
     val headerCell get() = if (defaultDark) Color(0xFF2E2E2E) else Rex.surfaceHigh
     val chip get() = if (defaultDark) Color(0xFF2B2B2B) else Rex.surfaceHigh
-    val chipEdge get() = panelEdge
+    val hairlineEdge get() = if (defaultDark) Color(0xFF3C3C3C) else panelEdge
     val chipText get() = activityLink
     val codeHeader get() = if (defaultDark) Color(0xFF0D0D0D) else Rex.surfaceHigh
     val codeBody get() = if (defaultDark) Color(0xFF111111) else Rex.surface
@@ -188,11 +189,11 @@ internal object ChatLook {
     /** The chat font from Settings, or null for the phone's own; the chat's text styles and [ChatFontScope] use it. */
     var font: FontFamily? by mutableStateOf(null)
 
-    val body get() = TextStyle(fontFamily = font, fontSize = 15.sp, lineHeight = 20.6.sp, color = text)
+    val body get() = TextStyle(fontFamily = font, fontSize = 14.5.sp, lineHeight = 20.3.sp, color = text)
     /** The Claude app draws its working verb and turn-done line a little larger than the transcript. */
     val workingLine get() = TextStyle(fontFamily = font, fontSize = 15.1.sp, lineHeight = 20.6.sp, color = working)
     /** Tool rows ("Ran 2 commands ›") are set about a tenth smaller than the transcript, as in the Claude app. */
-    val toolLine get() = TextStyle(fontFamily = font, fontSize = 13.sp, lineHeight = 19.4.sp, color = muted)
+    val toolLine get() = TextStyle(fontFamily = font, fontSize = 13.2.sp, lineHeight = 19.4.sp, color = muted)
     val turnDoneLine get() = TextStyle(fontFamily = font, fontSize = 15.6.sp, lineHeight = 23.2.sp, color = turnDone)
     val code get() = TextStyle(fontFamily = RexFonts.monoFamily(), fontSize = 11.5.sp, lineHeight = 15.8.sp, color = codeText, fontFeatureSettings = NO_LIGATURES)
     val inlineCode get() = SpanStyle(fontFamily = RexFonts.monoFamily(), fontSize = 13.sp, color = if (defaultDark) Color(0xFF80A6D4) else activityLink, fontFeatureSettings = NO_LIGATURES)
@@ -231,9 +232,9 @@ private fun MarkdownBlocks(blocks: List<MarkdownBlock>, style: TextStyle) {
             if (index > 0) {
                 val previous = blocks[index - 1]
                 val gap = when {
-                    block is MarkdownBlock.ListLine && previous is MarkdownBlock.ListLine -> 4.dp
+                    block is MarkdownBlock.ListLine && previous is MarkdownBlock.ListLine -> 5.8.dp
                     block is MarkdownBlock.Code -> 8.dp
-                    else -> 7.5.dp
+                    else -> 15.dp
                 }
                 Box(Modifier.height(gap))
             }
@@ -247,7 +248,7 @@ private fun MarkdownBlocks(blocks: List<MarkdownBlock>, style: TextStyle) {
                         fontWeight = FontWeight.Bold,
                     ))
                 }
-                is MarkdownBlock.ListLine -> Row(Modifier.padding(start = 7.7.dp)) {
+                is MarkdownBlock.ListLine -> Row(Modifier.padding(start = 7.4.dp)) {
                     val lineHeight = with(LocalDensity.current) { style.lineHeight.toDp() }
                     DisableSelection {
                         when {
@@ -263,7 +264,7 @@ private fun MarkdownBlocks(blocks: List<MarkdownBlock>, style: TextStyle) {
                                     if (block.checked) Icon(Icons.Outlined.Check, null, Modifier.size(12.dp), tint = ChatLook.outside)
                                 }
                             }
-                            block.marker == "•" -> Box(Modifier.width(10.3.dp).height(lineHeight),
+                            block.marker == "•" -> Box(Modifier.width(10.6.dp).height(lineHeight),
                                 contentAlignment = Alignment.CenterStart) {
                                 Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(style.color))
                             }
@@ -381,8 +382,8 @@ private fun MarkdownLine(annotated: AnnotatedString, style: TextStyle, modifier:
         annotated, style = style, onTextLayout = { layout = it },
         modifier = modifier.drawBehind {
             val result = layout ?: return@drawBehind
-            val radius = CornerRadius(4.dp.toPx())
-            val chipHeight = 17.dp.toPx()
+            val radius = CornerRadius(6.dp.toPx())
+            val chipHeight = 19.3.dp.toPx()
             for (chip in chips) {
                 drawChip(result, chip.start, chip.end, chipHeight, radius)
             }
@@ -407,7 +408,13 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawChip(
         val top = layout.getLineTop(line)
         val bottom = layout.getLineBottom(line)
         val chipHeight = height.coerceAtMost(bottom - top)
-        drawRoundRect(ChatLook.chip, Offset(left, (top + bottom - chipHeight) / 2), Size(right - left, chipHeight), radius)
+        val offset = Offset(left, (top + bottom - chipHeight) / 2)
+        val chipSize = Size(right - left, chipHeight)
+        drawRoundRect(ChatLook.chip, offset, chipSize, radius)
+        val edge = 0.5.dp.toPx()
+        if (chipSize.width > edge) drawRoundRect(ChatLook.hairlineEdge,
+            offset + Offset(edge / 2, edge / 2), Size(chipSize.width - edge, chipSize.height - edge),
+            CornerRadius(radius.x - edge / 2), style = Stroke(edge))
     }
 }
 

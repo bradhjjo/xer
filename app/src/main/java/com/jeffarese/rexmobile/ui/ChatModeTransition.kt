@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -90,7 +91,8 @@ internal fun ChatModeButton(
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier.size(if (segmented) 46.dp else circleSize, if (segmented) 44.dp else circleSize).background(ChatLook.headerCell, shape).then(orbit).testTag("chat-mode-glyph"),
+            Modifier.offset(x = if (segmented) 1.dp else 0.dp)
+                .size(if (segmented) HeaderCellWidth else circleSize, if (segmented) HeaderCellHeight else circleSize).background(ChatLook.headerCell, shape).then(orbit).testTag("chat-mode-glyph"),
             contentAlignment = Alignment.Center,
         ) {
             val color = if (enabled) ChatLook.text else ChatLook.disabledText

@@ -1,6 +1,7 @@
 package com.jeffarese.rexmobile.ui
 
 import android.content.res.Configuration
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,8 +20,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
@@ -29,6 +28,7 @@ import androidx.compose.runtime.State
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -46,7 +47,9 @@ import androidx.compose.ui.unit.sp
 
 internal val TERMINAL_BAR_HEIGHT = 56.dp
 private val BarVerticalPadding = 4.dp
-private val BarTitleSize = 16.sp
+private val BarTitleSize = 15.5.sp
+internal val HeaderCellWidth = 45.dp
+internal val HeaderCellHeight = 44.dp
 private val BarSessionSize = 12.sp
 private val ProgramIconSize = 28.dp
 private val ProgramIconGap = 8.dp
@@ -63,7 +66,7 @@ internal fun terminalBarHeight(): Dp = with(LocalDensity.current) {
     val titleLine = (BarTitleSize.toDp() * 1.4f).roundToPx().toDp()
     val sessionLine = (BarSessionSize.toDp() * 1.4f).roundToPx().toDp()
     val labels = if (inlineBarLabels()) titleLine else titleLine + maxOf(sessionLine, OverviewChevronSize)
-    maxOf(if (LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE) TERMINAL_BAR_HEIGHT else TERMINAL_BAR_HEIGHT + 10.dp, labels + BarVerticalPadding * 2)
+    maxOf(if (LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE) TERMINAL_BAR_HEIGHT else TERMINAL_BAR_HEIGHT + 8.dp, labels + BarVerticalPadding * 2)
 }
 
 /**
@@ -79,7 +82,7 @@ internal fun TerminalTopBar(
     onPalette: (() -> Unit)?,
     onMore: () -> Unit,
     modifier: Modifier = Modifier,
-    backIcon: ImageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+    backIcon: ImageVector = ChatBack,
     backLabel: String = "Back",
     titleLabel: String = "Open tab overview",
     moreEnabled: Boolean = true,
@@ -101,8 +104,8 @@ internal fun TerminalTopBar(
             drawRect(androidx.compose.ui.graphics.lerp(bg, chatOutside, progress.value))
         }.testTag("terminal-top-bar")
             .then(if (onPalette != null) Modifier.pullForPalette(onOpen = onPalette) else Modifier)
-            .padding(horizontal = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(start = 13.7.dp, end = 14.2.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
@@ -120,7 +123,7 @@ internal fun TerminalTopBar(
                         stateDescription = "Working"
                     }
                 }
-                .padding(horizontal = 4.dp),
+                .padding(start = 3.7.dp, end = 4.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
             // Keep room for label glyphs and an ellipsis before spending width on decoration.
@@ -167,10 +170,12 @@ internal fun TerminalTopBar(
                 }
             }
         }
+        // Offset the paint inside the 48dp targets rather than shrinking the targets.
         Row(verticalAlignment = Alignment.CenterVertically) {
             gauge?.let {
-                UsageGaugeButton(it, onUsage, size = 46.dp, background = ChatLook.headerCell,
-                    shape = headerCellShape(first = true, last = false), segmented = true)
+                UsageGaugeButton(it, onUsage, size = HeaderCellWidth, background = ChatLook.headerCell,
+                    shape = headerCellShape(first = true, last = false), segmented = true,
+                    cellOffset = if (chatToggle == null) 1.dp else 2.dp)
             }
             if (chatToggle != null) ChatModeButton(chatToggle, chat,
                 if (chat && workingColor != null) ChatLook.working else workingColor,
@@ -178,10 +183,16 @@ internal fun TerminalTopBar(
             Box {
                 Box(Modifier.size(48.dp).roundClickable("More", moreEnabled, onMore),
                     contentAlignment = Alignment.Center) {
-                    Box(Modifier.size(46.dp, 44.dp).background(ChatLook.headerCell,
+                    Box(Modifier.size(HeaderCellWidth, HeaderCellHeight).background(ChatLook.headerCell,
                         headerCellShape(first = gauge == null && chatToggle == null, last = true)),
                         contentAlignment = Alignment.Center) {
-                        Icon(Icons.Outlined.MoreVert, "More", tint = ChatLook.text)
+                        val ink = ChatLook.text
+                        Canvas(Modifier.size(24.dp).semantics { contentDescription = "More" }) {
+                            for (dot in -1..1) {
+                                drawCircle(ink, radius = 1.6.dp.toPx(),
+                                    center = center + Offset(-1.6.dp.toPx(), dot * 6.6.dp.toPx()))
+                            }
+                        }
                     }
                 }
                 menu()

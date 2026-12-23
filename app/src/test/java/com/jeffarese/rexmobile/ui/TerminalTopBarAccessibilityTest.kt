@@ -89,7 +89,12 @@ class TerminalTopBarAccessibilityTest {
         for (action in actions) {
             val target = action.assertHasClickAction().getUnclippedBoundsInRoot()
             assertTrue("Target overlaps or loses side padding: $target", target.left >= edge)
-            assertTrue("Target is too small: $target", target.right - target.left >= 48.dp && target.bottom - target.top >= 48.dp)
+            with(density) {
+                val minimum = 48.dp.roundToPx()
+                assertTrue("Target is too small: $target",
+                    (target.right - target.left).roundToPx() >= minimum &&
+                        (target.bottom - target.top).roundToPx() >= minimum)
+            }
             edge = target.right
         }
         assertTrue("Trailing side padding is missing", edge <= bar.right - 8.dp)

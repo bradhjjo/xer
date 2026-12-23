@@ -23,14 +23,14 @@ internal fun ChatNotice(item: ChatItem, modifier: Modifier) {
         return
     }
     Row(
-        modifier.fillMaxWidth().padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         HorizontalDivider(Modifier.weight(1f), thickness = Dp.Hairline, color = ChatLook.panelEdge)
         Text(
             if (item.noticeKind == null) "Turn interrupted" else item.text,
-            style = ChatLook.body.copy(fontSize = 11.5.sp, lineHeight = 16.sp, color = ChatLook.icon),
+            style = ChatLook.body.copy(fontSize = 11.8.sp, lineHeight = 16.sp, letterSpacing = (-0.03).sp, color = ChatLook.icon),
             textAlign = TextAlign.Center,
         )
         HorizontalDivider(Modifier.weight(1f), thickness = Dp.Hairline, color = ChatLook.panelEdge)

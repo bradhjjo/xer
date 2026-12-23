@@ -56,7 +56,7 @@ class ChatModeButtonTest {
 
     @Test
     @Config(qualifiers = "w411dp-h914dp-port-xxhdpi")
-    fun switchingModesMovesTheTitleAndKeepsControlsFixedInPortrait() = checkSharedBar(66.dp)
+    fun switchingModesMovesTheTitleAndKeepsControlsFixedInPortrait() = checkSharedBar(64.dp)
 
     @Test
     @Config(qualifiers = "w832dp-h384dp-land-xxhdpi")
@@ -144,7 +144,7 @@ class ChatModeButtonTest {
         val circle = glyphBounds()
         val density = root.resources.displayMetrics.density
         val diameter = diameterDp * density
-        assertEquals((46 * density).roundToInt().toFloat(), circle.width)
+        assertEquals((45 * density).roundToInt().toFloat(), circle.width)
         assertEquals((44 * density).roundToInt().toFloat(), circle.height)
         val margin = (8 * density).roundToInt()
         val width = idleBounds.width.roundToInt() + 2 * margin
