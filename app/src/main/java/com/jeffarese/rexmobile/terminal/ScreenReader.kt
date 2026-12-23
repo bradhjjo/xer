@@ -100,7 +100,9 @@ object ScreenReader {
             footer.any { it.isNotBlank() && !codexContext.matchesAt(it.trim(), 0) && !codexShortcuts.matches(it.trim()) }
         ) return null
         val first = (cursor downTo if (allowMultiline) maxOf(0, cursor - 40) else cursor)
-            .firstOrNull { lines[it] == "›" || lines[it].startsWith("› ") } ?: return null
+            .firstOrNull { row ->
+                listOf("›", AgentScreenReader.CODEX_ULTRA_PROMPT).any { lines[row] == it || lines[row].startsWith("$it ") }
+            } ?: return null
         if (dimAt(emulator, first, 0) || framed && (first == 0 || lines[first - 1] != lines[cursor + 1])) return null
         val line = lines[first]
         val text = line.drop(2)

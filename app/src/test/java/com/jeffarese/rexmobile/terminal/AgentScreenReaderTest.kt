@@ -101,6 +101,23 @@ class AgentScreenReaderTest {
         assertNull(editor(frame.replace("sleep 44 running", "sleep 44 pending")))
     }
 
+    @Test fun codexUltraPromptMarkerIsReadAsTheEditor() {
+        for ((name, text) in listOf("ultra-empty" to "", "ultra-draft" to "hello from phone",
+            "ultra-permissions" to "/permissions")) {
+            val terminal = capturedTerminal("codex", name, 58)
+            val screen = ScreenReader.read(terminal.emulator, "codex")
+            val editor = checkNotNull(AgentScreenReader.editor(terminal.emulator, "codex")) { name }
+            assertEquals(name, text, editor.text)
+            assertEquals(name, text, screen.agentInput)
+            assertEquals(name, text, AgentScreenReader.submissionInput(terminal.emulator, "codex",
+                ScreenReader.visibleLines(terminal.emulator), editor))
+        }
+        // The marker belongs to Codex's editor only.
+        for (agent in listOf("omp", "antigravity")) {
+            assertNull(AgentScreenReader.editor(capturedTerminal("codex", "ultra-empty", 58).emulator, agent))
+        }
+    }
+
     private fun capturedTerminal(agent: String, name: String, columns: Int = 60): TestSession {
         val folder = if (agent == "antigravity") "agy" else agent
         return TestSession(columns, 45).apply {

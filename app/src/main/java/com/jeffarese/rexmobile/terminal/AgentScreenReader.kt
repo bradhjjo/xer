@@ -4,6 +4,8 @@ import com.jeffarese.rexmobile.terminal.emulator.TerminalEmulator
 import com.jeffarese.rexmobile.terminal.emulator.TextStyle
 
 internal object AgentScreenReader {
+    /** Codex draws its prompt like this at ultra effort. Its popup selection keeps "›". */
+    const val CODEX_ULTRA_PROMPT = "»"
     private val rule = Regex("─{3,}")
     private val context = Regex("""\bContext \d+(?:\.\d+)?% (?:used|left)\b""")
     private val ompStatus = Regex("""\s*(π|[\u2800-\u28ff] \d+[smh](?:\d+[sm])?) · ⬢ (.+?) · (\S+(?: \w+)?)(?: · (.*))?""")
@@ -54,7 +56,10 @@ internal object AgentScreenReader {
         if (emulator.isAlternateBufferActive) return null
         val last = lines.indexOfLast(String::isNotBlank)
         if (last < 3) return null
-        val prefix = when (agent) { "codex" -> "›"; "omp" -> "❯"; "antigravity" -> ">"; else -> return null }
+        val prompts = when (agent) {
+            "codex" -> listOf("›", CODEX_ULTRA_PROMPT); "omp" -> listOf("❯"); "antigravity" -> listOf(">")
+            else -> return null
+        }
         val footer = lines[last].trim()
         val omp = if (agent == "omp") ompStatus.matchEntire(lines[last]) ?: return null else null
         val agy = if (agent == "antigravity") agyStatus.find(footer.removePrefix("? for shortcuts").removePrefix("esc to cancel").trim()) else null
@@ -75,7 +80,9 @@ internal object AgentScreenReader {
         } else {
             (last - 1).takeIf { rule.matches(lines[it]) } ?: return null
         }
-        val first = (bottom - 1 downTo 1).firstOrNull { lines[it] == prefix || lines[it].startsWith("$prefix ") } ?: return null
+        val first = (bottom - 1 downTo 1).firstOrNull { row ->
+            prompts.any { lines[row] == it || lines[row].startsWith("$it ") }
+        } ?: return null
         var top = first - 1
         // Agy sometimes splits the upper rule across two rows. Omp can put its activity badge on it.
         if (unframedCodex) {
@@ -172,7 +179,7 @@ internal object AgentScreenReader {
     private fun codexCompactPermissionsDraft(emulator: TerminalEmulator, lines: List<String>, last: Int): String? {
         val cursor = emulator.cursorRow
         val draft = "/permissions"
-        if (cursor < 2 || lines[cursor] != "› $draft" || emulator.cursorCol != draft.length + 2 ||
+        if (cursor < 2 || lines[cursor] != "› $draft" && lines[cursor] != "$CODEX_ULTRA_PROMPT $draft" || emulator.cursorCol != draft.length + 2 ||
             lines[cursor - 1].isNotBlank()) return null
         val choice = (cursor - 2 downTo maxOf(0, cursor - 3)).firstOrNull { lines[it].startsWith("› /permissions  ") }
             ?: return null
@@ -259,7 +266,9 @@ internal object AgentScreenReader {
         val cursor = emulator.cursorRow
         val last = lines.indexOfLast(String::isNotBlank)
         val prefix = when (agent) { "codex" -> "›"; "omp" -> "❯"; else -> ">" }
-        val draft = lines.getOrNull(cursor)?.takeIf { it.startsWith("$prefix ") }?.drop(2)
+        val draft = lines.getOrNull(cursor)?.takeIf {
+            it.startsWith("$prefix ") || agent == "codex" && it.startsWith("$CODEX_ULTRA_PROMPT ")
+        }?.drop(2)
         if (draft == null || !bareSlash.matches(draft) || !rule.matches(lines.getOrNull(cursor - 1).orEmpty()) ||
             !rule.matches(lines.getOrNull(cursor + 1).orEmpty()) || emulator.cursorCol != draft.length + 2) {
             return editor?.text ?: if (agent == "codex") codexCompactPermissionsDraft(emulator, lines, last) else null

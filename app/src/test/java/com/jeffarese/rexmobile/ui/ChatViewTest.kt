@@ -1787,6 +1787,43 @@ class ChatViewTest {
         }
 
     @Test
+    fun codexUltraPromptAllowsSendingFromChat() =
+        withTerminal(screen = modelCapture("codex", "ultra-empty"), agent = "codex", columns = 58) { fixture ->
+            val events = recordInput(fixture, echo = {
+                fixture.rex.datas.last().output(modelCapture("codex", "ultra-draft").toByteArray())
+            })
+            rule.onNodeWithContentDescription("More").performClick()
+            rule.onNodeWithText("Chat view").performClick()
+            rule.onNode(hasSetTextAction()).performTextInput("hello from phone")
+            rule.onNodeWithContentDescription("Send chat message").performClick()
+            waitUntil { events.size >= 2 }
+            assertEquals(listOf("paste:hello from phone", "press:enter"), events)
+        }
+
+    @Test
+    fun codexExtraHighAsksForXhighFromUltra() =
+        withTerminal(screen = modelCapture("codex", "ultra-empty"), agent = "codex", columns = 58) { fixture ->
+            val command = "/model gpt-6.2-sol --reasoning=xhigh"
+            val events = recordInput(fixture, echo = { text ->
+                val draft = modelCapture("codex", "ultra-draft").replace("hello from phone", text)
+                    .replace(";19H", ";${text.length + 3}H")
+                fixture.rex.datas.last().output(draft.toByteArray())
+            }, onKeyPress = {
+                fixture.rex.datas.last().output(modelCapture("codex", "xhigh-empty").toByteArray())
+            })
+            var result: Boolean? = null
+            rule.runOnIdle {
+                val controls = TerminalAgentControls("codex", fixture.terminal, { emptyList() }, { true })
+                controls.observe(fixture.terminal.screenInfo.value)
+                val extraHigh = controls.efforts.single { it.label == "Extra high" }
+                fixture.model.scope.launch(Dispatchers.Main.immediate) { result = controls.setEffort(extraHigh) }
+            }
+            waitUntil { result != null }
+            assertEquals(events.toString(), true, result)
+            assertEquals("paste:$command", events.first())
+        }
+
+    @Test
     fun claudeModelSheetConfirmsItsOwnCapturedSwitchAndWaitsForTheResult() = withTerminal { fixture ->
         val data = fixture.rex.datas.last()
         fun show(frame: String) = data.output(frame.toByteArray())
