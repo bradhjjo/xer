@@ -25,7 +25,7 @@ internal fun chatTimeDividers(
     for (item in items) {
         val time = chatItemTime(item.ts) ?: continue
         val previous = prior
-        if (item.role == "user" && (previous == null || Duration.between(previous, time) >= Duration.ofHours(1))) {
+        if (item.role == "user" && previous != null && Duration.between(previous, time) >= Duration.ofHours(1)) {
             val local = time.atZone(zone)
             val date = if (local.toLocalDate() == today) "Today" else dateFormat.format(local)
             put(item.id, "$date at ${timeFormat.format(local)}")

@@ -538,6 +538,9 @@ internal fun TerminalScreen(
         val claudePicker = rememberClaudePicker(chatPane, info,
             chat?.agent?.takeIf { chatShown }?.let { it == "claude" } ?: isClaude,
             chat?.items?.takeIf { chatShown })
+        val claudeAgentControls = rememberClaudeAgentControls(claudePicker, info, chatPane, chatInput,
+            chatShown && waiting == null && !catchingUp && !working, controls::cycleMode)
+        val composerControls = claudeAgentControls.takeIf { chat?.agent?.let { it == "claude" } ?: isClaude }
         // A newly selected pane or overview handoff already owns its mode. Only toggles in the same pane pull focus.
         val chatMotion = rememberChatModeMotion(chatShown, startSettled = true, bounds = chatPane?.modeBounds)
         ChatCurtainLayout(chatShown, Modifier.weight(1f).fillMaxWidth(), mode = chatMotion, blurredChat = blurredChat, terminal = {
@@ -660,8 +663,8 @@ internal fun TerminalScreen(
                             ChatBottom(chatPane, chatInput, chatShown && acceptsInput,
                                 composerCovered = placement.composerCovered(info.value.prompt),
                                 working = working, screen = info.value,
-                                picker = claudePicker.takeIf { chat.agent?.let { it == "claude" } ?: isClaude },
-                                pickerEnabled = waiting == null && !catchingUp && chatInput.canStop(info.value),
+                                controls = composerControls, feed = chat,
+                                connectorCommand = "/mcp".takeIf { composerControls != null },
                                 onReviewTerminal = switchChat, glass = blurredChat)
                         } else {
                             Spacer(Modifier.navigationBarsPadding().onSizeChanged { chatPane.preview.composerHeight = it.height })
@@ -682,6 +685,7 @@ internal fun TerminalScreen(
                             readAloud = model.readAloud.takeIf { speechEnabled }, speechOwner = speechOwner,
                             openingElapsed = openingElapsed,
                             preview = chatPane.preview, glass = blurredChat,
+                            controls = composerControls, pendingMessages = chatPane.queuedMessages,
                         )
                     }, card = {
                         if (placement.chatLowerOverlay != null) {

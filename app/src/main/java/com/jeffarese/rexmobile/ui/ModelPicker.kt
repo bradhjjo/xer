@@ -1,33 +1,5 @@
 package com.jeffarese.rexmobile.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -36,19 +8,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.jeffarese.rexmobile.chat.ChatItem
 import com.jeffarese.rexmobile.terminal.ScreenInfo
+import kotlinx.coroutines.flow.first
 
 /** The last visible Claude settings, shared by the terminal strip and chat composer. */
 internal class ClaudePickerState(private val pane: PaneChatState?) {
@@ -135,142 +97,115 @@ internal fun claudeModelName(id: String): String? = CLAUDE_MODEL_ID.matchEntire(
 private fun effortLabel(level: String): String =
     if (level == "xhigh") "Extra" else level.replaceFirstChar { it.uppercaseChar() }
 
-@OptIn(ExperimentalMaterial3Api::class)
+
+private val claudeOlderModels = listOf(
+    "claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-1", "claude-haiku-4-5",
+    "claude-sonnet-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6",
+).map { AgentOption(it, checkNotNull(claudeModelName(it)), primary = false) }
+
+private val claudeModes = listOf(
+    AgentOption("manual", "Manual", "Ask before making changes"),
+    AgentOption("accept edits", "Accept edits", "Automatically accept file edits"),
+    AgentOption("plan", "Plan", "Plan changes before making them"),
+    AgentOption("auto", "Auto", "Let Claude handle permission decisions"),
+    AgentOption("bypass permissions", "Bypass checks", "Claude skips permission checks", warning = true),
+)
+
+internal fun claudeModeOption(screen: ScreenInfo): AgentOption? {
+    val id = when (val mode = screen.claudeMode) {
+        null -> if (screen.claudeInput != null && screen.prompt == null && screen.survey == null) "manual" else null
+        "bypass checks" -> "bypass permissions"
+        else -> mode
+    }
+    return claudeModes.firstOrNull { it.id == id }
+}
+
 @Composable
-internal fun ModelPicker(
+internal fun rememberClaudeAgentControls(
     picker: ClaudePickerState,
-    enabled: Boolean,
-    onCommand: (String) -> Unit,
-    compact: Boolean,
-    readOnly: Boolean = false,
-) {
-    var open by picker::sheetOpen
-    var effortPage by remember { mutableStateOf(false) }
-    if (!readOnly) LaunchedEffect(enabled) { if (!enabled) open = false }
-    // As in the Claude app, the effort is muted after the model's name.
-    val label = buildAnnotatedString {
-        append(picker.model ?: if (picker.effort == null) "Model" else "")
-        picker.effort?.let {
-            if (picker.model != null) append(" ")
-            withStyle(SpanStyle(color = ChatLook.muted)) { append(effortLabel(it)) }
-        }
-    }
-    Box(Modifier.heightIn(min = 48.dp)
-        .then(if (readOnly) Modifier else Modifier.clickable(enabled = enabled, role = Role.Button, onClickLabel = "Select model") {
-            effortPage = false
-            open = true
-        }), contentAlignment = Alignment.Center) {
-        Text(label, Modifier.alpha(if (enabled) 1f else 0.4f)
-            .clip(RoundedCornerShape(50)).background(ChatLook.composerButton)
-            .padding(horizontal = 12.dp, vertical = if (compact) 4.dp else 8.dp),
-            color = ChatLook.text, fontSize = if (compact) 12.sp else 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-    if (!readOnly && open && enabled) {
-        ModalBottomSheet(
-            onDismissRequest = { open = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = ChatLook.panel,
-            contentColor = ChatLook.text,
-        ) {
-            Box(Modifier.fillMaxWidth().height(48.dp)) {
-                Text(if (effortPage) "Effort" else "Select model", Modifier.align(Alignment.Center), fontSize = 18.sp)
-                IconButton(
-                    onClick = { if (effortPage) effortPage = false else open = false },
-                    modifier = Modifier.align(Alignment.CenterStart),
-                ) {
-                    if (effortPage) Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back to models")
-                    else Icon(Icons.Outlined.Close, "Close")
+    screen: State<ScreenInfo>,
+    pane: PaneChatState?,
+    input: ChatPaneInput,
+    available: Boolean,
+    cycleMode: () -> Unit,
+): AgentControls {
+    val active by androidx.compose.runtime.rememberUpdatedState(available)
+    val cycle by androidx.compose.runtime.rememberUpdatedState(cycleMode)
+    val liveInput by androidx.compose.runtime.rememberUpdatedState(input)
+    return remember(picker, screen, pane) {
+        object : AgentControls {
+            private var confirmedMode by mutableStateOf<AgentOption?>(null)
+            private var switchingMode by mutableStateOf(false)
+
+            override val agentName = "Claude"
+            override val modes = claudeModes
+            override val currentMode get() = if (switchingMode) confirmedMode else claudeModeOption(screen.value) ?: confirmedMode
+            override val models get() = CLAUDE_MODELS.map { (name, description) ->
+                val label = picker.model?.takeUnless { actual -> claudeOlderModels.any { it.label == actual } }
+                    ?.takeIf { it.substringBefore(' ').equals(name, ignoreCase = true) } ?: name
+                AgentOption(name.lowercase(), label, description)
+            } + claudeOlderModels
+            override val currentModel get() = claudeOlderModels.firstOrNull { it.label == picker.model }
+                ?: models.firstOrNull { it.id.equals(picker.model?.substringBefore(' '), ignoreCase = true) }
+            override val efforts = EFFORT_LEVELS.map {
+                AgentOption(it, effortLabel(it), note = if (it == "medium") "Recommended" else null, warning = it == "max")
+            }
+            override val currentEffort get() = efforts.firstOrNull { it.id == picker.effort }
+            override val modelPersistsGlobally = true
+            override val canChange get() = active && pane?.shown == true && pane.draft.isEmpty() &&
+                pane.attachments.files.isEmpty() && !pane.attachments.uploading && !pane.attachments.picking &&
+                !pane.attachments.menu && !pane.attachments.submissionUnconfirmed &&
+                screen.value.claudeInput?.isBlank() == true && liveInput.canStop(screen.value)
+
+            override suspend fun setMode(option: AgentOption): Boolean {
+                if (option !in modes || !canChange || switchingMode) return false
+                var previous = claudeModeOption(screen.value) ?: return false
+                confirmedMode = previous
+                switchingMode = true
+                val seen = mutableSetOf<String>()
+                try {
+                    while (previous.id != option.id && seen.add(previous.id)) {
+                        if (!canChange || liveInput.sendProblem() != null) return false
+                        cycle()
+                        previous = kotlinx.coroutines.withTimeoutOrNull(2_000L) {
+                            snapshotFlow { claudeModeOption(screen.value) }.first { it != null && it != previous }
+                        } ?: return false
+                    }
+                    if (previous.id != option.id) return false
+                    confirmedMode = previous
+                    return true
+                } finally {
+                    switchingMode = false
                 }
             }
-            Column(
-                Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())
-                    .padding(start = 12.dp, end = 12.dp, bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                if (effortPage) {
-                    PickerGroup {
-                        EFFORT_LEVELS.forEachIndexed { index, level ->
-                            if (index > 0) HorizontalDivider(color = Rex.divider)
-                            PickerRow(
-                                effortLabel(level), selected = level == picker.effort,
-                                warning = if (level == "max") "Uses limits much faster" else null,
-                            ) {
-                                open = false
-                                onCommand("/effort $level")
-                            }
-                        }
-                    }
-                    PickerGroup {
-                        Row(
-                            Modifier.fillMaxWidth().heightIn(min = 54.dp)
-                                .toggleable(picker.ultracode, role = Role.Switch) {
-                                    onCommand("/effort ultracode ${if (it) "on" else "off"}")
-                                }.padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text("Ultracode", Modifier.weight(1f))
-                            Switch(checked = picker.ultracode, onCheckedChange = null)
-                        }
-                    }
-                } else {
-                    PickerGroup {
-                        CLAUDE_MODELS.entries.forEachIndexed { index, (name, description) ->
-                            if (index > 0) HorizontalDivider(color = Rex.divider)
-                            val current = picker.model?.substringBefore(' ').equals(name, ignoreCase = true)
-                            PickerRow(
-                                name = picker.model?.takeIf { current } ?: name,
-                                description = description, selected = current,
-                            ) {
-                                open = false
-                                onCommand("/model ${name.lowercase()}")
-                            }
-                        }
-                    }
-                    PickerGroup {
-                        PickerRow("Effort", value = picker.effort?.let(::effortLabel) ?: "Unknown") { effortPage = true }
-                    }
+
+            override suspend fun setModel(option: AgentOption): Boolean {
+                if (models.none { it.id == option.id }) return false
+                return submit("/model ${option.id}") { info ->
+                    val observed = info.claudeModel
+                    if (option.primary) observed?.substringBefore(' ').equals(option.id, ignoreCase = true)
+                    else observed.equals(option.label, ignoreCase = true)
                 }
             }
-        }
-    }
-}
 
-@Composable
-private fun PickerGroup(content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(ChatLook.composer),
-        content = content,
-    )
-}
+            override suspend fun setEffort(option: AgentOption): Boolean {
+                if (option !in efforts) return false
+                return submit("/effort ${option.id}") { it.claudeEffort == option.id }
+            }
 
-@Composable
-private fun PickerRow(
-    name: String,
-    description: String? = null,
-    selected: Boolean = false,
-    warning: String? = null,
-    value: String? = null,
-    onClick: () -> Unit,
-) {
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(name, fontSize = 16.sp)
-            if (description != null) Text(description, color = ChatLook.muted, fontSize = 13.sp)
-            if (warning != null) Text(
-                warning, color = ChatLook.working, fontSize = 11.sp,
-                modifier = Modifier.background(ChatLook.working.copy(alpha = 0.12f), RoundedCornerShape(50))
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-            )
-        }
-        if (selected) Icon(Icons.Outlined.Check, "Current", tint = Rex.accent)
-        if (value != null) {
-            Text(value, color = ChatLook.muted)
-            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = ChatLook.muted)
+            private suspend fun submit(command: String, confirmed: (ScreenInfo) -> Boolean): Boolean {
+                val target = liveInput
+                if (!canChange || pane == null) return false
+                val sent = pane.attachments.send(pane, check = target::sendProblem, command = command) { _, text, progress ->
+                    target.send(emptyList(), text, progress) { active && liveInput.samePane(target) }
+                }
+                if (!sent) return false
+                val result = kotlinx.coroutines.withTimeoutOrNull(5_000L) {
+                    snapshotFlow { screen.value }.first { it.prompt == null && confirmed(it) }
+                } ?: return false
+                picker.observe(result)
+                return true
+            }
         }
     }
 }

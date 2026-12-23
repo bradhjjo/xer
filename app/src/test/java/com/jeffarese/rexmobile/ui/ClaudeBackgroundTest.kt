@@ -61,7 +61,7 @@ class ClaudeBackgroundTest {
     @Test fun descriptionsAreSingleToolLabelsAndCommandsStayInDetails() {
         val tool = ChatTool("Bash", input = "sleep 95", status = "running", description = "Wait in the background")
         assertEquals("Wait in the background", toolRowLabel(listOf(tool)))
-        assertEquals("Ran a command", toolRowLabel(listOf(tool.copy(status = "completed"))))
+        assertEquals("Wait in the background", toolRowLabel(listOf(tool.copy(status = "completed"))))
         assertEquals("Ran a command (1 failed)", toolRowLabel(listOf(tool.copy(status = "error"))))
         assertEquals("Explore the repo", toolRowLabel(listOf(ChatTool("Agent", status = "completed", description = "Explore the repo")), working = true))
         assertEquals("sleep 95", toolSubject(tool))

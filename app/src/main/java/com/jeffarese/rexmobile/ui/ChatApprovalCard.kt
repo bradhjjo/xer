@@ -169,7 +169,7 @@ internal fun ChatApprovalCard(
     val checkLayout: (TextLayoutResult) -> Unit = {
         if (!reviewOnly && it.hasVisualOverflow) overflow.value = true
     }
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(32.dp)
     Column(
         modifier.fillMaxWidth().padding(horizontal = 16.dp)
             .then(if (readOnly) Modifier else Modifier.maxHeightFraction(0.60f)).clip(shape)
@@ -182,19 +182,22 @@ internal fun ChatApprovalCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(8.dp).background(Rex.blocked, CircleShape))
+            Box(Modifier.size(36.dp).background(ChatLook.composerButton, RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center) {
+                Icon(CommandGlyph, null, Modifier.size(18.dp), tint = ChatLook.text)
+            }
             Column(Modifier.weight(1f)) {
                 Text(card.title, color = ChatLook.text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
                     onTextLayout = checkLayout)
                 val path = if (reviewOnly) null else remember(workingDirectory) { prettyPath(workingDirectory) }
                 if (path != null) {
-                    Text(path, color = Rex.textDim, fontSize = 13.sp,
+                    Text(path, color = ChatLook.muted, fontSize = 13.sp,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             if (readOnly) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                Icon(Icons.Outlined.ExpandMore, null, tint = Rex.textDim)
-            } else IconButton(onClick = onCollapse) { Icon(Icons.Outlined.ExpandMore, "Hide the answers", tint = Rex.textDim) }
+                Icon(Icons.Outlined.ExpandMore, null, tint = ChatLook.muted)
+            } else IconButton(onClick = onCollapse) { Icon(Icons.Outlined.ExpandMore, "Hide the answers", tint = ChatLook.muted) }
         }
         val subject = listOfNotNull(card.subject, card.additionalContext).joinToString("\n")
         if (!reviewOnly) {
@@ -233,7 +236,8 @@ internal fun ChatApprovalCard(
 private fun ApprovalSubject(subject: String, onTextLayout: (TextLayoutResult) -> Unit) {
     if (subject.isNotBlank()) Text(
         subject, color = ChatLook.text, fontFamily = Rex.mono, fontSize = 13.sp, lineHeight = 19.sp,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth().background(ChatLook.composerButton, RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         onTextLayout = onTextLayout,
     )
 }
@@ -244,12 +248,12 @@ private fun ApprovalButton(
     detail: String? = null, onTextLayout: (TextLayoutResult) -> Unit = {}, onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(14.dp)
-    val color = if (!enabled) ChatLook.disabledText else if (primary) Rex.onAccent else ChatLook.text
+    val color = if (!enabled) ChatLook.disabledText else if (primary) ChatLook.actionInk else ChatLook.text
     Column(
         modifier.heightIn(min = 48.dp).clip(shape)
             .then(when {
                 !enabled -> Modifier.background(ChatLook.disabledFill)
-                primary -> Modifier.background(Rex.accent)
+                primary -> Modifier.background(ChatLook.actionFill)
                 else -> Modifier.border(1.dp, ChatLook.panelEdge, shape)
             })
             .then(if (readOnly) Modifier else Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick))

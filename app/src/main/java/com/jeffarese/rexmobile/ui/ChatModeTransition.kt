@@ -76,6 +76,8 @@ internal fun ChatModeButton(
     command: PaletteCommand,
     chat: Boolean,
     workingColor: Color?,
+    shape: androidx.compose.ui.graphics.Shape = HeaderControlShape,
+    segmented: Boolean = false,
 ) {
     val progress = chatModeIconProgress(chat)
     val circleSize = 40.dp
@@ -90,10 +92,10 @@ internal fun ChatModeButton(
         },
     ) {
         Box(
-            Modifier.size(circleSize).background(ChatLook.headerCell, HeaderControlShape).then(orbit).testTag("chat-mode-glyph"),
+            Modifier.size(if (segmented) 46.dp else circleSize, if (segmented) 44.dp else circleSize).background(ChatLook.headerCell, shape).then(orbit).testTag("chat-mode-glyph"),
             contentAlignment = Alignment.Center,
         ) {
-            val color = if (enabled) Rex.text else Rex.text.copy(alpha = 0.38f)
+            val color = if (enabled) ChatLook.text else ChatLook.disabledText
             Icon(Icons.Outlined.ChatBubbleOutline, null, tint = color, modifier = Modifier.size(22.dp).graphicsLayer {
                 alpha = 1f - progress.value
                 rotationZ = -45f * progress.value

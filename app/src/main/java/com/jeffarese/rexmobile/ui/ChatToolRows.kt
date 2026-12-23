@@ -22,7 +22,9 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -101,7 +103,7 @@ internal fun ChatToolRow(
         }
     }
     if (open && !readOnly) {
-        ChatToolSheet(tools, items.map { it.images.firstOrNull() }, images, thinking) { open = false }
+        ChatToolSheet(tools, items.map { it.images.firstOrNull() }, images, thinking, summary = label) { open = false }
     }
 }
 
@@ -111,7 +113,7 @@ internal fun ToolChevron() {
         Modifier.padding(start = 3.dp).size(15.dp), tint = ChatLook.icon)
 }
 
-internal fun toolRowLabel(tools: List<ChatTool>, working: Boolean = false): String? {
+internal fun toolRowLabel(tools: List<ChatTool>, @Suppress("UNUSED_PARAMETER") working: Boolean = false): String? {
     val single = tools.singleOrNull()
     val description = single?.description?.takeIf(String::isNotBlank)
     val running = tools.lastOrNull { it.status == "running" }
@@ -125,7 +127,7 @@ internal fun toolRowLabel(tools: List<ChatTool>, working: Boolean = false): Stri
     return buildString {
         val readSubject = single?.takeIf { toolKind(it) == ToolKind.READ }?.let(::toolSubject).orEmpty()
         append(when {
-            working && description != null && failures + denials == 0 -> description
+            description != null && failures + denials == 0 -> description
             readSubject.isNotEmpty() && failures + denials == 0 -> "Read $readSubject"
             else -> ToolKind.entries.mapNotNull { kind -> counts[kind]?.let(kind::phrase) }
                 .joinToString(", ").replaceFirstChar(Char::uppercaseChar)
@@ -140,16 +142,23 @@ internal fun toolRowLabel(tools: List<ChatTool>, working: Boolean = false): Stri
     }
 }
 
+internal val CommandGlyph = ImageVector.Builder("Command", 24.dp, 24.dp, 24f, 24f).apply {
+    addPath(
+        pathData = PathParser().parsePathString("M4 6l6 6-6 6M12 18h8").toNodes(),
+        stroke = SolidColor(androidx.compose.ui.graphics.Color.White), strokeLineWidth = 1.8f,
+    )
+}.build()
+
 internal enum class ToolKind(
     private val singular: String,
     private val plural: String,
     val running: String,
     val icon: ImageVector,
 ) {
-    READ("read a file", "read %d files", "Reading a file", Icons.Outlined.Description),
+    READ("read a file", "read %d files", "Reading a file", Icons.AutoMirrored.Outlined.MenuBook),
     SEARCH("ran a search", "ran %d searches", "Searching", Icons.Outlined.Search),
     EDIT("edited a file", "edited %d files", "Editing a file", Icons.Outlined.Edit),
-    COMMAND("ran a command", "ran %d commands", "Running a command", Icons.Outlined.Terminal),
+    COMMAND("ran a command", "ran %d commands", "Running a command", CommandGlyph),
     AGENT("used an agent", "used %d agents", "Running an agent", Icons.Outlined.Person),
     QUESTION("asked a question", "asked %d questions", "Asking a question", Icons.Outlined.Description),
     OTHER("used a tool", "used %d tools", "Using a tool", Icons.Outlined.Build),

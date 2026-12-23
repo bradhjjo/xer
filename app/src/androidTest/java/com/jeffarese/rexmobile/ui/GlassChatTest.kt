@@ -155,7 +155,8 @@ class GlassChatTest {
         val feeds = ChatFeeds(scope, OkHttpClient())
         val host = HostConfig(label = "Fixture", url = "http://127.0.0.1:47390", chatFeedUrl = "http://127.0.0.1:47390")
         val scenario = mutableStateOf("idle")
-        val sources = listOf("idle", "thinking", "running", "mixed", "notice", "code", "approval")
+        val settingsPage = mutableStateOf<AgentPage?>(null)
+        val sources = listOf("idle", "thinking", "running", "mixed", "notice", "code", "approval", "queued", "working", "questions")
             .associateWith { feeds.open(host, it) }
         activity = test.startActivitySync(Intent(context, ComponentActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as ComponentActivity
@@ -172,11 +173,14 @@ class GlassChatTest {
                         val blurred by settings.blurredChatBackground.flow.collectOnMain()
                         val bounds = remember { ChatModeBounds() }
                         val mode = rememberChatModeMotion(shown.value, true, bounds)
-                        val pane = remember { PaneChatState() }
+                        val pane = remember { PaneChatState().apply { shown = true } }
                         val screen = remember(name) { mutableStateOf(ScreenInfo(
                             claudeSpinnerStatus = if (name == "thinking") "(7s · thinking)" else null,
                         )) }
-                        val working = name in listOf("thinking", "running", "mixed", "approval")
+                        val working = name in listOf("thinking", "running", "mixed", "approval", "queued", "working", "questions")
+                        val options = remember { CaptureAgentControls() }
+                        val queued = if (name == "queued") listOf(QueuedChatMessage(1, feed.generation,
+                            feed.items.mapTo(mutableSetOf()) { it.id }, "테스트 결과도 같이 알려 줘.", false)) else emptyList()
                         val bg = Rex.bg
                         val ink = Rex.text
                         SideEffect { motion = mode }
@@ -192,11 +196,12 @@ class GlassChatTest {
                             curtain = {
                                 ChatModeLayer(shown.value, bounds, mode = mode, blurredChat = blurred, composer = {
                                     ChatComposer(pane, enabled = true, working = working, stopEnabled = working,
-                                        onStop = {}, glass = blurred)
+                                        onStop = {}, controls = options, connectorCommand = "/mcp", glass = blurred)
                                 }) {
                                     ChatCardLayout(Modifier.fillMaxSize(), transcript = { cardBelow ->
                                         ChatView(feed, rememberLazyListState(), working, {}, null, Modifier.fillMaxSize(),
                                             screen = screen, glass = blurred, composerUnderlay = !cardBelow,
+                                            controls = options, pendingMessages = queued,
                                             images = feeds.imagesFor(host, name), awaitingApproval = name == "approval",
                                             backgroundTask = "1 running task".takeIf { name == "thinking" })
                                     }, card = {
@@ -218,6 +223,9 @@ class GlassChatTest {
                                     chatToggle = chatViewCommand(shown.value, null) { shown.value = !shown.value })
                             },
                         )
+                        settingsPage.value?.let { page ->
+                            AgentPickerSheet(options, page, true, { settingsPage.value = it }, { settingsPage.value = null })
+                        }
                     }
                 }
             }
@@ -228,19 +236,57 @@ class GlassChatTest {
                 presentFrame()
                 capture(name).recycle()
                 if (name == "mixed") {
-                    val screenSize = capture()
-                    val x = screenSize.width / 5
-                    val y = (screenSize.height * 0.34f).toInt()
-                    val beforeSheet = screenSize.getPixel(x, 100)
-                    screenSize.recycle()
-                    // The fixture uses a fixed transcript here so the mixed row stays at this height.
-                    tap(x, y)
-                    val sheet = captureWhen { it.getPixel(x, 100) != beforeSheet }
-                    save(sheet, "sheet")
+                    val before = capture()
+                    tapFixture(before, 0.20f, 0.303f)
+                    SystemClock.sleep(600)
+                    val sheet = capture()
+                    val sampleX = sheet.width / 2
+                    val sampleY = (sheet.height * 0.9f).toInt()
+                    if (before.getPixel(sampleX, sampleY) != sheet.getPixel(sampleX, sampleY)) {
+                        save(sheet, "sheet")
+                        closeFixturePopup()
+                        SystemClock.sleep(450)
+                    }
+                    before.recycle()
                     sheet.recycle()
-                    test.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
                 }
             }
+            onMain { scenario.value = "working" }
+            for ((page, name) in mapOf(
+                AgentPage.MODE to "mode-sheet", AgentPage.MODEL to "model-sheet-main",
+                AgentPage.EFFORT to "effort-sheet", AgentPage.MORE to "more-models",
+            )) {
+                onMain { settingsPage.value = page }
+                SystemClock.sleep(550)
+                capture(name).recycle()
+            }
+            onMain { settingsPage.value = null }
+            SystemClock.sleep(350)
+            val composer = capture()
+            tapFixture(composer, 0.09f, 0.924f)
+            SystemClock.sleep(450)
+            val menu = capture()
+            val menuX = (menu.width * 0.16f).toInt()
+            val menuY = (menu.height * 0.77f).toInt()
+            if (menu.getPixel(menuX, menuY) != composer.getPixel(menuX, menuY)) {
+                save(menu, "plus-menu")
+                closeFixturePopup()
+                SystemClock.sleep(450)
+            }
+            menu.recycle()
+            tapFixture(composer, 0.79f, 0.924f)
+            SystemClock.sleep(300)
+            val dictation = capture()
+            val addX = (dictation.width * 0.09f).toInt()
+            val addY = (dictation.height * 0.924f).toInt()
+            if (dictation.getPixel(addX, addY) != composer.getPixel(addX, addY) && activity.hasWindowFocus()) {
+                save(dictation, "dictation")
+                tapFixture(dictation, 0.09f, 0.924f)
+            } else if (!activity.hasWindowFocus()) {
+                closeFixturePopup()
+            }
+            composer.recycle()
+            dictation.recycle()
             onMain { scenario.value = "idle" }
             SystemClock.sleep(350)
             val point = onMain {
@@ -376,6 +422,25 @@ class GlassChatTest {
         dir.resolve("$name.png").outputStream().use { screenshot.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    private fun tapFixture(image: Bitmap, x: Float, y: Float) {
+        val down = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(down, down, action, image.width * x, image.height * y, 0)
+            try {
+                event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                test.uiAutomation.injectInputEvent(event, false)
+            } finally {
+                event.recycle()
+            }
+        }
+    }
+
+    private fun closeFixturePopup() {
+        for (action in listOf(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.ACTION_UP)) {
+            test.uiAutomation.injectInputEvent(android.view.KeyEvent(action, android.view.KeyEvent.KEYCODE_BACK), false)
+        }
+    }
+
     private fun tap(x: Int, y: Int) {
         val down = SystemClock.uptimeMillis()
         for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
@@ -464,4 +529,36 @@ class GlassChatTest {
             surface = Color(0xFFE8E6E0), surfaceHigh = Color(0xFFDAD8D2), divider = Color(0xFFB6B4AC),
             text = Color(0xFF252424), textDim = Color(0xFF4F4D48), textFaint = Color(0xFF626059))
     }
+}
+
+private class CaptureAgentControls : AgentControls {
+    override val agentName = "Claude"
+    override val modes = listOf(
+        AgentOption("manual", "Manual", "Ask before making changes"),
+        AgentOption("edits", "Accept edits", "Automatically accept file edits"),
+        AgentOption("plan", "Plan", "Create a plan before making changes"),
+        AgentOption("auto", "Auto", "Claude handles permission decisions"),
+        AgentOption("bypass", "Bypass checks", "Claude skips permission checks", warning = true),
+    )
+    override val currentMode = modes.last()
+    override val models = listOf(
+        AgentOption("opus", "Opus 5.6", "For complex work and everyday tasks"),
+        AgentOption("sonnet", "Sonnet 5.6", "Most efficient for simpler tasks"),
+        AgentOption("fable", "Fable 5.2", "For your toughest challenges", "Requires usage credits"),
+        AgentOption("haiku", "Haiku 5.5", "Fastest for quick answers"),
+        AgentOption("opus5", "Opus 5.5", primary = false),
+        AgentOption("sonnet5", "Sonnet 5.5", primary = false),
+        AgentOption("fable5", "Fable 5.1", primary = false),
+        AgentOption("haiku4", "Haiku 4.5", primary = false),
+    )
+    override val currentModel = models.first()
+    override val efforts = listOf("Low", "Medium", "High", "Extra", "Max").map {
+        AgentOption(it.lowercase(), it, note = "Recommended".takeIf { _ -> it == "Medium" }, warning = it == "Max")
+    }
+    override val currentEffort = efforts[1]
+    override val modelPersistsGlobally = false
+    override val canChange = true
+    override suspend fun setMode(option: AgentOption) = false
+    override suspend fun setModel(option: AgentOption) = false
+    override suspend fun setEffort(option: AgentOption) = false
 }

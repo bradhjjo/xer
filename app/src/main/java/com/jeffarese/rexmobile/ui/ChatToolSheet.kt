@@ -71,10 +71,10 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 
-private val sheetRule get() = Rex.divider
-private val sheetHandle get() = Rex.divider
-private val sheetCode get() = Rex.surfaceHigh
-private val sheetSubtle get() = Rex.textDim
+private val sheetRule get() = ChatLook.panelEdge
+private val sheetHandle get() = ChatLook.panelEdge
+private val sheetCode get() = ChatLook.sheetCard
+private val sheetSubtle get() = ChatLook.muted
 private val sheetMono get() = ChatLook.code.copy(fontSize = 11.5.sp, lineHeight = 16.5.sp, letterSpacing = 0.sp)
 
 @Composable
@@ -83,6 +83,7 @@ internal fun ChatToolSheet(
     thumbnails: List<ChatImage?> = emptyList(),
     images: ChatImageSource? = null,
     thinking: Boolean = false,
+    summary: String? = null,
     onDismiss: () -> Unit,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
@@ -90,7 +91,7 @@ internal fun ChatToolSheet(
     var selected by rememberSaveable { mutableIntStateOf(-1) }
     val detail = tools.getOrNull(selected)
     if (tools.isEmpty() && !thinking) return
-    val title = when {
+    val title = summary ?: when {
         tools.isEmpty() -> "Working"
         tools.map(::toolKind).distinct().size > 1 -> "Summary"
         else -> toolRowLabel(tools).orEmpty()
@@ -192,9 +193,10 @@ private fun ToolGroupRow(
         Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
             Icon(kind.icon, null, Modifier.size(16.dp), tint = ChatLook.icon)
         }
-        val label = tool.description?.takeIf(String::isNotBlank)
+        val label = if (kind == ToolKind.READ) toolSubject(tool).takeIf(String::isNotBlank)?.let { "Read $it" } else null
+        val display = label ?: tool.description?.takeIf(String::isNotBlank)
             ?: toolSubject(tool).ifBlank { toolRowLabel(listOf(tool)) ?: tool.name }
-        Text(label, Modifier.weight(1f).padding(horizontal = 8.dp), style = ChatLook.body,
+        Text(display, Modifier.weight(1f).padding(horizontal = 8.dp), style = ChatLook.body,
             fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (thumbnail != null) Box(
             Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)).background(ChatLook.chip),
@@ -293,11 +295,11 @@ internal fun isCommandTool(name: String) = toolKind(name) == ToolKind.COMMAND ||
 internal fun toolStatusLabel(status: String) = status.replaceFirstChar { it.uppercase() }
 
 internal fun toolStatusColor(status: String) = when (status) {
-    "running" -> Rex.working
-    "denied" -> Rex.blocked
-    "error", "failed" -> Rex.error
-    "completed" -> Rex.done
-    else -> Rex.textDim
+    "running" -> ChatLook.working
+    "denied" -> ChatLook.warning
+    "error", "failed" -> ChatLook.error
+    "completed" -> ChatLook.success
+    else -> ChatLook.muted
 }
 
 @Composable

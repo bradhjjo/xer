@@ -1,5 +1,8 @@
 package com.jeffarese.rexmobile.ui
 
+import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material3.HorizontalDivider
 import android.content.ContentResolver
 import android.net.Uri
 import android.os.Build
@@ -294,9 +297,11 @@ internal fun rememberChatAttachmentDraft(pane: PaneChatState): ChatAttachmentDra
 
 @Composable
 internal fun AttachmentMenu(
-    pane: PaneChatState, draft: ChatAttachmentDraft, active: Boolean, button: @Composable () -> Unit,
+    pane: PaneChatState, draft: ChatAttachmentDraft, active: Boolean,
+    connector: (() -> Unit)? = null, connectorEnabled: Boolean = false,
+    permission: (() -> Unit)? = null, permissionLabel: String? = null, button: @Composable () -> Unit,
 ) = key(pane, pane.shown, active) {
-    if (active) ActiveAttachmentMenu(pane, draft, button) else button()
+    if (active) ActiveAttachmentMenu(pane, draft, connector, connectorEnabled, permission, permissionLabel, button) else button()
 }
 
 private class AttachmentPickerRequest {
@@ -305,7 +310,10 @@ private class AttachmentPickerRequest {
 }
 
 @Composable
-private fun ActiveAttachmentMenu(pane: PaneChatState, draft: ChatAttachmentDraft, button: @Composable () -> Unit) {
+private fun ActiveAttachmentMenu(
+    pane: PaneChatState, draft: ChatAttachmentDraft, connector: (() -> Unit)?, connectorEnabled: Boolean,
+    permission: (() -> Unit)?, permissionLabel: String?, button: @Composable () -> Unit,
+) {
     val shown = pane.shown
     val request = remember { AttachmentPickerRequest() }
     var managing by remember { mutableStateOf(false) }
@@ -397,6 +405,10 @@ private fun ActiveAttachmentMenu(pane: PaneChatState, draft: ChatAttachmentDraft
         button()
         if (draft.menu) AttachmentPopup(
             count = draft.files.size,
+            connector = connector?.let { { draft.menu = false; it() } },
+            connectorEnabled = connectorEnabled,
+            permission = permission?.let { { draft.menu = false; it() } },
+            permissionLabel = permissionLabel,
             onDismiss = { draft.menu = false },
             onManage = { draft.menu = false; keyboard?.hide(); managing = true },
             onCamera = {
@@ -442,7 +454,8 @@ private fun ActiveAttachmentMenu(pane: PaneChatState, draft: ChatAttachmentDraft
 
 @Composable
 private fun AttachmentPopup(
-    count: Int, onDismiss: () -> Unit, onManage: () -> Unit,
+    count: Int, connector: (() -> Unit)?, connectorEnabled: Boolean,
+    permission: (() -> Unit)?, permissionLabel: String?, onDismiss: () -> Unit, onManage: () -> Unit,
     onCamera: () -> Unit, onPhotos: () -> Unit, onFiles: () -> Unit,
 ) {
     val density = LocalDensity.current
@@ -491,7 +504,7 @@ private fun AttachmentPopup(
         val menuWidth = if (density.fontScale >= 1.4f) 300.dp else 248.dp
         Column(Modifier.widthIn(max = with(density) { safe.width.coerceAtLeast(1).toDp() }).width(menuWidth)
             .heightIn(max = with(density) { safe.height.coerceAtLeast(1).toDp() })
-            .clip(shape).background(ChatLook.composer)
+            .clip(shape).background(ChatLook.menu)
             .border(1.dp, ChatLook.composerEdge, shape).padding(vertical = 6.dp)
             .verticalScroll(rememberScrollState())) {
             if (count > 0) DropdownMenuItem(
@@ -503,6 +516,20 @@ private fun AttachmentPopup(
             AttachmentMenuItem("Camera", Icons.Outlined.PhotoCamera, canAdd, onCamera)
             AttachmentMenuItem("Photos", Icons.Outlined.Image, canAdd, onPhotos)
             AttachmentMenuItem("Files", Icons.Outlined.UploadFile, canAdd, onFiles)
+            if (connector != null || permission != null) {
+                HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = ChatLook.panelEdge)
+                if (connector != null) AttachmentMenuItem("Connectors", Icons.Outlined.Extension, connectorEnabled, connector)
+                if (permission != null) DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text("Permission", color = ChatLook.text)
+                            permissionLabel?.let { Text(it, color = ChatLook.muted, fontSize = 12.sp) }
+                        }
+                    },
+                    leadingIcon = { Icon(Icons.Outlined.Shield, null, tint = ChatLook.text) },
+                    onClick = permission,
+                )
+            }
         }
     }
 }

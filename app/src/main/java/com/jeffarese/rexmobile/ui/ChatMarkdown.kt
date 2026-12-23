@@ -107,42 +107,58 @@ internal object ChatLook {
     }
 
     private val defaultDark get() = Rex.palette === Palette.Default
-    val outside get() = if (defaultDark) Color(0xFF101217) else lerp(Rex.bg, Color.Black, if (Rex.palette.dark) 0.15f else 0.06f)
-    val panel get() = if (defaultDark) Color(0xFF1A1D24) else Rex.bg
-    val panelEdge get() = if (defaultDark) Color(0xFF353B47) else Rex.divider
-    val text get() = if (defaultDark) Color(0xFFF3F5FA) else Rex.text
-    val muted get() = if (defaultDark) Color(0xFFABB3C3) else Rex.textDim
-    val icon get() = muted
-    val bubble get() = if (defaultDark) Color(0xFF253653) else lerp(Rex.surfaceHigh, Rex.accent, 0.13f)
-    val headerCell get() = if (defaultDark) Color(0xFF2C3340) else Rex.surfaceHigh
-    val chip get() = Rex.surfaceHigh
-    val chipEdge get() = Rex.divider
-    val chipText get() = Rex.working
-    val codeHeader get() = Rex.surfaceHigh
-    val codeBody get() = Rex.surface
-    val codeText get() = Rex.text
-    val composer get() = if (defaultDark) Color(0xFF262B35) else Rex.surfaceHigh
-    val composerEdge get() = Rex.divider
+    val outside get() = if (defaultDark) Color(0xFF0A0A0A) else lerp(Rex.bg, Color.Black, if (Rex.palette.dark) 0.15f else 0.06f)
+    val panel get() = if (defaultDark) Color(0xFF181818) else Rex.bg
+    val panelEdge get() = if (defaultDark) Color(0xFF2C2C2C) else Rex.divider
+    val text get() = if (defaultDark) Color(0xFFFBFBFB) else Rex.text
+    val muted get() = if (defaultDark) Color(0xFFA6A6A6) else Rex.textDim
+    val icon get() = if (defaultDark) Color(0xFF9F9F9F) else muted
+    val bubble get() = if (defaultDark) Color(0xFF1C2C44) else lerp(Rex.surfaceHigh, Rex.accent, 0.13f)
+    val headerCell get() = if (defaultDark) Color(0xFF2E2E2E) else Rex.surfaceHigh
+    val chip get() = if (defaultDark) Color(0xFF2B2B2B) else Rex.surfaceHigh
+    val chipEdge get() = panelEdge
+    val chipText get() = activityLink
+    val codeHeader get() = if (defaultDark) Color(0xFF0D0D0D) else Rex.surfaceHigh
+    val codeBody get() = if (defaultDark) Color(0xFF111111) else Rex.surface
+    val codeText get() = if (defaultDark) Color(0xFFEBECF0) else text
+    val composer get() = if (defaultDark) Color(0xFF1F1F1F) else Rex.surfaceHigh
+    val composerEdge get() = panelEdge
     val composerHint get() = muted
-    val composerButton get() = headerCell
+    val composerButton get() = if (defaultDark) Color(0xFF303030) else headerCell
+    val menu get() = if (defaultDark) Color(0xFF2F2F2F) else Rex.surfaceHigh
+    val sheet get() = panel
+    val sheetCard get() = composer
+    val actionFill get() = if (Rex.palette.dark) text else Color(0xFF242424)
+    val actionInk get() = if (Rex.palette.dark) Color(0xFF242424) else Color.White
+    val warning get() = if (defaultDark) Color(0xFFD39F4C) else Rex.blocked
+    val success get() = Rex.done
+    val commentColor get() = if (defaultDark) Color(0xFF9399A4) else muted
+    val typeColor get() = if (defaultDark) Color(0xFFEEAD6C) else warning
+    val propertyColor get() = if (defaultDark) Color(0xFFE47A84) else error
+    val numberColor get() = if (defaultDark) Color(0xFF6DE5E4) else activityLink
+    val callColor get() = if (defaultDark) Color(0xFF76B3F0) else activityLink
+    val stringColor get() = if (defaultDark) Color(0xFF9FE070) else Rex.done
+    val keywordColor get() = if (defaultDark) Color(0xFFC482E4) else Rex.accent
+    val pillModel get() = if (defaultDark) Color(0xFFF8F7FA) else text
+    val pillEffort get() = if (defaultDark) Color(0xFFC9C8CB) else muted
     val disabledFill get() = if (Rex.palette.dark) Color(0xFF363636) else Color(0xFFDDDDDD)
     val disabledText get() = if (Rex.palette.dark) Color(0xFFACACAC) else Color(0xFF626262)
     val error get() = Rex.error
-    val activityLink get() = if (defaultDark) Color(0xFF91B8FF) else Rex.working
-    val working get() = if (defaultDark) Color(0xFFE39A70) else Rex.working
-    val turnDone get() = Rex.textDim
+    val activityLink get() = if (defaultDark) Color(0xFF74AEFE) else Rex.unseen
+    val working get() = if (defaultDark) Color(0xFFD97757) else Rex.working
+    val turnDone get() = muted
 
     /** The chat font from Settings, or null for the phone's own; the chat's text styles and [ChatFontScope] use it. */
     var font: FontFamily? by mutableStateOf(null)
 
-    val body get() = TextStyle(fontFamily = font, fontSize = 15.sp, lineHeight = 23.sp, color = text)
+    val body get() = TextStyle(fontFamily = font, fontSize = 15.sp, lineHeight = 20.6.sp, color = text)
     /** The Claude app draws its working verb and turn-done line a little larger than the transcript. */
-    val workingLine get() = TextStyle(fontFamily = font, fontSize = 15.1.sp, lineHeight = 23.sp, color = working)
+    val workingLine get() = TextStyle(fontFamily = font, fontSize = 15.1.sp, lineHeight = 20.6.sp, color = working)
     /** Tool rows ("Ran 2 commands ›") are set about a tenth smaller than the transcript, as in the Claude app. */
     val toolLine get() = TextStyle(fontFamily = font, fontSize = 13.sp, lineHeight = 19.4.sp, color = muted)
     val turnDoneLine get() = TextStyle(fontFamily = font, fontSize = 15.6.sp, lineHeight = 23.2.sp, color = turnDone)
     val code get() = TextStyle(fontFamily = RexFonts.monoFamily(), fontSize = 11.5.sp, lineHeight = 15.8.sp, color = codeText, fontFeatureSettings = NO_LIGATURES)
-    val inlineCode get() = SpanStyle(fontFamily = RexFonts.monoFamily(), fontSize = 13.sp, color = Rex.working, fontFeatureSettings = NO_LIGATURES)
+    val inlineCode get() = SpanStyle(fontFamily = RexFonts.monoFamily(), fontSize = 13.sp, color = if (defaultDark) Color(0xFF80A6D4) else activityLink, fontFeatureSettings = NO_LIGATURES)
     /** JetBrains Mono joins => into one arrow; the Claude app shows the characters. */
     const val NO_LIGATURES = "liga 0, calt 0"
 }
@@ -400,13 +416,6 @@ internal fun copyText(context: Context, text: String) {
     clipboard.setPrimaryClip(ClipData.newPlainText("Chat", text))
 }
 
-private val keywordColor get() = Rex.accent
-private val stringColor get() = Rex.done
-private val callColor get() = Rex.working
-private val numberColor get() = Rex.working
-private val propertyColor get() = Rex.error
-private val typeColor get() = Rex.blocked
-private val commentColor get() = Rex.textDim
 
 private val keywords = setOf(
     "const", "let", "var", "function", "return", "if", "else", "for", "while", "do", "switch", "case", "break",
@@ -470,18 +479,18 @@ private fun AnnotatedString.Builder.appendHighlightedCode(text: String) {
         } else match.range.last + 1
         val color = when {
             comment.isNotEmpty() -> if (comment.startsWith("#") && match.range.first > 0 && text[match.range.first - 1] != '\n' &&
-                text.substring(text.lastIndexOf('\n', match.range.first - 1) + 1, match.range.first).isNotBlank()) null else commentColor
+                text.substring(text.lastIndexOf('\n', match.range.first - 1) + 1, match.range.first).isNotBlank()) null else ChatLook.commentColor
             // A quoted key, as in JSON, takes the key color.
-            string.isNotEmpty() -> if (text.getOrNull(nextNonSpace(match.range.last + 1)) == ':') propertyColor else stringColor
-            number.isNotEmpty() -> numberColor
-            word in keywords -> keywordColor
-            word in builtins -> typeColor
+            string.isNotEmpty() -> if (text.getOrNull(nextNonSpace(match.range.last + 1)) == ':') ChatLook.propertyColor else ChatLook.stringColor
+            number.isNotEmpty() -> ChatLook.numberColor
+            word in keywords -> ChatLook.keywordColor
+            word in builtins -> ChatLook.typeColor
             else -> {
                 val next = nextNonSpace(match.range.last + 1)
                 when {
-                    word.first().isUpperCase() -> typeColor
-                    text.getOrNull(next) == '(' -> callColor
-                    text.getOrNull(next) == ':' && text.getOrNull(next + 1) != ':' -> propertyColor
+                    word.first().isUpperCase() -> ChatLook.typeColor
+                    text.getOrNull(next) == '(' -> ChatLook.callColor
+                    text.getOrNull(next) == ':' && text.getOrNull(next + 1) != ':' -> ChatLook.propertyColor
                     else -> null
                 }
             }
