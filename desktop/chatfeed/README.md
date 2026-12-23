@@ -58,7 +58,8 @@ CLI (`agy`). Panes with no matching file or multiple plausible files show an uns
 until the mapping becomes unambiguous. Sessions on another host need the feed on that host.
 Pi and omp tree changes are visible once the log contains a new entry on the selected branch.
 For omp, an open session or explicit resume can identify an older log; working-directory
-fallback only considers sessions created since the process started. Antigravity requires an
+fallback checks omp's home-relative, temp-relative and absolute session directories and
+only considers sessions created since the process started. Antigravity requires an
 open transcript or a presence lock owned by the pane process, under its own `HOME` (including
 isolated profiles). Parallel tool results without IDs are joined only for a complete, ordered batch.
 
@@ -68,6 +69,12 @@ through that lock's PID. A new pane can show an empty chat until the first messa
 rollout; the composer still works. If the pane uses a custom `CODEX_HOME` that the
 feed cannot read from the process, set the same absolute `CODEX_HOME` in the feed service's
 environment. After updating an installed feed, restart `xer-chatfeed.service`.
+
+After `/new`, Codex can keep writer locks for both the previous and current threads. Send the
+first message in the Rex tab: supported setups publish a resume record that identifies the
+current thread. Without that record or an unambiguous open rollout, the feed won't choose
+between multiple locks. If chat stays unavailable, exit Codex and reopen only the intended
+thread with `codex resume <thread-id>`.
 
 See [PROTOCOL.md](PROTOCOL.md) for the HTTP contract.
 

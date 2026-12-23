@@ -402,9 +402,15 @@ class Resolver:
             # Newer CLI builds can keep a per-thread writer lock even when
             # Rex has no resume record and procfs hides the rollout fd.
             keys = self.proc.flock_keys(process.pid)
-            ident = unique((lock.stem for lock in (home / "thread-writer-locks").glob("*.lock")
-                            if safe_id(lock.stem) and self.lock_matches(lock, keys)),
-                           "Codex", "writer lock")
+            locked = (lock.stem for lock in (home / "thread-writer-locks").glob("*.lock")
+                      if safe_id(lock.stem) and self.lock_matches(lock, keys))
+            ident = next(locked, None)
+            if next(locked, None) is not None:
+                raise Unsupported(
+                    "Codex has multiple open threads and Rex has not identified the active one. "
+                    "After /new, send the first message in Rex. If chat is still unavailable, "
+                    "exit Codex and reopen the intended thread with codex resume <thread-id>."
+                )
             if ident is not None:
                 session = unique(exact_rollouts(ident), "Codex", "session file")
                 if session is not None:
@@ -446,9 +452,22 @@ class Resolver:
                     raise Unsupported("Invalid OMP profile")
                 root = root / "profiles" / profile
             base = process.directory(process.env.get("PI_CODING_AGENT_DIR") or root / "agent") / "sessions"
+
+            def relative_dir(prefix, root):
+                relative = os.path.relpath(cwd, root.resolve())
+                if relative == ".":
+                    return prefix
+                if relative.startswith(".."):
+                    return None
+                return prefix.rstrip("-") + "-" + re.sub(r"[/\\:]", "-", relative)
+
+            tmp = next((process.env[key] for key in ("TMPDIR", "TMP", "TEMP") if process.env.get(key)), "/tmp")
             escaped = re.sub(r"[/\\:]", "-", str(cwd).lstrip("/\\"))
-            absolute = re.sub(r"[/\\:]", "-", str(cwd))
-            directories = (base / absolute, base / f"--{escaped}--")
+            # OMP prefers temp-relative names, then home-relative names; retain
+            # both lookup forms when HOME is itself under the temp directory.
+            names = (relative_dir("-tmp", process.directory(tmp)), relative_dir("-", process.home),
+                     f"--{escaped}--", re.sub(r"[/\\:]", "-", str(cwd)))
+            directories = tuple(base / name for name in names if name is not None)
 
         resume = process.option("--resume", "-r", "--restore")
         pinned = process.option("--session-id")

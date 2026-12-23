@@ -165,4 +165,6 @@ agent is still answering from Rex's program status, not from the feed.
    reason rather than showing another conversation. omp prefers an open log, then an explicit
    resume or a matching session header, working directory and creation time. Antigravity
    uses the pane process's open transcript or owned presence lock, never the newest conversation
-   in the profile. An unresolvable or over-limit session is unsupported.
+   in the profile. If Codex holds multiple thread writer locks, lock ownership alone cannot
+   identify the current thread; an open rollout or a matching Rex resume record can disambiguate.
+   An unresolvable or over-limit session is unsupported.

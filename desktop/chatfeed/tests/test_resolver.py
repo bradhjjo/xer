@@ -177,6 +177,29 @@ class ResolverTest(unittest.TestCase):
         self.proc.locks[agent.pid] = {key}
         self.assertEqual(self.resolver.resolve(self.pane), SessionFile("codex", "example", path))
 
+    def test_codex_follows_active_rex_record_not_newest_locked_rollout(self):
+        agent = self.launch("codex")
+        self.proc.processes[agent.pid] = replace(agent, cwd=None, executable=None)
+        keys = set()
+        paths = {}
+        for ident, stamp in (("old", 2000), ("new", 3000)):
+            lock = self.file(f".codex/thread-writer-locks/{ident}.lock")
+            info = lock.stat()
+            keys.add((os.major(info.st_dev), os.minor(info.st_dev), info.st_ino))
+            paths[ident] = self.file(f".codex/sessions/rollout-2026-{ident}.jsonl", {
+                "type": "session_meta", "payload": {"id": ident, "cwd": str(self.cwd)},
+            })
+            os.utime(paths[ident], (stamp, stamp))
+        self.proc.locks[agent.pid] = keys
+        self.resume_records = []
+        with self.assertRaisesRegex(Unsupported, "send the first message in Rex.*codex resume"):
+            self.resolver.resolve(self.pane)
+        for ident in ("new", "old"):
+            self.resume_records = [dict(program="codex", chosen=True, owner={"pid": agent.pid},
+                                        cwd=str(self.cwd), command=["codex", "resume", ident],
+                                        reported_at="2026-01-01T00:00:00Z")]
+            self.assertEqual(self.resolver.resolve(self.pane), SessionFile("codex", ident, paths[ident]))
+
     def test_pi_argv_precedes_environment_and_rejects_ambiguity(self):
         agent = self.launch("node", "/usr/lib/pi.js", "--session-dir", "picked",
                             env={"PI_CODING_AGENT_SESSION_DIR": "env-sessions"})
@@ -207,8 +230,8 @@ class ResolverTest(unittest.TestCase):
             self.resolver.resolve(self.pane)
 
     def test_omp_cwd_and_start_fallback_never_uses_last_modified(self):
-        self.launch("omp", env={"PI_CODING_AGENT_DIR": "data"})
-        directory = "work/data/sessions/" + str(self.cwd).replace("/", "-")
+        self.launch("omp", env={"PI_CODING_AGENT_DIR": "data", "TMPDIR": str(self.home / "scratch")})
+        directory = "work/data/sessions/-work"
         header = {"type": "session", "id": "old", "cwd": str(self.cwd),
                   "timestamp": "1970-01-01T00:00:01Z"}
         self.file(f"{directory}/old.jsonl", header)
@@ -221,6 +244,18 @@ class ResolverTest(unittest.TestCase):
         self.file(f"{directory}/second.jsonl", {**header, "id": "second"})
         with self.assertRaisesRegex(Unsupported, "Ambiguous"):
             self.resolver.resolve(self.pane)
+
+    def test_omp_directory_fallback_at_home_in_tmp_and_outside_home(self):
+        home, tmp, outside = (self.home / name for name in ("owner", "temp", "outside"))
+        for cwd, directory in ((home, "-"), (tmp, "-tmp"), (tmp / "task", "-tmp-task"),
+                               (outside, f"--{str(outside).lstrip('/').replace('/', '-')}--")):
+            with self.subTest(directory=directory):
+                cwd.mkdir(parents=True, exist_ok=True)
+                self.launch("omp", f"--cwd={cwd}", env={"HOME": str(home), "TMPDIR": str(tmp)})
+                path = self.file(f"owner/.omp/agent/sessions/{directory}/sample.jsonl", {
+                    "type": "session", "id": "sample", "cwd": str(cwd), "timestamp": "2026-01-01T00:00:00Z",
+                })
+                self.assertEqual(self.resolver.resolve(self.pane), SessionFile("omp", "sample", path))
 
     def test_agy_isolated_home_owned_presence_and_ambiguous_flocks(self):
         agent = self.launch("agy", env={"HOME": str(self.home / "isolated")})
