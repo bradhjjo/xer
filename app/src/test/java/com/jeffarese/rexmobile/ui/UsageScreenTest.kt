@@ -136,6 +136,20 @@ class UsageScreenTest {
         inRow("25%", hasText("4 of 16 credits spent")).assertIsDisplayed()
     }
 
+    @Test fun anUnusualWindowStillShows() {
+        showUsage(usage(UsageProvider("codex", "Codex", accounts = listOf(
+            UsageAccount("a", "Free", windows = listOf(UsageWindow("30d", 64, 2 * HOUR)))))))
+        inRow("30d", hasText("64%")).assertIsDisplayed()
+        inRow("30d", hasText("resets 2h")).assertIsDisplayed()
+    }
+
+    @Test fun anAgentWithoutAKnownAccountIsStillListed() {
+        showUsage(usage(
+            UsageProvider("codex", "Codex", accounts = listOf(UsageAccount("x", "Personal", windows = windows(3, 4)))),
+            agents = listOf("pi" to "x", "omp" to "gone")))
+        rule.onNodeWithText("No account known: omp").assertIsDisplayed()
+    }
+
     @Test fun tappingARowOpensItsDetails() {
         showUsage(full)
         rule.onNodeWithText("sub1").performClick()

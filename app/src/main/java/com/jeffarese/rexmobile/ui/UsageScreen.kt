@@ -251,7 +251,16 @@ internal fun HeadroomContent(usage: MergedUsage, now: Long) {
         }
     }
 
-    if (usage.providers.all { it.accounts.isEmpty() && it.error.isNullOrBlank() }) {
+    val unlinked = usage.agents.filter { usage.account(it.agent.accountKey) == null }
+    if (unlinked.isNotEmpty()) {
+        Text(
+            "No account known: " + unlinked.joinToString(" · ") { entry ->
+                val name = entry.agent.name.ifBlank { entry.agent.program }
+                if (usage.multiHost) "${entry.hostLabel}: $name" else name
+            },
+            color = Rex.textDim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+        )
+    } else if (usage.providers.all { it.accounts.isEmpty() && it.error.isNullOrBlank() }) {
         Box(Modifier.fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.Center) {
             Text("No usage data yet", color = Rex.textDim, fontSize = 14.sp)
         }
@@ -453,6 +462,12 @@ private fun AccountRow(
             when {
                 spend != null -> Meter("Credits", spend.percent, spend.text(), Modifier.fillMaxWidth())
                 account.windows.isEmpty() -> Text("Not seen yet", color = Rex.textFaint, fontSize = 12.sp)
+                account.windows.none { it.id == "5h" || it.id == "7d" } -> account.binding(now)?.let { window ->
+                    Meter(
+                        window.id, shown(window, now),
+                        window.resetsAt?.takeIf { it > now }?.let { "resets ${formatUntil(it - now)}" }, Modifier.fillMaxWidth(),
+                    )
+                }
                 else -> {
                     val window = @Composable { id: String, modifier: Modifier ->
                         val window = account.windows.find { it.id == id }
