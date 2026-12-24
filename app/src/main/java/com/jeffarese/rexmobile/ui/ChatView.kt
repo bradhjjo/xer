@@ -893,7 +893,7 @@ private fun ChatAction(icon: ImageVector, label: String, onClick: (() -> Unit)?)
             OutlinedPlay -> Modifier.offset(x = (-6).dp).size(11.5.dp, 12.5.dp)
             else -> Modifier.size(17.dp)
         }
-        Icon(icon, if (onClick == null) null else label, tint = ChatLook.icon, modifier = glyph)
+        Icon(icon, if (onClick == null) null else label, tint = ChatLook.turnAction, modifier = glyph)
     }
 }
 
@@ -1108,7 +1108,7 @@ internal fun ChatComposer(
                                     dictation.finish { startSend(fromDictation = true) }
                                 })
                         } else {
-                            ComposerCircle(ChatMic, "Dictate message", ChatLook.composerButton, ChatLook.text, editable,
+                            ComposerCircle(ChatMic, "Dictate message", ChatLook.composerButton, ChatLook.mic, editable,
                                 onClick = if (readOnly) null else ({ keyboard?.hide(); dictation?.start?.invoke() }))
                             if (working && pane.draft.isBlank() && attachments.files.isEmpty()) {
                                 ComposerCircle(OutlinedStop, "Stop", ChatLook.composerButton, ChatLook.text,
@@ -1116,7 +1116,7 @@ internal fun ChatComposer(
                             } else {
                                 val canSend = canSubmit && (pane.draft.isNotBlank() || attachments.files.isNotEmpty())
                                 val fill by animateColorAsState(if (canSend) ChatLook.actionFill else ChatLook.disabledFill, tween(120), label = "Send fill")
-                                val tint by animateColorAsState(if (canSend) ChatLook.actionInk else ChatLook.disabledText, tween(120), label = "Send arrow")
+                                val tint by animateColorAsState(if (canSend) ChatLook.actionInk else ChatLook.sendDisabled, tween(120), label = "Send arrow")
                                 ComposerCircle(ChatSend, "Send chat message",
                                     fill, tint, canSend, onClick = if (readOnly) null else ({ startSend() }))
                             }

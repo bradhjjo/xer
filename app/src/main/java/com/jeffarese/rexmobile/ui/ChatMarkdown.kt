@@ -121,9 +121,11 @@ internal object ChatLook {
     val outside get() = if (defaultDark) Color(0xFF0A0A0A) else lerp(Rex.bg, Color.Black, if (Rex.palette.dark) 0.15f else 0.06f)
     val panel get() = if (defaultDark) Color(0xFF181818) else Rex.bg
     val panelEdge get() = if (defaultDark) Color(0xFF2C2C2C) else Rex.divider
-    val text get() = if (defaultDark) Color(0xFFFBFBFB) else Rex.text
-    val muted get() = if (defaultDark) Color(0xFFA6A6A6) else Rex.textDim
-    val icon get() = if (defaultDark) Color(0xFF9F9F9F) else muted
+    val text get() = if (defaultDark) Color(0xFFEFEFEF) else Rex.text
+    val muted get() = if (defaultDark) Color(0xFF9D9D9D) else Rex.textDim
+    val icon get() = muted
+    /** Copy and play under an answer. */
+    val turnAction get() = if (defaultDark) Color(0xFF888888) else icon
     val bubble get() = if (defaultDark) Color(0xFF1C2C44) else lerp(Rex.surfaceHigh, Rex.accent, 0.13f)
     val headerCell get() = if (defaultDark) Color(0xFF2E2E2E) else Rex.surfaceHigh
     val chip get() = if (defaultDark) Color(0xFF2B2B2B) else Rex.surfaceHigh
@@ -143,14 +145,14 @@ internal object ChatLook {
     val menu get() = if (defaultDark) Color(0xFF2F2F2F) else Rex.surfaceHigh
     val sheet get() = panel
     val sheetCard get() = composer
-    val actionFill get() = if (Rex.palette.dark) text else Color(0xFF242424)
+    val actionFill get() = if (defaultDark) Color(0xFFFBFBFB) else if (Rex.palette.dark) text else Color(0xFF242424)
     val actionInk get() = if (Rex.palette.dark) Color(0xFF242424) else Color.White
     val warning get() = when {
         defaultDark -> Color(0xFFD39F4C)
         Rex.palette.dark -> Rex.blocked
         else -> Color(0xFF805000)
     }
-    val bypassGlyph get() = if (defaultDark) Color(0xFFDE9C12) else warning
+    val bypassGlyph get() = if (defaultDark) Color(0xFFE3990B) else warning
     val success get() = Rex.done
     val commentColor get() = if (defaultDark) Color(0xFF9399A4) else muted
     val typeColor get() = if (defaultDark) Color(0xFFEEAD6C) else warning
@@ -160,7 +162,10 @@ internal object ChatLook {
     val stringColor get() = if (defaultDark) Color(0xFF9FE070) else Rex.done
     val keywordColor get() = if (defaultDark) Color(0xFFC482E4) else Rex.accent
     val pillModel get() = if (defaultDark) Color(0xFFF8F7FA) else text
-    val pillEffort get() = if (defaultDark) Color(0xFFC9C8CB) else muted
+    val pillEffort get() = if (defaultDark) Color(0xFFC0C0C0) else muted
+    val mic get() = if (defaultDark) Color(0xFFC3C3C3) else text
+    val sendDisabled get() = if (defaultDark) Color(0xFF838383) else disabledText
+    val usageRing get() = if (defaultDark) Color(0xFF247CDF) else activityLink
     val disabledFill get() = if (Rex.palette.dark) Color(0xFF363636) else Color(0xFFDDDDDD)
     val disabledText get() = if (Rex.palette.dark) Color(0xFFACACAC) else Color(0xFF626262)
     val error get() = Rex.error
@@ -196,7 +201,7 @@ internal object ChatLook {
     val toolLine get() = TextStyle(fontFamily = font, fontSize = 13.2.sp, lineHeight = 19.4.sp, color = muted)
     val turnDoneLine get() = TextStyle(fontFamily = font, fontSize = 15.6.sp, lineHeight = 23.2.sp, color = turnDone)
     val code get() = TextStyle(fontFamily = RexFonts.monoFamily(), fontSize = 11.5.sp, lineHeight = 15.8.sp, color = codeText, fontFeatureSettings = NO_LIGATURES)
-    val inlineCode get() = SpanStyle(fontFamily = RexFonts.monoFamily(), fontSize = 13.sp, color = if (defaultDark) Color(0xFF80A6D4) else activityLink, fontFeatureSettings = NO_LIGATURES)
+    val inlineCode get() = SpanStyle(fontFamily = RexFonts.monoFamily(), fontSize = 13.sp, color = if (defaultDark) Color(0xFF67ABF2) else activityLink, fontFeatureSettings = NO_LIGATURES)
     /** JetBrains Mono joins => into one arrow; the Claude app shows the characters. */
     const val NO_LIGATURES = "liga 0, calt 0"
 }

@@ -831,13 +831,13 @@ class ChatViewTest {
             assertTrue(arrow.toArgb() in pixels)
         }
         send.assertIsNotEnabled()
-        verifyColors(ChatLook.disabledFill, ChatLook.disabledText)
+        verifyColors(ChatLook.disabledFill, ChatLook.sendDisabled)
         rule.runOnIdle { pane.draft = "Hello" }
         send.assertIsEnabled()
         verifyColors(ChatLook.actionFill, ChatLook.actionInk)
         rule.runOnIdle { pane.draft = "" }
         send.assertIsNotEnabled()
-        verifyColors(ChatLook.disabledFill, ChatLook.disabledText)
+        verifyColors(ChatLook.disabledFill, ChatLook.sendDisabled)
     }
 
     @Test

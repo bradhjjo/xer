@@ -169,7 +169,7 @@ private fun HeaderGaugeRing(gauge: AgentGauge, modifier: Modifier) {
     val color = when {
         used >= USAGE_RED_PERCENT -> ChatLook.error
         used >= 75 -> ChatLook.warning
-        else -> ChatLook.activityLink
+        else -> ChatLook.usageRing
     }
     Canvas(modifier) {
         val width = 2.4.dp.toPx()
