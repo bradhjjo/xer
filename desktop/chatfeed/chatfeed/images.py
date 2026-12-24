@@ -187,7 +187,7 @@ def open_log(path):
     return open(path, "rb", opener=lambda name, flags: os.open(name, flags | os.O_NONBLOCK))
 
 
-def read_image(path, identity, agent, ref, original):
+def read_image(path, identity, agent, ref, original, square=False):
     """Return (content type, bytes) if the referenced entry still supplies a valid image."""
     try:
         with open_log(path) as source:
@@ -228,7 +228,11 @@ def read_image(path, identity, agent, ref, original):
             ImageOps.exif_transpose(image, in_place=True)
             if image.mode != mode:
                 image = image.convert(mode)
-            image.thumbnail((THUMB_EDGE, THUMB_EDGE), Image.Resampling.LANCZOS)
+            if square:
+                edge = min(*image.size, THUMB_EDGE)
+                image = ImageOps.fit(image, (edge, edge), Image.Resampling.LANCZOS)
+            else:
+                image.thumbnail((THUMB_EDGE, THUMB_EDGE), Image.Resampling.LANCZOS)
             image.info.clear()
             output = BytesIO()
             image.save(output, "PNG")

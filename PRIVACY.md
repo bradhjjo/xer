@@ -17,6 +17,11 @@ ads or crash reporting of its own. Its developer receives nothing from the app.
   logs. It does not accept new messages or uploads. In the documented setup, Tailscale Serve
   supplies the caller's login to the loopback service; an allowed login can read chats from any
   pane the feed can resolve and can query the host's usage.
+- **Google's site icons for chat search sources.** When chat shows web search sources, xer
+  requests their public host names from Google's favicon service. The request includes the
+  host name and icon size. It carries no source path, source query, cookies or chat feed credentials.
+  IP addresses, localhost, single-label names, and private suffixes such as `.local`,
+  `.internal` and `.ts.net` are excluded. Icons are cached in memory.
 - **Google's code scanner, if you scan a pairing code.** The scanner is part of Google Play services.
   It reads the code on the phone, and Google keeps neither the image nor what it read. Like every ML
   Kit feature, it sends Google diagnostics: the phone's model and Android version, the app's name and

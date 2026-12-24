@@ -71,11 +71,13 @@ data class ChatTool(
     val questions: List<ChatQuestion> = emptyList(),
     /** "running" while a shell this call detached is alive, then "ended". Null for other calls and older feeds. */
     val background: String? = null,
+    val sources: List<ChatSource> = emptyList(),
 ) {
-    internal val hasDetail get() = inputDetail != null || outputDetail != null || questions.isNotEmpty()
+    internal val hasDetail get() = inputDetail != null || outputDetail != null || questions.isNotEmpty() || sources.isNotEmpty()
 
     internal fun withoutDetail() = copy(
         inputDetail = null, outputDetail = null, inputTruncated = false, outputTruncated = false, questions = emptyList(),
+        sources = emptyList(),
     )
 }
 

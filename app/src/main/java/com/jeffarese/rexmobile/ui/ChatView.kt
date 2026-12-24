@@ -131,6 +131,7 @@ import com.jeffarese.rexmobile.chat.ChatFeedStatus
 import com.jeffarese.rexmobile.chat.ChatImage
 import com.jeffarese.rexmobile.chat.ChatImageSource
 import com.jeffarese.rexmobile.chat.ChatItem
+import com.jeffarese.rexmobile.chat.ChatSource
 import com.jeffarese.rexmobile.chat.answeredQuestions
 import com.jeffarese.rexmobile.chat.latestTurnDone
 import com.jeffarese.rexmobile.model.agentProgramOf
@@ -711,6 +712,8 @@ private fun ChatTranscript(
         if (openingElapsed == null) emptyMap() else rows.asReversed().mapIndexed { index, row -> row.first().id to index }.toMap()
     }
     val turnEnds = remember(items, working) { chatTurnEnds(items, working) }
+    val sources = remember(items, working) { chatTurnSources(items, working) }
+    var openSources by remember(state.generation) { mutableStateOf<String?>(null) }
     val timeDividers = remember(items) { chatTimeDividers(items) }
     var laidOut by remember { mutableStateOf(false) }
     Box(modifier) {
@@ -775,8 +778,9 @@ private fun ChatTranscript(
                     ) { openImage = it }
                     else -> Column(modifier) {
                         timeDividers[first.id]?.let { ChatTimeDivider(it) }
-                        ChatEntry(first, !cramped && first.id in turnEnds, Modifier, images,
-                            speech?.takeIf { it.answer.id == first.id }, speak, readOnly, showReadAloud, glass, mounted) { openImage = it }
+                        ChatEntry(first, !cramped && (first.id in turnEnds || first.id in sources), Modifier, images,
+                            speech?.takeIf { it.answer.id == first.id }, speak, readOnly, showReadAloud, glass, mounted,
+                            sources[first.id].orEmpty(), { openSources = first.id }) { openImage = it }
                     }
                 }
             }
@@ -790,6 +794,7 @@ private fun ChatTranscript(
             contentAlignment = Alignment.Center,
         ) { Icon(Icons.Outlined.ArrowDownward, "Jump to latest", tint = ChatLook.text, modifier = Modifier.size(20.dp)) }
         openImage?.let { image -> ChatImageViewer(images, image) { openImage = null } }
+        sources[openSources]?.let { ChatSourcesSheet(it) { openSources = null } }
     }
 }
 
@@ -819,31 +824,33 @@ private val TURN_ROLES = setOf("user", "assistant", "tool")
 
 /** Gaps between entries measured from the Claude app: about 16dp, a little less after a bubble's answer. */
 private fun entryGap(previous: ChatItem, item: ChatItem) = when {
-    previous.role == "user" && item.role == "assistant" -> 11.dp
+    previous.role == "user" && item.role == "assistant" ->
+        if (previous.images.isNotEmpty() && userText(previous).isBlank()) 18.dp else 11.dp
     item.role == "tool" -> 21.5.dp
     previous.role == "tool" -> 21.dp
-    previous.role == "assistant" && item.role == "user" -> 11.5.dp
+    previous.role == "assistant" && item.role == "user" -> if (item.images.isEmpty()) 11.5.dp else 7.5.dp
     else -> 16.dp
 }
 
 @Composable
 private fun ChatEntry(
     item: ChatItem, turnEnd: Boolean, modifier: Modifier, images: ChatImageSource?,
-    speech: SpeechState?, speak: ((ChatItem) -> Unit)?, readOnly: Boolean, showReadAloud: Boolean, glass: Boolean, mounted: Long, onImage: (ChatImage) -> Unit,
+    speech: SpeechState?, speak: ((ChatItem) -> Unit)?, readOnly: Boolean, showReadAloud: Boolean, glass: Boolean, mounted: Long,
+    sources: List<ChatSource>, onSources: () -> Unit, onImage: (ChatImage) -> Unit,
 ) {
     when (item.role) {
         "user" -> Column(
-            modifier.fillMaxWidth().layout { measurable, constraints ->
-                val width = constraints.maxWidth
-                val content = measurable.measure(constraints.copy(minWidth = 0, maxWidth = (width * 0.75f).roundToInt()))
-                layout(width, content.height) { content.placeRelative(width - content.width, 0) }
-            },
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.End,
         ) {
             if (item.images.isNotEmpty()) ChatImageAttachments(item.images, images, if (readOnly) null else onImage)
             val text = userText(item)
-            if (text.isNotBlank() || item.images.isEmpty()) {
+            if (text.isNotBlank() || item.images.isEmpty()) Box(Modifier.fillMaxWidth().layout { measurable, constraints ->
+                val width = constraints.maxWidth
+                val content = measurable.measure(constraints.copy(minWidth = 0, maxWidth = (width * 0.75f).roundToInt()))
+                layout(width, content.height) { content.placeRelative(width - content.width, 0) }
+            }) {
                 val bubble = Modifier.testTag("chat-user-bubble").clip(RoundedCornerShape(18.dp))
                     .background(if (glass) ChatLook.bubble.copy(alpha = ChatLook.glassBubbleAlpha) else ChatLook.bubble)
                     .padding(horizontal = 14.dp, vertical = 10.dp)
@@ -856,7 +863,7 @@ private fun ChatEntry(
             ChatMarkdown(item.text, Modifier.fillMaxWidth().padding(horizontal = 4.dp)
                 .chatAnswerReveal(item.liveArrivalNanos, mounted, readOnly),
                 readOnly = readOnly, glass = glass)
-            if (turnEnd) ChatActions(item.text, speech, speak?.let { { it(item) } }, readOnly, showReadAloud)
+            if (turnEnd) ChatActions(item.text, speech, speak?.let { { it(item) } }, readOnly, showReadAloud, sources, onSources)
         }
         "notice" -> ChatNotice(item, modifier)
         else -> Text(item.text, modifier, style = ChatLook.body.copy(color = ChatLook.muted))
@@ -870,7 +877,10 @@ internal fun userText(item: ChatItem): String =
     if (item.images.isEmpty()) item.text else item.text.replace(IMAGE_PLACEHOLDER, "").trim()
 
 @Composable
-private fun ChatActions(text: String, speech: SpeechState?, speak: (() -> Unit)?, readOnly: Boolean, showReadAloud: Boolean) {
+private fun ChatActions(
+    text: String, speech: SpeechState?, speak: (() -> Unit)?, readOnly: Boolean, showReadAloud: Boolean,
+    sources: List<ChatSource>, onSources: () -> Unit,
+) {
     val context = LocalContext.current
     Row(Modifier.padding(top = 2.6.dp).testTag("chat-turn-actions"),
         verticalAlignment = Alignment.CenterVertically) {
@@ -879,6 +889,7 @@ private fun ChatActions(text: String, speech: SpeechState?, speak: (() -> Unit)?
             if (speech?.active == true) ChatAction(Icons.Outlined.Stop, "Stop read aloud", speak)
             else ChatAction(OutlinedPlay, "Read aloud", speak)
         }
+        if (sources.isNotEmpty()) ChatSourcesButton(sources, onSources)
         if (speech?.active == false) Text(speech.label, color = ChatLook.error, fontSize = 12.sp)
     }
 }

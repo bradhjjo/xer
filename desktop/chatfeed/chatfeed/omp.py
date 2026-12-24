@@ -5,6 +5,7 @@ import re
 from .detail import display_text
 from .metadata import fields, line_counts, one_line, settings, tool_metadata
 from .pi import Conversation, Session, blocks
+from .sources import omp_sources
 
 
 _DIFF_LINE = re.compile(r'^([ +\-])\d+\|')
@@ -68,6 +69,8 @@ class OmpConversation(Conversation):
             return edit_counts(details)
         if tool['kind'] == 'question':
             return ask_answers(details)
+        if tool['kind'] == 'web_search' and msg.get('sources'):
+            return {'sources': msg['sources']}
         return {}
 
     def ingest(self, entry, images):
@@ -123,5 +126,7 @@ class OmpSession(Session):
             details = fields(msg.get('details'))
             out['details'] = {key: details[key] for key in ('diff', 'diffs', 'diffOmitted', 'answers', 'timedOut')
                               if key in details}
+            if msg.get('toolName') == 'web_search' and not msg.get('isError') and (sources := omp_sources(details)):
+                out['sources'] = sources
         clean['message'] = out
         return clean

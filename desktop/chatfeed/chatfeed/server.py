@@ -267,13 +267,13 @@ class Pane:
                     self.limited = self.session, identity
                     raise
 
-    def image(self, ident, original):
+    def image(self, ident, original, square=False):
         with self.lock:
             self.refresh(time.monotonic())
             ref, session, identity = self.images.get(ident), self.session, self.identity
             if ref is None or session is None:
                 return None
-        return read_image(session.path, identity, session.agent, ref, original)
+        return read_image(session.path, identity, session.agent, ref, original, square)
 
     def events(self, cursor, *, announced, previous_reason):
         """Return a consistent set of events and the next streaming cursor."""
@@ -363,7 +363,7 @@ class Handler(BaseHTTPRequestHandler):
         query = parse_qs(url.query)
         if match[2]:
             try:
-                self.image(pane, match[2], query.get("original") == ["1"])
+                self.image(pane, match[2], query.get("original") == ["1"], query.get("square") == ["1"])
             except (ConnectionError, TimeoutError):
                 pass
             return
@@ -374,7 +374,7 @@ class Handler(BaseHTTPRequestHandler):
         except (ConnectionError, TimeoutError):
             pass
 
-    def image(self, pane, ident, original):
+    def image(self, pane, ident, original, square=False):
         # Image IDs can only have been issued by an existing chat stream in this pane.
         with self.server.lock:
             target = self.server.panes.get(pane)
@@ -385,7 +385,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(503)
             return
         try:
-            image = target.image(ident, original)
+            image = target.image(ident, original, square)
             if image is None:
                 self.send_error(404)
                 return

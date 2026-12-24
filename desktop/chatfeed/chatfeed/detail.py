@@ -4,7 +4,7 @@ import json
 import re
 
 LIMIT = 16 * 1024
-DETAIL_KEYS = ("inputDetail", "inputTruncated", "outputDetail", "outputTruncated")
+DETAIL_KEYS = ("inputDetail", "inputTruncated", "outputDetail", "outputTruncated", "sources")
 
 _DATA_URI = re.compile(
     r"(?<![\w.+-])data:(?:[\w.+-]+/[\w.+-]+)?(?:;[^;,\s\"']+)*;base64,[A-Za-z0-9+/_-]+=*", re.IGNORECASE

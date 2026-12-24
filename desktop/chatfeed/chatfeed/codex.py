@@ -4,6 +4,7 @@ import re
 
 from .detail import detail, display_text
 from .images import image_refs
+from .sources import codex_sources
 from .metadata import (RecentRows, answered_questions, fields, millis, notice_text, patch_counts,
                        questions_for_join, settings, tool_metadata)
 
@@ -201,6 +202,8 @@ class Rollout:
         elif kind == 'WebSearch':
             name = delegate = 'web_search'
             args, result = item.get('query'), item.get('action')
+            if sources := codex_sources(item):
+                extra['sources'] = sources
         elif kind == 'RequestUserInput':
             name = delegate = 'request_user_input'
             args, result = {'questions': item.get('questions')}, {'answers': item.get('answers')}

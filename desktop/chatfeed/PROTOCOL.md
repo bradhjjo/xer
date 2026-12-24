@@ -88,6 +88,8 @@ Uses the same authorization and URL-encoded Rex block id as the stream. `{imageI
 opaque identifier from that pane's item frames, not a file path. With Pillow, the default
 response is a PNG thumbnail (at most **512 × 512** pixels and **2 MiB**). Without Pillow, or
 when `original=1`, the response is the unmodified image, limited to **8 MiB** and **16 Mi pixels**.
+With Pillow, `square=1` requests a center-cropped square thumbnail for user-message images,
+with the same limits. `original=1` takes precedence.
 Its `Content-Type` is checked against the image signature, not just the log's MIME type.
 The thumbnail and viewer show the first frame of animated images. Responses are private and
 not cacheable by HTTP caches. `404` means the image is invalid, unavailable or out of scope;
@@ -139,7 +141,11 @@ describe the command itself. Finished edits may carry integer `addedLines` and `
 when the log establishes both counts. Answered question tools may carry
 `questions: [{"question":"…","answers":["…"]}]`; at most eight questions and eight answers per
 question, with question text limited to 256 characters and each answer to 160. Unanswered or
-unparseable answers are omitted. All these fields are optional in protocol 1.
+unparseable answers are omitted. Claude Code, Codex and oh-my-pi web searches can carry an ordered
+`sources: [{"title":"…","url":"…"}]` array from structured tool results. The feed skips
+invalid entries and keeps up to 24 sources per search, with titles up to 320 characters,
+HTTP(S) URLs up to 2,048 UTF-8 bytes, and a 16 KiB source budget per tool. Sources share the
+existing tool detail retention limits. All these fields are optional in protocol 1.
 
 A Claude Code shell that runs in the background carries `background`: `running` from the result
 that detached it, then `ended` when Claude logs that the task finished, failed or was stopped. Its

@@ -19,12 +19,13 @@ private val mimeTypes = setOf("image/png", "image/jpeg", "image/webp", "image/gi
 private val imageId = Regex("[a-f0-9]{32}")
 
 internal data class ChatImageSource(val pane: HttpUrl, private val loader: ChatImages) {
-    suspend fun load(image: ChatImage, original: Boolean): Bitmap? {
+    suspend fun load(image: ChatImage, original: Boolean, square: Boolean = false): Bitmap? {
         if (!imageId.matches(image.id) || image.mediaType !in mimeTypes) return null
         val url = pane.newBuilder().addPathSegments("chat/images").addPathSegment(image.id).apply {
             if (original) addQueryParameter("original", "1")
+            else if (square) addQueryParameter("square", "1")
         }.build()
-        return loader.load(url, image.mediaType, original)
+        return loader.load(url, image.mediaType, original, square)
     }
 }
 
@@ -35,12 +36,12 @@ internal class ChatImages(http: OkHttpClient) {
         override fun sizeOf(key: HttpUrl, value: Bitmap) = value.allocationByteCount
     }
 
-    suspend fun load(url: HttpUrl, mimeType: String, original: Boolean): Bitmap? = coroutineScope {
+    suspend fun load(url: HttpUrl, mimeType: String, original: Boolean, square: Boolean = false): Bitmap? = coroutineScope {
         if (!original) thumbnails.get(url)?.let { return@coroutineScope it }
         // A feed without Pillow returns the original even for a thumbnail request.
         val acceptedTypes = if (original || mimeType == "image/png") mimeType else "image/png, $mimeType"
         val cap = 8L * 1024 * 1024
-        val edge = if (original) 2048 else 512
+        val edge = if (original || square) 2048 else 512
         val call = http.newCall(Request.Builder().url(url).header("Accept", acceptedTypes).build())
         val read = async(io) {
             try {
@@ -55,7 +56,10 @@ internal class ChatImages(http: OkHttpClient) {
                     }
                     val source = body.source()
                     if (source.request(cap + 1)) return@use null
-                    decode(source.readByteArray(), edge)?.also { if (!original) thumbnails.put(url, it) }
+                    val decoded = decode(source.readByteArray(), edge) ?: return@use null
+                    val thumbnail = if (square) squareThumbnail(decoded) else decoded
+                    if (!original) thumbnails.put(url, thumbnail)
+                    thumbnail
                 }
             } catch (_: IOException) {
                 null
@@ -91,6 +95,12 @@ internal class ChatImages(http: OkHttpClient) {
         options.inSampleSize = 1
         while (maxOf(options.outWidth, options.outHeight) > edge * options.inSampleSize) options.inSampleSize *= 2
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    }
+
+    private fun squareThumbnail(bitmap: Bitmap): Bitmap {
+        val edge = minOf(bitmap.width, bitmap.height)
+        val crop = Bitmap.createBitmap(bitmap, (bitmap.width - edge) / 2, (bitmap.height - edge) / 2, edge, edge)
+        return if (edge <= 512) crop else Bitmap.createScaledBitmap(crop, 512, 512, true)
     }
 
     private fun safeDimensions(width: Int, height: Int) =
