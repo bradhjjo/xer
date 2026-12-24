@@ -267,11 +267,12 @@ class HomeScreenTest {
 
             rule.mainClock.autoAdvance = false
             heldSessions.complete(buildJsonObject { putJsonArray("sessions") {} })
+            // Wait for the screen, not the connection: the state reaches Home through hostStates, on other threads.
             rule.waitUntil(5_000) {
                 shadowOf(Looper.getMainLooper()).idle()
-                testModel.connections.value.single().state.value.status == ConnStatus.ONLINE
+                rule.mainClock.advanceTimeByFrame()
+                rule.onAllNodesWithText("No sessions yet. Start one from the ⋯ menu.").fetchSemanticsNodes().isNotEmpty()
             }
-            rule.mainClock.advanceTimeByFrame()
             rule.mainClock.advanceTimeBy(Motion.FADE_MS / 2L)
             rule.onNodeWithText("Connecting…").assertExists()
             rule.onNodeWithText("No sessions yet. Start one from the ⋯ menu.").assertExists()
