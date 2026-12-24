@@ -177,6 +177,15 @@ class PaneTest(unittest.TestCase):
         self.assertEqual(updated["durationMs"], 100)
         self.assertEqual(self.pane.image(item["images"][0]["id"], True), ("image/png", data))
 
+    @unittest.skipUnless(find_spec("PIL"), "Pillow is optional for thumbnails")
+    def test_user_square_thumbnail_keeps_the_short_edge_sharp(self):
+        original = png_data(700, 1200)
+        self.path.write_text(line("u", [claude_image(original)]))
+        ident = self.read()[0][2][1]["images"][0]["id"]
+        self.assertEqual(unpack_from(">II", self.pane.image(ident, False)[1], 16), (299, 512))
+        self.assertEqual(unpack_from(">II", self.pane.image(ident, False, square=True)[1], 16), (512, 512))
+        self.assertEqual(self.pane.image(ident, True, square=True), ("image/png", original))
+
     def test_codex_only_reads_logged_inline_user_images(self):
         png = png_data(9, 8)
         uri = "data:image/png;base64," + b64encode(png).decode()

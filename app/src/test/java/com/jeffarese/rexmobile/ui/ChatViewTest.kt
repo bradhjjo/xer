@@ -523,7 +523,7 @@ class ChatViewTest {
         // 7234f17: the list fills the entire panel and starts with 20 dp of top padding.
         assertEquals(panel, transcript.getUnclippedBoundsInRoot())
         assertEquals(panel.top + 20.dp, before.top)
-        assertEquals(panel.right - 16.dp, before.right)
+        assertEquals(panel.right - 20.dp, before.right)
         banner.assertDoesNotExist()
         rule.runOnIdle { state = state.copy(status = ChatFeedStatus.Offline(reason)) }
         val bannerBottom = banner.assertIsDisplayed().getUnclippedBoundsInRoot().bottom
@@ -616,8 +616,8 @@ class ChatViewTest {
         for ((prompt, lineCount) in prompts) {
             rule.runOnIdle { updatePrompt(prompt) }
             val bounds = bubble.getUnclippedBoundsInRoot()
-            assertEquals(prompt, transcript.right - 16.dp, bounds.right)
-            val maxWidthStart = transcript.left + 16.dp + (transcript.right - transcript.left - 32.dp) * 0.25f
+            assertEquals(prompt, transcript.right - 20.dp, bounds.right)
+            val maxWidthStart = transcript.left + 20.dp + (transcript.right - transcript.left - 40.dp) * 0.25f
             if (lineCount == null) {
                 assertEquals(prompt, maxWidthStart.value, bounds.left.value, 0.5f)
             } else {
@@ -656,7 +656,7 @@ class ChatViewTest {
                 modifier = Modifier.fillMaxSize())
         } }
         val transcript = rule.onNodeWithTag("chat-transcript").getUnclippedBoundsInRoot()
-        val contentEnd = transcript.right - 16.dp
+        val contentEnd = transcript.right - 20.dp
         fun bubble(text: String) = rule.onNode(hasTestTag("chat-user-bubble") and hasAnyDescendant(hasText(text)),
             useUnmergedTree = true).getUnclippedBoundsInRoot()
         val short = bubble(shortPrompt)
@@ -664,7 +664,7 @@ class ChatViewTest {
         assertTrue(short.right - short.left < long.right - long.left)
         assertEquals(contentEnd, short.right)
         assertEquals(contentEnd, long.right)
-        assertEquals((transcript.left + 16.dp + (transcript.right - transcript.left - 32.dp) * 0.25f).value, long.left.value, 0.5f)
+        assertEquals((transcript.left + 20.dp + (transcript.right - transcript.left - 40.dp) * 0.25f).value, long.left.value, 0.5f)
 
         val layouts = mutableListOf<TextLayoutResult>()
         rule.onNodeWithText(longPrompt).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }

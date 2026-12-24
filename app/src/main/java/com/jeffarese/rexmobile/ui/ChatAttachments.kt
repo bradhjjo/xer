@@ -5,17 +5,14 @@ import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.HorizontalDivider
 import android.content.ContentResolver
 import android.net.Uri
-import android.os.Build
 import android.provider.OpenableColumns
 import android.text.format.Formatter
-import android.util.Size
 import android.view.View
 import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -57,7 +54,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -65,9 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -606,20 +600,22 @@ internal fun AttachmentChips(
         userScrollEnabled = !readOnly) {
         items(draft.files, key = ChatAttachment::chipKey) { attachment ->
             val context = LocalContext.current
-            val thumbnail by produceState<ImageBitmap?>(null, attachment) {
-                value = if (attachment.image) loadThumbnail(context.contentResolver, attachment.uri) else null
+            val onRemove = if (readOnly) null else { { draft.remove(attachment) } }
+            val canRemove = enabled && !draft.uploading && !draft.picking
+            if (attachment.image) {
+                ComposerImageAttachment(attachment, canRemove, onRemove, loadThumbnail)
+                return@items
             }
             val shape = RoundedCornerShape(12.dp)
             Row(Modifier.clip(shape).background(ChatLook.composer).border(1.dp, ChatLook.composerEdge, shape)
                 .padding(start = 8.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                thumbnail?.let { Image(it, null, Modifier.size(30.dp).clip(RoundedCornerShape(5.dp)), contentScale = ContentScale.Crop) }
                 Column(Modifier.widthIn(max = 135.dp)) {
                     Text(attachment.name, color = ChatLook.text, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(Formatter.formatFileSize(context, attachment.size), color = ChatLook.composerHint, fontSize = 11.sp)
                 }
-                Box(Modifier.size(48.dp).then(if (readOnly) Modifier else Modifier.clickable(enabled = enabled && !draft.uploading && !draft.picking,
-                    onClickLabel = "Remove ${attachment.name}") { draft.remove(attachment) }), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(48.dp).then(if (onRemove == null) Modifier else Modifier.clickable(enabled = canRemove,
+                    onClickLabel = "Remove ${attachment.name}", onClick = onRemove)), contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.Close, if (readOnly) null else "Remove ${attachment.name}", Modifier.size(16.dp), tint = ChatLook.text)
                 }
             }
@@ -627,8 +623,3 @@ internal fun AttachmentChips(
     }
     if (draft.uploading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 5.dp), color = ChatLook.text)
 }
-
-private suspend fun attachmentThumbnail(resolver: ContentResolver, uri: Uri): ImageBitmap? =
-    if (Build.VERSION.SDK_INT >= 29) runInterruptible(Dispatchers.IO) {
-        runCatching { resolver.loadThumbnail(uri, Size(96, 96), null).asImageBitmap() }.getOrNull()
-    } else null

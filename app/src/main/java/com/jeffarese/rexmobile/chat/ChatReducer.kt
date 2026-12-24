@@ -114,7 +114,7 @@ internal class ChatTimeline private constructor(
                     val recent = editedDetails ?: details.toMutableSet().also { editedDetails = it }
                     recent.remove(position)
                     if (item.tool?.hasDetail == true) recent.add(position)
-                    // Keep older items, but only the most recent 2 MiB of optional tool detail and structured answers
+                    // Keep older items, but only the most recent 2 MiB of optional tool detail and structured results
                     // (64 tools, each with up to 32 KiB of detail).
                     if (recent.size > 64) {
                         val oldest = recent.first()
@@ -172,7 +172,7 @@ internal class ChatTimeline private constructor(
 
 private const val TOOL_DETAIL_BYTES = 16 * 1024
 
-/** The two detail slots share their budget with structured answers. */
+/** The two detail slots share their budget with structured results. */
 private fun ChatItem.withBoundedToolDetails(): ChatItem {
     val tool = tool ?: return this
     val inputBytes = tool.inputDetail?.toByteArray()?.size ?: 0
@@ -180,6 +180,8 @@ private fun ChatItem.withBoundedToolDetails(): ChatItem {
     val inputFits = inputBytes <= TOOL_DETAIL_BYTES
     val outputFits = outputBytes <= TOOL_DETAIL_BYTES
     var remaining = TOOL_DETAIL_BYTES * 2 - (if (inputFits) inputBytes else 0) - (if (outputFits) outputBytes else 0)
+    val sources = boundedChatSources(tool.sources, remaining)
+    remaining -= sources.sumOf(ChatSource::retainedBytes)
     val questionsFit = tool.questions.all { question ->
         remaining -= 32 + question.question.toByteArray().size
         remaining >= 0 && question.answers.all { answer ->
@@ -187,11 +189,12 @@ private fun ChatItem.withBoundedToolDetails(): ChatItem {
             remaining >= 0
         }
     }
-    return if (inputFits && outputFits && questionsFit) this else copy(tool = tool.copy(
+    return if (inputFits && outputFits && questionsFit && sources == tool.sources) this else copy(tool = tool.copy(
         inputDetail = tool.inputDetail.takeIf { inputFits },
         outputDetail = tool.outputDetail.takeIf { outputFits },
         inputTruncated = tool.inputTruncated || !inputFits,
         outputTruncated = tool.outputTruncated || !outputFits,
         questions = tool.questions.takeIf { questionsFit }.orEmpty(),
+        sources = sources,
     ))
 }

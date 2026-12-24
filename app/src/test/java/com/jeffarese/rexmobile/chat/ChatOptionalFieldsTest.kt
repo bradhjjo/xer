@@ -13,11 +13,14 @@ class ChatOptionalFieldsTest {
         val new = decode("""
             {"id":"new","role":"tool","model":"demo","effort":"high","images":[{"id":"demo","mediaType":"image/png"}],
             "tool":{"name":"custom","status":"completed","kind":"question","addedLines":2,"removedLines":3,
-            "questions":[{"question":"Pick two","answers":["One","Two"]}]}}
+            "questions":[{"question":"Pick two","answers":["One","Two"]}],
+            "sources":[{"title":"Guide","url":"https://example.org/guide"}]}}
         """.trimIndent())
         assertNull(old.tool!!.kind)
         assertTrue(old.tool.questions.isEmpty())
-        assertEquals("question", new.tool!!.kind)
+        assertTrue(old.tool.sources.isEmpty())
+        assertEquals(listOf(ChatSource("Guide", "https://example.org/guide")), new.tool!!.sources)
+        assertEquals("question", new.tool.kind)
         assertEquals(2, new.tool.addedLines)
         assertEquals(3, new.tool.removedLines)
         assertEquals(listOf(QA("Pick two", "One, Two")), answeredQuestions(new.tool))

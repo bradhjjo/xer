@@ -4,6 +4,7 @@ from collections import OrderedDict
 import json
 
 from .detail import DETAIL_KEYS
+from .sources import fit_source_details
 from .claude import Transcript
 from .codex import Rollout
 from .pi import Session
@@ -92,6 +93,8 @@ class Parser:
                     row["turn"] = None
                 if self.items.get(row["id"]) != row:
                     ident, tool = row["id"], row["tool"]
+                    if tool and tool.get("sources"):
+                        fit_source_details(tool)
                     self.items[ident] = row
                     self.detailed.pop(ident, None)
                     if self.agent == "claude":

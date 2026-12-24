@@ -6,6 +6,7 @@ import re
 
 from .detail import detail, display_text
 from .images import image_refs
+from .sources import claude_sources
 from .metadata import (NOTICES, RecentRows, answered_questions, fields, millis, notice_text,
                        questions_for_join, settings, structured_counts, tool_metadata)
 
@@ -371,6 +372,8 @@ class Transcript:
                     result["background"] = "running"
                 questions = self.questions.pop(tool_id, None)
                 if result["status"] == "completed":
+                    if tool["name"] == "WebSearch" and (sources := claude_sources(metadata)):
+                        result["sources"] = sources
                     if tool["kind"] == "edit":
                         result.update(structured_counts(metadata.get("structuredPatch")))
                     elif tool["kind"] == "question":

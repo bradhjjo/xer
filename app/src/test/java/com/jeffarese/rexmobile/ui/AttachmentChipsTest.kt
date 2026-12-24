@@ -8,6 +8,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
@@ -46,7 +49,8 @@ class AttachmentChipsTest {
             }
         } }
         assertTrue(shows(Color.Red))
-        rule.onNodeWithContentDescription("Remove first.png").performClick()
+        rule.onNodeWithContentDescription("first.png").assertWidthIsEqualTo(80.dp).assertHeightIsEqualTo(80.dp)
+        rule.onNodeWithContentDescription("Remove first.png").assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp).performClick()
         rule.onNodeWithContentDescription("Remove second.png").assertExists()
         assertFalse(shows(Color.Red))
         rule.runOnIdle { secondReady.complete(Unit) }
