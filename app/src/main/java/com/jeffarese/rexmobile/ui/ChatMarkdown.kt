@@ -199,7 +199,8 @@ internal object ChatLook {
     val workingLine get() = TextStyle(fontFamily = font, fontSize = 15.1.sp, lineHeight = 20.6.sp, color = working)
     /** Tool rows ("Ran 2 commands ›") are set about a tenth smaller than the transcript, as in the Claude app. */
     val toolLine get() = TextStyle(fontFamily = font, fontSize = 13.2.sp, lineHeight = 19.4.sp, color = muted)
-    val turnDoneLine get() = TextStyle(fontFamily = font, fontSize = 15.6.sp, lineHeight = 23.2.sp, color = turnDone)
+    /** "Worked 39s" takes over the spinner's line, so it has the size of the spinner's message. */
+    val turnDoneLine get() = toolLine.copy(color = turnDone)
     val code get() = TextStyle(fontFamily = RexFonts.monoFamily(), fontSize = 11.5.sp, lineHeight = 15.8.sp, color = codeText, fontFeatureSettings = NO_LIGATURES)
     val inlineCode get() = SpanStyle(fontFamily = RexFonts.monoFamily(), fontSize = 13.sp, color = if (defaultDark) Color(0xFF67ABF2) else activityLink, fontFeatureSettings = NO_LIGATURES)
     /** JetBrains Mono joins => into one arrow; the Claude app shows the characters. */

@@ -1,26 +1,34 @@
 package com.jeffarese.rexmobile.ui
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import com.jeffarese.rexmobile.chat.HostUsageAgent
 import com.jeffarese.rexmobile.chat.MergedUsage
 import com.jeffarese.rexmobile.chat.UsageAccount
 import com.jeffarese.rexmobile.chat.UsageAgent
 import com.jeffarese.rexmobile.chat.UsageProvider
+import com.jeffarese.rexmobile.chat.UsageSpend
 import com.jeffarese.rexmobile.chat.UsageWindow
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -28,115 +36,113 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
+private const val MINUTE = 60_000L
+private const val HOUR = 60 * MINUTE
+
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], qualifiers = "w411dp-h914dp-xxhdpi")
+@Config(sdk = [34], qualifiers = "w384dp-h832dp-xxhdpi")
 class UsageScreenTest {
     @get:Rule val rule = createComposeRule()
-
-    private fun showUsage(vararg claudeAccountAgents: String) {
-        val usage = MergedUsage(
-            providers = listOf(
-                UsageProvider("claude", "Claude", accounts = listOf(
-                    UsageAccount("work", "Work account", plan = "Enterprise", windows = listOf(UsageWindow("7d", 30))),
-                )),
-                UsageProvider("codex", "Codex", accounts = listOf(
-                    UsageAccount("personal", "Personal account", plan = "Plus", active = true,
-                        windows = listOf(UsageWindow("5h", 10), UsageWindow("7d", 25))),
-                )),
-                UsageProvider("antigravity", "Antigravity", accounts = listOf(
-                    UsageAccount("agy-main", "Pool account", profile = "main", active = true),
-                )),
-            ),
-            agents = listOf(
-                HostUsageAgent("desk", "Desk", UsageAgent("pi", "Pi", "personal")),
-                HostUsageAgent("laptop", "Laptop", UsageAgent("pi", "Pi", "personal")),
-                HostUsageAgent("desk", "Desk", UsageAgent("omp", "Oh My Pi", "personal")),
-            ) + claudeAccountAgents.map { program ->
-                HostUsageAgent("desk", "Desk", UsageAgent(program, program, "work"))
-            },
-            multiHost = true,
-        )
-        showUsage(usage)
-    }
 
     private fun showUsage(usage: MergedUsage) {
         rule.setContent {
             RexTheme {
-                Column(Modifier.verticalScroll(rememberScrollState())) { HeadroomContent(usage, now = 0L) }
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Column(Modifier.padding(horizontal = 16.dp).testTag("usage")) { HeadroomContent(usage, now = 0L) }
+                }
             }
         }
     }
 
-    @Test fun tilesWithoutAgentsUseTheProviderIcon() {
-        showUsage()
-        assertHeaderIcon("Enterprise", "7d 30%", "claude")
-        assertHeaderIcon("main", "Signed in now", "antigravity")
-        assertEndsAtSummary("7d 30%")
-        assertEndsAtSummary("Signed in now")
+    private fun windows(five: Int, week: Int) =
+        listOf(UsageWindow("5h", five, 205 * MINUTE), UsageWindow("7d", week, 141 * HOUR))
+
+    private fun usage(vararg providers: UsageProvider, agents: List<Pair<String, String>> = emptyList()) = MergedUsage(
+        providers.toList(), agents.map { (program, key) -> HostUsageAgent("desk", "Desk", UsageAgent(program, program, key)) }, multiHost = false)
+
+    /** Nine accounts over three providers, two of them with an error. */
+    private val full = usage(
+        UsageProvider("claude", "Claude Code", updatedAt = 0L, accounts = listOf(
+            UsageAccount("c1", "first@example.com", plan = "Pro", active = true, windows = windows(14, 19)),
+            UsageAccount("c2", "second@example.edu", plan = "Enterprise", status = "error", error = "Sign-in expired. Open Claude Code."))),
+        UsageProvider("codex", "Codex", updatedAt = 0L, accounts = listOf(
+            UsageAccount("x0", "System default", active = true, status = "error", error = "Sign-in expired. Open Codex."),
+            UsageAccount("x1", "third@example.com", plan = "Plus", active = true, windows = windows(16, 38)),
+            UsageAccount("x2", "fourth@example.com", plan = "Plus", active = true, windows = windows(28, 72)))),
+        UsageProvider("antigravity", "Antigravity (agy)", updatedAt = -HOUR, accounts = listOf(
+            UsageAccount("a0", "third@example.com", profile = "main", active = true, outUntil = 3 * HOUR),
+            UsageAccount("a1", "first@example.com", profile = "sub1"),
+            UsageAccount("a2", "fourth@example.com", profile = "sub2"),
+            UsageAccount("a3", "fifth@example.com", profile = "sub3"))),
+        agents = listOf("claude" to "c1", "codex" to "x0", "pi" to "x1", "omp" to "x2", "antigravity" to "a0"),
+    )
+
+    @Test fun everyAccountFitsOnePage() {
+        showUsage(full)
+        // What an 832dp phone leaves under the status bar and the title and over the navigation bar.
+        val height = rule.onNodeWithTag("usage").getUnclippedBoundsInRoot().height
+        assertTrue("$height", height <= 684.dp)
     }
 
-    @Test fun claudeTileShowsOnlyTheClaudeIconEvenWithOtherAgents() {
-        showUsage("pi", "claude-code")
-        val summary = "7d 30%"
-        assertHeaderIcon("Enterprise", summary, "claude")
-        rule.onNode(iconInTile(summary, "pi"), useUnmergedTree = true).assertDoesNotExist()
-        rule.onNode(iconInTile(summary, "claude-code"), useUnmergedTree = true).assertDoesNotExist()
+    @Test fun aRowShowsBothLimitsAndTheirResets() {
+        showUsage(full)
+        for (text in listOf("14%", "19%", "resets 3h 25m", "resets 5d 21h", "Pro")) inRow("14%", hasText(text)).assertIsDisplayed()
+        inRow("Sign-in expired. Open Claude Code.", hasText("Enterprise")).assertIsDisplayed()
+        rule.onAllNodesWithText("Most room").assertCountEquals(0)
     }
 
-    @Test fun codexTileWithAgentsUsesOneIconPerProgramAndNoProviderFallback() {
-        showUsage()
-        val summary = "5h 10% · 7d 25%"
-        assertHeaderIcon("Plus", summary, "pi")
-        assertHeaderIcon("Plus", summary, "omp")
-        rule.onNode(iconInTile(summary, "codex"), useUnmergedTree = true).assertDoesNotExist()
-        assertEndsAtSummary(summary)
+    @Test fun aPassedResetShowsAnEmptyWindow() {
+        showUsage(usage(UsageProvider("claude", "Claude", accounts = listOf(
+            UsageAccount("a", "Work", windows = listOf(UsageWindow("5h", 90, resetsAt = -1L), UsageWindow("7d", 41)))))))
+        inRow("41%", hasText("0%")).assertIsDisplayed()
+        rule.onAllNodesWithText("resets", substring = true).assertCountEquals(0)
     }
 
-    @Test fun usageTileShowsTheFiveHourWindowPercentUsed() {
-        showUsage()
-        val inTile = hasAnyAncestor(tile("5h 10% · 7d 25%"))
-        rule.onNode(hasText("10%") and inTile, useUnmergedTree = true).assertIsDisplayed()
-        rule.onNode(hasText("used") and inTile, useUnmergedTree = true).assertIsDisplayed()
-    }
-
-    @Test fun mostRoomShowsTheLeastUsedActiveAccountsBindingPercent() {
-        showUsage(MergedUsage(
-            providers = listOf(UsageProvider("claude", "Claude", accounts = listOf(
-                UsageAccount("busy", "Busy", active = true,
-                    windows = listOf(UsageWindow("5h", 10), UsageWindow("7d", 84))),
-                UsageAccount("work", "Work", active = true,
-                    windows = listOf(UsageWindow("5h", 44), UsageWindow("7d", 20))),
-                UsageAccount("idle", "Idle", windows = listOf(UsageWindow("7d", 5))),
-            ))),
-            agents = emptyList(),
-            multiHost = false,
+    @Test fun codexRowsShowTheAgentsThatUseThem() {
+        showUsage(usage(
+            UsageProvider("claude", "Claude", accounts = listOf(UsageAccount("c", "Work", windows = windows(1, 2)))),
+            UsageProvider("codex", "Codex", accounts = listOf(UsageAccount("x", "Personal", windows = windows(3, 4)))),
+            agents = listOf("pi" to "x", "pi" to "x", "omp" to "x", "claude" to "c"),
         ))
-        rule.onNodeWithText("Most room").assertIsDisplayed()
-        rule.onNodeWithText("Work · 44% used").assertIsDisplayed()
-    }
-
-    // Identify the card by its summary, since plan and profile names also appear elsewhere.
-    private fun tile(summary: String) = hasClickAction() and hasAnyDescendant(hasText(summary))
-
-    private fun iconInTile(summary: String, program: String) =
-        hasAnyAncestor(tile(summary)) and hasTestTag("usage-tile-icon:$program")
-
-    private fun assertHeaderIcon(title: String, summary: String, program: String) {
         // A single-node assertion also rejects duplicate icons for the same program.
-        val icon = rule.onNode(iconInTile(summary, program), useUnmergedTree = true)
-            .assertIsDisplayed().getUnclippedBoundsInRoot()
-        val text = rule.onNode(hasText(title) and hasAnyAncestor(tile(summary)), useUnmergedTree = true)
-            .getUnclippedBoundsInRoot()
-        val card = rule.onNode(tile(summary), useUnmergedTree = true).getUnclippedBoundsInRoot()
-        assertTrue(icon.right < text.left)
-        assertEquals((icon.top + icon.bottom).value / 2, (text.top + text.bottom).value / 2, 1f)
-        assertEquals(14.dp, icon.top - card.top)
+        inRow("3%", hasTestTag("usage-agent:pi")).assertIsDisplayed()
+        inRow("3%", hasTestTag("usage-agent:omp")).assertIsDisplayed()
+        rule.onNodeWithTag("usage-agent:claude", useUnmergedTree = true).assertDoesNotExist()
     }
 
-    private fun assertEndsAtSummary(summary: String) {
-        val card = rule.onNode(tile(summary), useUnmergedTree = true).getUnclippedBoundsInRoot()
-        val line = rule.onNode(hasText(summary) and hasAnyAncestor(tile(summary)), useUnmergedTree = true)
-            .getUnclippedBoundsInRoot()
-        assertEquals(14.dp, card.bottom - line.bottom)
+    @Test fun theActiveDotShowsOnlyWhereAccountsDiffer() {
+        showUsage(full)
+        inRow("14%", hasContentDescription("Active")).assertIsDisplayed()
+        inRow("16%", hasContentDescription("Active")).assertDoesNotExist()
     }
+
+    @Test fun thePoolShowsWhichProfileIsNextAndWhenOneIsBack() {
+        showUsage(full)
+        inRow("main", hasText("Out · 3h")).assertIsDisplayed()
+        inRow("sub1", hasText("Next")).assertIsDisplayed()
+        inRow("sub2", hasText("OK")).assertIsDisplayed()
+        rule.onAllNodesWithText("Next").assertCountEquals(1)
+    }
+
+    @Test fun onlyOldFiguresShowTheirAge() {
+        showUsage(full)
+        rule.onNodeWithText("Updated 1h ago").assertIsDisplayed()
+        rule.onAllNodesWithText("Updated", substring = true).assertCountEquals(1)
+    }
+
+    @Test fun anAccountWithOnlyCreditsShowsThem() {
+        showUsage(usage(UsageProvider("claude", "Claude", accounts = listOf(
+            UsageAccount("a", "Seat", plan = "Enterprise", spend = UsageSpend(4.0, 16.0, percent = 25))))))
+        inRow("25%", hasText("4 of 16 credits spent")).assertIsDisplayed()
+    }
+
+    @Test fun tappingARowOpensItsDetails() {
+        showUsage(full)
+        rule.onNodeWithText("sub1").performClick()
+        rule.onNodeWithText("Has quota (agy shows no percentage)").assertIsDisplayed()
+    }
+
+    private fun row(text: String) = hasClickAction() and hasAnyDescendant(hasText(text))
+    private fun inRow(text: String, matcher: androidx.compose.ui.test.SemanticsMatcher) =
+        rule.onNode(matcher and hasAnyAncestor(row(text)), useUnmergedTree = true)
 }

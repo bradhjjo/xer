@@ -5,7 +5,6 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -49,11 +49,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,6 +71,8 @@ import kotlinx.coroutines.delay
 private const val MIN = 60_000L
 private const val HOUR = 60 * MIN
 private const val DAY = 24 * HOUR
+/** Younger figures count as current, so their age is left out. */
+private const val STALE = 5 * MIN
 
 internal val UsageAccount.isError get() = status == "error"
 
@@ -128,7 +131,7 @@ internal fun gaugeColor(percent: Int) = when {
     else -> Rex.done
 }
 
-/** Account and agent usage across configured hosts, using the Headroom ring layout. */
+/** Account usage across configured hosts, a row an account, so that all of it fits one page. */
 @Composable
 fun UsagePage(model: AppModel, onBack: () -> Unit) {
     val hosts by model.hostStore.hosts.collectOnMain()
@@ -225,86 +228,30 @@ internal fun HeadroomContent(usage: MergedUsage, now: Long) {
         val hasError = !provider.error.isNullOrBlank()
         if (accounts.isEmpty() && !hasError) return@forEach
 
-        SectionHeader(provider.title, provider.updatedAt?.let { "Updated ${ago(now - it)}" })
+        SectionHeader(provider.id, provider.title,
+            provider.updatedAt?.let { now - it }?.takeIf { it >= STALE }?.let { "Updated ${ago(it)}" })
         provider.error?.takeIf { it.isNotBlank() }?.let { err ->
             Text(
                 err, color = Rex.textDim, fontSize = 13.sp,
                 modifier = Modifier.padding(horizontal = 4.dp),
             )
         }
+        if (accounts.isEmpty()) return@forEach
 
-        val pool = provider.id == "antigravity"
-        if (pool && accounts.isNotEmpty()) {
-            val next = accounts.firstOrNull { !it.out(now) && !it.isError }
-            val text = next?.let { listOfNotNull(it.profile, it.label.ifBlank { null }).joinToString(" · ") } ?: run {
-                val outAccounts = accounts.filter { it.out(now) }
-                val outCount = outAccounts.size
-                val errCount = accounts.count { it.isError }
-                if (outCount == accounts.size) {
-                    val allOut = when (outCount) {
-                        1 -> "One account is out"
-                        4 -> "All four are out"
-                        else -> "All $outCount are out"
-                    }
-                    val earliest = outAccounts.mapNotNull { it.outUntil }.minOrNull()
-                    if (earliest != null) "$allOut · first back in ${formatUntil(earliest - now)}" else allOut
-                } else {
-                    "$outCount out · $errCount need attention"
+        val next = if (provider.id == "antigravity") accounts.firstOrNull { !it.out(now) && !it.isError } else null
+        // The dot tells the account in use from the others, so it says nothing when every account is in use.
+        val markActive = accounts.any { !it.active }
+        UsageCard {
+            accounts.forEachIndexed { i, account ->
+                if (i > 0) HorizontalDivider(color = Rex.divider, thickness = 0.5.dp, modifier = Modifier.padding(horizontal = 14.dp))
+                AccountRow(provider.id, account, usage.agentsOf(account), now, markActive, next = account === next) {
+                    detail = provider.id to account
                 }
-            }
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                    .background((if (next != null) Rex.done else Rex.error).copy(alpha = 0.12f)).padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val label = when {
-                    next != null -> "Next in pool"
-                    accounts.any { it.isError } -> "Pool unavailable"
-                    else -> "Pool empty"
-                }
-                Text(label, color = if (next != null) Rex.done else Rex.error, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.width(10.dp))
-                Text(text, color = Rex.text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            }
-        } else if (!pool) {
-            val activeAccounts = accounts.filter { it.active }
-            val best = activeAccounts.ifEmpty { accounts }
-                .mapNotNull { account -> account.binding(now)?.let { account to shown(it, now) } }
-                .minByOrNull { (_, used) -> used }
-            if (best != null && accounts.size > 1) {
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Rex.done.copy(alpha = 0.12f)).padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(if (activeAccounts.isEmpty()) "Most room (inactive)" else "Most room", color = Rex.done, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        "${best.first.label} · ${best.second}% used", color = Rex.text, fontSize = 13.sp,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-        }
-
-        accounts.chunked(2).forEach { pair ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                pair.forEach { account ->
-                    RingTile(provider.id, account, usage.agentsOf(account), now, Modifier.weight(1f)) {
-                        detail = provider.id to account
-                    }
-                }
-                if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
     }
 
-    if (usage.agents.isNotEmpty()) {
-        SectionHeader("Agents", null)
-        AgentTable(usage, now) { account ->
-            val providerId = usage.providers.firstOrNull { p -> p.accounts.any { it.key == account.key } }?.id ?: "terminal"
-            detail = providerId to account
-        }
-    } else if (usage.providers.all { it.accounts.isEmpty() && it.error.isNullOrBlank() }) {
+    if (usage.providers.all { it.accounts.isEmpty() && it.error.isNullOrBlank() }) {
         Box(Modifier.fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.Center) {
             Text("No usage data yet", color = Rex.textDim, fontSize = 14.sp)
         }
@@ -372,10 +319,12 @@ private fun UsageCard(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun SectionHeader(title: String, detail: String?) {
-    Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 14.dp, bottom = 2.dp), verticalAlignment = Alignment.Bottom) {
-        Text(title, color = Rex.text, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, modifier = Modifier.weight(1f))
-        detail?.let { Text(it, color = Rex.textFaint, fontSize = 13.sp) }
+private fun SectionHeader(providerId: String, title: String, detail: String?) {
+    Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        ProgramIcon(providerId, size = 18.dp)
+        Spacer(Modifier.width(8.dp))
+        Text(title, color = Rex.text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+        detail?.let { Text(it, color = Rex.textFaint, fontSize = 12.sp) }
     }
 }
 
@@ -392,7 +341,7 @@ private fun Bar(percent: Int?, modifier: Modifier = Modifier, height: Int = 8) {
     val fraction by animateFloatAsState((percent ?: 0) / 100f, Motion.size(), label = "Usage bar")
     Box(modifier.height(height.dp).clip(RoundedCornerShape(50)).background(Rex.surfaceHigh)) {
         if (percent != null && percent > 0) {
-            Box(Modifier.fillMaxWidth(fraction.coerceIn(0.02f, 1f)).height(height.dp).clip(RoundedCornerShape(50)).background(gaugeColor(percent)))
+            Box(Modifier.fillMaxWidth(fraction.coerceIn(0.02f, 1f)).height(height.dp).clip(RoundedCornerShape(50)).background(if (percent < 50) ChatLook.usageRing else gaugeColor(percent)))
         }
     }
 }
@@ -457,174 +406,107 @@ private fun AgentChips(agents: List<HostUsageAgent>, multiHost: Boolean) {
     }
 }
 
+/** One account: who it is, then how full its limits are and when they reset. Tapping it opens the details. */
 @Composable
-private fun AgentTable(usage: MergedUsage, now: Long, onAccount: (UsageAccount) -> Unit) {
-    val agentWidth = 114.dp
-    val accountWeight = 1.4f
-    UsageCard {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp)) {
-            Text("Agent", color = Rex.textFaint, fontSize = 12.sp, modifier = Modifier.width(agentWidth))
-            Text("Active account", color = Rex.textFaint, fontSize = 12.sp, modifier = Modifier.weight(accountWeight))
-            Text("Plan", color = Rex.textFaint, fontSize = 12.sp, modifier = Modifier.weight(0.6f), textAlign = TextAlign.End)
-        }
-        usage.agents.forEachIndexed { i, entry ->
-            val account = usage.account(entry.agent.accountKey)
-            if (i > 0) HorizontalDivider(color = Rex.divider, thickness = 0.5.dp, modifier = Modifier.padding(start = 16.dp))
-            Row(
-                Modifier.fillMaxWidth().then(if (account != null) Modifier.clickable { onAccount(account) } else Modifier)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(Modifier.width(agentWidth), verticalAlignment = Alignment.CenterVertically) {
-                    ProgramIcon(entry.agent.program, size = 22.dp)
-                    Spacer(Modifier.width(8.dp))
-                    Column {
-                        if (usage.multiHost) {
-                            Text(entry.hostLabel, color = Rex.textFaint, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        Text(
-                            entry.agent.name.ifBlank { entry.agent.program },
-                            color = Rex.text, fontSize = 14.sp, fontWeight = FontWeight.Medium,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                Row(Modifier.weight(accountWeight), verticalAlignment = Alignment.CenterVertically) {
-                    if (account != null) {
-                        val warning = account.isError || account.out(now)
-                        Box(Modifier.size(6.dp).clip(RoundedCornerShape(50)).background(if (warning) Rex.error else Color.Transparent))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            listOfNotNull(account.profile, account.label.ifBlank { null }).joinToString(" · ").ifEmpty { "—" },
-                            color = Rex.textDim, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                    } else {
-                        Text("—", color = Rex.textFaint, fontSize = 14.sp)
-                    }
+private fun AccountRow(
+    providerId: String, account: UsageAccount, agents: List<HostUsageAgent>, now: Long,
+    markActive: Boolean, next: Boolean, onClick: () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 9.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                account.profile?.let {
+                    Text(it, color = Rex.textDim, fontSize = 12.sp, fontFamily = Rex.mono, maxLines = 1, modifier = Modifier.padding(end = 10.dp).widthIn(min = 30.dp))
                 }
                 Text(
-                    account?.plan.orEmpty(),
-                    color = Rex.textDim, fontSize = 14.sp, modifier = Modifier.weight(0.6f), textAlign = TextAlign.End,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    account.label.ifBlank { "Account" }, color = Rex.text, fontSize = 14.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
                 )
-            }
-        }
-        Spacer(Modifier.height(4.dp))
-    }
-}
-
-@Composable
-private fun UsageTileHeader(providerId: String, account: UsageAccount, agents: List<HostUsageAgent>) {
-    val programs = if (providerId == "claude") listOf("claude") else
-        agents.map { it.agent.program }.distinct().ifEmpty { listOf(providerId) }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                programs.forEach { program ->
-                    ProgramIcon(program, size = 18.dp, modifier = Modifier.testTag("usage-tile-icon:$program"))
+                if (markActive && account.active) {
+                    Spacer(Modifier.width(6.dp))
+                    Box(Modifier.size(6.dp).clip(RoundedCornerShape(50)).background(Rex.unseen).semantics { contentDescription = "Active" })
                 }
             }
-            Spacer(Modifier.width(5.dp))
-            Text(
-                account.profile ?: account.plan.orEmpty(), color = Rex.textDim, fontSize = 12.sp,
-                fontFamily = if (account.profile != null) Rex.mono else null,
-                modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (account.active) {
-            Spacer(Modifier.width(4.dp))
-            Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(Rex.unseen))
-        }
-    }
-}
-
-@Composable
-private fun RingTile(providerId: String, account: UsageAccount, agents: List<HostUsageAgent>, now: Long, modifier: Modifier, onClick: () -> Unit) {
-    if (account.profile != null) return PoolTile(providerId, account, agents, now, modifier, onClick)
-    val error = account.isError
-    val five = if (error) null else account.windows.find { it.id == "5h" }?.let { shown(it, now) }
-    val credits = if (error || !account.creditsOnly) null else account.spend
-    val week = if (error) null else account.windows.find { it.id == "7d" }?.let { shown(it, now) } ?: credits?.percent
-    val centerUsage = if (error) null else five ?: account.binding(now)?.let { shown(it, now) } ?: credits?.percent
-    Column(
-        modifier.clip(RoundedCornerShape(18.dp)).background(Rex.surface).clickable(onClick = onClick).padding(14.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        UsageTileHeader(providerId, account, agents)
-        Box(Modifier.padding(vertical = 8.dp).size(96.dp), contentAlignment = Alignment.Center) {
-            Rings(week, five)
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    centerUsage?.let { "$it%" } ?: "—",
-                    color = if (centerUsage != null && centerUsage >= 100) Rex.error else Rex.text, fontSize = 20.sp, fontFamily = Rex.mono, fontWeight = FontWeight.SemiBold,
-                )
-                Text("used", color = Rex.textFaint, fontSize = 11.sp, modifier = Modifier.alpha(if (centerUsage != null) 1f else 0f))
-            }
-        }
-        Text(account.label.ifBlank { "Account" }, color = Rex.text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (error) {
-            Text("Error", color = Rex.error, fontSize = 11.sp, fontFamily = Rex.mono, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        } else {
-            Text(
-                credits?.text() ?: listOfNotNull(five?.let { "5h $it%" }, week?.let { "7d $it%" }).joinToString(" · ").ifEmpty { "Not seen yet" },
-                color = Rex.textFaint, fontSize = 11.sp, fontFamily = Rex.mono,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-/** The week outside, the five hours inside, each drawn around from the top as it fills. */
-@Composable
-private fun Rings(outer: Int?, inner: Int?, statusColor: Color? = null) {
-    val track = Rex.surfaceHigh
-    val o by animateFloatAsState((outer ?: 0) / 100f, Motion.size(), label = "Week ring")
-    val i by animateFloatAsState((inner ?: 0) / 100f, Motion.size(), label = "5h ring")
-    val oc = statusColor ?: gaugeColor(outer ?: 0)
-    val ic = gaugeColor(inner ?: 0)
-    Canvas(Modifier.fillMaxSize()) {
-        val w = 7.dp.toPx()
-        drawUsageRing(if (statusColor != null) 1f else o, oc, track, w, 0f)
-        if (statusColor == null) drawUsageRing(i, ic, track, w, w + 3.dp.toPx())
-    }
-}
-
-/** An agy profile: a full ring, green while it has quota and red until it comes back, as agy reports no percentage. */
-@Composable
-private fun PoolTile(providerId: String, account: UsageAccount, agents: List<HostUsageAgent>, now: Long, modifier: Modifier, onClick: () -> Unit) {
-    val error = account.isError
-    val out = account.out(now)
-    Column(
-        modifier.clip(RoundedCornerShape(18.dp)).background(Rex.surface).clickable(onClick = onClick).padding(14.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        UsageTileHeader(providerId, account, agents)
-        Box(Modifier.padding(vertical = 8.dp).size(96.dp), contentAlignment = Alignment.Center) {
-            if (error) {
-                Rings(null, null)
-                Text("—", color = Rex.text, fontSize = 20.sp, fontFamily = Rex.mono, fontWeight = FontWeight.SemiBold)
-            } else {
-                Rings(if (out) 100 else 0, null, statusColor = if (out) Rex.error else Rex.done)
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(if (out) "Out" else "OK", color = if (out) Rex.error else Rex.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        if (out) account.outUntil?.let { formatUntil(it - now) }.orEmpty() else "quota",
-                        color = Rex.textFaint, fontSize = 11.sp, fontFamily = Rex.mono,
-                        modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, maxLines = 1,
-                    )
+            // Several agents share the Codex accounts; the other providers have one agent, which the header shows.
+            if (providerId != "claude" && account.profile == null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    agents.map { it.agent.program }.distinct().forEach { program ->
+                        ProgramIcon(program, size = 16.dp, modifier = Modifier.testTag("usage-agent:$program"))
+                    }
                 }
             }
+            if (account.profile != null) PoolStatus(account, next, now)
+            else account.plan?.takeIf { it.isNotBlank() }?.let {
+                Text(it, color = Rex.textDim, fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(start = 6.dp))
+            }
         }
-        Text(account.label.ifBlank { "Account" }, color = Rex.text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(
+        if (account.isError) {
+            Text(
+                account.error?.takeIf { it.isNotBlank() } ?: "Account error",
+                color = Rex.error, fontSize = 12.sp, lineHeight = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+        } else if (account.profile == null) {
+            val spend = account.spend?.takeIf { account.creditsOnly }
             when {
-                error -> "Error"
-                account.active -> "Signed in now"
-                account.seenAt != null -> "Seen ${ago(now - account.seenAt)}"
-                else -> "Not seen yet"
-            },
-            color = if (error) Rex.error else Rex.textFaint, fontSize = 11.sp, fontFamily = Rex.mono,
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
+                spend != null -> Meter("Credits", spend.percent, spend.text(), Modifier.fillMaxWidth())
+                account.windows.isEmpty() -> Text("Not seen yet", color = Rex.textFaint, fontSize = 12.sp)
+                else -> {
+                    val window = @Composable { id: String, modifier: Modifier ->
+                        val window = account.windows.find { it.id == id }
+                        Meter(
+                            id, window?.let { shown(it, now) },
+                            window?.resetsAt?.takeIf { it > now }?.let { "resets ${formatUntil(it - now)}" }, modifier,
+                        )
+                    }
+                    // Side by side, large text would cut the resets off.
+                    if (LocalDensity.current.fontScale > 1.1f) {
+                        window("5h", Modifier.fillMaxWidth())
+                        window("7d", Modifier.fillMaxWidth())
+                    } else Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                        window("5h", Modifier.weight(1f))
+                        window("7d", Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** An agy profile reports only whether it has quota, and when it comes back. */
+@Composable
+private fun PoolStatus(account: UsageAccount, next: Boolean, now: Long) {
+    val out = account.out(now)
+    val text = when {
+        account.isError -> "Error"
+        out -> account.outUntil?.let { "Out · ${formatUntil(it - now)}" } ?: "Out"
+        next -> "Next"
+        else -> "OK"
+    }
+    Text(
+        text, color = if (out || account.isError) Rex.error else if (next) Rex.done else Rex.textDim, fontSize = 12.sp,
+        fontWeight = if (next) FontWeight.SemiBold else null, maxLines = 1,
+    )
+}
+
+/** A limit's name, how much of it is used and [note], over its bar. */
+@Composable
+private fun Meter(label: String, percent: Int?, note: String?, modifier: Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, color = Rex.textDim, fontSize = 12.sp, maxLines = 1)
+            Spacer(Modifier.width(6.dp))
+            Text(
+                percent?.let { "$it%" } ?: "—", color = if (percent != null && percent >= 100) Rex.error else Rex.text,
+                fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+            )
+            Text(
+                note.orEmpty(), color = Rex.textFaint, fontSize = 11.sp, textAlign = TextAlign.End,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 6.dp),
+            )
+        }
+        Bar(percent, Modifier.fillMaxWidth(), height = 5)
     }
 }

@@ -547,7 +547,6 @@ private const val FOLD_MS = 470L
 private val SPINNER_UNIT = 4.92.dp
 private const val DOT = 0.40f
 private val SPINNER_X = 9.7.dp
-private val SPINNER_ABOVE_BASELINE = 5.17.dp
 
 /**
  * A move with weight: the dot gathers itself (a slight pull back), speeds up, runs a little past where it is going
@@ -635,12 +634,11 @@ private fun BackgroundTaskLabel(label: String, onTasks: () -> Unit, modifier: Mo
 
 @Composable
 private fun ChatDone(label: String, modifier: Modifier) {
-    val above = with(LocalDensity.current) { SPINNER_ABOVE_BASELINE.roundToPx() }
-    Row(modifier) {
-        Canvas(Modifier.size(width = 28.dp, height = 22.dp).alignBy { it.measuredHeight / 2 + above }) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Canvas(Modifier.size(width = 28.dp, height = 22.dp)) {
             drawCircle(ChatLook.working, 1.2.dp.toPx(), Offset(SPINNER_X.toPx(), size.height / 2))
         }
-        Text(label, Modifier.alignByBaseline(), style = ChatLook.turnDoneLine)
+        Text(label, style = ChatLook.turnDoneLine)
     }
 }
 
@@ -1054,14 +1052,16 @@ internal fun ChatComposer(
                         }
                         val fieldModifier = Modifier.weight(1f).padding(horizontal = if (inlineLandscape) 6.dp else if (compact) 12.dp else 8.dp)
                         val hint = suggested ?: if (working) "Queue a message" else "Reply"
+                        // A suggestion is a whole sentence: at the transcript's size more of it fits the line.
+                        val hintSize = if (suggested != null) ChatLook.body.fontSize else fieldSize
                         if (dictation?.recording == true) Text(
                             dictation.partial.ifBlank { pane.draft.ifEmpty { hint } },
-                            modifier = fieldModifier, style = ChatLook.body.copy(fontSize = fieldSize, color = if (dictation.partial.isBlank() && pane.draft.isEmpty()) ChatLook.composerHint else ChatLook.text),
+                            modifier = fieldModifier, style = ChatLook.body.copy(fontSize = if (dictation.partial.isBlank() && pane.draft.isEmpty()) hintSize else fieldSize, color = if (dictation.partial.isBlank() && pane.draft.isEmpty()) ChatLook.composerHint else ChatLook.text),
                             maxLines = 3, overflow = TextOverflow.Ellipsis,
                         ) else if (readOnly) Text(
                             pane.draft.ifEmpty { hint },
                             modifier = fieldModifier,
-                            style = ChatLook.body.copy(fontSize = fieldSize, lineHeight = fieldLine,
+                            style = ChatLook.body.copy(fontSize = if (pane.draft.isEmpty()) hintSize else fieldSize, lineHeight = fieldLine,
                                 color = if (pane.draft.isEmpty()) ChatLook.composerHint else ChatLook.text),
                             maxLines = if (compact || pane.draft.isEmpty()) 1 else 5, overflow = TextOverflow.Ellipsis,
                         ) else BasicTextField(
@@ -1076,7 +1076,7 @@ internal fun ChatComposer(
                             decorationBox = { field ->
                                 Box {
                                     if (pane.draft.isEmpty()) Text(hint,
-                                        style = ChatLook.body.copy(fontSize = fieldSize,
+                                        style = ChatLook.body.copy(fontSize = hintSize,
                                         lineHeight = fieldLine, color = ChatLook.composerHint), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     field()
                                 }
