@@ -222,6 +222,8 @@ internal fun TerminalScreen(
     val feedback = rootFeedback ?: remember(scope) { ManagementFeedback(scope) }
 
     fun requestRenameTab() { tabToRename = win }
+    // Where the tab overview goes back to when it returns to this host.
+    LaunchedEffect(conn.id, sid) { model.lastSessions[conn.id] = sid }
     fun requestCloseTab() { tabToClose = win }
 
     fun confirmCloseTab(tab: WindowView) {
@@ -236,10 +238,7 @@ internal fun TerminalScreen(
         paneToClose = null
         closingPane = bid
         feedback.scope.launch {
-            if (attempt(context, conn, "close the pane") { conn.closeBlock(sid, bid, undoable = true) } != null) {
-                model.dropTerminal(conn, bid)
-                feedback.showClose(context, "Pane closed", undoOn = conn)
-            } else if (closingPane == bid) closingPane = null
+            if (!closePane(context, model, feedback, conn, sid, bid) && closingPane == bid) closingPane = null
         }
     }
     // A new tab or split on its way, as the pill says it: one at a time, so a second tap doesn't make two.
@@ -916,19 +915,31 @@ internal fun TerminalScreen(
     tabToClose?.let { tab ->
         CloseManagementDialog("tab", conn.config.label, onDismiss = { tabToClose = null }) { confirmCloseTab(tab) }
     }
-    paneToClose?.let { bid ->
-        AlertDialog(
-            onDismissRequest = { paneToClose = null },
-            title = { Text("Close this pane?") },
-            text = { Text("The program running in it will be ended.") },
-            confirmButton = { TextButton(onClick = { confirmClosePane(bid) }) { Text("Close", color = Rex.error) } },
-            dismissButton = { TextButton(onClick = { paneToClose = null }) { Text("Cancel") } },
-        )
-    }
+    paneToClose?.let { bid -> ClosePaneDialog(onDismiss = { paneToClose = null }) { confirmClosePane(bid) } }
 }
 
 internal suspend fun renameTab(context: Context, conn: HostConnection, sessionId: String, windowId: String, label: String) {
     attempt(context, conn, "rename the tab") { conn.setWindowLabel(sessionId, windowId, label) }
+}
+
+internal suspend fun closePane(
+    context: Context, model: AppModel, feedback: ManagementFeedback, conn: HostConnection, sessionId: String, blockId: String,
+): Boolean {
+    if (attempt(context, conn, "close the pane") { conn.closeBlock(sessionId, blockId, undoable = true) } == null) return false
+    model.dropTerminal(conn, blockId)
+    feedback.showClose(context, "Pane closed", undoOn = conn)
+    return true
+}
+
+@Composable
+internal fun ClosePaneDialog(onDismiss: () -> Unit, onClose: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Close this pane?") },
+        text = { Text("The program running in it will be ended.") },
+        confirmButton = { TextButton(onClick = onClose) { Text("Close", color = Rex.error) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 internal suspend fun closeTab(

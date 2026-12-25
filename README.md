@@ -227,6 +227,11 @@ app uses it:
   unless the news is more urgent: Claude needing you just after it finished still sounds.
   Each one opens its pane, Claude's prompts can be answered from it once the phone is unlocked, and
   the Settings page says when notification permission or battery limits would stop them.
+- Hold a host, session, tab or pane's title on Home to act on it there: open, split, rename, pin or
+  close it, without the command palette. A split tab lists its panes under it.
+- In the tab overview, swipe sideways through the sessions, on from one host's last to the next
+  host's first, and up or down between hosts, each at the session you last looked at. A page that
+  scrolls goes to its end first.
 - Back closes search before it leaves the app, and a quick double tap opens one screen, not two.
   On Android 14 and later, a back swipe shows the screen underneath before you let go.
 - A long press on the app's icon offers the last four panes you opened.

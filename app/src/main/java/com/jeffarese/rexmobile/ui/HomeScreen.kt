@@ -6,15 +6,11 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,16 +19,20 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.layout.wrapContentSize
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -55,10 +55,11 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -67,13 +68,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -271,7 +274,8 @@ fun HomeScreen(
     val nothingShown = filtering && (board.isEmpty() || query.isNotBlank()) && shown.any { it.state.sessions.isNotEmpty() } &&
         shown.all { h -> h.sessions.all { it.second.isEmpty() } }
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(Rex.bg)) {
+    val menus = remember { HoldMenus() }
+    CompositionLocalProvider(LocalHoldMenus provides menus) { BoxWithConstraints(Modifier.fillMaxSize().background(Rex.bg)) {
         // Wider than a phone, the list keeps a phone's measure in the middle, and scrolls from anywhere across.
         val side = ((maxWidth - MAX_CONTENT_WIDTH) / 2).coerceAtLeast(0.dp)
         Box(Modifier.fillMaxSize()) {
@@ -300,19 +304,19 @@ fun HomeScreen(
                 // Prompts that need a person come first; their tabs are still in their sessions.
                 if (board.isNotEmpty() && query.isBlank()) {
                     val multiHost = configs.size > 1
-                    item("board-needs-you") { BoardHeader(board.size, Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade())) }
+                    item("board-needs-you") { BoardHeader(board.size, Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade()).behindHoldMenu()) }
                     itemsIndexed(board, key = { _, e -> "agent-${e.key}" }) { i, e ->
                         AgentCard(
                             e, multiHost, now, first = i == 0, last = i == board.lastIndex, onOpen,
                             prompt = prompts.promptOf(e), answering = prompts.answering[e.key],
-                            onAnswer = { p, o -> answer(e, p, o) }, modifier = Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade()),
+                            onAnswer = { p, o -> answer(e, p, o) }, modifier = Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade()).behindHoldMenu(),
                         )
                     }
                     item("board-end") { Spacer(Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade()).height(6.dp)) }
                 }
                 if (favorites.isNotEmpty()) {
                     item("home-work") {
-                        Box(Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade())) {
+                        Box(Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade()).behindHoldMenu()) {
                             HomeFavorites(favorites, ::openWork, model.homeShortcuts::unpin)
                         }
                     }
@@ -343,12 +347,16 @@ fun HomeScreen(
                         val isCollapsed = key in collapsed && query.isBlank()
                         item("session-$key") {
                             val managementTarget = SessionManagementTarget(conn, s.sessionId, view?.label ?: s.label)
+                            val shownWindow = view?.windows.orEmpty().let { all -> all.firstOrNull { it.windowId == view?.activeWindowId } ?: all.firstOrNull() }
                             SessionHeader(
+                                menuKey = "session/$key",
                                 label = managementTarget.label,
+                                tabs = windows.size,
                                 collapsed = isCollapsed,
                                 adding = key in addingTab,
                                 onToggle = { collapsed = if (key in collapsed) collapsed - key else collapsed + key },
                                 canToggle = query.isBlank(),
+                                onOpen = shownWindow?.let { w -> { onOpen(Target(conn.id, s.sessionId, w.windowId, null)) } },
                                 onAdd = { newTab(conn, s.sessionId) },
                                 onRename = { requestRenameSession(managementTarget) },
                                 onClose = { requestCloseSession(managementTarget) },
@@ -399,7 +407,7 @@ fun HomeScreen(
                     scope.launch { list.animateScrollToItem(0) }
                 } else query = ""
             },
-            modifier = Modifier.align(Alignment.BottomCenter).widthIn(max = MAX_CONTENT_WIDTH),
+            modifier = Modifier.align(Alignment.BottomCenter),
         )
 
         // Just above the bottom bar, which is 80dp tall.
@@ -410,7 +418,7 @@ fun HomeScreen(
                     .navigationBarsPadding().imePadding().padding(start = 16.dp, end = 16.dp, bottom = 80.dp),
             )
         }
-    }
+    } }
     if (updateSheet) UpdateSheet(model.updater, onDismiss = { updateSheet = false })
     ScreenCommandPalette(paletteShown, { paletteShown = false }, model, onOpen, onSettings, onNewTab = ::newTab)
     sessionToRename?.let { target ->
@@ -568,9 +576,11 @@ private fun BottomBar(
     onSearch: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
+    // Solid to the screen's edges, so the list doesn't show between the controls.
+    Box(modifier.fillMaxWidth().background(Rex.bg).drawBehind { drawLine(Rex.divider, Offset.Zero, Offset(size.width, 0f), 0.5.dp.toPx()) },
+        contentAlignment = Alignment.Center) { Row(
         // Rides above the keyboard while search has it up.
-        modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 18.dp, vertical = 14.dp),
+        Modifier.widthIn(max = MAX_CONTENT_WIDTH).fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 18.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.floatingControl()) {
@@ -588,7 +598,7 @@ private fun BottomBar(
                 Icon(if (searching) Icons.Outlined.Close else Icons.Outlined.Search, "Search", tint = if (searching) Rex.accent else Rex.text)
             }
         }
-    }
+    } }
 }
 
 /** One side of the bottom bar's filter, a finger tall; [unseen] marks it with a dot. */

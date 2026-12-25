@@ -271,15 +271,15 @@ class HomeScreenTest {
             rule.waitUntil(5_000) {
                 shadowOf(Looper.getMainLooper()).idle()
                 rule.mainClock.advanceTimeByFrame()
-                rule.onAllNodesWithText("No sessions yet. Start one from the ⋯ menu.").fetchSemanticsNodes().isNotEmpty()
+                rule.onAllNodesWithText("No sessions yet. Start one with the + button.").fetchSemanticsNodes().isNotEmpty()
             }
             rule.mainClock.advanceTimeBy(Motion.FADE_MS / 2L)
             rule.onNodeWithText("Connecting…").assertExists()
-            rule.onNodeWithText("No sessions yet. Start one from the ⋯ menu.").assertExists()
+            rule.onNodeWithText("No sessions yet. Start one with the + button.").assertExists()
 
             rule.mainClock.advanceTimeBy(Motion.SIZE_MS + 64L)
             rule.onNodeWithText("Connecting…").assertDoesNotExist()
-            rule.onNodeWithText("No sessions yet. Start one from the ⋯ menu.").assertExists()
+            rule.onNodeWithText("No sessions yet. Start one with the + button.").assertExists()
         } finally {
             heldSessions.complete(buildJsonObject { putJsonArray("sessions") {} })
             testModel.connections.value.forEach { it.disconnect() }

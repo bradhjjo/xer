@@ -16,8 +16,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
@@ -41,14 +41,17 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
-import org.junit.Test
 import org.junit.runner.RunWith
+import org.junit.Test
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
-import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w411dp-h914dp-xxhdpi")
+// Touches on a card with only some of its corners rounded are told apart with real paths.
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class HomeShortcutRoutingTest {
     @get:Rule val rule = createComposeRule()
     private val rex = FakeRex("b1", "b2").apply { windowLabel = "Build cache" }
@@ -93,7 +96,7 @@ class HomeShortcutRoutingTest {
         rule.onNodeWithText("Pin tab").performClick()
         rule.onNodeWithText("Favorites").assertIsDisplayed()
         rule.onNodeWithText("Recently opened").assertDoesNotExist()
-        val favorite = rule.onNode(hasClickAction() and hasText("left.test"))
+        val favorite = rule.onNode(hasClickAction() and hasText("left.test") and hasText("one", substring = true))
         favorite.performTouchInput { click() }
         assertEquals(listOf(Target(left.id, "s1", "w1", "b1")), opened)
 
@@ -146,7 +149,7 @@ class HomeShortcutRoutingTest {
             }
         }
         rule.onNodeWithText("127.0.0.1:9297").assertIsDisplayed()
-        rule.onNodeWithContentDescription("Host menu").performClick()
+        rule.onNodeWithText("127").performClick()
         rule.onNodeWithText("Edit host").performClick()
         assertEquals(host.id, edited)
         edited = null
