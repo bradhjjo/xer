@@ -1,0 +1,40 @@
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  [38;5;248m/btw In markdown: a 2-item numbered lis…[39m
+[38;5;248m  /btw what is 1+1[39m
+[38;5;248m  [1m[39m/btw [0m[38;5;248mReply in markdown exactly: a '## H…[39m
+
+                          [31m [39m                  [38;5;248m↑
+[39m    - The first main point explains how the
+      overall system is designed to handle
+      requests reliably under heavy traffic
+      loads today.
+      - This nested detail describes the
+        architecture components including
+        load balancers caching layers and
+        database replicas working as a
+        unified service.
+      - Another sub-point emphasizes that
+        monitoring tools must continuously
+        track latency, error rates, and
+        throughput so engineers can respond
+        to problems.
+    - The second main point covers how teams
+      should document decisions, review
+      changes, and share knowledge to keep
+      projects well aligned.
+      - One helpful practice is writing
+        short weekly summaries describing
+        completed tasks, open questions,
+        blockers, and planned next steps for
+        everyone.                            [38;5;248m↓
+
+[39m  [38;5;248m↑/↓ to scroll · tab to browse · c to copy[39m
+[38;5;248m  · f to fork · x to clear history · esc to[39m
+[38;5;248m  close[39m

@@ -138,6 +138,7 @@ import com.jeffarese.rexmobile.model.agentProgramOf
 import com.jeffarese.rexmobile.model.programOf
 import com.jeffarese.rexmobile.terminal.AgentScreenReader
 import com.jeffarese.rexmobile.terminal.RemoteKey
+import com.jeffarese.rexmobile.terminal.askSideQuestion
 import com.jeffarese.rexmobile.tts.ReadAloudController
 import com.jeffarese.rexmobile.tts.SpeechAnswer
 import com.jeffarese.rexmobile.tts.SpeechState
@@ -509,7 +510,7 @@ internal fun spinnerDots(line: Boolean, ms: Long): List<SpinnerDot> =
  * [FOLD_MS], from wherever they are, as the app does when thinking starts and ends.
  */
 @Composable
-private fun rememberSpinnerDots(line: Boolean): State<List<SpinnerDot>> {
+internal fun rememberSpinnerDots(line: Boolean): State<List<SpinnerDot>> {
     val dots = remember { mutableStateOf(spinnerDots(line, 0)) }
     val wanted by rememberUpdatedState(line)
     LaunchedEffect(Unit) {
@@ -895,7 +896,7 @@ private fun ChatActions(
 }
 
 @Composable
-private fun ChatAction(icon: ImageVector, label: String, onClick: (() -> Unit)?) {
+internal fun ChatAction(icon: ImageVector, label: String, onClick: (() -> Unit)?) {
     Box(Modifier.size(34.dp, 48.dp).then(if (onClick == null) Modifier else Modifier.roundClickable(label, onClick = onClick)), contentAlignment = Alignment.Center) {
         val glyph = when (icon) {
             ChatCopy -> Modifier.offset(x = (-4.8).dp).size(17.dp)
@@ -937,6 +938,8 @@ internal fun ChatComposer(
     previewBottomInset: Dp = 0.dp,
     modifier: Modifier = Modifier,
     onReviewTerminal: (() -> Unit)? = null,
+    /** Asks Claude a /btw question in the side chat; false while it still answers the last one. */
+    onSideQuestion: ((String) -> Boolean)? = null,
 ) = key(pane) {
     val context = LocalContext.current
     val attachments = if (readOnly) pane.attachments else rememberChatAttachmentDraft(pane)
@@ -996,6 +999,15 @@ internal fun ChatComposer(
     }
     fun startSend(command: String? = null, fromDictation: Boolean = false) {
         if (input == null || (!canSubmit && !fromDictation) || !liveEnabled || liveInput?.samePane(input) != true) return
+        val aside = if (command == null && isClaude && onSideQuestion != null && attachments.files.isEmpty()) sideQuestion(pane.draft) else null
+        if (aside != null) {
+            // Its reply shows on a panel over Claude's prompt and never reaches the transcript.
+            if (onSideQuestion?.invoke(aside) == true) {
+                pane.draft = ""
+                pane.error = null
+            }
+            return
+        }
         attachments.launchSend(scope) {
             val text = command ?: pane.draft
             val snapshot = liveFeed?.takeIf { liveWorking && command == null }
@@ -1277,7 +1289,7 @@ private fun ChatSlashMenu(
 }
 
 @Composable
-private fun ComposerCircle(
+internal fun ComposerCircle(
     icon: ImageVector, label: String, fill: Color, tint: Color, enabled: Boolean,
     dimWhenDisabled: Boolean = false, badge: String? = null, onClick: (() -> Unit)?,
 ) {
@@ -1401,6 +1413,11 @@ internal class ChatPaneInput(
         val steps = chatPasteSteps(paths, text, targetAgent)
         val needsBracketedPaste = steps.any { step -> step.mayCollapse || step.text.any { it == '\n' || it == '\t' } }
         remote.sendChat(steps, { checked(it, needsBracketedPaste) }, onProgress)
+    }
+
+    suspend fun askSideQuestion(question: String): Result<String> {
+        val remote = terminal ?: return Result.failure(IOException("The pane isn’t ready."))
+        return remote.askSideQuestion(question) { command -> send(emptyList(), command, {}) { true } }
     }
 
     /** Confirm the model sheet's own dialog with the same single key Claude accepts in Terminal. */

@@ -66,6 +66,9 @@ Tap the microphone to dictate into the draft using your Android speech recognize
 the text before tapping Send. Drafts stay with their pane while xer is running. If delivery is
 uncertain, check the terminal before allowing another send.
 
+In Claude Code, send `/btw` with a question to ask it in a side chat, even while Claude works. The
+answer opens in a sheet over the chat and isn't added to the session.
+
 With a chat feed configured, **Settings → Usage** shows account limits and which agents use each
 account. It shows available 5-hour and weekly limits for Claude Code and ChatGPT, including ChatGPT
 sign-ins from Codex, Pi, and OMP, plus Antigravity quota status from local logs.

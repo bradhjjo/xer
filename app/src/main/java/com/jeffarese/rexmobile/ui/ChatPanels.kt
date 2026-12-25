@@ -24,6 +24,7 @@ internal fun ChatBottom(
     connectorCommand: String?,
     onReviewTerminal: () -> Unit,
     glass: Boolean,
+    sideChat: SideChatState? = null,
 ) {
     val preview = ChatComposerPreview(enabled, working, input.stopEnabled(screen, working),
         screen.claudeSuggestion.takeIf { !working }, input.isClaude, slashCommands)
@@ -32,7 +33,8 @@ internal fun ChatBottom(
         ChatComposer(pane, preview.enabled, working, preview.stopEnabled, input::stop, input,
             suggestion = preview.suggestion, controls = controls, feed = feed, connectorCommand = connectorCommand,
             slashCommands = slashCommands,
-            onReviewTerminal = onReviewTerminal, glass = glass)
+            onReviewTerminal = onReviewTerminal, glass = glass,
+            onSideQuestion = sideChat?.let { chat -> { question -> chat.start(question, input::askSideQuestion) } })
     }
 }
 
