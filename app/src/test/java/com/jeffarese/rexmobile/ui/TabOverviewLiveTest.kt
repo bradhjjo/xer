@@ -151,8 +151,8 @@ class TabOverviewLiveTest {
         tick(128)
         tick(800)
         assertEquals(1, rex.count(format))
-        tick(300)
-        rule.waitUntil(5_000) { held.size == 2 }
+        // The text shows before the read returns and the second starts, so keep the clock going until it's over.
+        tickUntil { held.size == 2 }
         rex.block("b1").screen = "second"
         held[1].answer()
         rule.waitUntil(5_000) { text("b1") == "second" }
@@ -205,6 +205,16 @@ class TabOverviewLiveTest {
         Snapshot.sendApplyNotifications()
         rule.mainClock.advanceTimeBy(ms)
         rule.waitForIdle()
+    }
+
+    /** Advances the clock with real time, for a wait that another thread may start late. */
+    private fun tickUntil(done: () -> Boolean) {
+        val until = System.currentTimeMillis() + 10_000
+        while (!done()) {
+            assertTrue("timed out", System.currentTimeMillis() < until)
+            tick(50)
+            Thread.sleep(10)
+        }
     }
 
     private fun screen(id: String) = model.tabThumbnails.screens.value[ThumbnailKey(host.id, "s1", id)]

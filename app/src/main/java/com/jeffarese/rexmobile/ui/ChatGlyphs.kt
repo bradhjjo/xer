@@ -22,6 +22,10 @@ internal val ChatBack = outline("Back", "M20.1 12H3.9m0 0 6.2-6.2M3.9 12l6.2 6.2
 internal val ChatSend = outline("Send", "M10 18.1V1.9m0 0-6 6m6-6 6 6", stroke = 1.6f)
 internal val ChatPlus = outline("Plus", "M10 2.2v15.6M2.1 10h15.8", stroke = 1.6f)
 internal val ChatClose = outline("Close", "M1.2 1.2l17.6 17.6m0-17.6L1.2 18.8")
+internal val ChatMore = outline("More", "M10 3.2v.01M10 10v.01M10 16.8v.01", stroke = 3f)
+internal val ChatBubble = outline("Side chat", "M10 1.8a8.2 8.2 0 1 1-3.9 15.4L1.8 18.2 2.8 14A8.2 8.2 0 0 1 10 1.8Z")
+internal val ChatTrash = outline("Delete",
+    "M1.8 4.6h16.4M6.6 4.6V3q0-1.4 1.4-1.4h4q1.4 0 1.4 1.4v1.6M3.6 4.6l.9 11.8q.1 1.8 1.9 1.8h7.2q1.8 0 1.9-1.8l.9-11.8M8 8.6v5.6m4-5.6v5.6")
 internal val ChatMic = outline("Microphone",
     "M10 .8a4.4 4.4 0 0 1 4.4 4.4v3.4a4.4 4.4 0 0 1-8.8 0V5.2A4.4 4.4 0 0 1 10 .8ZM1.7 8v.6a8.3 7 0 0 0 16.6 0V8M10 15.6v3.6", stroke = 1.52f)
 internal val OutlinedStop = outline("Stop",

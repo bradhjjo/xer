@@ -92,7 +92,7 @@ data class SlashCommand(val name: String, val takesArgs: Boolean = false, val de
 val CLAUDE_COMMANDS = listOf(
     SlashCommand("effort", takesArgs = true, description = "Set the model's effort level"),
     SlashCommand("model", description = "Switch model"),
-    SlashCommand("btw", takesArgs = true, description = "Ask a quick side question without interrupting the main conversation"),
+    SlashCommand("btw", takesArgs = true, description = "Ask a quick side question without adding it to the session"),
     SlashCommand("compact", description = "Free up context by summarizing the conversation so far"),
     SlashCommand("clear", description = "Start a new session with empty context"),
     SlashCommand("context", description = "Show what fills the context"),
@@ -113,6 +113,14 @@ val CLAUDE_COMMANDS = listOf(
     SlashCommand("config", description = "Open settings"),
     SlashCommand("status", description = "Show version, account, model, MCP servers, and setup warnings"),
     SlashCommand("doctor", description = "Health-check your setup and fix issues"),
+    SlashCommand("branch", description = "Create a branch of the current conversation at this point"),
+    SlashCommand("bug", description = "Report a bug or share your session"),
+    SlashCommand("fast", description = "Toggle fast mode"),
+    SlashCommand("plan", description = "Turn on plan mode"),
+    SlashCommand("recap", description = "Generate a one-line session recap now"),
+    SlashCommand("rename", takesArgs = true, description = "Rename the current conversation"),
+    SlashCommand("skills", description = "List available skills"),
+    SlashCommand("tasks", description = "View and manage this session's background work"),
     SlashCommand("help", description = "Show help and available commands"),
     SlashCommand("exit", description = "Exit the CLI"),
 )
@@ -157,8 +165,9 @@ fun slashSuggestions(text: String): List<Suggestion>? {
     val space = body.indexOfFirst { it.isWhitespace() }
     val found = if (space < 0) {
         val q = body.lowercase()
+        if (q.isEmpty()) return CLAUDE_COMMANDS.sortedBy { it.name }.map { it.suggestion() }
         val starts = CLAUDE_COMMANDS.filter { it.name.startsWith(q) }
-        val contains = if (q.isEmpty()) emptyList() else CLAUDE_COMMANDS.filter { q in it.name && it !in starts }
+        val contains = CLAUDE_COMMANDS.filter { q in it.name && it !in starts }
         (starts + contains).map { it.suggestion() }
     } else if (body.substring(0, space) == "effort") {
         val arg = body.substring(space).trim().lowercase()

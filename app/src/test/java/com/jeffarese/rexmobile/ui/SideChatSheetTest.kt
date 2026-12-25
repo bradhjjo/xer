@@ -9,7 +9,9 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -21,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import com.jeffarese.rexmobile.FakeRex
 import com.jeffarese.rexmobile.model.HostConfig
 import com.jeffarese.rexmobile.model.HostConnection
+import com.jeffarese.rexmobile.terminal.SideAsk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -51,7 +54,7 @@ class SideChatSheetTest {
                 val state = remember { SideChatState(scope).apply { open = true } }
                 if (state.open) SideChatSheet(state, enabled = true) {
                     state.send { question ->
-                        submitted.set(question)
+                        submitted.set(question.text)
                         Result.success(answer.await())
                     }
                 }
@@ -173,6 +176,66 @@ class SideChatSheetTest {
         waitUntil { !state.pending }
         assertEquals("Stopped.", state.messages.single().reply?.exceptionOrNull()?.message)
         rule.runOnIdle { assertTrue(state.start("two") { Result.success("yes") }) }
+    }
+
+    @Test
+    fun theMenuStartsSwitchesAndDeletesSideChats() {
+        val asked = mutableListOf<SideAsk>()
+        lateinit var state: SideChatState
+        rule.setContent {
+            RexTheme {
+                val scope = rememberCoroutineScope()
+                state = remember { SideChatState(scope).apply { open = true } }
+                SideChatSheet(state, enabled = true) {}
+            }
+        }
+        fun ask(question: String) {
+            rule.runOnIdle { state.start(question) { asked += it; Result.success("re: $question") } }
+            waitUntil { !state.pending }
+        }
+        fun menu(item: String) {
+            rule.onNodeWithContentDescription("Side chat menu").performSemanticsAction(SemanticsActions.OnClick)
+            rule.onNode(hasText(item) and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+            rule.waitForIdle()
+        }
+        ask("first")
+        ask("second")
+        menu("New side chat")
+        rule.onNodeWithText("Ask about this without adding to the session.").assertIsDisplayed()
+        ask("other")
+        rule.onNodeWithText("re: first").assertDoesNotExist()
+        menu("first")
+        rule.onNodeWithText("re: first").assertIsDisplayed()
+        ask("third")
+        assertEquals(listOf(
+            SideAsk("first", fresh = true), SideAsk("second"), SideAsk("other", fresh = true),
+            // Claude forgot this chat when the other one began.
+            SideAsk("third", listOf("first" to "re: first", "second" to "re: second"), fresh = true),
+        ), asked)
+        menu("Delete side chat")
+        rule.onNodeWithText("re: other").assertIsDisplayed()
+        menu("Delete side chat")
+        assertTrue(state.chats.all.isEmpty())
+        rule.onNodeWithText("Ask about this without adding to the session.").assertIsDisplayed()
+    }
+
+    @Test
+    fun aReplyLandsInItsOwnSideChat() {
+        val answer = CompletableDeferred<String>()
+        lateinit var state: SideChatState
+        rule.setContent {
+            val scope = rememberCoroutineScope()
+            state = remember { SideChatState(scope) }
+        }
+        rule.runOnIdle {
+            state.start("slow") { Result.success(answer.await()) }
+            state.new()
+            assertEquals(false, state.start("early") { Result.success("no") })
+        }
+        answer.complete("done")
+        waitUntil { !state.pending }
+        assertTrue(state.messages.isEmpty())
+        assertEquals("done", state.chats.all.single().messages.single().reply?.getOrNull())
     }
 
     private fun waitUntil(condition: () -> Boolean) = rule.waitUntil(5_000) {

@@ -122,6 +122,27 @@ class BtwReplyTest {
     }
 
     @Test
+    fun aNewSideChatMakesClaudeForgetTheOthers() {
+        val t = start(history = true)
+        for (fresh in listOf(true, false)) {
+            keys.clear()
+            val asked = main.async { t.askSideQuestion(question, fresh) }
+            waitFor("the reply") { asked.isCompleted }
+            assertEquals("ok", asked.getCompleted().getOrThrow())
+            assertEquals(listOf("/btw $question", "enter") + (if (fresh) listOf("key_x") else emptyList()) + "escape", keys)
+        }
+    }
+
+    @Test
+    fun anOlderSideChatIsRecalledInTheQuestion() {
+        assertEquals("why?", SideAsk("why?").prompt)
+        assertEquals("Earlier in this side chat: Q: a A: b c Q: d A: e New question: why?",
+            SideAsk("why?", listOf("a" to "b\n\nc", "d" to "e")).prompt)
+        val long = SideAsk("why?", List(9) { "q$it" to "word ".repeat(200) }).prompt
+        assertTrue(long.length <= 700 && "Q: q8" in long && "Q: q0" !in long)
+    }
+
+    @Test
     fun aRefusedSendNeverPressesEscape() {
         val t = start()
         val asked = main.async { t.askSideQuestion(question) { throw java.io.IOException("Answer the pending prompt before sending.") } }
@@ -131,7 +152,7 @@ class BtwReplyTest {
     }
 
     /** A terminal at Claude's prompt whose keys drive the captured panel. */
-    private fun start(answers: Boolean = true): RemoteTerminal {
+    private fun start(answers: Boolean = true, history: Boolean = false): RemoteTerminal {
         rex.columns = 46
         rex.rows = 40
         rex.block("b1").screen = PROMPT
@@ -144,10 +165,11 @@ class BtwReplyTest {
                 val type = event["type"]?.jsonPrimitive?.content
                 if (type == "paste") keys += body.getValue("text").jsonPrimitive.content
                 if (type == "key" && body["action"]?.jsonPrimitive?.content != "release") {
-                    val key = Regex("enter|escape|down").find(body.toString().lowercase())?.value ?: body.toString()
+                    val key = Regex("enter|escape|down|key_x").find(body.toString().lowercase())?.value ?: body.toString()
                     keys += key
                     val next = when (key) {
-                        "enter" -> if (answers) vt("claude-btw-46x40-${++window}") else WAITING
+                        "key_x" -> HISTORY.replace("  /btw an older one\r\n", "").replace("tab to browse · ", "").replace(" · x to\r\n  clear history", "")
+                        "enter" -> if (history) HISTORY else if (answers) vt("claude-btw-46x40-${++window}") else WAITING
                         "down" -> vt("claude-btw-46x40-${minOf(++window, WINDOWS - 1)}")
                         else -> PROMPT
                     }
@@ -181,6 +203,8 @@ class BtwReplyTest {
         const val WINDOWS = 9
         val RULE = "─".repeat(46)
         val PROMPT = "\u001b[H$RULE\r\n❯ \r\n$RULE\r\n  ? for shortcuts\u001b[2;3H"
+        const val HISTORY = "  /btw an older one\r\n  /btw Reply in markdown exactly: a '## H…\r\n\r\n    ok\r\n\r\n" +
+            "  tab to browse · c to copy · f to fork · x to\r\n  clear history · esc to close"
         const val WAITING = "  /btw Reply in markdown exactly: a '## H…\r\n\r\n    ✻ Answering…\r\n\r\n  esc to close"
     }
 }
