@@ -342,7 +342,8 @@ class AppModelTest {
         pump(200)
         network.onCapabilitiesChanged(wifi, caps(NetworkCapabilities.TRANSPORT_WIFI))
         // Well below the 8 s next backoff, with headroom for 2-core CI scheduling.
-        waitFor("a try at once", timeoutMs = 4_000) { tries.get() == 5 }
+        // It can already have tried twice: once to connect, and again as its check finds it down.
+        waitFor("a try at once", timeoutMs = 4_000) { tries.get() >= 5 }
     }
 
     @Test

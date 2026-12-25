@@ -188,10 +188,19 @@ internal class ChatAttachmentDraft {
         check: () -> String?,
         command: String? = null,
         onSubmitted: () -> Unit = {},
+        /** Returns once the pane can take input, or after a while when it still can't. */
+        awaitReady: suspend () -> Unit = {},
         uploadAndSend: suspend (List<ChatAttachment>, String, (ChatSendProgress) -> Unit) -> Unit,
     ): Boolean {
         if (uploading || picking || submissionUnconfirmed || (command == null && files.isEmpty() && pane.draft.isBlank())) return false
-        pane.error = check()
+        pane.error = null
+        uploading = true
+        try {
+            awaitReady()
+            pane.error = check()
+        } finally {
+            uploading = false
+        }
         if (pane.error != null) return false
         uploading = true
         var pasteAcknowledged: Boolean? = null

@@ -1013,7 +1013,7 @@ internal fun ChatComposer(
             val text = command ?: pane.draft
             val snapshot = liveFeed?.takeIf { liveWorking && command == null }
             val hasFiles = attachments.files.isNotEmpty()
-            attachments.send(pane, check = input::sendProblem, command = command,
+            attachments.send(pane, check = input::sendProblem, command = command, awaitReady = input::awaitReady,
                 onSubmitted = { if (snapshot != null) pane.queueChatMessage(snapshot, text, hasFiles) }) { files, message, progress ->
                 input.send(files.map { it.upload(context.contentResolver) }, message, progress) {
                     liveEnabled && liveInput?.samePane(input) == true
@@ -1341,6 +1341,8 @@ internal fun shouldObserveChatFeed(
     return (program.isNotEmpty() || isClaude) && chatUnavailable(pane, host, program, isClaude) == null
 }
 
+private const val READY_WAIT_MS = 8_000L
+
 private fun RemoteTerminal.chatInputReady() =
     streamState.value == StreamState.LIVE && !syncing.value && !catchingUp.value && !session.isUpdateHeld
 
@@ -1359,6 +1361,18 @@ internal class ChatPaneInput(
         conn === other.conn && agent == other.agent && acceptsInput
 
     fun sendProblem(): String? = currentInput().problem
+
+    /**
+     * Waits out moments the screen can't be read: Claude partway through drawing a frame, which it does all the
+     * time while working, or the stream reconnecting and catching up after the app was in the background.
+     */
+    suspend fun awaitReady() {
+        val remote = terminal ?: return
+        fun ready() = conn.state.value.status == ConnStatus.ONLINE && remote.chatInputReady()
+        withTimeoutOrNull(READY_WAIT_MS) {
+            while (!ready() && pane?.shown == true && acceptsInput && !paneSwitch.inputBlocked) delay(20)
+        }
+    }
 
     /** Whether the pane runs Claude Code, whose commands the composer suggests after "/". */
     val isClaude: Boolean get() = terminal?.let { paneAgent(it.blockId) == "claude" } == true
@@ -1402,7 +1416,9 @@ internal class ChatPaneInput(
         val remote = terminal ?: throw IOException("The pane isn’t ready.")
         val targetAgent = paneAgent(remote.blockId) ?: throw IOException("No supported agent detected.")
         val sender = currentCoroutineContext()
-        fun checked(allowPasted: Boolean, needsBracketedPaste: Boolean = false): String? {
+        suspend fun checked(allowPasted: Boolean, needsBracketedPaste: Boolean = false): String? {
+            awaitReady()
+            // Nothing suspends from here, so the screen read is the one the next key goes to.
             sender.ensureActive()
             if (!stillActive() || paneAgent(remote.blockId) != targetAgent) throw IOException("The pane isn’t ready.")
             val latest = currentInput(allowPasted, needsBracketedPaste)

@@ -227,7 +227,7 @@ internal fun rememberClaudeAgentControls(
                 val target = liveInput
                 if (!canChange || pane == null) return false
                 fun stillActive() = active && liveInput.samePane(target)
-                val sent = pane.attachments.send(pane, check = target::sendProblem, command = command) { _, text, progress ->
+                val sent = pane.attachments.send(pane, check = target::sendProblem, command = command, awaitReady = target::awaitReady) { _, text, progress ->
                     target.send(emptyList(), text, progress, ::stillActive)
                 }
                 if (!sent) return false
