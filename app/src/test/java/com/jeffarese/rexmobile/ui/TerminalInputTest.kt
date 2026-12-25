@@ -87,7 +87,7 @@ class TerminalInputTest {
         assertEquals(listOf("/compact", "/context", "/cost", "/config"), slashSuggestions("/co")!!.map { it.label })
         // Commands containing the text come after those starting with it.
         assertEquals(listOf("/model", "/memory"), slashSuggestions("/mo")!!.map { it.label })
-        assertEquals(CLAUDE_COMMANDS.size, slashSuggestions("/")!!.size)
+        assertEquals(CLAUDE_COMMANDS.map { "/${it.name}" }.sorted(), slashSuggestions("/")!!.map { it.label })
         assertNull(slashSuggestions("/zzz"))
         assertNull(slashSuggestions("/compact keep the tests"))
     }

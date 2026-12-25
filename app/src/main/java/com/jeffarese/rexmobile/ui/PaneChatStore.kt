@@ -77,6 +77,7 @@ internal class PaneChatState(val store: PaneChatStore? = null) {
     var claudeModel: String? = null
     var claudeEffort: String? = null
     val attachments = ChatAttachmentDraft()
+    val sideChats = SideChats()
     var error by mutableStateOf<String?>(null)
     var unsupportedFor by mutableStateOf<Pair<String?, String>?>(null)
     /** When Stop last sent Escape here, on [SystemClock.uptimeMillis]; 0 once the guard ends. */

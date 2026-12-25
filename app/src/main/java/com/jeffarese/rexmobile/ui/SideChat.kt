@@ -2,17 +2,20 @@ package com.jeffarese.rexmobile.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -21,6 +24,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,7 +47,10 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -50,13 +58,16 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jeffarese.rexmobile.terminal.RemoteTerminal
 import com.jeffarese.rexmobile.terminal.ScreenReader
+import com.jeffarese.rexmobile.terminal.SideAsk
 import com.jeffarese.rexmobile.terminal.TerminalViewport
 import com.jeffarese.rexmobile.terminal.askSideQuestion
 import kotlinx.coroutines.CoroutineScope
@@ -65,41 +76,64 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 
+/** One side chat: a run of questions Claude answers with the ones before in mind. */
 @Stable
-internal class SideChatState(private val scope: CoroutineScope) {
+internal class SideChat {
+    var messages by mutableStateOf(emptyList<Message>())
+
+    data class Message(val question: String, val reply: Result<String>? = null)
+}
+
+/** A pane's side chats, oldest first, kept while the app runs. An unused one isn't listed. */
+@Stable
+internal class SideChats {
+    var all by mutableStateOf(emptyList<SideChat>())
+    var current by mutableStateOf(SideChat())
+    /** The chat whose questions Claude still has: it keeps one run of them, whatever chat they came from. */
+    var known: SideChat? = null
+}
+
+@Stable
+internal class SideChatState(private val scope: CoroutineScope, val chats: SideChats = SideChats()) {
     var progress by mutableFloatStateOf(0f)
     var open by mutableStateOf(false)
     var draft by mutableStateOf("")
     var pending by mutableStateOf(false)
         private set
-    var messages by mutableStateOf(emptyList<Message>())
-        private set
+    val messages get() = chats.current.messages
     private var asking: Job? = null
+    private var askingIn: SideChat? = null
 
-    data class Message(val question: String, val reply: Result<String>? = null)
-
-    fun send(ask: suspend (String) -> Result<String>) {
+    fun send(ask: suspend (SideAsk) -> Result<String>) {
         if (submit(draft, ask)) draft = ""
     }
 
     /** Opens the sheet from chat's composer, asking [question] unless it is blank or the last one is still open. */
-    fun start(question: String, ask: suspend (String) -> Result<String>): Boolean {
+    fun start(question: String, ask: suspend (SideAsk) -> Result<String>): Boolean {
         open = true
         return question.isBlank() || submit(question, ask)
     }
 
-    private fun submit(text: String, ask: suspend (String) -> Result<String>): Boolean {
+    private fun submit(text: String, ask: suspend (SideAsk) -> Result<String>): Boolean {
         val question = text.map { if (it.isISOControl()) ' ' else it }.joinToString("").trim()
         if (pending || question.isBlank()) return false
+        val chat = chats.current
+        val before = chat.messages
+        val fresh = chats.known !== chat
+        val earlier = if (fresh) before.mapNotNull { m -> m.reply?.getOrNull()?.let { m.question to it } } else emptyList()
         pending = true
-        messages += Message(question)
+        askingIn = chat
+        if (chat !in chats.all) chats.all += chat
+        chat.messages = before + SideChat.Message(question)
         asking = scope.launch {
             var reply: Result<String> = Result.failure(IllegalStateException("Stopped."))
             try {
-                reply = ask(question)
+                reply = ask(SideAsk(question, earlier, fresh))
+                if (reply.isSuccess) chats.known = chat
             } finally {
-                messages = messages.dropLast(1) + Message(question, reply)
+                chat.messages = before + SideChat.Message(question, reply)
                 pending = false
+                askingIn = null
             }
         }
         return true
@@ -108,6 +142,20 @@ internal class SideChatState(private val scope: CoroutineScope) {
     /** Gives up on the reply. The question stays pending until Claude's panel is closed. */
     fun stop() {
         asking?.cancel()
+    }
+
+    fun show(chat: SideChat) {
+        chats.current = chat
+    }
+
+    fun new() = show(SideChat())
+
+    /** Deletes the chat on screen and shows the latest one left. */
+    fun delete() {
+        val chat = chats.current
+        if (askingIn === chat) stop()
+        chats.all -= chat
+        show(chats.all.lastOrNull() ?: SideChat())
     }
 }
 
@@ -121,12 +169,12 @@ internal fun claudePullBlocked(lines: List<String>): Boolean =
     lines.any { it.contains("Jump to bottom", ignoreCase = true) }
 
 @Composable
-internal fun rememberSideChat(viewport: TerminalViewport, terminal: RemoteTerminal?, enabled: Boolean): SideChatState {
+internal fun rememberSideChat(viewport: TerminalViewport, terminal: RemoteTerminal?, enabled: Boolean, chats: SideChats? = null): SideChatState {
     val haptic = LocalHapticFeedback.current
     val viewHaptics = rememberViewHaptics()
-    val state = key(terminal) {
+    val state = key(terminal, chats) {
         val scope = rememberCoroutineScope()
-        remember { SideChatState(scope) }
+        remember { SideChatState(scope, chats ?: SideChats()) }
     }
     DisposableEffect(viewport, state, enabled, haptic, viewHaptics) {
         var highestStep = 0
@@ -177,7 +225,7 @@ internal fun SideChatSheet(state: SideChatState, terminal: RemoteTerminal, enabl
             shown = null
             // Claude's panel would keep covering its prompt, and hold back the chat's messages.
             chat.stop()
-        }) { chat.send(chatInput?.let { it::askSideQuestion } ?: { remote.askSideQuestion(it) }) }
+        }) { chat.send(chatInput?.let { it::askSideQuestion } ?: { remote.askSideQuestion(it.prompt, it.fresh) }) }
     }
 }
 
@@ -224,9 +272,10 @@ internal fun SideChatSheet(
                     Modifier.align(Alignment.CenterStart).padding(start = 14.dp)) {
                     Icon(ChatClose, "Close side chat", Modifier.size(15.dp), tint = ChatLook.text)
                 }
+                SideChatMenu(state, Modifier.align(Alignment.CenterEnd).padding(end = 14.dp))
                 Text("Side chat", Modifier.align(Alignment.Center), style = ChatLook.body.copy(fontSize = 17.sp, fontWeight = FontWeight.Medium))
             }
-            val scroll = rememberScrollState()
+            val scroll = key(state.chats.current) { rememberScrollState(Int.MAX_VALUE) }
             val messages = state.messages
             val lastReply = replyKind(messages.lastOrNull()?.reply)
             var following by remember { mutableStateOf(false) }
@@ -269,7 +318,7 @@ internal fun SideChatSheet(
                         Text("Ask about this without adding to the session.", style = ChatLook.body.copy(color = ChatLook.muted))
                     }
                     conversation.forEachIndexed { index, (question, reply) ->
-                        key(index) {
+                        key(state.chats.current, index) {
                             Box(Modifier.align(Alignment.End).widthIn(max = 300.dp).testTag("side-chat-user-bubble")
                                 .background(ChatLook.bubble, RoundedCornerShape(18.dp)).padding(horizontal = 14.dp, vertical = 10.dp)) {
                                 Text(question, style = ChatLook.body)
@@ -314,6 +363,47 @@ internal fun SideChatSheet(
         }
     }
 }
+
+/** The pane's side chats, and starting or deleting one. */
+@Composable
+private fun SideChatMenu(state: SideChatState, modifier: Modifier) {
+    var open by remember { mutableStateOf(false) }
+    fun pick(action: () -> Unit) {
+        open = false
+        action()
+    }
+    Box(modifier) {
+        IconButton(onClick = { open = true }) { Icon(ChatMore, "Side chat menu", Modifier.size(20.dp), tint = ChatLook.text) }
+        DropdownMenu(
+            open, onDismissRequest = { open = false }, modifier = Modifier.width(300.dp).padding(horizontal = 6.dp),
+            shape = RoundedCornerShape(28.dp), containerColor = ChatLook.menu, border = BorderStroke(1.dp, ChatLook.composerEdge),
+        ) {
+            state.chats.all.forEach { chat ->
+                val shown = chat === state.chats.current
+                val color = if (shown) ChatLook.chipText else ChatLook.text
+                SideChatMenuItem(
+                    chat.messages.first().question, ChatBubble, color,
+                    Modifier.clip(RoundedCornerShape(24.dp)).background(if (shown) ChatLook.chipText.copy(alpha = 0.16f) else Color.Transparent)
+                        .semantics { selected = shown },
+                    trailing = if (shown) ({ Icon(ChatCheck, null, Modifier.size(16.dp), tint = color) }) else null,
+                ) { pick { state.show(chat) } }
+            }
+            SideChatMenuItem("New side chat", ChatPlus, ChatLook.text) { pick(state::new) }
+            if (state.messages.isNotEmpty()) SideChatMenuItem("Delete side chat", ChatTrash, ChatLook.error) { pick(state::delete) }
+        }
+    }
+}
+
+@Composable
+private fun SideChatMenuItem(
+    label: String, icon: ImageVector, color: Color, modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null, onClick: () -> Unit,
+) = DropdownMenuItem(
+    text = { Text(label, style = ChatLook.body.copy(color = color), maxLines = 2, overflow = TextOverflow.Ellipsis) },
+    onClick = onClick, modifier = modifier,
+    leadingIcon = { Icon(icon, null, Modifier.size(18.dp), tint = color) }, trailingIcon = trailing,
+    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+)
 
 @Composable
 private fun SideChatReply(markdown: String) {

@@ -10,6 +10,7 @@ internal data class SideChatScreen(val rows: List<SideChatRow>, val scrollable: 
 
 private const val COPY_HINT = "c to copy"
 private const val CLOSE_HINT = "esc to close"
+private const val CLEAR_HINT = "x to clear history"
 
 private val spaces = Regex("[\\s\\u00a0]+")
 private val scrollMark = Regex("""\s+[↑↓]$""")
@@ -49,6 +50,10 @@ private fun Overlay.asks(lines: List<String>, question: String): Boolean {
 /** Whether the panel on screen is the one for [question], answered or not. */
 internal fun sideChatOpenFor(lines: List<String>, question: String): Boolean =
     overlayOf(lines)?.asks(lines, question) == true
+
+/** Whether the answered panel for [question] offers to forget the questions before it. */
+internal fun sideChatHasHistory(lines: List<String>, question: String): Boolean =
+    overlayOf(lines)?.let { CLEAR_HINT in it.hints && COPY_HINT in it.hints && it.asks(lines, question) } == true
 
 /** Reads a finished /btw overlay, not the command echo, spinner or normal Claude prompt. */
 internal fun readSideChatScreen(

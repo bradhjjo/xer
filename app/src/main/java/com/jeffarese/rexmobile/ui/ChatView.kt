@@ -138,6 +138,7 @@ import com.jeffarese.rexmobile.model.agentProgramOf
 import com.jeffarese.rexmobile.model.programOf
 import com.jeffarese.rexmobile.terminal.AgentScreenReader
 import com.jeffarese.rexmobile.terminal.RemoteKey
+import com.jeffarese.rexmobile.terminal.SideAsk
 import com.jeffarese.rexmobile.terminal.askSideQuestion
 import com.jeffarese.rexmobile.tts.ReadAloudController
 import com.jeffarese.rexmobile.tts.SpeechAnswer
@@ -1047,12 +1048,14 @@ internal fun ChatComposer(
                 pane.error = null
                 showCommands = false
             }
+            val maxPaneHeight = maxHeight
             val modelWidth = (maxWidth * 0.30f).coerceIn(100.dp, 210.dp)
             val iconStatus = maxWidth < 520.dp
             Column(Modifier.fillMaxWidth()) {
                 if (!readOnly && !inlineLandscape && !shortKeyboard) ChatSendFeedback(pane, enabled, onReviewTerminal)
                 if (commands != null && !useCommandDialog) ChatSlashMenu(commands, compact = false, editable, readOnly,
-                    maxMenuHeight = if (keyboardTarget) 132.dp else 300.dp, onPick = pickCommand)
+                    // Leaves the field its room on a short pane.
+                    maxMenuHeight = if (keyboardTarget) (maxPaneHeight - 140.dp).coerceIn(132.dp, 270.dp) else 300.dp, onPick = pickCommand)
                 if (!shortKeyboard && !compact) AttachmentChips(attachments, enabled, readOnly = readOnly)
                 val field: @Composable (Modifier) -> Unit = { modifier ->
                     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
@@ -1267,8 +1270,8 @@ private fun ChatSlashMenu(
 ) {
     val shape = RoundedCornerShape(24.dp)
     Column(
-        Modifier.fillMaxWidth().padding(bottom = 8.dp).heightIn(max = maxMenuHeight)
-            .clip(shape).background(Rex.surface).border(1.dp, Rex.divider, shape)
+        Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 2.dp).heightIn(max = maxMenuHeight)
+            .clip(shape).background(ChatLook.menu).border(1.dp, ChatLook.composerEdge, shape)
             .verticalScroll(rememberScrollState(), enabled = !readOnly).padding(vertical = 8.dp),
     ) {
         commands.forEach { s ->
@@ -1277,7 +1280,7 @@ private fun ChatSlashMenu(
                     onClickLabel = "Use ${s.label}") { onPick(s) }).heightIn(min = 48.dp)
                     .padding(horizontal = 20.dp, vertical = if (compact) 6.dp else 10.dp),
             ) {
-                Text(s.label, color = ChatLook.chipText, fontFamily = RexFonts.monoFamily(), fontSize = if (compact) 14.sp else 16.sp,
+                Text(s.label, color = ChatLook.chipText, fontSize = if (compact) 14.sp else 16.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (s.description.isNotEmpty() && !compact) {
                     Text(s.description, color = ChatLook.muted, fontSize = 14.sp, lineHeight = 19.sp,
@@ -1415,9 +1418,9 @@ internal class ChatPaneInput(
         remote.sendChat(steps, { checked(it, needsBracketedPaste) }, onProgress)
     }
 
-    suspend fun askSideQuestion(question: String): Result<String> {
+    suspend fun askSideQuestion(ask: SideAsk): Result<String> {
         val remote = terminal ?: return Result.failure(IOException("The pane isn’t ready."))
-        return remote.askSideQuestion(question) { command -> send(emptyList(), command, {}) { true } }
+        return remote.askSideQuestion(ask.prompt, ask.fresh) { command -> send(emptyList(), command, {}) { true } }
     }
 
     /** Confirm the model sheet's own dialog with the same single key Claude accepts in Terminal. */
