@@ -38,7 +38,7 @@ import kotlinx.coroutines.delay
 
 /** What the top bar's gauge shows for one agent's account. */
 internal data class AgentGauge(
-    /** The 7-day window used, outside; for an agy profile, 100 while it is out of quota. */
+    /** The 7-day window used, outside; for an agy profile without figures, 100 while it is out of quota. */
     val outer: Int?,
     /** The 5-hour window used, inside. */
     val inner: Int?,
@@ -46,7 +46,7 @@ internal data class AgentGauge(
     val center: String,
     /** Red: the account can't run now. */
     val out: Boolean,
-    /** An agy profile, which reports only whether it has quota. */
+    /** An agy profile known only to have quota or not. */
     val pool: Boolean,
     val description: String,
 )
@@ -63,8 +63,9 @@ private fun providerOf(agent: String) = when (agent) {
 /**
  * The gauge for [program] on [hostId]: the account that host says the agent signs in with, or else the
  * provider's active account. Null when there is nothing to show, so the bar leaves it out.
+ * agy limits its Gemini and other models apart: [modelName] picks which, or else the first, its own.
  */
-internal fun agentGauge(usage: MergedUsage?, hostId: String, program: String, now: Long): AgentGauge? {
+internal fun agentGauge(usage: MergedUsage?, hostId: String, program: String, now: Long, modelName: String? = null): AgentGauge? {
     usage ?: return null
     val agent = usageAgentId(program) ?: return null
     val account = usage.agents.firstOrNull { it.hostId == hostId && it.agent.program == agent }
@@ -73,7 +74,8 @@ internal fun agentGauge(usage: MergedUsage?, hostId: String, program: String, no
         ?: return null
     if (account.isError) return null
     val name = account.label.ifBlank { account.profile ?: "account" }
-    if (account.profile != null || agent == "antigravity") {
+    val groups = account.groups
+    if (groups.isEmpty() && (account.profile != null || agent == "antigravity")) {
         val out = account.out(now)
         val profile = account.profile.orEmpty()
         val short = when {
@@ -85,11 +87,15 @@ internal fun agentGauge(usage: MergedUsage?, hostId: String, program: String, no
         return AgentGauge(if (out) 100 else 0, null, short, out, pool = true,
             "Usage: ${profile.ifEmpty { name }} ${if (out) "out of quota$until" else "has quota"}")
     }
-    val five = account.windows.find { it.id == "5h" }?.let { shown(it, now) }
-    val week = account.windows.find { it.id == "7d" }?.let { shown(it, now) }
-    val binding = account.binding(now)?.let { shown(it, now) } ?: return null
+    val family = modelName?.substringBefore(' ')?.takeIf { it.isNotBlank() }
+    val group = family?.let { groups.keys.firstOrNull { name -> name.contains(it, ignoreCase = true) } } ?: groups.keys.firstOrNull()
+    val shownWindows = groups[group] ?: account.windows
+    val five = shownWindows.find { it.id == "5h" }?.let { shown(it, now) }
+    val week = shownWindows.find { it.id == "7d" }?.let { shown(it, now) }
+    val binding = shownWindows.maxOfOrNull { shown(it, now) } ?: return null
     val windows = listOfNotNull(five?.let { "5 hours $it% used" }, week?.let { "7 days $it% used" }).joinToString(", ")
-    return AgentGauge(week, five, "$binding", binding >= 100, pool = false, "Usage: $binding% used on $name. $windows")
+    return AgentGauge(week, five, "$binding", binding >= 100, pool = false,
+        "Usage: $binding% used on $name${group?.let { " for $it" }.orEmpty()}. $windows")
 }
 
 /** Keeps the usage feed fresh while a terminal shows its gauge: about once a minute, from the sidecar's cache. */
@@ -111,7 +117,7 @@ private const val USAGE_FRESH_MS = 60_000L
 
 /** The gauge for [program] on [hostId], or null; it reads the time every 15 seconds so resets show. */
 @Composable
-internal fun rememberAgentGauge(model: AppModel, hostId: String?, program: String): AgentGauge? {
+internal fun rememberAgentGauge(model: AppModel, hostId: String?, program: String, modelName: String? = null): AgentGauge? {
     val feed by model.usageFeed.state.collectOnMain()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -120,7 +126,7 @@ internal fun rememberAgentGauge(model: AppModel, hostId: String?, program: Strin
             now = System.currentTimeMillis()
         }
     }
-    return hostId?.let { agentGauge(feed.usage, it, program, now) }
+    return hostId?.let { agentGauge(feed.usage, it, program, now, modelName) }
 }
 
 /** A round button with the week ring outside, the five hours inside, and used percent in the middle. */

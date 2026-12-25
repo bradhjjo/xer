@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import Mock, patch
 import urllib.error
 
-from chatfeed.usage import CHATGPT_USAGE as CHATGPT, UsageCache, plan_name, usage
+from chatfeed.usage import CHATGPT_USAGE as CHATGPT, UsageCache, agy_json, plan_name, usage
 
 
 def stamp(value):
@@ -352,7 +352,7 @@ class UsageTest(unittest.TestCase):
             "E0101 01:30:00.000000 Individual quota reached. Resets in 5m3s\n")
         log(".agy-profiles/sub3", "cli.log", "I0101 06:00:00.000000 no email\n")
         now = stamp("2026-01-01T10:00:00")
-        data = usage(home=self.home, now=now, memo={}, pause={})
+        data = usage(home=self.home, now=now, memo={}, pause={}, ask_agy=lambda *_: None, asked={})
         agy = data["providers"][2]
         self.assertEqual(agy["source"], "logs")
         self.assertEqual([item["profile"] for item in agy["accounts"]], ["main", "sub1", "sub3"])
@@ -392,10 +392,87 @@ class UsageTest(unittest.TestCase):
                     encoding="utf-8",
                 )
                 os.utime(recent, (now / 1000, now / 1000))
-                data = usage(home=self.home, now=now, memo={}, pause={})
+                data = usage(home=self.home, now=now, memo={}, pause={}, ask_agy=lambda *_: None, asked={})
                 main = data["providers"][2]["accounts"][0]
                 self.assertEqual(main["status"], status)
                 self.assertEqual(main["outUntil"], stamp(reset) if reset else None)
+
+    def agy_login(self, root, email):
+        path = self.home / root / ".gemini/antigravity-cli/cli.log"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"I0101 08:00:00.000000 applyAuthResult: email={email}, authMethod=consumer\n",
+                        encoding="utf-8")
+        modified = stamp("2026-01-01T08:01:00") / 1000
+        os.utime(path, (modified, modified))
+
+    @staticmethod
+    def agy_answer(**groups):
+        return {"command": {"data": {"groups": [
+            {"name": name + " models", "buckets": [
+                {"window": ident, "remaining_fraction": left, **({"reset_time": reset} if reset else {})}
+                for ident, left, reset in buckets]}
+            for name, buckets in groups.items()]}}}
+
+    def test_agy_live_limits(self):
+        self.agy_login("", "main@example.com")
+        self.agy_login(".agy-profiles/sub1", "sub1@example.com")
+        now = stamp("2026-01-01T10:00:00")
+        week, soon = "2026-01-05T00:00:00Z", "2026-01-01T23:00:00Z"
+        answers = {
+            "main": self.agy_answer(Gemini=[("weekly", 0.95, week), ("5h", 0, soon)],
+                                    Claude=[("weekly", 0.977, week), ("5h", 1, None)]),
+            "sub1": self.agy_answer(Gemini=[("weekly", 0, week)]),
+        }
+        calls, asked = [], {}
+
+        def ask(home, profile):
+            calls.append(profile)
+            if answers[profile] is None:
+                raise OSError("fixture")
+            return answers[profile]
+
+        def collect(at):
+            calls.clear()
+            return usage(home=self.home, now=at, memo={}, pause={}, ask_agy=ask, asked=asked)["providers"][2]
+
+        agy = collect(now)
+        self.assertEqual((agy["source"], agy["error"]), ("cli", None))
+        main, sub1 = agy["accounts"]
+        self.assertEqual([(w["group"], w["id"], w["usedPercent"], w["resetsAt"]) for w in main["windows"]], [
+            ("Gemini", "5h", 100, stamp(soon)), ("Gemini", "7d", 5, stamp(week)),
+            ("Claude", "5h", 0, None), ("Claude", "7d", 2, stamp(week))])
+        # Claude still works on main; sub1 has nothing else.
+        self.assertEqual((main["status"], main["outUntil"], main["seenAt"]), ("ok", None, now))
+        self.assertEqual((sub1["status"], sub1["outUntil"]), ("out", stamp(week)))
+
+        collect(now + 60_000)
+        self.assertEqual(calls, [])
+        answers["main"] = None
+        agy = collect(now + 3 * 60_000)
+        self.assertEqual(calls, ["main"])
+        self.assertEqual((agy["accounts"][0]["seenAt"], agy["error"]), (now, None))
+        self.assertEqual(agy["accounts"][0]["windows"], main["windows"])
+
+        # Another sign-in never shows the previous account's limits.
+        self.agy_login("", "other@example.com")
+        agy = collect(now + 6 * 60_000)
+        self.assertEqual(agy["accounts"][0]["windows"], [])
+        self.assertEqual(agy["error"], "Live usage unavailable for main.")
+
+    def test_agy_command(self):
+        launcher = self.home / ".agy-profiles/bin/agy"
+        launcher.parent.mkdir(parents=True)
+        self.assertIsNone(agy_json(self.home, "sub1"))
+        launcher.write_text('#!/bin/sh\necho "keyring ready"\n'
+                            'echo "{\\"args\\": \\"$AGY_ISOLATED_PROFILE $*\\"}"\n', encoding="utf-8")
+        launcher.chmod(0o755)
+        self.assertEqual(agy_json(self.home, "sub1"), {"args": "sub1 --log-file /dev/null usage --json"})
+        launcher.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        with self.assertRaises(OSError):
+            agy_json(self.home, "sub1")
+        launcher.write_text("#!/bin/sh\nsleep 30\n", encoding="utf-8")
+        with patch("chatfeed.usage.AGY_TIMEOUT", 0.2), self.assertRaises(OSError):
+            agy_json(self.home, "sub1")
 
     def test_cache_ages(self):
         clock = 0

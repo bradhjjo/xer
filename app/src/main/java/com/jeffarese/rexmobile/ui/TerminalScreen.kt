@@ -516,6 +516,7 @@ internal fun TerminalScreen(
     val renameTabCommand = PaletteCommand("rename-tab", "Rename tab", keywords = listOf("label", "name")) { requestRenameTab() }
     val closeTabCommand = PaletteCommand("close-tab", "Close tab", keywords = listOf("window")) { requestCloseTab() }
 
+    var agentModel by remember { mutableStateOf<String?>(null) }
     Column(
         // Any touch on the screen counts, the terminal's included: seen on its way down, and left for what it lands on.
         Modifier.pointerInput(Unit) {
@@ -554,6 +555,7 @@ internal fun TerminalScreen(
             chatShown && acceptsInput && live && ready && waiting == null && !syncing && !catchingUp, working,
             chatPane?.let { it.draft.isNotEmpty() || it.attachments.files.isNotEmpty() || it.attachments.uploading ||
                 it.attachments.picking || it.attachments.menu || it.attachments.submissionUnconfirmed } == true)
+        SideEffect { agentModel = agentControls?.currentModel?.label }
         val composerControls = if (useClaudeControls) claudeAgentControls else agentControls
         val composerCommands = rememberAgentSlashCommands(composerProgram)
         // A newly selected pane or overview handoff already owns its mode. Only toggles in the same pane pull focus.
@@ -764,7 +766,7 @@ internal fun TerminalScreen(
         }, topBar = {
             KeepUsageFresh(model, routeActive)
             val program = programOf(meta ?: tabMeta)
-            val gauge = rememberAgentGauge(model, target.hostId, program)
+            val gauge = rememberAgentGauge(model, target.hostId, program, agentModel)
             TerminalTopBar(
                 title = win?.let { windowTitle(it, meta ?: tabMeta) } ?: "Terminal",
                 session = chatControls.sessionLabel(sessionLabel?.takeIf { it.isNotBlank() } ?: sid),
@@ -876,6 +878,7 @@ internal fun TerminalScreen(
     if (overviewShown) {
         TabOverview(
             model, current = Target(conn.id, sid, win?.windowId ?: target.windowId, blockId), liveTerminal = terminal,
+            modelName = agentModel,
             onOpen = { next, preview ->
                 val cover = preview?.let { OverviewCover(next, it) }
                 // Keep the same preview on both sides of a screen replacement.

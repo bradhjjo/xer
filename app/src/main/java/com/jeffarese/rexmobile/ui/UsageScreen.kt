@@ -76,9 +76,24 @@ private const val STALE = 5 * MIN
 
 internal val UsageAccount.isError get() = status == "error"
 
-/** Pool accounts use their reported reset; other accounts use their limiting window. */
+/** An agy profile's limits by the models they cover, or empty when only its pool state is known. */
+internal val UsageAccount.groups: Map<String, List<UsageWindow>>
+    get() = windows.filter { it.group != null }.groupBy { it.group!! }
+
+/** When every group of an agy profile is out, the time until the first is back; else its reported reset. */
+internal fun UsageAccount.backAt(now: Long): Long? {
+    val groups = groups.values.ifEmpty { return outUntil }
+    return groups.mapNotNull { group ->
+        val full = group.filter { shown(it, now) >= 100 }.map { it.resetsAt }
+        if (null in full) null else full.filterNotNull().maxOrNull()
+    }.minOrNull()
+}
+
+/** Pool accounts are out when all their model groups are, or by their reported reset; others by their limiting window. */
 internal fun UsageAccount.out(now: Long): Boolean =
-    !isError && if (profile != null || outUntil != null) {
+    !isError && if (groups.isNotEmpty()) {
+        groups.values.all { group -> group.any { shown(it, now) >= 100 } }
+    } else if (profile != null || outUntil != null) {
         outUntil?.let { it > now } == true
     } else {
         binding(now)?.let { shown(it, now) >= 100 } ?: (creditsOnly && spend?.percent?.let { it >= 100 } == true)
@@ -293,8 +308,8 @@ internal fun HeadroomContent(usage: MergedUsage, now: Long) {
                 if (account.profile != null) {
                     if (!account.isError) {
                         val isOut = account.out(now)
-                        val back = account.outUntil?.let { formatUntil(it - now) }
-                        Text(
+                        val back = account.backAt(now)?.let { formatUntil(it - now) }
+                        if (isOut || account.groups.isEmpty()) Text(
                             when {
                                 isOut && back != null -> "Out of quota · back in $back"
                                 isOut -> "Out of quota"
@@ -302,6 +317,10 @@ internal fun HeadroomContent(usage: MergedUsage, now: Long) {
                             },
                             color = if (isOut) Rex.error else Rex.done, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                         )
+                        account.groups.forEach { (group, windows) ->
+                            Text(group, color = Rex.text, fontSize = 14.sp, modifier = Modifier.padding(start = 16.dp, top = 8.dp))
+                            windows.forEach { WindowRow(it.id, it, now) }
+                        }
                     }
                     Text("Pool profile ${account.profile} · used in order main → sub1 → sub2 → sub3", color = Rex.textDim, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp))
                 } else {
@@ -422,7 +441,8 @@ private fun AccountRow(
     markActive: Boolean, next: Boolean, onClick: () -> Unit,
 ) {
     Column(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 9.dp),
+        Modifier.fillMaxWidth().clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = if (account.groups.isEmpty()) 9.dp else 8.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -457,6 +477,22 @@ private fun AccountRow(
                 account.error?.takeIf { it.isNotBlank() } ?: "Account error",
                 color = Rex.error, fontSize = 12.sp, lineHeight = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
+        } else if (account.groups.isNotEmpty()) {
+            // A meter a group, for the window that runs out first; the details have the others.
+            val meters = @Composable { modifier: Modifier ->
+                account.groups.forEach { (group, windows) ->
+                    val window = windows.maxBy { shown(it, now) }
+                    val percent = shown(window, now)
+                    // "resets" would be cut off beside a group's name and "100%".
+                    val verb = if (percent >= 100) "back" else "resets"
+                    Meter(
+                        group.substringBefore(' '), percent,
+                        window.resetsAt?.takeIf { it > now }?.let { "$verb ${formatUntil(it - now)}" }, modifier,
+                    )
+                }
+            }
+            if (LocalDensity.current.fontScale > 1.1f) meters(Modifier.fillMaxWidth())
+            else Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) { meters(Modifier.weight(1f)) }
         } else if (account.profile == null) {
             val spend = account.spend?.takeIf { account.creditsOnly }
             when {
@@ -490,14 +526,15 @@ private fun AccountRow(
     }
 }
 
-/** An agy profile reports only whether it has quota, and when it comes back. */
+/** Where an agy profile stands in the pool: next to be used, or out and when it comes back. */
 @Composable
 private fun PoolStatus(account: UsageAccount, next: Boolean, now: Long) {
     val out = account.out(now)
     val text = when {
         account.isError -> "Error"
-        out -> account.outUntil?.let { "Out · ${formatUntil(it - now)}" } ?: "Out"
+        out -> account.backAt(now)?.let { "Out · ${formatUntil(it - now)}" } ?: "Out"
         next -> "Next"
+        account.groups.isNotEmpty() -> return
         else -> "OK"
     }
     Text(

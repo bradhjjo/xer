@@ -30,7 +30,7 @@ when a source fails. The server caches the response for 60 seconds. With
 The response object has `protocol` (1), `generatedAt`, `providers`, and `agents`.
 All timestamps are epoch milliseconds. The providers are always listed as
 `claude` (Claude Code), `codex` (Codex), and `antigravity` (Antigravity (agy)),
-in that order. Each has `id`, `title`, `source` (`api`, `files`, `logs`, or
+in that order. Each has `id`, `title`, `source` (`api`, `files`, `cli`, `logs`, or
 `none`), `updatedAt` (newest observation or null), `error` (short text or
 null), and `accounts`.
 
@@ -44,12 +44,13 @@ null), and `accounts`.
 | `seenAt` | Snapshot time or null |
 | `status` | `ok`, `out`, `error`, or `unknown` |
 | `error` | Short text or null |
-| `windows` | Array of objects with `id` (`5h` or `7d`), integer `usedPercent` (0–100), and `resetsAt` (timestamp or null). Empty when unknown or for agy. |
-| `outUntil` | Future agy quota reset time or null |
+| `windows` | Array of objects with `id` (`5h` or `7d`), integer `usedPercent` (0–100), and `resetsAt` (timestamp or null). Empty when unknown. agy windows also have `group`, the models they cover (such as `Gemini`), and repeat an `id` across groups. |
+| `outUntil` | When an agy profile that is out has quota again, or null |
 | `spend` | Claude Code monthly usage credits when they are on, else null: `used` and `limit` (numbers, `limit` null when unlimited), `unit` (`credits` or a currency code such as `USD`), and integer `percent` (0–100) or null |
 
-An account is `out` when a window reaches 100%, its credits are all spent and it
-has no windows, or an agy quota reset is in the future. Every agent entry has `program`, `name`, and `accountKey`. The
+An account is `out` when a window reaches 100%, or its credits are all spent and it
+has no windows. An agy profile is `out` when every group has a window at 100%, or,
+without windows, when its logged quota reset is in the future. Every agent entry has `program`, `name`, and `accountKey`. The
 entries are `claude` (Claude Code), `codex` (Codex), `pi` (Pi), `omp` (OMP),
 and `antigravity` (agy), in that order. An unresolved binding has a null
 `accountKey`. Any other key refers to an account in this response. The app

@@ -10,7 +10,10 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
+import signal
 import sqlite3
+import subprocess
 from threading import Lock
 import time
 import urllib.error
@@ -42,6 +45,13 @@ LOG_EMAIL = re.compile(r"applyAuthResult: email=([^,\s]+), authMethod=")
 LOG_QUOTA = re.compile(r"Individual quota reached.*?Resets in ((?:\d+h)?(?:\d+m)?(?:\d+s)?)\b")
 LOG_CALL = "Calling LLM"
 QUOTA_RETRY_MS = 60_000
+AGY_PROFILES = ("main", "sub1", "sub2", "sub3")
+AGY_WINDOWS = {"5h": "5h", "weekly": "7d"}
+# The app gives up on the whole response after 15 seconds.
+AGY_TIMEOUT = 12
+AGY_EVERY_MS = 2 * 60_000
+# Asking a sub profile locks it for a few seconds, during which agy can't be started on it.
+AGY_SUB_EVERY_MS = 15 * 60_000
 SOURCE_ERRORS = (OSError, ValueError, TypeError, OverflowError, sqlite3.Error)
 
 
@@ -294,6 +304,101 @@ def agy_profile(path, profile, now):
                    seen=seen, out_until=out_until, known=bool(email)), failed
 
 
+def agy_json(home, profile):
+    """The output of `agy usage --json` for a profile, or None when it has no launcher."""
+    env = dict(os.environ, HOME=str(home))
+    if profile == "main":
+        command = shutil.which("agy")
+    else:
+        command = shutil.which("agy", path=str(home / ".agy-profiles/bin"))
+        env["AGY_ISOLATED_PROFILE"] = profile
+    if command is None:
+        return None
+    # agy writes a log file per run unless told otherwise.
+    process = subprocess.Popen([command, "--log-file", os.devnull, "usage", "--json"], cwd=home, env=env,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                               start_new_session=True)
+    try:
+        output, _ = process.communicate(timeout=AGY_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        # The whole group: a sub profile's launcher runs agy and a keyring under it.
+        os.killpg(process.pid, signal.SIGTERM)
+        try:
+            process.communicate(timeout=1)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.communicate()
+        raise OSError("agy usage timed out") from None
+    # A launcher may print lines of its own before the JSON.
+    line = next((line for line in reversed(output.splitlines()) if line.startswith(b"{")), None)
+    if process.returncode or line is None:
+        raise OSError("agy usage failed")
+    return json.loads(line)
+
+
+def agy_windows(data):
+    """Each model group's limits: agy counts Gemini apart from the Claude and GPT models."""
+    windows = []
+    groups = field(data, "command", "data", "groups")
+    for group in groups if isinstance(groups, list) else []:
+        name = (display(field(group, "name")) or "Models").removesuffix(" models").removesuffix(" Models")
+        buckets = field(group, "buckets")
+        found = {}
+        for bucket in buckets if isinstance(buckets, list) else []:
+            ident, left = AGY_WINDOWS.get(field(bucket, "window")), field(bucket, "remaining_fraction")
+            if ident and number(left):
+                found[ident] = {**window(ident, (1 - left) * 100, event_time(field(bucket, "reset_time"))),
+                                "group": name}
+        windows += [found[ident] for ident in ("5h", "7d") if ident in found]
+    return windows
+
+
+def agy_out(windows, now):
+    """Whether every model group has a full window, and when the first group works again if known."""
+    groups = {}
+    for entry in windows:
+        full = groups.setdefault(entry["group"], [])
+        if entry["usedPercent"] == 100 and (entry["resetsAt"] is None or entry["resetsAt"] > now):
+            full.append(entry["resetsAt"])
+    if not groups or not all(groups.values()):
+        return False, None
+    return True, min((max(full) for full in groups.values() if None not in full), default=None)
+
+
+def agy_account(path, home, profile, ask, now, asked):
+    """A profile's account, with what `agy usage` reports or else what its logs say; and any errors."""
+    errors = []
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        previous = asked.get(profile)
+        every = AGY_EVERY_MS if profile == "main" else AGY_SUB_EVERY_MS
+        due = previous is None or now - previous["at"] >= every
+        answer = pool.submit(ask, home, profile) if due else None
+        try:
+            item, failed = agy_profile(path, profile, now)
+        except SOURCE_ERRORS:
+            item, failed = account("antigravity", profile, profile=profile), True
+        if failed:
+            errors.append("Could not read Antigravity logs.")
+        # Another account may have signed in to this profile since it was last asked.
+        live = previous if previous and previous["key"] == item["key"] else None
+        if answer is not None:
+            try:
+                data = answer.result()
+                if data is not None:
+                    windows = agy_windows(data)
+                    if not windows:
+                        raise ValueError("agy reported no limits")
+                    live = asked[profile] = {"at": now, "key": item["key"], "windows": windows}
+            except SOURCE_ERRORS:
+                if live is None:
+                    errors.append(f"Live usage unavailable for {profile}.")
+    if live is not None:
+        out, until = agy_out(live["windows"], now)
+        item.update(windows=deepcopy(live["windows"]), seenAt=live["at"], outUntil=until,
+                    status="out" if out else "ok")
+    return item, errors
+
+
 def http_json(url, headers):
     request = urllib.request.Request(url, headers={**headers, "User-Agent": "xer-chatfeed"})
     with urllib.request.urlopen(request, timeout=FETCH_TIMEOUT) as response:
@@ -431,20 +536,24 @@ def parallel(jobs):
 
 LAST_GOOD = {}
 CLAUDE_PAUSE = {}
+AGY_ASKED = {}
 
 
-def usage(*, home=None, codex_home=None, now=None, fetch=http_json, memo=None, pause=None):
+def usage(*, home=None, codex_home=None, now=None, fetch=http_json, memo=None, pause=None,
+          ask_agy=agy_json, asked=None):
     """Build the protocol response using only display fields and credential IDs.
 
     Claude Code and ChatGPT limits are asked of Anthropic and OpenAI with each login's own
     access token; tokens go only to their issuer and never into the response. Expired tokens
-    are not refreshed, so the agents keep sole ownership of their credential files.
+    are not refreshed, so the agents keep sole ownership of their credential files. Antigravity
+    limits come from `agy usage`, which signs in by itself.
     """
     home = Path.home() if home is None else Path(home)
     codex_home = Path(codex_home or os.environ.get("CODEX_HOME") or home / ".codex")
     now = int(time.time() * 1000) if now is None else now
     memo = LAST_GOOD if memo is None else memo
     pause = CLAUDE_PAUSE if pause is None else pause
+    asked = AGY_ASKED if asked is None else asked
     claude, codex, agy = providers = [provider(*entry) for entry in PROVIDERS]
     errors = {entry["id"]: [] for entry in providers}
     omp_db = home / ".omp/agent/agent.db"
@@ -480,6 +589,17 @@ def usage(*, home=None, codex_home=None, now=None, fetch=http_json, memo=None, p
     jobs = [lambda login=login: claude_account(login, fetch, now, memo, pause) for login in claude_list]
     jobs += [lambda ident=ident, logins=logins: chatgpt_account(ident, logins, fetch, now)
              for ident, logins in groups.items()]
+    agy_paths = {}
+    for profile in AGY_PROFILES:
+        root = home if profile == "main" else home / ".agy-profiles" / profile
+        path = root / ".gemini/antigravity-cli"
+        try:
+            if path.is_dir():
+                agy_paths[profile] = path
+        except OSError:
+            errors["antigravity"].append("Could not read Antigravity logs.")
+    jobs += [lambda profile=profile, path=path: agy_account(path, home, profile, ask_agy, now, asked)
+             for profile, path in agy_paths.items()]
     results = parallel(jobs)
 
     def remember(item):
@@ -509,7 +629,7 @@ def usage(*, home=None, codex_home=None, now=None, fetch=http_json, memo=None, p
 
     if groups:
         _, fallback, file_errors = file_codex(codex_home, omp_db, ids["codex"], ids["omp"])
-        for ident, item in zip(groups, map(remember, results[len(claude_list):])):
+        for ident, item in zip(groups, map(remember, results[len(claude_list):len(claude_list) + len(groups)])):
             local = fallback.get(ident)
             if item["error"] is not None and local is not None and local["windows"]:
                 errors["codex"].append("Live usage unavailable; showing the last logged limits.")
@@ -521,22 +641,13 @@ def usage(*, home=None, codex_home=None, now=None, fetch=http_json, memo=None, p
         codex["source"] = "api"
 
     bindings["antigravity"] = {}
-    for profile in ("main", "sub1", "sub2", "sub3"):
-        root = home if profile == "main" else home / ".agy-profiles" / profile
-        path = root / ".gemini/antigravity-cli"
-        try:
-            if not path.is_dir():
-                continue
-            agy["source"] = "logs"
-            item, log_failed = agy_profile(path, profile, now)
-            if log_failed:
-                errors["antigravity"].append("Could not read Antigravity logs.")
-        except SOURCE_ERRORS:
-            errors["antigravity"].append("Could not read Antigravity logs.")
-            item = account("antigravity", profile, profile=profile)
+    for profile, (item, agy_errors) in zip(agy_paths, results[len(claude_list) + len(groups):]):
+        errors["antigravity"].extend(agy_errors)
         agy["accounts"].append(item)
         if item["status"] != "unknown":
             bindings["antigravity"][profile] = item
+    if agy["accounts"]:
+        agy["source"] = "cli" if any(item["windows"] for item in agy["accounts"]) else "logs"
 
     agents = []
     for program, name, ident in AGENTS:

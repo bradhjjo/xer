@@ -98,8 +98,16 @@ last answer. If OpenAI can't be reached, Codex limits fall back to
 
 Agent bindings use the account identifiers in `~/.claude.json`,
 `$CODEX_HOME/auth.json`, `~/.pi/agent/auth.json`, and OMP's
-`auth_credentials` table. Antigravity always uses the tails of `cli.log`
-and `log/*.log` in `~/.gemini/antigravity-cli` and the corresponding
-directories under `~/.agy-profiles/sub1` through `sub3`. Its agent is bound
-to the main profile. The response and in-memory cache contain usage and
-account display fields, with credential tokens excluded.
+`auth_credentials` table.
+
+Antigravity limits come from `agy usage --json`, which starts no conversation.
+The main profile uses `agy` on the service's `PATH`, at most every 2 minutes.
+`~/.agy-profiles/sub1` through `sub3` use `~/.agy-profiles/bin/agy` with
+`AGY_ISOLATED_PROFILE` set, at most every 15 minutes, because the query can keep
+the profile locked for a few seconds. When agy doesn't answer, the profile
+keeps its last answer. Account emails, and quota status without an answer, come
+from the tails of `cli.log` and `log/*.log` in each profile's
+`.gemini/antigravity-cli`. The agy agent is bound to the main profile.
+
+The response and in-memory cache contain usage and account display fields, with
+credential tokens excluded.

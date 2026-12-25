@@ -71,6 +71,20 @@ class UsageGaugeTest {
         assertEquals("1", agentGauge(usage, "laptop", "antigravity", now)!!.center)
     }
 
+    @Test fun agyShowsTheLimitsOfTheModelInUse() {
+        val live = usage.copy(providers = usage.providers.map { provider ->
+            provider.copy(accounts = provider.accounts.map { if (it.key != "a-main") it else it.copy(outUntil = null, windows = listOf(
+                UsageWindow("5h", 3, now + hour, "Gemini"), UsageWindow("7d", 5, now + 72 * hour, "Gemini"),
+                UsageWindow("7d", 100, now + 72 * hour, "Claude and GPT"))) })
+        })
+        val gemini = agentGauge(live, "desk", "agy", now)!!
+        assertEquals(AgentGauge(5, 3, "5", out = false, pool = false, "Usage: 5% used on a for Gemini. 5 hours 3% used, 7 days 5% used"), gemini)
+        assertEquals(gemini, agentGauge(live, "desk", "agy", now, "Gemini Carbon"))
+        val claude = agentGauge(live, "desk", "agy", now, "Claude Opus 5.5")!!
+        assertEquals("100", claude.center)
+        assertTrue(claude.out)
+    }
+
     @Test fun shellsUnknownProgramsAndErrorsShowNoGauge() {
         assertNull(agentGauge(usage, "desk", "zsh", now))
         assertNull(agentGauge(null, "desk", "claude", now))

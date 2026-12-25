@@ -60,6 +60,10 @@ class UsageScreenTest {
     private fun usage(vararg providers: UsageProvider, agents: List<Pair<String, String>> = emptyList()) = MergedUsage(
         providers.toList(), agents.map { (program, key) -> HostUsageAgent("desk", "Desk", UsageAgent(program, program, key)) }, multiHost = false)
 
+    private fun agyWindows(gemini: Int, claude: Int) = listOf(
+        UsageWindow("5h", 0, 205 * MINUTE, "Gemini"), UsageWindow("7d", gemini, 94 * HOUR, "Gemini"),
+        UsageWindow("5h", 0, group = "Claude and GPT"), UsageWindow("7d", claude, 141 * HOUR, "Claude and GPT"))
+
     /** Nine accounts over three providers, two of them with an error. */
     private val full = usage(
         UsageProvider("claude", "Claude Code", updatedAt = 0L, accounts = listOf(
@@ -82,6 +86,32 @@ class UsageScreenTest {
         // What an 832dp phone leaves under the status bar and the title and over the navigation bar.
         val height = rule.onNodeWithTag("usage").getUnclippedBoundsInRoot().height
         assertTrue("$height", height <= 684.dp)
+    }
+
+    private val live = full.copy(providers = full.providers.map { provider ->
+        if (provider.id != "antigravity") provider
+        else provider.copy(accounts = provider.accounts.mapIndexed { i, it -> it.copy(outUntil = null, windows = agyWindows(i * 5 + 95, 100 - i)) })
+    })
+
+    @Test fun everyAccountFitsOnePageWithAgyLimits() {
+        showUsage(live)
+        val height = rule.onNodeWithTag("usage").getUnclippedBoundsInRoot().height
+        assertTrue("$height", height <= 684.dp)
+    }
+
+    @Test fun agyShowsTheLimitsOfEachModelGroup() {
+        showUsage(usage(UsageProvider("antigravity", "Antigravity (agy)", accounts = listOf(
+            UsageAccount("a0", "third@example.com", profile = "main", windows = agyWindows(100, 100)),
+            UsageAccount("a1", "first@example.com", profile = "sub1", windows = agyWindows(100, 2)),
+            UsageAccount("a2", "fourth@example.com", profile = "sub2", windows = agyWindows(5, 7))))))
+        // Out until the first group is back; one group left keeps a profile in use.
+        inRow("main", hasText("Out · 3d 22h")).assertIsDisplayed()
+        inRow("sub1", hasText("Next")).assertIsDisplayed()
+        for (text in listOf("Gemini", "5%", "resets 3d 22h", "Claude", "7%", "resets 5d 21h")) inRow("sub2", hasText(text)).assertIsDisplayed()
+        rule.onAllNodesWithText("OK").assertCountEquals(0)
+        rule.onNodeWithText("sub2").performClick()
+        rule.onNodeWithText("Claude and GPT").assertIsDisplayed()
+        rule.onNodeWithText("Has quota (agy shows no percentage)").assertDoesNotExist()
     }
 
     @Test fun aRowShowsBothLimitsAndTheirResets() {

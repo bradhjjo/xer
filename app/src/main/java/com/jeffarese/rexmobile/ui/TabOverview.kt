@@ -142,6 +142,8 @@ internal fun TabOverview(
     modifier: Modifier = Modifier,
     terminalViewport: TerminalViewport,
     onUsage: () -> Unit = {},
+    /** The model of the current pane's agent, when known. */
+    modelName: String? = null,
     currentChat: ChatFeedState? = null,
     openChatFeed: ((HostConfig, String) -> ChatFeed)? = null,
 ) {
@@ -408,7 +410,7 @@ internal fun TabOverview(
                     moreEnabled = interactive,
                     chat = currentChatPreview != null,
                     // The terminal's gauge too, so the title keeps its width.
-                    gauge = rememberAgentGauge(model, current.hostId, programOf(currentMeta)),
+                    gauge = rememberAgentGauge(model, current.hostId, programOf(currentMeta), modelName),
                     onUsage = onUsage,
                 )
                 if (pages.isEmpty()) {

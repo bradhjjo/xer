@@ -39,6 +39,8 @@ data class UsageWindow(
     val id: String,
     val usedPercent: Int = 0,
     val resetsAt: Long? = null,
+    /** The models it covers, such as "Gemini": agy counts them apart. Null for a limit on the whole account. */
+    val group: String? = null,
 )
 
 /** Monthly usage credits a Claude account may spend: Settings › Usage › Credits in the Claude app. */

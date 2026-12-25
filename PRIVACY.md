@@ -67,12 +67,13 @@ provider; that agent's and provider's policies apply.
 The phone requests usage from configured chat feeds, including while an active terminal keeps its
 usage display current. The feed on your desktop reads local sign-in data for Claude Code, Codex,
 Pi, and OMP. It uses the corresponding access token to request limits from Anthropic or OpenAI;
-the OpenAI request also includes the ChatGPT account ID. These requests don't include chat text or
+the OpenAI request also includes the ChatGPT account ID. For Antigravity it runs `agy usage`, which
+asks Google for the limits with its own sign-in. These requests don't include chat text or
 attachments. The service does not refresh access tokens or return them to the phone.
 
 The feed can also read recorded Codex limits from session logs, OMP usage history from its local
-database, and Antigravity quota status from local logs. The usage response can contain account email
-addresses, plan and profile labels, usage limits and reset times, credit usage, and which local
+database, and Antigravity account emails and quota status from local logs. The usage
+response can contain account email addresses, plan and profile labels, usage limits and reset times, credit usage, and which local
 agents are linked to each account. The service keeps usage results and the last successful account
 results in memory, without access tokens.
 
