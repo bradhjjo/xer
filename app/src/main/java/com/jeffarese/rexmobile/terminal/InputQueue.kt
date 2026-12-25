@@ -77,7 +77,7 @@ internal class InputQueue(private val link: Link) {
         ) : Item
         class Chat(
             val steps: List<ChatPasteStep>,
-            val read: (Boolean) -> String?,
+            val read: suspend (Boolean) -> String?,
             val onProgress: (ChatSendProgress) -> Unit,
             val settled: CompletableDeferred<Unit>,
             val visibleMarkerFloor: () -> java.math.BigInteger?,

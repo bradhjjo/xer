@@ -21,7 +21,7 @@ internal enum class ChatSendProgress { PASTING, PASTED, SUBMITTING, SUBMITTED }
 /** Run on the emulator thread, inside one ordered input queue item. The read throws if unsafe. */
 internal suspend fun sendChatSequence(
     steps: List<ChatPasteStep>,
-    read: (allowPasted: Boolean) -> String?,
+    read: suspend (allowPasted: Boolean) -> String?,
     onProgress: (ChatSendProgress) -> Unit,
     paste: suspend (String) -> Unit,
     enter: suspend () -> Unit,

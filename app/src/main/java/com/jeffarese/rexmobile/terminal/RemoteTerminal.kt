@@ -1118,7 +1118,7 @@ class RemoteTerminal(
     }
 
     internal suspend fun sendChat(
-        steps: List<ChatPasteStep>, read: (Boolean) -> String?, onProgress: (ChatSendProgress) -> Unit,
+        steps: List<ChatPasteStep>, read: suspend (Boolean) -> String?, onProgress: (ChatSendProgress) -> Unit,
         keyAfterPaste: () -> RemoteKey = { RemoteKey.ENTER },
     ) {
         wheel.stopWheel()
