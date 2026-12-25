@@ -174,7 +174,9 @@ object ScreenReader {
         val yesNoLine = cursorLine?.replace('\u00a0', ' ') ?: rows.getOrNull(cursorRow)?.text
         val fyi = box?.let { ClaudeFyi.fyiOf(lines, rows, it.first, columns, style = style) }
         return ScreenInfo(
-            prompt = readPreviewQuestion(lines, rows, style) ?: readMenu(rows, style) ?: yesNoLine?.let(::readYesNo),
+            // A numbered list in a /btw reply, over its key hints, isn't a menu.
+            prompt = if (sideChatOpen(lines)) null
+                else readPreviewQuestion(lines, rows, style) ?: readMenu(rows, style) ?: yesNoLine?.let(::readYesNo),
             claudeMode = if (box == null) footer.firstNotNullOfOrNull(ClaudeFooter::modeOf)
                 else boxFooter.asReversed().firstNotNullOfOrNull { ClaudeFooter.modeOf(it.text) }
                     ?: "manual mode".takeIf {

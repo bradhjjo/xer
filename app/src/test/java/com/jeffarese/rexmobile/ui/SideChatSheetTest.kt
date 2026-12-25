@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -17,7 +18,13 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
+import com.jeffarese.rexmobile.FakeRex
+import com.jeffarese.rexmobile.model.HostConfig
+import com.jeffarese.rexmobile.model.HostConnection
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -54,18 +61,18 @@ class SideChatSheetTest {
         rule.onNodeWithText("Ask about this without adding to the session.").assertIsDisplayed()
         val send = rule.onNodeWithContentDescription("Send side question")
         send.assertIsNotEnabled()
-        rule.onNodeWithText("Type or hold to talk").performTextInput(questionText)
+        rule.onNode(hasSetTextAction()).performTextInput(questionText)
         send.assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
         waitUntil { submitted.get() != null }
         assertEquals(questionText, submitted.get())
-        rule.onNodeWithText("Waiting for Claude…").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Waiting for Claude…").assertIsDisplayed()
         val text = rule.onNodeWithText(questionText).assertIsDisplayed().getUnclippedBoundsInRoot()
         val bubble = rule.onNodeWithTag("side-chat-user-bubble").getUnclippedBoundsInRoot()
         val conversation = rule.onNodeWithTag("side-chat-conversation").getUnclippedBoundsInRoot()
-        assertEquals(text.right - text.left + 20.dp, bubble.right - bubble.left)
+        assertEquals(text.right - text.left + 28.dp, bubble.right - bubble.left)
         assertEquals(conversation.right - 16.dp, bubble.right)
         assertTrue(bubble.left > conversation.left + 16.dp)
-        send.assertIsNotEnabled()
+        rule.onNodeWithContentDescription("Stop side question").assertIsDisplayed()
         answer.complete("2야.")
         waitUntil { rule.onAllNodesWithText("2야.").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("2야.").assertIsDisplayed()
@@ -87,7 +94,7 @@ class SideChatSheetTest {
         }
         rule.onNodeWithText("Ask about this without adding to the session.").assertIsDisplayed()
         val send = rule.onNodeWithContentDescription("Send side question")
-        rule.onNodeWithText("Type or hold to talk").performTextInput("what is 1+1")
+        rule.onNode(hasSetTextAction()).performTextInput("what is 1+1")
         send.assertIsEnabled()
 
         rule.mainClock.autoAdvance = false
@@ -97,22 +104,75 @@ class SideChatSheetTest {
         rule.mainClock.advanceTimeByFrame()
         rule.mainClock.advanceTimeBy(Motion.FADE_MS / 2L)
         rule.onNodeWithText("Ask about this without adding to the session.").assertExists()
-        rule.onNodeWithText("Waiting for Claude…").assertExists()
+        rule.onNodeWithContentDescription("Waiting for Claude…").assertExists()
 
         rule.mainClock.advanceTimeBy(Motion.SIZE_MS + 64L)
         rule.onNodeWithText("Ask about this without adding to the session.").assertDoesNotExist()
-        rule.onNodeWithText("Waiting for Claude…").assertExists()
+        rule.onNodeWithContentDescription("Waiting for Claude…").assertExists()
 
         answer.complete("2야.")
         shadowOf(Looper.getMainLooper()).idle()
         rule.mainClock.advanceTimeByFrame()
         rule.mainClock.advanceTimeBy(Motion.FADE_MS / 2L)
-        rule.onNodeWithText("Waiting for Claude…").assertExists()
+        rule.onNodeWithContentDescription("Waiting for Claude…").assertExists()
         rule.onNodeWithText("2야.").assertExists()
 
         rule.mainClock.advanceTimeBy(Motion.SIZE_MS + 64L)
-        rule.onNodeWithText("Waiting for Claude…").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Waiting for Claude…").assertDoesNotExist()
         rule.onNodeWithText("2야.").assertExists()
+    }
+
+    @Test
+    fun aBtwMessageInChatOpensTheSideChatInsteadOfBeingSent() {
+        val pane = PaneChatState().apply { draft = "/btw 왜 테스트해?" }
+        val host = HostConfig(label = "fake", url = "https://fake.test")
+        val scope = CoroutineScope(SupervisorJob())
+        val input = ChatPaneInput(null, HostConnection(host, FakeRex(), scope) {}, pane, true, PaneSwitchState(), "claude") {}
+        val answer = CompletableDeferred<String>()
+        lateinit var side: SideChatState
+        rule.setContent {
+            RexTheme {
+                val asking = rememberCoroutineScope()
+                side = remember { SideChatState(asking) }
+                ChatComposer(pane, enabled = true, working = true, stopEnabled = false, onStop = {}, input = input, isClaude = true,
+                    onSideQuestion = { side.start(it) { Result.success(answer.await()) } })
+                if (side.open) SideChatSheet(side, enabled = true) {}
+            }
+        }
+        rule.onNodeWithContentDescription("Send chat message").performSemanticsAction(SemanticsActions.OnClick)
+        waitUntil { rule.onAllNodesWithText("Side chat").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("왜 테스트해?").assertIsDisplayed()
+        assertEquals("", pane.draft)
+        assertEquals(null, pane.error)
+        assertTrue(pane.queuedMessages.isEmpty())
+        answer.complete("이유는 **둘**이야.")
+        waitUntil { rule.onAllNodesWithText("이유는 둘이야.").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("Copy side reply").assertIsDisplayed()
+        scope.cancel()
+    }
+
+    @Test
+    fun onlyABtwCommandIsASideQuestion() {
+        assertEquals("why?", sideQuestion("/btw why?"))
+        assertEquals("a\nb", sideQuestion(" /btw\na\nb "))
+        assertEquals("", sideQuestion("/btw"))
+        assertEquals(null, sideQuestion("/btwx why?"))
+        assertEquals(null, sideQuestion("what does /btw do?"))
+    }
+
+    @Test
+    fun stoppingAnswersTheQuestionAndAllowsTheNext() {
+        lateinit var state: SideChatState
+        rule.setContent {
+            val scope = rememberCoroutineScope()
+            state = remember { SideChatState(scope) }
+        }
+        rule.runOnIdle { assertTrue(state.start("one") { CompletableDeferred<Result<String>>().await() }) }
+        rule.runOnIdle { assertEquals(false, state.start("two") { Result.success("no") }) }
+        rule.runOnIdle { state.stop() }
+        waitUntil { !state.pending }
+        assertEquals("Stopped.", state.messages.single().reply?.exceptionOrNull()?.message)
+        rule.runOnIdle { assertTrue(state.start("two") { Result.success("yes") }) }
     }
 
     private fun waitUntil(condition: () -> Boolean) = rule.waitUntil(5_000) {

@@ -425,8 +425,8 @@ internal fun TerminalScreen(
     val isClaude = claudeProgram || claudeFooter || footerSeen
     // Only while connected is the status and screen read current: a dropped connection leaves them as they were.
     val live = state.status == ConnStatus.ONLINE && streamState == StreamState.LIVE
-    val sideChatAvailable = !chatShown && ready && live && !syncing && !catchingUp && (claudeProgram || claudeFooter)
-    val sideChat = rememberSideChat(viewport, terminal, sideChatAvailable)
+    val sideChatAvailable = ready && live && !syncing && !catchingUp && (claudeProgram || claudeFooter || chatShown && isClaude)
+    val sideChat = rememberSideChat(viewport, terminal, sideChatAvailable && !chatShown)
     val working = foregroundTurn(live, isClaude, info.value, meta?.status, agentWorking(live, meta?.status?.state, interruptible))
     // Stop's one-Escape guard ends with the turn, even while the chat view is closed.
     LaunchedEffect(working) { if (!working) chatPane?.stopSentAt = 0L }
@@ -683,7 +683,7 @@ internal fun TerminalScreen(
                                 working = working, screen = info.value,
                                 controls = composerControls, feed = chat, slashCommands = composerCommands,
                                 connectorCommand = "/mcp".takeIf { useClaudeControls || agentControls != null },
-                                onReviewTerminal = switchChat, glass = blurredChat)
+                                onReviewTerminal = switchChat, glass = blurredChat, sideChat = sideChat)
                         } else {
                             Spacer(Modifier.navigationBarsPadding().onSizeChanged { chatPane.preview.composerHeight = it.height })
                         }
@@ -858,7 +858,7 @@ internal fun TerminalScreen(
     }
 
     ChatOverviewCover(paneSwitch.overviewCover?.preview?.chat)
-    if (terminal != null) SideChatSheet(sideChat, terminal, sideChatAvailable)
+    if (terminal != null) SideChatSheet(sideChat, terminal, sideChatAvailable, chatInput.takeIf { chatShown })
 
     LaunchedEffect(paletteShown) { if (paletteShown) touched() }
     ScreenCommandPalette(

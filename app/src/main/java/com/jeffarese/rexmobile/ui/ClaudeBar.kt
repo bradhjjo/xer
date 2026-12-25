@@ -92,6 +92,7 @@ data class SlashCommand(val name: String, val takesArgs: Boolean = false, val de
 val CLAUDE_COMMANDS = listOf(
     SlashCommand("effort", takesArgs = true, description = "Set the model's effort level"),
     SlashCommand("model", description = "Switch model"),
+    SlashCommand("btw", takesArgs = true, description = "Ask a quick side question without interrupting the main conversation"),
     SlashCommand("compact", description = "Free up context by summarizing the conversation so far"),
     SlashCommand("clear", description = "Start a new session with empty context"),
     SlashCommand("context", description = "Show what fills the context"),

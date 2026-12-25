@@ -1,0 +1,34 @@
+
+
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  [1m/btw [0m[38;5;248mIn markdown: a 2-item numbered list with bold an…[39m
+
+[38;5;248m    [39m1. [1mBold item [0mwith [38;5;153minline code [39mfor the first point
+    2. [1mSecond item [0mwith [38;5;153minline code [39mfor the second point
+
+    한국어 단락입니다. 이 문단은 마크다운 형식 테스트를
+    위해 작성되었습니다. 번호 목록과 불릿 목록이 올바르게
+    표시되는지 확인하는 것이 목적입니다. 각 항목은 굵은
+    글씨와 인라인 코드를 포함하고 있으며, 전체 구조가
+    요청하신 형식과 일치하는지 점검합니다. 문단의 길이는
+    대략 육십 개의 단어에 맞추었고, 자연스러운 문장 흐름을
+    유지하도록 신경 썼습니다. 이렇게 작성된 내용이
+    화면에서 깔끔하게 출력되기를 바랍니다. 추가로 필요한
+    형식이 있다면 말씀해 주세요.
+
+    - Item one
+    - Item two
+    - Item three
+    - Item four
+    - Item five
+    - Item six
+    - Item seven                                           [38;5;248m↓
+
+[39m  [38;5;248m↑/↓ to scroll · c to copy · f to fork · esc to close[39m

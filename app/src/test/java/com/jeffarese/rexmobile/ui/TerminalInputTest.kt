@@ -97,6 +97,7 @@ class TerminalInputTest {
         val effort = slashSuggestions("/eff")!!.single()
         assertEquals("/effort ", effort.text)
         assertEquals(false, effort.send)
+        assertEquals("/btw ", slashSuggestions("/bt")!!.single().text)
         val model = slashSuggestions("/mod")!!.first()
         assertEquals("/model", model.text)
         assertEquals(true, model.send)
