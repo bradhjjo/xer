@@ -168,6 +168,9 @@ class AppModel(
 
     internal val tabThumbnails = TabThumbnails()
 
+    /** The session last looked at on each host, by host id, while the app runs. Main thread only. */
+    internal val lastSessions = HashMap<String, String>()
+
     /** The app's themes, for Settings to offer. */
     val themes = Themes(context)
 

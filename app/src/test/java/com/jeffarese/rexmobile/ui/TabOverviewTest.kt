@@ -9,21 +9,18 @@ import android.graphics.Typeface
 import android.os.Looper
 import android.view.View
 import android.view.WindowInsets
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.unit.DpRect
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -35,61 +32,66 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.DpRect
 import androidx.test.core.app.ApplicationProvider
-import com.jeffarese.rexmobile.FakeRex
 import com.jeffarese.rexmobile.chat.ChatFeed
 import com.jeffarese.rexmobile.chat.ChatFeedState
 import com.jeffarese.rexmobile.chat.ChatFeedStatus
 import com.jeffarese.rexmobile.chat.ChatItem
 import com.jeffarese.rexmobile.chat.ChatTool
+import com.jeffarese.rexmobile.FakeRex
 import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.ConnStatus
 import com.jeffarese.rexmobile.model.Target
 import com.jeffarese.rexmobile.model.ThumbnailKey
 import com.jeffarese.rexmobile.rex.AttachedSession
-import com.jeffarese.rexmobile.rex.TERMINAL_CREATOR
 import com.jeffarese.rexmobile.rex.BlockInfo
 import com.jeffarese.rexmobile.rex.BootstrapResult
 import com.jeffarese.rexmobile.rex.Layer
+import com.jeffarese.rexmobile.rex.obj
 import com.jeffarese.rexmobile.rex.RexJson
 import com.jeffarese.rexmobile.rex.SessionList
 import com.jeffarese.rexmobile.rex.SessionSummary
 import com.jeffarese.rexmobile.rex.SessionView
-import com.jeffarese.rexmobile.rex.WindowView
-import com.jeffarese.rexmobile.rex.obj
 import com.jeffarese.rexmobile.rex.str
+import com.jeffarese.rexmobile.rex.TERMINAL_CREATOR
+import com.jeffarese.rexmobile.rex.WindowView
 import com.jeffarese.rexmobile.terminal.RemoteTerminal
 import com.jeffarese.rexmobile.terminal.TerminalViewport
+import java.time.Duration
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.put
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
-import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
+import org.junit.Test
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.CopyOnWriteArrayList
-import java.time.Duration
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w411dp-h914dp-xxhdpi")
@@ -388,6 +390,99 @@ class TabOverviewTest {
         rule.onNodeWithContentDescription("Current host").assertIsDisplayed().assert(hasText("Laptop"))
         rule.onNodeWithText("Add Host").assertIsDisplayed().performClick()
         rule.runOnIdle { assertTrue(adding) }
+    }
+
+    private fun swipe(x: Float = 0f, y: Float = 0f) {
+        rule.onNodeWithTag("overview-grid").performTouchInput {
+            // Slow enough to go by its distance.
+            swipe(center, center + Offset(width * x, height * y), durationMillis = 1_500)
+        }
+        rule.waitForIdle()
+    }
+
+    private fun assertOn(host: String, page: String) {
+        rule.onNodeWithContentDescription("Choose host").assert(hasText(host))
+        rule.onNodeWithContentDescription(page).assertIsDisplayed()
+    }
+
+    @Test
+    fun swipingPastTheLastSessionGoesOnToTheNextHostAndBack() {
+        show()
+        swipe(x = .45f)
+        assertOn("Studio", "Page 1 of 2")
+        swipe(x = -.45f)
+        assertOn("Studio", "Page 2 of 2")
+        swipe(x = -.45f)
+        assertOn("Laptop", "Page 1 of 2")
+        card("First tab").assert(selected(false))
+        swipe(x = .45f)
+        assertOn("Studio", "Page 2 of 2")
+        repeat(2) { swipe(x = -.45f) }
+        assertOn("Laptop", "Page 2 of 2")
+        swipe(x = -.45f)
+        assertOn("Laptop", "Page 2 of 2")
+        card("Other tab").performClick()
+        rule.runOnIdle { assertEquals(Target(model.connections.value.first { it.id != current.hostId }.id, "s2", "w4", "b5"), opened) }
+    }
+
+    @Test
+    fun swipingUpAndDownGoesBetweenHostsAtTheirLastSession() {
+        show()
+        swipe(y = .4f)
+        assertOn("Studio", "Page 1 of 2")
+        swipe(x = -.45f)
+        swipe(y = -.1f)
+        assertOn("Studio", "Page 2 of 2")
+        swipe(y = -.4f)
+        assertOn("Laptop", "Page 1 of 2")
+        rule.onNodeWithTag("overview-grid").assertIsDisplayed()
+        swipe(y = -.4f)
+        assertOn("Laptop", "Page 1 of 2")
+        swipe(y = .4f)
+        assertOn("Studio", "Page 2 of 2")
+        card("Other tab").assertIsDisplayed()
+        rule.runOnIdle { assertNull(opened) }
+    }
+
+    @Test
+    fun aLongPageScrollsToItsEndBeforeASwipeChangesTheHost() {
+        show(moreTabs = 9)
+        repeat(8) {
+            if (rule.onAllNodes(cardMatcher("More 8")).fetchSemanticsNodes().isEmpty()) swipe(y = -.4f)
+            rule.onNodeWithContentDescription("Choose host").assert(hasText("Studio"))
+        }
+        // The last row can be in view without the page being at its end.
+        swipe(y = -.4f)
+        if (rule.onAllNodesWithText("Laptop").fetchSemanticsNodes().isEmpty()) swipe(y = -.4f)
+        assertOn("Laptop", "Page 1 of 2")
+        card("First tab").assertIsDisplayed()
+    }
+
+    @Test
+    fun aSwipeToAnotherHostNamesItAndGoesBackIfLetGoEarly() {
+        show()
+        val grid = rule.onNodeWithTag("overview-grid")
+        grid.performTouchInput {
+            down(center)
+            repeat(10) { moveBy(Offset(0f, -height * .04f), 50) }
+        }
+        rule.onNodeWithContentDescription("Choose host").assert(hasText("Laptop"))
+        grid.performTouchInput { repeat(8) { moveBy(Offset(0f, height * .04f), 50) } }
+        rule.onNodeWithContentDescription("Choose host").assert(hasText("Studio"))
+        grid.performTouchInput { advanceEventTime(500); up() }
+        assertOn("Studio", "Page 1 of 2")
+        card("First tab").assert(selected(true)).performClick()
+        rule.runOnIdle { assertEquals(current, opened) }
+    }
+
+    @Test
+    fun aHostSwipeGoesByItsFlingOrElseItsDistance() {
+        assertEquals(0, hostSwipeStep(0f, -5_000f, 1_000f, 400f))
+        assertEquals(1, hostSwipeStep(-40f, -900f, 1_000f, 400f))
+        assertEquals(-1, hostSwipeStep(40f, 900f, 1_000f, 400f))
+        assertEquals(0, hostSwipeStep(-600f, 900f, 1_000f, 400f))
+        assertEquals(0, hostSwipeStep(-150f, 0f, 1_000f, 400f))
+        assertEquals(1, hostSwipeStep(-250f, 0f, 1_000f, 400f))
     }
 
     @Test
@@ -731,9 +826,10 @@ class TabOverviewTest {
 
     private fun selected(value: Boolean) = SemanticsMatcher.expectValue(SemanticsProperties.Selected, value)
 
-    private fun connectHosts(chatUrl: String? = null) {
+    private fun connectHosts(chatUrl: String? = null, moreTabs: Int = 0) {
         val sessions = listOf(
-            session("s1", "Main session", window("w1", "First tab", "b1"), window("w2", "Second tab", "b2"), window("w3", "Third tab", "b3")),
+            session("s1", "Main session", window("w1", "First tab", "b1"), window("w2", "Second tab", "b2"), window("w3", "Third tab", "b3"),
+                *Array(moreTabs) { window("m$it", "More $it", "b3") }),
             session("s2", "Other session", window("w4", "Other tab", "b4", "b5")),
         )
         rex.handle = { method, payload ->
@@ -753,9 +849,9 @@ class TabOverviewTest {
         current = Target(studio.id, "s1", "w1", "b1")
     }
 
-    private fun show(phoneMode: Boolean = false, chatFeeds: Map<String, PreviewFeed> = emptyMap()) {
+    private fun show(phoneMode: Boolean = false, chatFeeds: Map<String, PreviewFeed> = emptyMap(), moreTabs: Int = 0) {
         if (chatFeeds.isNotEmpty()) rex.block("b2").statuses = listOf(FakeRex.status("claude", "working"))
-        connectHosts(chatUrl = "https://chat.example.test".takeIf { chatFeeds.isNotEmpty() })
+        connectHosts(chatUrl = "https://chat.example.test".takeIf { chatFeeds.isNotEmpty() }, moreTabs)
         chatFeeds.keys.forEach { model.paneChats.getOrCreate(current.hostId, it).shown = true }
         // Seed the emulator independently of the fake's control screen.
         live = RemoteTerminal(model.connection(current.hostId)!!, "s1", "b1", rex)

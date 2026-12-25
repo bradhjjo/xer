@@ -1,63 +1,68 @@
 package com.jeffarese.rexmobile.ui
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AddBox
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.TextUnit
 import com.jeffarese.rexmobile.model.ConnStatus
 import com.jeffarese.rexmobile.model.HostConfig
 import com.jeffarese.rexmobile.model.HostConnection
 import com.jeffarese.rexmobile.model.HostState
 import com.jeffarese.rexmobile.model.INVALID_HOST_ADDRESS
 import com.jeffarese.rexmobile.model.Liveness
-import com.jeffarese.rexmobile.ui.onboarding.Problem
 import com.jeffarese.rexmobile.ui.onboarding.classify
 import com.jeffarese.rexmobile.ui.onboarding.hint
+import com.jeffarese.rexmobile.ui.onboarding.Problem
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -87,29 +92,49 @@ internal suspend fun refreshHosts(connections: List<HostConnection>, timeoutMs: 
     return connections.filter { it.state.value.status != ConnStatus.ONLINE }.map { it.config.label }
 }
 
+/** A host's name with how it is doing. A tap or a long press on it opens its menu. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun HostHeader(
     conn: HostConnection, config: HostConfig, state: HostState, stale: Boolean, address: String?, onEditHost: (String) -> Unit,
 ) {
-    var menu by remember { mutableStateOf(false) }
     var newSession by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 16.dp)) {
+    val menus = LocalHoldMenus.current
+    val key = "host/${conn.id}"
+    val working = if (state.status != ConnStatus.ONLINE) 0 else state.views.values.sumOf { view ->
+        view.windows.orEmpty().count { w -> w.blocks.any { b -> state.blocks[b.blockId]?.statuses?.any { it.state == "working" } == true } }
+    }
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 18.dp).behindHoldMenu(key)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(config.label, color = Rex.text, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                address?.let { Text(it, color = Rex.textDim, fontSize = 12.sp) }
-            }
-            Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreHoriz, "Host menu", tint = Rex.textDim) }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text("New session") }, onClick = { menu = false; newSession = true })
-                    DropdownMenuItem(text = { Text("Edit host") }, onClick = { menu = false; onEditHost(config.id) })
-                    if (!state.invalidAddress) {
-                        DropdownMenuItem(text = { Text("Reconnect") }, onClick = { menu = false; retryHost(conn) })
+            Box(Modifier.weight(1f)) {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp))
+                        .background(if (menus.open == key) Rex.keyActive else Color.Transparent)
+                        .combinedClickable(
+                            role = Role.Button, onClickLabel = "Host menu", onClick = { menus.open = key },
+                            onLongClickLabel = "Host menu", onLongClick = { menus.open = key },
+                        ).padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ConnectionDot(state.status)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f, fill = false)) {
+                        Text(config.label, color = Rex.text, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        address?.let { Text(it, color = Rex.textDim, fontSize = 12.sp) }
+                    }
+                    if (working > 0) Text("$working working", color = Rex.textDim, fontSize = 13.sp, maxLines = 1,
+                        modifier = Modifier.padding(start = 10.dp))
+                }
+                HoldMenu(key, "Host", config.label) {
+                    buildList {
+                        add(HoldAction("New session", Icons.Outlined.Add) { newSession = true })
+                        if (!state.invalidAddress) add(HoldAction("Reconnect", Icons.Outlined.Refresh) { retryHost(conn) })
+                        add(HoldAction("Edit host", Icons.Outlined.Edit) { onEditHost(config.id) })
                     }
                 }
             }
+            IconButton(onClick = { newSession = true }) { Icon(Icons.Outlined.AddBox, "New session", Modifier.size(22.dp), tint = Rex.textDim) }
         }
         AnimatedContent(
             state.takeIf { stale }, contentKey = { it != null }, transitionSpec = { Motion.crossFade() }, label = "stale host",
@@ -123,7 +148,7 @@ internal fun HostHeader(
 /** Under an unreachable host's name: that its sessions below are as last seen, and why. */
 @Composable
 private fun StaleLine(conn: HostConnection, config: HostConfig, state: HostState, onEditHost: (String) -> Unit) {
-    Column(Modifier.padding(end = 12.dp, bottom = 2.dp)) {
+    Column(Modifier.padding(start = 10.dp, end = 12.dp, bottom = 2.dp)) {
         AnimatedContent(
             state, contentKey = { Triple(it.status == ConnStatus.IDLE, it.error != null, it.invalidAddress) },
             transitionSpec = { Motion.crossFade() }, label = "stale host detail",
@@ -251,7 +276,7 @@ internal fun HostStatusCard(conn: HostConnection, config: HostConfig, state: Hos
             Column(Modifier.animateContentSize(Motion.size())) {
                 val error = displayed.error
                 when {
-                    displayed.status == ConnStatus.ONLINE -> Text("No sessions yet. Start one from the ⋯ menu.", color = Rex.textDim, fontSize = 14.sp)
+                    displayed.status == ConnStatus.ONLINE -> Text("No sessions yet. Start one with the + button.", color = Rex.textDim, fontSize = 14.sp)
                     // The host keeps its last error while it tries again, so the card stays put between attempts
                     // instead of flicking to "Connecting…" and back each time.
                     displayed.status == ConnStatus.OFFLINE || (displayed.status == ConnStatus.CONNECTING && error != null) -> {

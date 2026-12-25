@@ -2,45 +2,52 @@ package com.jeffarese.rexmobile.ui
 
 import android.content.Context
 import android.os.Looper
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.test.core.app.ApplicationProvider
 import com.jeffarese.rexmobile.FakeRex
 import com.jeffarese.rexmobile.FakeRex.Companion.status
 import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.HostConnection
+import com.jeffarese.rexmobile.model.Target
+import com.jeffarese.rexmobile.rex.str
+import java.time.Instant
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.cancel
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
-import org.junit.Test
 import org.junit.runner.RunWith
+import org.junit.Test
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
-import org.robolectric.annotation.Config
-import java.time.Instant
-import java.util.concurrent.CompletableFuture
 
 /** The Needs you board and tab list against a fake server. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w411dp-h914dp-xxhdpi")
+// Touches on a card with only some of its corners rounded are told apart with real paths.
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class HomeBoardTest {
     @get:Rule val rule = createComposeRule()
 
@@ -50,6 +57,7 @@ class HomeBoardTest {
         it.getSharedPreferences("hosts", Context.MODE_PRIVATE).edit().putString("list", "[]").commit()
     }
     private val model = AppModel(context, rex)
+    private var opened: Target? = null
     private val fourMinutesAgo = Instant.now().minusSeconds(4 * 60 + 10).toString()
 
     @After
@@ -64,7 +72,7 @@ class HomeBoardTest {
         model.hostStore.add("Studio", "fake.test")
         rule.waitUntil(5_000) { model.connections.value.isNotEmpty() }
         conn().connect()
-        rule.setContent { RexTheme { HomeScreen(model, onOpen = {}, onHosts = {}) } }
+        rule.setContent { RexTheme { HomeScreen(model, onOpen = { opened = it }, onHosts = {}) } }
         rule.waitUntil(10_000) {
             conn().state.value.blocks.values.count { it.pwd == "/tmp" } == 3 &&
                 statuses.all { (bid, state) -> conn().state.value.blocks[bid]?.status?.state == state } &&
@@ -121,6 +129,68 @@ class HomeBoardTest {
         rule.onNodeWithTag("window:w1").performTouchInput { longClick() }
         rule.onNodeWithText("Rename tab").assertIsDisplayed()
         rule.onNodeWithText("Close tab").assertIsDisplayed()
+    }
+
+    @Test
+    fun aSplitTabShowsItsPanesWhichOpenAndHaveTheirOwnMenu() {
+        show("b2" to "working")
+        val requests = CopyOnWriteArrayList<Pair<String, JsonObject>>()
+        rex.handle = { method, payload -> requests += method to payload; rex.answer(method, payload) }
+        rule.onNodeWithTag("pane:b2").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Working")).performClick()
+        rule.runOnIdle { assertEquals(Target(conn().id, "s1", "w1", "b2"), opened) }
+
+        rule.onNodeWithTag("pane:b2").performTouchInput { longClick() }
+        rule.onNodeWithText("Split down").performClick()
+        rule.waitUntil(5_000) { requests.any { it.first == "session.new_split" } }
+        val split = requests.first { it.first == "session.new_split" }.second
+        assertEquals("b2", split.str("anchor_id"))
+        assertEquals("vertical", split.str("direction"))
+
+        rule.onNodeWithTag("pane:b3").performTouchInput { longClick() }
+        rule.onNodeWithText("Close pane").performClick()
+        rule.onNodeWithText("Close this pane?").assertIsDisplayed()
+        assertEquals(0, requests.count { it.first == "block.close" })
+        rule.onNodeWithText("Close").performClick()
+        rule.waitUntil(5_000) { requests.any { it.first == "block.close" } }
+        assertEquals("b3", requests.first { it.first == "block.close" }.second.str("block_id"))
+    }
+
+    @Test
+    fun holdingASessionOrHostTitleActsOnIt() {
+        show()
+        rule.onNodeWithContentDescription("Collapse").performTouchInput { longClick() }
+        rule.onNodeWithText("Open").performClick()
+        rule.runOnIdle { assertEquals(Target(conn().id, "s1", "w1", null), opened) }
+        // The long press that opened the menu didn't fold the session too.
+        rule.onNodeWithTag("window:w1").assertIsDisplayed()
+
+        rule.onNodeWithText("Studio").performTouchInput { longClick() }
+        rule.onNodeWithText("Reconnect").assertIsDisplayed()
+        // The name field's cursor blinks for as long as the dialog is up, which would never be idle.
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithText("New session").performClick()
+        rule.mainClock.advanceTimeBy(500)
+        rule.onNodeWithText("New session on Studio").assertIsDisplayed()
+    }
+
+    @Test
+    fun aTabThatGoesTakesItsOpenMenuWithIt() {
+        show()
+        rule.onNodeWithTag("window:w1").performTouchInput { longClick() }
+        rule.onNodeWithText("Rename tab").assertIsDisplayed()
+        rex.handle = { method, payload ->
+            if (method == "session.view") CompletableFuture.completedFuture(buildJsonObject {
+                put("revision", 2L)
+                put("session_id", "s1")
+                putJsonArray("windows") {}
+            }) else rex.answer(method, payload)
+        }
+        rex.controls.first().viewChanged(2L)
+        rule.waitUntil(5_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            rule.onAllNodesWithText("Rename tab").fetchSemanticsNodes().isEmpty()
+        }
+        rule.onNodeWithText("No tabs").assertIsDisplayed()
     }
 
     @Test

@@ -7,26 +7,30 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.absoluteOffset
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -44,53 +48,61 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.lerp
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
 import com.jeffarese.rexmobile.chat.ChatFeed
 import com.jeffarese.rexmobile.chat.ChatFeedState
@@ -99,19 +111,21 @@ import com.jeffarese.rexmobile.model.BlockMeta
 import com.jeffarese.rexmobile.model.ConnStatus
 import com.jeffarese.rexmobile.model.HostConfig
 import com.jeffarese.rexmobile.model.HostConnection
+import com.jeffarese.rexmobile.model.programOf
 import com.jeffarese.rexmobile.model.TabThumbnail
 import com.jeffarese.rexmobile.model.Target
 import com.jeffarese.rexmobile.model.ThumbnailKey
-import com.jeffarese.rexmobile.model.programOf
 import com.jeffarese.rexmobile.rex.WindowView
+import com.jeffarese.rexmobile.terminal.emulator.TextStyle
 import com.jeffarese.rexmobile.terminal.RemoteTerminal
 import com.jeffarese.rexmobile.terminal.TerminalGrid
 import com.jeffarese.rexmobile.terminal.TerminalViewport
-import com.jeffarese.rexmobile.terminal.emulator.TextStyle
+import kotlin.math.abs
+import kotlin.math.floor
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
 private const val COVER_IN_MS = 60
 
@@ -134,10 +148,7 @@ internal fun TabOverview(
     val hosts by model.hostStates.collectOnMain()
     val screens by model.tabThumbnails.screens.collectOnMain()
     val cardGrid = remember(terminalViewport, terminalViewport.phoneTextSize) { terminalViewport.previewGrid(null) }
-    var hostId by rememberSaveable(current.hostId) { mutableStateOf(current.hostId) }
-    val chosen = hosts.firstOrNull { it.first.id == hostId }
-        ?: hosts.firstOrNull { it.first.id == current.hostId } ?: hosts.firstOrNull()
-    val (host, state) = chosen ?: (null to null)
+    val pages = remember(hosts) { overviewPages(hosts) }
     val currentState = hosts.firstOrNull { it.first.id == current.hostId }?.second
     val currentWindow = currentState?.views?.get(current.sessionId)?.windows?.firstOrNull { it.windowId == current.windowId }
     val currentBlock = current.blockId ?: currentWindow?.let(::shownBlock)
@@ -219,12 +230,16 @@ internal fun TabOverview(
                 drawRect(Rex.bg, alpha = if (selecting || flight?.snapshot != null || flight?.chat != null) 1f else fraction)
             }
         })
-        key(host?.id) {
-            val sessions = state?.sessions.orEmpty()
-            val initialPage = sessions.indexOfFirst { host?.id == current.hostId && it.sessionId == current.sessionId }
-            val pager = rememberPagerState(initialPage = initialPage.coerceAtLeast(0)) { sessions.size }
-            val session = sessions.getOrNull(pager.currentPage)
-            // An initially empty host list can load after the overview has already been composed.
+        run {
+            // Set once the current session's page is there: its host's sessions can load after the overview has opened.
+            val initialPage = pages.indexOfFirst { it.host.id == current.hostId && it.session?.sessionId == current.sessionId }
+            val pager = rememberPagerState(
+                initialPage = overviewPageOf(pages, current.hostId, current.sessionId).coerceAtLeast(0),
+            ) { pages.size }
+            val pull = remember { HostPull() }
+            val settled = pages.getOrNull(pager.settledPage)
+            val host = settled?.host
+            val state = settled?.state
             var positioned by rememberSaveable { mutableStateOf(initialPage >= 0) }
             LaunchedEffect(initialPage) {
                 if (!positioned && initialPage >= 0) {
@@ -232,7 +247,18 @@ internal fun TabOverview(
                     positioned = true
                 }
             }
-            val settledSession = sessions.getOrNull(pager.settledPage)?.sessionId
+            // Someone who goes to another page before then stays there.
+            LaunchedEffect(pager) {
+                pager.interactionSource.interactions.first { it is DragInteraction.Start }
+                positioned = true
+            }
+            val settledSession = settled?.session?.sessionId
+            LaunchedEffect(settled?.key, positioned) {
+                // The pager finds its page again a frame after pages come or go, and until then this can be another's.
+                withFrameNanos {}
+                withFrameNanos {}
+                if (positioned && host != null && settledSession != null) model.lastSessions[host.id] = settledSession
+            }
             fun paneFor(sid: String, window: WindowView): String? =
                 if (host?.id == current.hostId && sid == current.sessionId && window.windowId == current.windowId) currentBlock
                 else shownBlock(window)
@@ -246,7 +272,9 @@ internal fun TabOverview(
             val leaving = exit != null
             val interactive = entered && !leaving
             SideEffect {
-                currentOnPage = host?.id == current.hostId && session?.sessionId == current.sessionId
+                currentOnPage = pages.getOrNull(pager.currentPage)?.let {
+                    it.host.id == current.hostId && it.session?.sessionId == current.sessionId
+                } == true
             }
             val pageReady = initialPage < 0 || positioned
             if (host != null && settledSession != null) {
@@ -259,6 +287,110 @@ internal fun TabOverview(
             var hostMenu by remember { mutableStateOf(false) }
             var sessionMenu by remember { mutableStateOf(false) }
             val scope = rememberCoroutineScope()
+            val haptics = rememberViewHaptics()
+            val density = LocalDensity.current
+            var area by remember { mutableStateOf(IntSize.Zero) }
+            // The tabs' scroll on each page in place, to tell a pull from a scroll.
+            val grids = remember { HashMap<String, LazyGridState>() }
+            val hostIds = remember(pages) { pages.map { it.host.id }.distinct() }
+            fun pageOfHost(hostId: String): Int = overviewPageOf(pages, hostId, model.lastSessions[hostId])
+            val latestPages by rememberUpdatedState(pages)
+            fun hostStep(step: Int): Int = hostIds.getOrNull(hostIds.indexOf(pages.getOrNull(pager.settledPage)?.host?.id) + step)?.let(::pageOfHost) ?: -1
+            // Where letting go now would land, which the switcher under the tabs names already.
+            val aimed by remember(pages, hostIds) {
+                derivedStateOf {
+                    val from = pager.settledPage
+                    val moved = pager.currentPage + pager.currentPageOffsetFraction - from
+                    val pulledOver = abs(pull.offset) > area.height * (if (pull.settling) 0.5f else HOST_SWIPE)
+                    when {
+                        pull.step != 0 && pulledOver -> hostStep(pull.step).takeIf { it >= 0 } ?: from
+                        abs(moved) > 1f || !pager.isScrollInProgress -> pager.currentPage
+                        moved > SESSION_SWIPE -> from + 1
+                        moved < -SESSION_SWIPE -> from - 1
+                        else -> from
+                    }
+                }
+            }
+            val shown = pages.getOrNull(aimed) ?: settled
+            val shownHost = shown?.host
+            val hostSessions = shown?.state?.sessions.orEmpty()
+            // A tick as a swipe comes to change the host, for one that isn't looking at the name.
+            LaunchedEffect(shownHost?.id) {
+                if (interactive && shownHost != null && shownHost.id != host?.id) haptics.pullTick()
+            }
+            /** A session's tabs. The one coming in under a pull isn't [inPlace] yet: it only shows what it last had. */
+            @Composable
+            fun SessionTabs(page: OverviewPage, inPlace: Boolean) {
+                val host = page.host
+                val online = page.state.status == ConnStatus.ONLINE
+                val sid = page.session?.sessionId
+                if (sid == null) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(if (online) "No sessions" else "Host unavailable", color = Rex.textDim)
+                    }
+                    return
+                }
+                val grid = rememberLazyGridState()
+                if (inPlace) DisposableEffect(page.key, grid) {
+                    grids[page.key] = grid
+                    onDispose { grids.remove(page.key, grid) }
+                }
+                val windows = page.state.views[sid]?.windows.orEmpty().filter { it.terminalBlocks.isNotEmpty() }
+                if (windows.isEmpty()) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("No tabs", color = Rex.textDim) }
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
+                        state = grid,
+                        userScrollEnabled = interactive && inPlace,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(20.dp),
+                    ) {
+                        items(windows, key = { it.windowId }) { window ->
+                            val active = host.id == current.hostId && sid == current.sessionId && window.windowId == current.windowId
+                            val block = if (active) currentBlock else shownBlock(window)
+                            val target = Target(host.id, sid, window.windowId, block)
+                            val meta = page.state.blocks[block]
+                            val workingPane = if (online) window.terminalBlocks.firstNotNullOfOrNull { pane ->
+                                page.state.blocks[pane.blockId]?.takeIf { it.statuses.any { s -> s.state == "working" } }
+                            } else null
+                            val chat = rememberOverviewCardChat(
+                                model, host, block, active, currentChatPreview, openChatFeed,
+                                feedEnabled = inPlace && page.key == settled?.key && online && !leaving && pageReady,
+                                online = online,
+                                meta = meta,
+                                fallback = { terminalBounds ?: overlayBounds },
+                            )
+                            val screen = if (chat == null && block != null) screens[ThumbnailKey(host.id, sid, block)] else null
+                            OverviewCard(
+                                windowTitle(window, meta), meta, workingTitleColor(workingPane),
+                                screen.takeUnless { active && selecting }, chat, cardGrid, active, interactive,
+                                onPreviewPositioned = { if (active && inPlace) currentPreview = it },
+                                hidePreview = zoom?.let {
+                                    if (it.selecting) exit?.target == target
+                                    else it.chat != null && it.card != null && active
+                                } == true,
+                                onClick = { bounds ->
+                                    if (exit == null) {
+                                        val preview = when {
+                                            target == current || block == null -> null
+                                            chat != null -> PanePreview(block, null, cardGrid, programOf(meta), ChatLook.panel.toArgb(), chat = chat)
+                                            else -> {
+                                                val theme = RemoteTerminal.themeColors ?: RemoteTerminal.DEFAULT_COLORS
+                                                terminalViewport.panePreview(block, model.cachedTerminal(host, sid, block),
+                                                    screen, programOf(meta), screen?.background ?: theme[TextStyle.COLOR_INDEX_BACKGROUND])
+                                            }
+                                        }
+                                        exit = OverviewExit(target, bounds, screen, preview, chat)
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+            }
             Column(Modifier.fillMaxSize().graphicsLayer { alpha = progress.value }.then(modifier)) {
                 // The terminal's own bar with ✕ for ‹, so the title and ⋯ don't move when the overview opens.
                 TerminalTopBar(
@@ -279,72 +411,77 @@ internal fun TabOverview(
                     gauge = rememberAgentGauge(model, current.hostId, programOf(currentMeta)),
                     onUsage = onUsage,
                 )
-                if (host == null || state == null || sessions.isEmpty()) {
-                    Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                        Text(if (host != null && !online) "Host unavailable" else "No sessions", color = Rex.textDim)
-                    }
+                if (pages.isEmpty()) {
+                    Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) { Text("No sessions", color = Rex.textDim) }
                 } else {
-                    HorizontalPager(
-                        state = pager,
-                        modifier = Modifier.fillMaxWidth().weight(1f).testTag("overview-grid"),
-                        key = { sessions[it].sessionId },
-                        userScrollEnabled = interactive,
-                    ) { page ->
-                        val sid = sessions[page].sessionId
-                        val windows = state.views[sid]?.windows.orEmpty().filter { it.terminalBlocks.isNotEmpty() }
-                        if (windows.isEmpty()) {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("No tabs", color = Rex.textDim) }
-                        } else {
-                            LazyVerticalGrid(
-                                columns = GridCells.Fixed(2),
-                                userScrollEnabled = interactive,
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(20.dp),
-                            ) {
-                                items(windows, key = { it.windowId }) { window ->
-                                    val active = host.id == current.hostId && sid == current.sessionId && window.windowId == current.windowId
-                                    val block = paneFor(sid, window)
-                                    val target = Target(host.id, sid, window.windowId, block)
-                                    val meta = state.blocks[block]
-                                    val workingPane = if (online) window.terminalBlocks.firstNotNullOfOrNull { pane ->
-                                        state.blocks[pane.blockId]?.takeIf { it.statuses.any { s -> s.state == "working" } }
-                                    } else null
-                                    val chat = rememberOverviewCardChat(
-                                        model, host, block, active, currentChatPreview, openChatFeed,
-                                        feedEnabled = sid == settledSession && online && !leaving && pageReady,
-                                        online = online,
-                                        meta = meta,
-                                        fallback = { terminalBounds ?: overlayBounds },
-                                    )
-                                    val screen = if (chat == null && block != null) screens[ThumbnailKey(host.id, sid, block)] else null
-                                    OverviewCard(
-                                        windowTitle(window, meta), meta, workingTitleColor(workingPane),
-                                        screen.takeUnless { active && selecting }, chat, cardGrid, active, interactive,
-                                        onPreviewPositioned = { if (active) currentPreview = it },
-                                        hidePreview = zoom?.let {
-                                            if (it.selecting) exit?.target == target
-                                            else it.chat != null && it.card != null && active
-                                        } == true,
-                                        onClick = { bounds ->
-                                            if (exit == null) {
-                                                val preview = when {
-                                                    target == current || block == null -> null
-                                                    chat != null -> PanePreview(block, null, cardGrid, programOf(meta), ChatLook.panel.toArgb(), chat = chat)
-                                                    else -> {
-                                                        val theme = RemoteTerminal.themeColors ?: RemoteTerminal.DEFAULT_COLORS
-                                                        terminalViewport.panePreview(block, model.cachedTerminal(host, sid, block),
-                                                            screen, programOf(meta), screen?.background ?: theme[TextStyle.COLOR_INDEX_BACKGROUND])
-                                                    }
-                                                }
-                                                exit = OverviewExit(target, bounds, screen, preview, chat)
-                                            }
-                                        },
-                                    )
+                    val gap = with(density) { HOST_GAP.toPx() }
+                    Box(
+                        Modifier.fillMaxWidth().weight(1f).clipToBounds().onSizeChanged { area = it }.pullForHost(
+                            enabled = { interactive && !pull.settling && !pager.isScrollInProgress },
+                            canScroll = { forward ->
+                                settled?.let { grids[it.key] }?.let { if (forward) it.canScrollForward else it.canScrollBackward } == true
+                            },
+                            onDrag = { pull.drag(it, hasNext = hostStep(1) >= 0, hasPrevious = hostStep(-1) >= 0) },
+                            onRelease = { velocity ->
+                                val step = hostSwipeStep(pull.offset, velocity, area.height.toFloat(), with(density) { 400.dp.toPx() })
+                                val to = if (step == 0) -1 else hostStep(step)
+                                val key = pages.getOrNull(to)?.key
+                                if (key != null) positioned = true
+                                scope.launch {
+                                    pull.settle(if (key == null) 0f else -step * (area.height + gap)) {
+                                        // Hosts can come and go while the page moves.
+                                        latestPages.indexOfFirst { it.key == key }.takeIf { it >= 0 }?.let(pager::requestScrollToPage)
+                                    }
                                 }
+                            },
+                        ),
+                    ) {
+                        HorizontalPager(
+                            state = pager,
+                            modifier = Modifier.fillMaxSize().graphicsLayer { translationY = pull.offset }.testTag("overview-grid"),
+                            key = { pages[it].key },
+                            flingBehavior = PagerDefaults.flingBehavior(pager, snapPositionalThreshold = SESSION_SWIPE),
+                            userScrollEnabled = interactive && pull.step == 0,
+                        ) { index ->
+                            Box(Modifier.fillMaxSize().graphicsLayer {
+                                // Two hosts' pages part around the name between them, and close up as either lands.
+                                val at = pager.currentPage + pager.currentPageOffsetFraction
+                                val left = floor(at).toInt()
+                                val between = left + 1 < pages.size && pages.getOrNull(left)?.host?.id != pages[left + 1].host.id
+                                val open = if (between) hostGapOpen(at - left) * gap / 2 else 0f
+                                translationX = if (index <= left) -open else open
+                            }) { pages.getOrNull(index)?.let { SessionTabs(it, inPlace = true) } }
+                        }
+                        // Between two hosts' pages, sideways.
+                        val seam by remember(pages) {
+                            derivedStateOf {
+                                val at = pager.currentPage + pager.currentPageOffsetFraction
+                                val left = floor(at).toInt()
+                                val a = pages.getOrNull(left)
+                                val b = pages.getOrNull(left + 1)
+                                if (!pager.isScrollInProgress || a == null || b == null || at == left.toFloat() || a.host.id == b.host.id) null
+                                else left to (if (pager.settledPage > left) a else b).host
                             }
                         }
+                        seam?.let { (left, next) ->
+                            HostSeam(next.config.label, ready = shownHost?.id == next.id, upright = true, Modifier.align(Alignment.Center).graphicsLayer {
+                                val fraction = pager.currentPage + pager.currentPageOffsetFraction - left
+                                translationX = (0.5f - fraction) * area.width
+                                alpha = hostGapOpen(fraction)
+                            })
+                        }
+                        pages.getOrNull(hostStep(pull.step))?.takeIf { pull.step != 0 }?.let { next ->
+                            val step = pull.step
+                            val span = area.height + gap
+                            key(next.key) {
+                                Box(Modifier.fillMaxSize().graphicsLayer { translationY = pull.offset + step * span }
+                                    .clearAndSetSemantics {}) { SessionTabs(next, inPlace = false) }
+                            }
+                            HostSeam(next.host.config.label, ready = shownHost?.id == next.host.id, upright = false,
+                                Modifier.align(Alignment.Center).graphicsLayer { translationY = pull.offset + step * span / 2 })
+                        }
+                        if (hostIds.size > 1) HostRail(hostIds.size, hostIds.indexOf(shownHost?.id),
+                            Modifier.align(Alignment.CenterEnd).padding(end = 5.dp))
                     }
                 }
                 Column(
@@ -362,19 +499,23 @@ internal fun TabOverview(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Icon(Icons.Outlined.Computer, null, Modifier.size(20.dp), tint = Rex.text)
-                            Text(host?.config?.label ?: "Hosts", color = Rex.text, fontWeight = FontWeight.SemiBold,
+                            Text(shownHost?.config?.label ?: "Hosts", color = Rex.text, fontWeight = FontWeight.SemiBold,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                             Icon(Icons.Outlined.UnfoldMore, null, Modifier.size(16.dp), tint = Rex.text)
                         }
                         DropdownMenu(hostMenu, { hostMenu = false }) {
                             hosts.forEach { (conn, _) ->
-                                val selected = conn.id == host?.id
+                                val selected = conn.id == shownHost?.id
                                 DropdownMenuItem(
                                     text = { Text(conn.config.label) },
                                     leadingIcon = { Icon(Icons.Outlined.Computer, null) },
                                     trailingIcon = { if (selected) Icon(Icons.Outlined.Check, "Current host") },
                                     modifier = Modifier.semantics { this.selected = selected },
-                                    onClick = { hostMenu = false; hostId = conn.id },
+                                    onClick = {
+                                        hostMenu = false
+                                        positioned = true
+                                        if (conn.id != shownHost?.id) pageOfHost(conn.id).takeIf { it >= 0 }?.let(pager::requestScrollToPage)
+                                    },
                                 )
                             }
                             DropdownMenuItem(
@@ -384,7 +525,7 @@ internal fun TabOverview(
                             )
                         }
                     }
-                    session?.let {
+                    shown?.session?.let {
                         Box {
                             Row(
                                 Modifier.clip(RoundedCornerShape(12.dp))
@@ -397,29 +538,25 @@ internal fun TabOverview(
                                 Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(16.dp), tint = Rex.textDim)
                             }
                             DropdownMenu(sessionMenu, { sessionMenu = false }) {
-                                sessions.forEachIndexed { index, item ->
-                                    val selected = pager.currentPage == index
+                                hostSessions.forEach { item ->
+                                    val selected = item.sessionId == shown.session.sessionId
                                     DropdownMenuItem(
                                         text = { TitleText(item.label.ifBlank { item.sessionId }) },
                                         trailingIcon = { if (selected) Icon(Icons.Outlined.Check, "Current page") },
                                         onClick = {
                                             sessionMenu = false
-                                            scope.launch { pager.animateScrollToPage(index) }
+                                            val to = pages.indexOfFirst { page -> page.host.id == shown.host.id && page.session?.sessionId == item.sessionId }
+                                            if (to >= 0) scope.launch { pager.animateScrollToPage(to) }
                                         },
                                     )
                                 }
                             }
                         }
                     }
-                    if (sessions.isNotEmpty()) {
-                        Row(
-                            Modifier.keepTapsOffTerminal().semantics { contentDescription = "Page ${pager.currentPage + 1} of ${sessions.size}" },
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            repeat(sessions.size) { page ->
-                                Box(Modifier.size(6.dp).background(if (page == pager.currentPage) Rex.text else Rex.textFaint, CircleShape))
-                            }
-                        }
+                    if (shown?.session != null) {
+                        OverviewDots(pages, shown, Modifier.keepTapsOffTerminal().semantics {
+                            contentDescription = "Page ${hostSessions.indexOf(shown.session) + 1} of ${hostSessions.size}"
+                        })
                     }
                 }
             }
