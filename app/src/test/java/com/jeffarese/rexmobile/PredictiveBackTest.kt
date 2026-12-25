@@ -39,10 +39,13 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /** A back swipe shows the screen under while it lasts, goes there once it ends, and springs back when let go of. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w411dp-h914dp-xxhdpi")
+// Touches on Home's cards, with only some of their corners rounded, are told apart with real paths.
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PredictiveBackTest {
     @get:Rule(order = 0) val skipWelcome = SkipWelcome()
     @get:Rule(order = 1) val rule = createAndroidComposeRule<MainActivity>()

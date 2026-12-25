@@ -58,6 +58,7 @@ class HomeBoardTest {
     }
     private val model = AppModel(context, rex)
     private var opened: Target? = null
+    private var edited: String? = null
     private val fourMinutesAgo = Instant.now().minusSeconds(4 * 60 + 10).toString()
 
     @After
@@ -72,7 +73,7 @@ class HomeBoardTest {
         model.hostStore.add("Studio", "fake.test")
         rule.waitUntil(5_000) { model.connections.value.isNotEmpty() }
         conn().connect()
-        rule.setContent { RexTheme { HomeScreen(model, onOpen = { opened = it }, onHosts = {}) } }
+        rule.setContent { RexTheme { HomeScreen(model, onOpen = { opened = it }, onHosts = {}, onEditHost = { edited = it }) } }
         rule.waitUntil(10_000) {
             conn().state.value.blocks.values.count { it.pwd == "/tmp" } == 3 &&
                 statuses.all { (bid, state) -> conn().state.value.blocks[bid]?.status?.state == state } &&
@@ -166,11 +167,9 @@ class HomeBoardTest {
 
         rule.onNodeWithText("Studio").performTouchInput { longClick() }
         rule.onNodeWithText("Reconnect").assertIsDisplayed()
-        // The name field's cursor blinks for as long as the dialog is up, which would never be idle.
-        rule.mainClock.autoAdvance = false
-        rule.onNodeWithText("New session").performClick()
-        rule.mainClock.advanceTimeBy(500)
-        rule.onNodeWithText("New session on Studio").assertIsDisplayed()
+        rule.onNodeWithText("New session").assertIsDisplayed()
+        rule.onNodeWithText("Edit host").performClick()
+        rule.runOnIdle { assertEquals(conn().id, edited) }
     }
 
     @Test
