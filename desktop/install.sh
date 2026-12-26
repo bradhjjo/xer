@@ -1,6 +1,7 @@
 #!/bin/sh
 
 main() {
+    umask 022
     case $#:${1-} in
         0:|1:--uninstall) ;;
         *) printf '%s\n' 'Usage: sh install.sh [--uninstall]' >&2; return 1 ;;
@@ -41,12 +42,13 @@ main() {
         return 1
     fi
     source_dir=
-    if [ -f "$0" ]; then
-        case $0 in
-            */*) source_dir=${0%/*}/chatfeed ;;
-            *) source_dir=./chatfeed ;;
-        esac
-        if [ ! -f "$source_dir/xer-chatfeed" ]; then source_dir=; fi
+    # A shell reading from stdin is not an explicit checkout install.
+    case $0 in
+        install.sh) source_dir=./chatfeed ;;
+        */install.sh) source_dir=${0%/*}/chatfeed ;;
+    esac
+    if [ -n "$source_dir" ] && { [ ! -f "$0" ] || [ ! -f "$source_dir/xer-chatfeed" ]; }; then
+        source_dir=
     fi
     python3 - "$source_dir" "$rex" "$unit_dir" <<'PY'
 from contextlib import ExitStack
@@ -132,6 +134,7 @@ def remove(path):
 
 
 def install(source, rex, unit_dir):
+    os.umask(0o022)
     home = Path.home()
     lib = home / ".local/lib" / NAME
     link = home / ".local/bin" / NAME
@@ -155,7 +158,17 @@ def install(source, rex, unit_dir):
                 raise RuntimeError("The xer download is incomplete; retry the install command.")
 
         new_lib = workspace / "new"
-        shutil.copytree(source / "chatfeed", new_lib / "chatfeed", ignore=shutil.ignore_patterns("__pycache__"))
+        package = new_lib / "chatfeed"
+        shutil.copytree(source / "chatfeed", package, copy_function=shutil.copyfile,
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        new_lib.chmod(0o755)
+        package.chmod(0o755)
+        for root, dirs, files in os.walk(package):
+            directory = Path(root)
+            for name in dirs:
+                (directory / name).chmod(0o755)
+            for name in files:
+                (directory / name).chmod(0o644)
         shutil.copyfile(source / NAME, new_lib / NAME).chmod(0o755)
         if not quiet(sys.executable, "-B", str(new_lib / NAME), "--help"):
             raise RuntimeError("The downloaded chat feed did not pass its Python startup check; retry from a clean copy.")

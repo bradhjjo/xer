@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import shutil
 import socketserver
+import stat
 import subprocess
 import sys
 import tarfile
@@ -25,7 +26,12 @@ class InstallerTest(unittest.TestCase):
         self.home.mkdir()
         self.bin = self.sandbox / "bin with spaces"
         self.bin.mkdir()
-        for command in ("sh", "rm", "cp", "tar", "gzip"):
+        self.shells = {"sh": shutil.which("sh"), "bash": shutil.which("bash")}
+        if dash := shutil.which("dash"):
+            self.shells["dash"] = dash
+        for command, path in self.shells.items():
+            (self.bin / command).symlink_to(path)
+        for command in ("rm", "cp", "tar", "gzip"):
             (self.bin / command).symlink_to(shutil.which(command))
         (self.bin / "python3").symlink_to(sys.executable)
         self.stub("uname", 'echo "${INSTALL_OS:-Linux}"')
@@ -38,6 +44,7 @@ class InstallerTest(unittest.TestCase):
                 printf partial > "$4"
                 exit 22
             fi
+            printf '%s\\n' "$2" >> "$HOME/downloads"
             cp "$INSTALL_ARCHIVE" "$4"
         ''')
         self.stub("systemctl", '''
@@ -76,14 +83,19 @@ class InstallerTest(unittest.TestCase):
         path.chmod(0o755)
 
     def write_archive(self, broken=False):
+        def archive_modes(info):
+            if "__pycache__" in info.name:
+                return None
+            info.mode = 0o770 if info.isdir() else 0o777
+            return info
+
         with tarfile.open(self.archive, "w:gz") as tar:
             for name in ("chatfeed", "xer-chatfeed", UNIT):
                 source = FEED / name
                 if name == "xer-chatfeed" and broken:
                     source = self.sandbox / "broken"
                     source.write_text("raise RuntimeError('broken artifact')\n")
-                tar.add(source, f"xer-main/desktop/chatfeed/{name}",
-                        filter=lambda info: None if "__pycache__" in info.name else info)
+                tar.add(source, f"xer-main/desktop/chatfeed/{name}", filter=archive_modes)
 
     def serve_health(self):
         path = self.home / ".local/state/xer/chatfeed.sock"
@@ -112,18 +124,15 @@ class InstallerTest(unittest.TestCase):
         self.addCleanup(cleanup)
         return seen
 
-    def run_installer(self, *args, piped=False, truncated=False, **env):
-        command = ["sh"]
+    def run_installer(self, *args, piped=False, truncated=False, shell=None, umask=0o022, **env):
+        command = list(shell) if shell else (["sh", "-s", "--"] if piped else ["sh", str(INSTALL)])
         contents = None
         if piped:
-            command += ["-s", "--"]
             contents = INSTALL.read_text()
             if truncated:
                 contents = contents.rsplit('\nmain "', 1)[0] + "\n"
-        else:
-            command.append(str(INSTALL))
         return subprocess.run(command + list(args), cwd=self.sandbox, env=dict(self.env, **env),
-                              capture_output=True, text=True, input=contents, timeout=8)
+                              capture_output=True, text=True, input=contents, umask=umask, timeout=8)
 
     def assert_success(self, result):
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -169,6 +178,49 @@ class InstallerTest(unittest.TestCase):
         self.assertFalse(self.lib.exists())
         self.assertFalse(self.link.is_symlink())
         self.assertEqual(self.log.read_text().splitlines().count(f"disable --now {UNIT}"), 1)
+
+    def test_piped_shells_download_even_beside_checkout_like_files(self):
+        self.serve_health()
+        self.write_archive()
+        for name in ("sh", "bash", "dash"):
+            (self.sandbox / name).touch()
+        planted = self.sandbox / "chatfeed"
+        shutil.copytree(FEED, planted, ignore=shutil.ignore_patterns("tests", "__pycache__"))
+        (planted / "chatfeed/not_from_archive.py").touch()
+
+        shells = [("sh", "-s", "--")]
+        shells.extend((shell,) for item in self.shells.items() for shell in item)
+        for shell in shells:
+            with self.subTest(shell=shell):
+                self.assert_success(self.run_installer(piped=True, shell=shell))
+                self.assertFalse((self.lib / "chatfeed/not_from_archive.py").exists())
+        self.assertEqual(len((self.home / "downloads").read_text().splitlines()), len(shells))
+
+    def test_fresh_and_repeat_install_normalize_package_modes(self):
+        self.serve_health()
+        self.write_archive()
+
+        def mode(path):
+            return stat.S_IMODE(path.stat().st_mode)
+
+        package = self.lib / "chatfeed"
+        module = package / "server.py"
+        entry = self.lib / "xer-chatfeed"
+        for mask in (0o002, 0o000):
+            with self.subTest(umask=oct(mask)):
+                self.assert_success(self.run_installer(piped=True, umask=mask))
+                self.assertEqual(mode(self.lib.parent), 0o755)
+                self.assertEqual([mode(p) for p in (self.lib, package, module, entry)],
+                                 [0o755, 0o755, 0o644, 0o755])
+                self.lib.parent.chmod(0o750)
+                for path in (self.lib, package, module, entry):
+                    path.chmod(0o777)
+                self.assert_success(self.run_installer(piped=True, umask=mask))
+                self.assertEqual(mode(self.lib.parent), 0o750)
+                self.assertEqual([mode(p) for p in (self.lib, package, module, entry)],
+                                 [0o755, 0o755, 0o644, 0o755])
+                self.assertEqual(self.run_installer("--uninstall").returncode, 0)
+                self.lib.parent.rmdir()
 
     def test_upgrade_plain_unit_restores_implicit_tcp_once(self):
         self.old_install()
