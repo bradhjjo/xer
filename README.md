@@ -44,14 +44,17 @@ SHA-256 for the certificate:
 
 Add more servers under **Settings → Hosts → +**. Each host has its own optional chat feed.
 
-### Connect a chat feed
+### Enable Chat and Usage
 
-Follow the [chat feed install guide](desktop/chatfeed/README.md) on the Linux desktop running Rex
-and your agents. Publish the feed to your tailnet with Tailscale Serve. When adding a server in
-xer, tap **Add a chat feed (optional)** and paste the HTTPS URL from Serve into **Chat feed address**.
-You can leave it blank and use the terminal right away. Later, tap **Set up chat** in a supported
-pane to add the feed and open that conversation. **⋯ → Edit chat feed** in Chat view lets you
-change or clear the address.
+After pairing xer with Rex, run this once on the Linux computer running Rex and your agents:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/bradhjjo/xer/main/desktop/install.sh | sh
+```
+
+Open a supported agent pane in xer and switch to **Chat view**, or open **Settings → Usage**.
+Both use the Rex connection you already paired. There's no second address or port to set up.
+See the [chat feed guide](desktop/chatfeed/README.md) for requirements, updates, and older setups.
 
 ## Chat and subscription usage
 

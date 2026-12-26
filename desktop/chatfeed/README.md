@@ -1,57 +1,50 @@
 # xer chat feed
 
-Run the feed on the Linux desktop that runs Rex and the agents. It needs Python 3.9+, access to
-the agents' files and `/proc` entries, and a Rex CLI that supports `block call … process`. Run
-it as the same desktop user as Rex and the agents.
+## Pair, then install
 
-Pillow 10.1+ is optional (`python-pillow` or `python3-pil` on some distros). With Pillow, the
-feed generates smaller thumbnails. Without it, the app downloads and downsamples the original.
+1. On the computer running Rex, run `rex server tailscale pair`. In xer, tap **Scan pairing code**
+   and connect to the host. The terminal works as soon as you're paired.
+2. On the same Linux computer, as the desktop user running Rex and your agents, run:
 
-## Install
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/bradhjjo/xer/main/desktop/install.sh | sh
+   ```
 
-From the repository root:
+3. Open a supported agent pane in xer and switch to **Chat view**, or go to **Settings → Usage**.
+   No second address or Tailscale Serve setup is needed.
 
-```sh
-install -d ~/.local/lib/xer-chatfeed ~/.local/bin ~/.config/systemd/user
-cp -r desktop/chatfeed/chatfeed ~/.local/lib/xer-chatfeed/
-install -m 755 desktop/chatfeed/xer-chatfeed ~/.local/lib/xer-chatfeed/xer-chatfeed
-ln -sfn ~/.local/lib/xer-chatfeed/xer-chatfeed ~/.local/bin/xer-chatfeed
-install -m 644 desktop/chatfeed/xer-chatfeed.service ~/.config/systemd/user/
-systemctl --user daemon-reload
-systemctl --user enable --now xer-chatfeed.service
-```
+The feed needs Python 3.9+, `/proc`, a systemd user session, and a Rex CLI that supports
+`block call … process`. Pillow 10.1+ (`python-pillow` or `python3-pil` on some distros) is
+optional for smaller thumbnails.
 
-The unit listens on `127.0.0.1:8790`. If systemd cannot find your Rex binary, use
-`systemctl --user edit xer-chatfeed.service` and set the full path in an override:
+## Update or remove
 
-```ini
-[Service]
-ExecStart=
-ExecStart=%h/.local/bin/xer-chatfeed --rex /absolute/path/to/rex
-```
+Run the same command to update, or use `sh desktop/install.sh` from a checkout. The installer
+puts the feed in `~/.local/lib/xer-chatfeed`, links it from `~/.local/bin/xer-chatfeed`, and
+enables the user unit in `~/.config/systemd/user` (or `$XDG_CONFIG_HOME/systemd/user`).
+If the installer says the feed stops at logout, run `loginctl enable-linger` to keep it running.
+For startup errors, see `journalctl --user -u xer-chatfeed.service -n 30`.
 
-After editing, run `systemctl --user restart xer-chatfeed.service`. Check startup with
-`journalctl --user -u xer-chatfeed.service -n 30`.
-
-## Connect xer
-
-Publish the loopback port with Tailscale Serve on the desktop:
+To remove the feed and its user unit, keeping any custom systemd drop-ins:
 
 ```sh
-tailscale serve --bg --https=8790 http://127.0.0.1:8790
+curl -fsSL https://raw.githubusercontent.com/bradhjjo/xer/main/desktop/install.sh | sh -s -- --uninstall
 ```
 
-In xer, open **Hosts**, edit the matching Rex host, and enter the HTTPS base URL printed by Serve
-(for example, `https://desktop.example.ts.net:8790`) as the **Chat feed address**.
+## Older setups
+
+An existing Tailscale Serve route and saved **Chat feed address** keep working after the update.
+To switch fully to the Rex connection, clear the saved feed address for that host in xer and
+check that Chat works. Then remove `--listen` from the feed's `ExecStart` (in the unit or drop-in
+where it's set), run `systemctl --user daemon-reload` and
+`systemctl --user restart xer-chatfeed.service`, and turn off just the feed's Serve route with
+`tailscale serve --https=8790 off` (use the HTTPS port you originally configured).
 
 ## Access and session matching
 
-Requests must arrive on loopback with a Tailscale Serve login header. By default the service
-allows the owner of the desktop's Tailscale node. Repeat `--allow-login user@example.com` in the
-unit's `ExecStart` to set an explicit allowlist. Each allowed login can read chats from every
-resolvable pane. Keep the Serve endpoint private to your tailnet. Local processes can supply
-their own headers, so run the service on a machine where you trust other local users and
-processes. Use `--insecure-no-auth` only for local testing.
+The Unix socket is private to your desktop user. Clients paired with Rex can use it through the
+same connection they use for the terminal. The optional legacy TCP listener still checks
+Tailscale Serve logins; see [PROTOCOL.md](PROTOCOL.md#transport).
 
 The feed reads local session logs for Claude Code, Codex, Pi, oh-my-pi (`omp`) and Antigravity
 CLI (`agy`). Panes with no matching file or multiple plausible files show an unsupported reason

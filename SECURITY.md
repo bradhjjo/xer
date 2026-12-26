@@ -9,3 +9,12 @@ Fixes ship in the next release, on GitHub and Google Play alike, and the advisor
 you'd rather it didn't.
 
 A problem in Rex itself, the server, belongs with [Superlogical](https://www.superlogical.com).
+
+## Chat feed access
+
+The feed's Unix socket accepts only connections from the desktop user running it, including Rex
+tunnels on behalf of paired clients. Pair only clients you trust with terminal and chat access.
+New installs open no TCP port. If you keep the optional legacy Tailscale Serve setup, keep it
+private: each allowed login can read every resolvable pane, and local processes can supply their
+own headers to the loopback listener. See the [desktop guide](desktop/chatfeed/README.md#older-setups)
+for how to turn that route off.

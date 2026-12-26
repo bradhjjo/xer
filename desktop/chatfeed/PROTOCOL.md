@@ -6,14 +6,16 @@ the agent: xer sends messages the way it sends any input, through Rex into the p
 
 ## Transport
 
-- The service listens on loopback only (default `127.0.0.1:8790`).
-- It is published to the tailnet with Tailscale Serve, for example
-  `tailscale serve --bg --https=8790 http://127.0.0.1:8790`, giving
-  `https://<desktop>.<tailnet>.ts.net:8790`. That base URL is what the user puts in xer's host settings.
-- Authorization: a request is served only when it comes from loopback **and** carries the
-  `Tailscale-User-Login` header that Tailscale Serve adds, and that login is allowed. Allowed logins
-  default to the login that owns this machine's Tailscale node (`tailscale status --json`), and can be
-  set with `--allow-login` (repeatable). Anything else gets `403`. `--insecure-no-auth` exists for tests.
+- HTTP/1.x and SSE run over `~/.local/state/xer/chatfeed.sock` (directory mode `0700`, socket
+  mode `0600`). Rex dials the socket on behalf of a paired xer client.
+- For Unix requests, the kernel peer UID (`SO_PEERCRED`) must match the feed's UID. A mismatch gets
+  `403`. No login header is needed; any `Tailscale-User-Login` header is ignored on this socket.
+- `--listen IP:PORT` optionally adds a legacy TCP listener on loopback, for an existing
+  Tailscale Serve route. TCP requests must come from loopback **and** carry exactly one
+  `Tailscale-User-Login` header with an allowed login. The allowlist comes from repeatable
+  `--allow-login` arguments or defaults to this machine's Tailscale node owner
+  (`tailscale status --json`). Other requests get `403`. `--insecure-no-auth` exists for TCP tests.
+  No TCP listener or Tailscale lookup happens without `--listen`.
 
 ## Endpoints
 
@@ -54,7 +56,7 @@ without windows, when its logged quota reset is in the future. Every agent entry
 entries are `claude` (Claude Code), `codex` (Codex), `pi` (Pi), `omp` (OMP),
 and `antigravity` (agy), in that order. An unresolved binding has a null
 `accountKey`. Any other key refers to an account in this response. The app
-hides the Usage entry if the host has no chat feed address or returns 404.
+hides the Usage entry if the host has no reachable feed or the feed returns 404.
 
 ### `GET /v1/panes/{blockId}/chat?since=<generation>:<seq>`
 `{blockId}` is the Rex block id, such as `block:01a2…` (URL-encoded). `since` is optional.

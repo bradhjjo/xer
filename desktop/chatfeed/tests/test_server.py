@@ -16,7 +16,7 @@ from zlib import compress, crc32
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from chatfeed.resolver import SessionFile, Unsupported, WaitingForClaude, WaitingForCodex
-from chatfeed.server import MAX_EVENT_BYTES, MAX_HISTORY_BYTES, Pane, Server, authorized, listen_address, node_login, parse_since, sse
+from chatfeed.server import Feed, MAX_EVENT_BYTES, MAX_HISTORY_BYTES, Pane, Server, authorized, listen_address, node_login, parse_since, sse
 
 
 class FixedResolver:
@@ -378,7 +378,7 @@ class AuthTest(unittest.TestCase):
     def test_listen_address(self):
         self.assertEqual(listen_address("[::1]:8790"), ("::1", 8790))
         with self.assertRaisesRegex(ValueError, "loopback"):
-            Server(("0.0.0.0", 0), FixedResolver(), {"owner"})
+            Server(("0.0.0.0", 0), Feed(FixedResolver()), {"owner"})
 
 
 class HttpTest(unittest.TestCase):
@@ -396,7 +396,7 @@ class HttpTest(unittest.TestCase):
             path.write_text(line("user", [claude_image(JPEG, "image/jpeg"), claude_image(png)]))
             resolver = FixedResolver()
             resolver.session = SessionFile("claude", "same-log", path)
-            with Server(("127.0.0.1", 0), resolver, {"owner"}) as server, \
+            with Server(("127.0.0.1", 0), Feed(resolver), {"owner"}) as server, \
                     patch("chatfeed.images.Image", None), patch("chatfeed.images.ImageOps", None):
                 worker = Thread(target=server.serve_forever, daemon=True)
                 worker.start()
@@ -431,7 +431,7 @@ class HttpTest(unittest.TestCase):
                                          claude_image(png)]))
             resolver = FixedResolver()
             resolver.session = SessionFile("claude", "same-log", path)
-            with Server(("127.0.0.1", 0), resolver, {"owner"}) as server:
+            with Server(("127.0.0.1", 0), Feed(resolver), {"owner"}) as server:
                 worker = Thread(target=server.serve_forever, daemon=True)
                 worker.start()
 
@@ -481,7 +481,7 @@ class HttpTest(unittest.TestCase):
 
     def test_usage_http_auth_and_cache(self):
         with patch("chatfeed.server.usage", return_value={"protocol": 1}) as collect, \
-                Server(("127.0.0.1", 0), FixedResolver(), {"owner"}) as server:
+                Server(("127.0.0.1", 0), Feed(FixedResolver()), {"owner"}) as server:
             worker = Thread(target=server.serve_forever, daemon=True)
             worker.start()
             try:
@@ -507,7 +507,7 @@ class HttpTest(unittest.TestCase):
 
     def test_health_stream_auth_and_ping(self):
         resolver = FixedResolver()
-        with Server(("127.0.0.1", 0), resolver, {"owner"}) as server:
+        with Server(("127.0.0.1", 0), Feed(resolver), {"owner"}) as server:
             worker = Thread(target=server.serve_forever, daemon=True)
             worker.start()
             try:
