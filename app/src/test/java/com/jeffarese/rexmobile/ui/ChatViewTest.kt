@@ -149,9 +149,12 @@ class ChatViewTest {
     private fun withTerminal(
         screen: String = "", agent: String = "claude", program: String = agent,
         chatUrl: String? = "https://chat.example.test", active: Boolean = true, columns: Int = 80,
-        test: (TerminalFixture) -> Unit,
+        missingChatSocket: Boolean = false, test: (TerminalFixture) -> Unit,
     ) {
-        val rex = FakeRex().apply { this.columns = columns }
+        val rex = FakeRex().apply {
+            this.columns = columns
+            this.missingChatSocket = missingChatSocket
+        }
         rex.block("b1").apply { this.screen = screen; process = program }
         val model = AppModel(ApplicationProvider.getApplicationContext<RexMobileApp>(), rex)
         val host = model.hostStore.add("Studio", "studio.test").copy(chatFeedUrl = chatUrl)
@@ -167,7 +170,7 @@ class ChatViewTest {
                 TerminalScreen(model, Target(host.id, "s1", "w1", "b1"), onBack = {},
                     registerPaletteShortcut = { if (it != null) fixture.openPalette = it },
                     routeActive = fixture.routeActive,
-                    openChatFeed = { _, _ -> fixture.opens++; fixture.feed })
+                    openChatFeed = if (missingChatSocket) null else { _, _ -> fixture.opens++; fixture.feed })
             } }
             waitUntil { programOf(conn.state.value.blocks["b1"]) == program }
             if (active) {
@@ -307,6 +310,23 @@ class ChatViewTest {
         rule.onNodeWithContentDescription("Chat view").assertIsNotEnabled()
         rule.runOnIdle { assertEquals(0, fixture.opens) }
     }
+
+    @Test
+    fun moreOpensChatAndSetupForAnUnrecognizedProgram() =
+        withTerminal(program = "agent-wrapper", chatUrl = null, missingChatSocket = true) { fixture ->
+            rule.onNodeWithContentDescription("Chat view").assertIsNotEnabled()
+            rule.onNodeWithContentDescription("More").performClick()
+            rule.onNodeWithText("No supported agent detected").assertExists()
+            rule.onNodeWithText("Chat view").assertIsEnabled().performClick()
+            waitUntil {
+                rule.onAllNodesWithText("Chat isn’t installed on this host.").fetchSemanticsNodes().isNotEmpty()
+            }
+
+            rule.onNodeWithText("Set up chat").performSemanticsAction(SemanticsActions.OnClick)
+            rule.onNodeWithText(CHAT_INSTALL_COMMAND).assertExists()
+            rule.onNodeWithText("Install on Studio").assertIsEnabled()
+            assertEquals(0, fixture.rex.count("session.new_window"))
+        }
 
     @Test
     fun terminalPaneOpensFeedOnlyWhileActive() = withTerminal(active = false) { fixture ->

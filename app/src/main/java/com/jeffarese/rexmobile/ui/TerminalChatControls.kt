@@ -38,7 +38,7 @@ internal fun terminalChatControls(
     val probed = result?.availability ?: ChatAvailability.Checking
     val supportKey = result?.route?.supportKey(host)
     val availability = if (probed == ChatAvailability.Checking && host.chatFeedUrl != null) ChatAvailability.Ready else probed
-    val eligible = pane != null && active && canOfferChat(program, isClaude)
+    val eligible = pane != null && active && (pane.shown || canOfferChat(program, isClaude))
     val connStatus = conn.state.collectOnMain().value.status
     LaunchedEffect(routes, host, connStatus, eligible) {
         if (eligible && connStatus == ConnStatus.ONLINE) routes?.resolve(host, force = true)
@@ -55,7 +55,7 @@ internal fun terminalChatControls(
             exited = { conn.state.value.blocks[it]?.exited == true },
             onReady = {
                 settingUp = false
-                if (pane?.shown == false) switchChat()
+                if (!pane.shown) switchChat()
             },
             onDismiss = { settingUp = false },
         )
