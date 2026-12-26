@@ -63,6 +63,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -122,6 +123,7 @@ internal object ChatLook {
     val outside get() = if (defaultDark) Color(0xFF0A0A0A) else lerp(Rex.bg, Color.Black, if (Rex.palette.dark) 0.15f else 0.06f)
     val panel get() = if (defaultDark) Color(0xFF181818) else Rex.bg
     val panelEdge get() = if (defaultDark) Color(0xFF2C2C2C) else Rex.divider
+    val tableLine get() = if (defaultDark) Color(0xFF333333) else Rex.divider
     val text get() = if (defaultDark) Color(0xFFEFEFEF) else Rex.text
     val muted get() = if (defaultDark) Color(0xFF9D9D9D) else Rex.textDim
     val icon get() = muted
@@ -297,6 +299,33 @@ private fun MarkdownBlocks(blocks: List<MarkdownBlock>, style: TextStyle) {
     }
 }
 
+/** The space between a table's columns, and the least a wrapped column gets before the table is stacked instead. */
+private val TABLE_GAP = 15.dp
+private val TABLE_WRAPPED_MIN = 96.dp
+/** Full line heights at a cell's top and bottom too, so that rows with and without code are as tall. */
+private val TABLE_LINES = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None)
+
+/**
+ * How wide each column of a table is in [room], from the widths its text takes on one line. Short columns keep
+ * theirs and the long ones share what is left; room to spare goes to the last. Null when a table of three or more
+ * columns would leave a wrapped one less than [wrappedMin].
+ */
+internal fun tableColumnWidths(natural: List<Int>, room: Int, wrappedMin: Int): List<Int>? {
+    var left = room.coerceAtLeast(0)
+    if (natural.sum() <= left) return natural.dropLast(1) + (left - natural.dropLast(1).sum())
+    val widths = natural.toMutableList()
+    val order = natural.indices.sortedBy { natural[it] }
+    for ((done, column) in order.withIndex()) {
+        val share = left / (order.size - done)
+        if (natural[column] > share) {
+            if (natural.size >= 3 && share < wrappedMin) return null
+            widths[column] = share
+        }
+        left -= widths[column]
+    }
+    return widths
+}
+
 @Composable
 private fun MarkdownTable(table: MarkdownBlock.Table, style: TextStyle) {
     val headerStyle = style.copy(fontWeight = FontWeight.SemiBold)
@@ -306,40 +335,42 @@ private fun MarkdownTable(table: MarkdownBlock.Table, style: TextStyle) {
     val cells = remember(table, readOnly) { table.rows.map { row -> row.map { markdownInline(it, links = !readOnly) } } }
     val columnCount = table.alignments.size
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val preferredWidths = remember(cells, measurer, density, style) {
+        val natural = remember(cells, measurer, density, style) {
             List(columnCount) { column ->
-                val widest = cells.indices.maxOf { row ->
+                // A pixel more, so that rounding to dp and back can't wrap the widest cell.
+                1 + cells.indices.maxOf { row ->
                     measurer.measure(cells[row][column], if (row == 0) headerStyle else style, softWrap = false).size.width
                 }
-                (with(density) { widest.toDp() } + 20.dp).coerceAtLeast(48.dp)
             }
         }
-        val widths = preferredWidths.map { it.coerceAtMost(maxWidth * 0.65f) }
-        val gridWidth = widths.fold(0.dp) { sum, width -> sum + width }
-        if (columnCount >= 3 && gridWidth > maxWidth) {
+        val widths = with(density) {
+            tableColumnWidths(natural, constraints.maxWidth - TABLE_GAP.roundToPx() * (columnCount - 1), TABLE_WRAPPED_MIN.roundToPx())
+        }
+        if (widths == null) {
             RowLabelTable(cells, style, headerStyle)
         } else {
-            val shape = RoundedCornerShape(6.dp)
-            Column(Modifier.width(gridWidth.coerceAtMost(maxWidth)).clip(shape).border(1.dp, ChatLook.panelEdge, shape)) {
+            Column(Modifier.fillMaxWidth()) {
                 cells.forEachIndexed { rowIndex, row ->
-                    if (rowIndex > 0) HorizontalDivider(color = ChatLook.panelEdge)
-                    Row(Modifier.fillMaxWidth().background(if (rowIndex == 0) ChatLook.chip else Color.Transparent).drawBehind {
-                        var x = 0.dp
-                        for (column in 0 until widths.lastIndex) {
-                            x += widths[column]
-                            val edge = size.width * (x / gridWidth)
-                            drawLine(ChatLook.panelEdge, Offset(edge, 0f), Offset(edge, size.height), 0.5.dp.toPx())
-                        }
-                    }) {
+                    if (rowIndex > 0) HorizontalDivider(thickness = 0.65.dp, color = ChatLook.tableLine)
+                    Row(
+                        Modifier.fillMaxWidth().padding(
+                            top = if (rowIndex == 0) 5.8.dp else 6.7.dp, bottom = if (rowIndex == cells.lastIndex) 5.dp else 6.7.dp,
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(TABLE_GAP),
+                    ) {
                         row.forEachIndexed { column, cell ->
                             val alignment = when (table.alignments[column]) {
+                                // As in the Claude app, a short last column ends at the table's edge.
+                                ColumnAlignment.Auto ->
+                                    if (column > 0 && column == columnCount - 1 && widths[column] >= natural[column]) TextAlign.End
+                                    else TextAlign.Start
                                 ColumnAlignment.Left -> TextAlign.Start
                                 ColumnAlignment.Center -> TextAlign.Center
                                 ColumnAlignment.Right -> TextAlign.End
                             }
                             MarkdownLine(
-                                cell, (if (rowIndex == 0) headerStyle else style).copy(textAlign = alignment),
-                                Modifier.weight(widths[column].value.coerceAtLeast(1f)).padding(horizontal = 10.dp, vertical = 5.dp),
+                                cell, (if (rowIndex == 0) headerStyle else style).copy(textAlign = alignment, lineHeightStyle = TABLE_LINES),
+                                Modifier.width(with(density) { widths[column].toDp() }),
                             )
                         }
                     }

@@ -24,7 +24,20 @@ class ChatMarkdownTest {
             listOf(listOf("Name", "Count", "Status"), listOf("A|B", "42", "Ready"), listOf("Next", "", "")),
             table.rows,
         )
+        assertEquals(listOf(ColumnAlignment.Auto, ColumnAlignment.Left),
+            (markdownBlocks("A | B\n--- | :---\n1 | 2").single() as MarkdownBlock.Table).alignments)
         assertEquals(listOf(MarkdownBlock.Paragraph("Name | Count |")), markdownBlocks("Name | Count |"))
+    }
+
+    @Test
+    fun onlyTheLongColumnsOfATableShrink() {
+        // The last column takes the room to spare.
+        assertEquals(listOf(50, 60, 190), tableColumnWidths(listOf(50, 60, 40), 300, 96))
+        assertEquals(listOf(80, 170, 50), tableColumnWidths(listOf(80, 400, 50), 300, 96))
+        assertEquals(listOf(50, 125, 125), tableColumnWidths(listOf(50, 400, 130), 300, 96))
+        // Too narrow to wrap in, except for two columns, which are never stacked.
+        assertEquals(null, tableColumnWidths(listOf(120, 400, 130), 260, 96))
+        assertEquals(listOf(60, 60), tableColumnWidths(listOf(200, 200), 120, 96))
     }
 
     @Test

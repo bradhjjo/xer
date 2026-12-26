@@ -16,7 +16,8 @@ internal sealed interface MarkdownBlock {
     data object Rule : MarkdownBlock
 }
 
-internal enum class ColumnAlignment { Left, Center, Right }
+/** [Auto] is a column whose delimiter names no side. */
+internal enum class ColumnAlignment { Auto, Left, Center, Right }
 
 private val listLine = Regex("""^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+|$)(.*)$""")
 private val taskMarker = Regex("""^\[([ xX])](?:[ \t]+|$)""")
@@ -113,7 +114,8 @@ private fun parseBlocks(lines: List<String>, depth: Int = 0): List<MarkdownBlock
                         when {
                             it.startsWith(':') && it.endsWith(':') -> ColumnAlignment.Center
                             it.endsWith(':') -> ColumnAlignment.Right
-                            else -> ColumnAlignment.Left
+                            it.startsWith(':') -> ColumnAlignment.Left
+                            else -> ColumnAlignment.Auto
                         }
                     }
                     add(MarkdownBlock.Table(rows, alignments))
