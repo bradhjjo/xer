@@ -6,6 +6,42 @@ main() {
         0:|1:--uninstall) ;;
         *) printf '%s\n' 'Usage: sh install.sh [--uninstall]' >&2; return 1 ;;
     esac
+    source_dir=
+    # A shell reading from stdin is not an explicit checkout install.
+    case $0 in
+        install.sh) source_dir=./chatfeed ;;
+        */install.sh) source_dir=${0%/*}/chatfeed ;;
+    esac
+    if [ -n "$source_dir" ] && [ -f "$0" ] && [ -f "$source_dir/xer-chatfeed" ]; then
+        case $source_dir in
+            /*) ;;
+            *)
+                cwd=$(pwd -P) || { printf '%s\n' 'Run the installer from an accessible directory.' >&2; return 1; }
+                source_dir=$cwd/$source_dir
+                ;;
+        esac
+    else
+        source_dir=
+    fi
+
+    # Do not resolve tools or imports relative to where the installer was launched.
+    search=${PATH-}
+    safe_path=
+    while [ -n "$search" ]; do
+        dir=${search%%:*}
+        case $dir in
+            /*) safe_path=${safe_path:+$safe_path:}$dir ;;
+        esac
+        case $search in
+            *:*) search=${search#*:} ;;
+            *) break ;;
+        esac
+    done
+    PATH=${safe_path:-/usr/bin:/bin}
+    export PATH
+    unset PYTHONPATH PYTHONHOME
+    cd / || return 1
+
     if [ "$(uname -s)" != Linux ] || [ ! -d /proc/self ]; then
         printf '%s\n' 'Run this on the Linux computer running Rex; the feed needs /proc.' >&2
         return 1
@@ -37,20 +73,11 @@ main() {
         printf '%s\n' 'Install Rex and make sure rex is on your PATH, then run this again.' >&2
         return 1
     fi
-    if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' >/dev/null 2>&1; then
+    if ! python3 -I -c 'import sys; sys.exit(sys.version_info < (3, 9))' >/dev/null 2>&1; then
         printf '%s\n' 'Install Python 3.9 or newer, then run this again.' >&2
         return 1
     fi
-    source_dir=
-    # A shell reading from stdin is not an explicit checkout install.
-    case $0 in
-        install.sh) source_dir=./chatfeed ;;
-        */install.sh) source_dir=${0%/*}/chatfeed ;;
-    esac
-    if [ -n "$source_dir" ] && { [ ! -f "$0" ] || [ ! -f "$source_dir/xer-chatfeed" ]; }; then
-        source_dir=
-    fi
-    python3 - "$source_dir" "$rex" "$unit_dir" <<'PY'
+    python3 -I - "$source_dir" "$rex" "$unit_dir" <<'PY'
 from contextlib import ExitStack
 import http.client
 import json
@@ -169,8 +196,12 @@ def install(source, rex, unit_dir):
                 (directory / name).chmod(0o755)
             for name in files:
                 (directory / name).chmod(0o644)
-        shutil.copyfile(source / NAME, new_lib / NAME).chmod(0o755)
-        if not quiet(sys.executable, "-B", str(new_lib / NAME), "--help"):
+        entry = new_lib / NAME
+        shutil.copyfile(source / NAME, entry).chmod(0o755)
+        # Isolated Python omits the script directory; add only the staged package.
+        launch = ("import os, runpy, sys; entry = sys.argv.pop(1); "
+                  "sys.path.append(os.path.dirname(entry)); runpy.run_path(entry, run_name='__main__')")
+        if not quiet(sys.executable, "-I", "-B", "-c", launch, str(entry), "--help"):
             raise RuntimeError("The downloaded chat feed did not pass its Python startup check; retry from a clean copy.")
 
         old_unit = unit.exists()

@@ -196,6 +196,32 @@ class InstallerTest(unittest.TestCase):
                 self.assertFalse((self.lib / "chatfeed/not_from_archive.py").exists())
         self.assertEqual(len((self.home / "downloads").read_text().splitlines()), len(shells))
 
+    def test_piped_install_ignores_cwd_modules_and_relative_tool_paths(self):
+        self.serve_health()
+        self.write_archive()
+        for name in ("json", "shlex", "tempfile"):
+            (self.sandbox / (name + ".py")).write_text("invalid Python fixture\n")
+        relative_bin = self.sandbox / "tools"
+        relative_bin.mkdir()
+        for directory in (self.sandbox, relative_bin):
+            for name in ("python3", "curl", "tar", "rex", "systemctl"):
+                path = directory / name
+                path.write_text("#!/bin/sh\nexit 97\n")
+                path.chmod(0o755)
+
+        result = self.run_installer(piped=True, PYTHONPATH=f"{self.sandbox}:.",
+                                    PATH=f":tools:.:{self.bin}:")
+        self.assert_success(result)
+        self.assertIn(f' --rex "{self.bin / "rex"}"', self.unit.read_text())
+        self.assertTrue((self.home / "downloads").is_file())
+
+    def test_checkout_install_accepts_relative_script_path(self):
+        self.serve_health()
+        script = os.path.relpath(INSTALL, self.sandbox)
+        self.assert_success(self.run_installer(shell=("sh", script)))
+        self.assertFalse((self.home / "downloads").exists())
+        self.assertEqual((self.lib / "xer-chatfeed").read_bytes(), (FEED / "xer-chatfeed").read_bytes())
+
     def test_fresh_and_repeat_install_normalize_package_modes(self):
         self.serve_health()
         self.write_archive()
