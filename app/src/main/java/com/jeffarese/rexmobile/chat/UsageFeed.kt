@@ -24,6 +24,7 @@ import okhttp3.Request
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
+private const val MAX_USAGE_BYTES = 1024L * 1024
 private const val UNSUPPORTED_PROTOCOL = "This host's usage format is newer than the app"
 
 private val PROVIDER_ORDER = listOf("claude", "codex", "antigravity")
@@ -371,8 +372,12 @@ class UsageFeed internal constructor(http: OkHttpClient, private val resolve: Re
                         response.code == 404 -> HostFetch.NoUsage
                         !response.isSuccessful -> HostFetch.HttpError(response.code)
                         else -> {
-                            val body = response.body?.string() ?: return@use HostFetch.ParseError
-                            val json = usageJson.parseToJsonElement(body)
+                            val body = response.body ?: return@use HostFetch.ParseError
+                            if (body.contentLength() > MAX_USAGE_BYTES || body.source().request(MAX_USAGE_BYTES + 1)) {
+                                return@use HostFetch.ParseError
+                            }
+                            // The buffered source reached EOF within the cap. Keep OkHttp's charset handling.
+                            val json = usageJson.parseToJsonElement(body.string())
                             val protocol = ((json as? JsonObject)?.get("protocol") as? JsonPrimitive)?.intOrNull
                             if (protocol != null && protocol != 1) {
                                 HostFetch.UnsupportedProtocol
