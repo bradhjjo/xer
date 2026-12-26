@@ -10,10 +10,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
+import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.buffer
+import okio.source
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -255,6 +259,58 @@ class UsageFeedTest {
         }
     }
 
+    @Test fun declaredOversizeIsRejectedWithoutReadingTheBody() = runBlocking {
+        val host = testHost("Studio")
+        val body = UsageReply(snapshot("studio-account"), size = 1_048_577)
+        val feed = UsageFeed(usageClient { _, _ -> body })
+
+        val result = feed.load(listOf(host))
+
+        assertEquals("Couldn't reach usage on Studio", result.error)
+        assertNull(result.usage)
+        assertEquals(0, body.bytesRead)
+    }
+
+    @Test fun streamedOversizeFromTheRexRouteLeavesTheHealthyHostAvailable() = runBlocking {
+        val oversized = testHost("Studio").copy(chatFeedUrl = null)
+        val healthy = testHost("Linux")
+        val limit = 1_048_576
+        val size = limit + 128 * 1024
+        val body = UsageReply(snapshot("studio-account"), size, declaredLength = -1)
+        val tunnel = usageClient { _, path ->
+            assertEquals("/v1/usage", path)
+            body
+        }
+        val legacy = usageClient { _, path ->
+            assertEquals("/Linux/v1/usage", path)
+            snapshot("linux-account").toResponseBody()
+        }
+        val feed = UsageFeed(legacy) { host, _ ->
+            val route = if (host.id == oversized.id) ChatRoute("http://localhost".toHttpUrl(), tunnel)
+            else legacyChatRoute(host)
+            ChatResolution(ChatAvailability.Ready, route)
+        }
+
+        val result = feed.load(listOf(oversized, healthy))
+
+        assertNull(result.error)
+        assertEquals(listOf(healthy.id), result.usage?.agents?.map { it.hostId })
+        assertNotNull(result.usage?.account("linux-account"))
+        assertNull(result.usage?.account("studio-account"))
+        assertTrue(body.bytesRead in (limit + 1) until size)
+    }
+
+    @Test fun validRepliesJustUnderAndAtTheLimitAreAccepted() = runBlocking {
+        val host = testHost("Studio")
+        for (size in listOf(1_048_575, 1_048_576)) {
+            val body = UsageReply(snapshot("studio-account"), size, declaredLength = -1)
+            val result = UsageFeed(usageClient { _, _ -> body }).load(listOf(host))
+            assertNull(result.error)
+            assertNotNull(result.usage?.account("studio-account"))
+            assertEquals(size, body.bytesRead)
+        }
+    }
+
     @Test fun `merges two hosts keeping newest seenAt per key and listing agents per host`() {
         val hostA = HostConfig(id = "a", label = "Mac", url = "https://mac.example", chatFeedUrl = "https://mac.example:8790")
         val hostB = HostConfig(id = "b", label = "Linux", url = "https://linux.example", chatFeedUrl = "https://linux.example:8790")
@@ -457,14 +513,26 @@ class UsageFeedTest {
         id = label, label = label, url = "https://example.com", chatFeedUrl = "http://127.0.0.1/$label",
     )
 
-    private fun testFeed(body: (refreshing: Boolean, path: String) -> String) = UsageFeed(
+    private fun testFeed(body: (refreshing: Boolean, path: String) -> String) =
+        UsageFeed(usageClient { refreshing, path -> body(refreshing, path).toResponseBody() })
+
+    private fun usageClient(body: (refreshing: Boolean, path: String) -> ResponseBody) =
         http.newBuilder().addInterceptor { chain ->
             val request = chain.request()
-            val json = body(request.url.queryParameter("refresh") == "1", request.url.encodedPath)
+            val responseBody = body(request.url.queryParameter("refresh") == "1", request.url.encodedPath)
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
-                .code(200).message("OK").body(json.toResponseBody()).build()
-        }.build(),
-    )
+                .code(200).message("OK").body(responseBody).build()
+        }.build()
+
+    private class UsageReply(json: String, private val size: Int, private val declaredLength: Long = size.toLong()) : ResponseBody() {
+        private val stream = json.padEnd(size).byteInputStream()
+        private val buffered = stream.source().buffer()
+        val bytesRead get() = size - stream.available()
+
+        override fun contentLength() = declaredLength
+        override fun contentType() = null
+        override fun source() = buffered
+    }
 
     private fun snapshot(key: String) = """
         {"protocol":1,"providers":[{"id":"claude","accounts":[{"key":"$key"}]}],
