@@ -1,0 +1,246 @@
+from http.server import BaseHTTPRequestHandler
+import os
+from pathlib import Path
+import shutil
+import socketserver
+import subprocess
+import sys
+import tarfile
+from tempfile import TemporaryDirectory
+from threading import Thread
+import unittest
+
+
+FEED = Path(__file__).resolve().parents[1]
+INSTALL = FEED.parent / "install.sh"
+UNIT = "xer-chatfeed.service"
+
+
+class InstallerTest(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.sandbox = Path(directory.name)
+        self.home = self.sandbox / "home"
+        self.home.mkdir()
+        self.bin = self.sandbox / "bin with spaces"
+        self.bin.mkdir()
+        for command in ("sh", "rm", "cp", "tar", "gzip"):
+            (self.bin / command).symlink_to(shutil.which(command))
+        (self.bin / "python3").symlink_to(sys.executable)
+        self.stub("uname", 'echo "${INSTALL_OS:-Linux}"')
+        self.stub("id", 'echo "${INSTALL_UID:-1000}"')
+        self.stub("rex", "exit 0")
+        self.stub("loginctl", 'echo "${INSTALL_LINGER:-yes}"')
+        self.stub("curl", '''
+            [ "$1" = -fsSL ] && [ "$3" = -o ] || exit 2
+            if [ "${INSTALL_DOWNLOAD_FAIL:-0}" = 1 ]; then
+                printf partial > "$4"
+                exit 22
+            fi
+            cp "$INSTALL_ARCHIVE" "$4"
+        ''')
+        self.stub("systemctl", '''
+            [ "$1" = --user ] || exit 99
+            shift
+            printf '%s\\n' "$*" >> "$HOME/systemctl.log"
+            case $1 in
+                show-environment) [ "${INSTALL_NO_SESSION:-0}" = 0 ] ;;
+                enable) : > "$HOME/enabled" ;;
+                disable) rm -f "$HOME/enabled"; if [ "$2" = --now ]; then rm -f "$HOME/active"; fi ;;
+                restart)
+                    if [ "${INSTALL_BAD_RESTART:-0}" = 1 ] && [ ! -f "$HOME/restart-failed" ]; then
+                        : > "$HOME/restart-failed"
+                        exit 1
+                    fi
+                    : > "$HOME/active" ;;
+                stop) rm -f "$HOME/active" ;;
+                is-active) [ -f "$HOME/active" ] ;;
+                is-enabled) [ -f "$HOME/enabled" ] ;;
+                daemon-reload) ;;
+                *) exit 99 ;;
+            esac
+        ''')
+        self.log = self.home / "systemctl.log"
+        self.lib = self.home / ".local/lib/xer-chatfeed"
+        self.link = self.home / ".local/bin/xer-chatfeed"
+        self.unit = self.home / ".config/systemd/user" / UNIT
+        self.archive = self.sandbox / "checkout.tgz"
+        self.env = dict(os.environ, HOME=str(self.home), PATH=str(self.bin), INSTALL_ARCHIVE=str(self.archive))
+        self.env.pop("XDG_CONFIG_HOME", None)
+
+    def stub(self, name, body):
+        path = self.bin / name
+        path.unlink(missing_ok=True)
+        path.write_text("#!/bin/sh\n" + body + "\n")
+        path.chmod(0o755)
+
+    def write_archive(self, broken=False):
+        with tarfile.open(self.archive, "w:gz") as tar:
+            for name in ("chatfeed", "xer-chatfeed", UNIT):
+                source = FEED / name
+                if name == "xer-chatfeed" and broken:
+                    source = self.sandbox / "broken"
+                    source.write_text("raise RuntimeError('broken artifact')\n")
+                tar.add(source, f"xer-main/desktop/chatfeed/{name}",
+                        filter=lambda info: None if "__pycache__" in info.name else info)
+
+    def serve_health(self):
+        path = self.home / ".local/state/xer/chatfeed.sock"
+        path.parent.mkdir(parents=True)
+        seen = []
+
+        class HealthHandler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append(self.path)
+                self.send_response(200 if self.path == "/v1/health" else 404)
+                self.end_headers()
+                self.wfile.write(b'{"ok":true,"protocol":1}')
+
+            def log_message(self, *_):
+                pass
+
+        server = socketserver.UnixStreamServer(str(path), HealthHandler)
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+        thread.start()
+
+        def cleanup():
+            server.shutdown()
+            thread.join()
+            server.server_close()
+
+        self.addCleanup(cleanup)
+        return seen
+
+    def run_installer(self, *args, piped=False, truncated=False, **env):
+        command = ["sh"]
+        contents = None
+        if piped:
+            command += ["-s", "--"]
+            contents = INSTALL.read_text()
+            if truncated:
+                contents = contents.rsplit('\nmain "', 1)[0] + "\n"
+        else:
+            command.append(str(INSTALL))
+        return subprocess.run(command + list(args), cwd=self.sandbox, env=dict(self.env, **env),
+                              capture_output=True, text=True, input=contents, timeout=8)
+
+    def assert_success(self, result):
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        self.assertTrue(result.stdout.splitlines()[-1].startswith("xer chat feed is running."), result.stdout)
+
+    def old_install(self, content=None):
+        self.unit.parent.mkdir(parents=True)
+        self.unit.write_text(content if content is not None else (FEED / UNIT).read_text())
+        self.lib.mkdir(parents=True)
+        old_program = self.lib / "xer-chatfeed"
+        old_program.write_text("previous launcher")
+        self.link.parent.mkdir(parents=True)
+        self.link.symlink_to(old_program)
+        for name in ("active", "enabled"):
+            (self.home / name).touch()
+
+    def test_fresh_piped_repeat_checkout_and_uninstall(self):
+        health = self.serve_health()
+        self.write_archive()
+        fresh = self.run_installer(piped=True, INSTALL_LINGER="no")
+        self.assert_success(fresh)
+        self.assertEqual(fresh.stdout.splitlines()[0],
+                         "The feed stops at logout. To keep it running, run: loginctl enable-linger")
+        installed = self.unit.read_text()
+        self.assertIn(f' --rex "{self.bin / "rex"}"', installed)
+        self.assertNotIn("--listen", installed)
+        self.assertEqual(self.link.resolve(), self.lib / "xer-chatfeed")
+        self.assertTrue(os.access(self.link, os.X_OK))
+        self.assertTrue((self.lib / "chatfeed/server.py").is_file())
+        (self.lib / "chatfeed/obsolete.py").touch()
+        self.assert_success(self.run_installer())
+        self.assertEqual(self.unit.read_text(), installed)
+        self.assertFalse((self.lib / "chatfeed/obsolete.py").exists())
+        self.assertEqual(health, ["/v1/health", "/v1/health"])
+        calls = self.log.read_text().splitlines()
+        self.assertEqual(calls.count(f"enable {UNIT}"), 2)
+        self.assertEqual(calls.count(f"restart {UNIT}"), 2)
+        for _ in range(2):
+            result = self.run_installer("--uninstall", piped=True)
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "xer chat feed uninstalled.\n", ""))
+        self.assertFalse(self.unit.exists())
+        self.assertFalse(self.lib.exists())
+        self.assertFalse(self.link.is_symlink())
+        self.assertEqual(self.log.read_text().splitlines().count(f"disable --now {UNIT}"), 1)
+
+    def test_upgrade_plain_unit_restores_implicit_tcp_once(self):
+        self.old_install()
+        self.serve_health()
+        self.assert_success(self.run_installer())
+        migrated = self.unit.read_text()
+        self.assertIn("ExecStart=%h/.local/bin/xer-chatfeed --listen 127.0.0.1:8790", migrated)
+        self.assertIn((FEED / UNIT).read_text().split("Environment=", 1)[1].splitlines()[0], migrated)
+        self.assert_success(self.run_installer())
+        self.assertEqual(self.unit.read_text(), migrated)
+
+    def test_upgrade_preserves_edited_unit_and_migrates_execstart_drop_in(self):
+        edited = ('[Service]\nExecStart=%h/.local/bin/xer-chatfeed --listen=127.0.0.1:9876 '
+                  '--allow-login first@example.test \\\n    --allow-login "second@example.test" --rex=/opt/rex\n'
+                  'Environment="CODEX_HOME=/var/lib/codex profile"\n')
+        self.old_install(edited)
+        drop_in = self.unit.with_name(UNIT + ".d") / "override.conf"
+        drop_in.parent.mkdir()
+        override = ('[Service]\nExecStart=\nExecStart=%h/.local/bin/xer-chatfeed \\\n'
+                    '# custom test settings\n  --insecure-no-auth --rex "/opt/Rex CLI/rex"\n'
+                    'Environment="OTHER=two words"\n')
+        drop_in.write_text(override)
+        self.serve_health()
+        self.assert_success(self.run_installer())
+        self.assertTrue(self.unit.read_text().endswith(edited))
+        self.assertEqual(drop_in.read_text(), override.replace('CLI/rex"\n', 'CLI/rex" --listen 127.0.0.1:8790\n'))
+        self.assert_success(self.run_installer())
+        self.assertEqual(drop_in.read_text().count("--listen"), 1)
+
+    def test_failed_download_and_startup_check_leave_existing_install_alone(self):
+        self.old_install()
+        unit = self.unit.read_bytes()
+        self.write_archive(broken=True)
+        for failure, message in [({"INSTALL_DOWNLOAD_FAIL": "1"}, "Could not download xer"),
+                                 ({}, "Python startup check")]:
+            with self.subTest(failure=failure):
+                result = self.run_installer(piped=True, **failure)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(self.link.read_text(), "previous launcher")
+                self.assertEqual(self.unit.read_bytes(), unit)
+        self.assertEqual(self.log.read_text().splitlines(), ["show-environment", "show-environment"])
+
+    def test_failed_restart_rolls_back_files_and_restarts_previous_service(self):
+        self.old_install()
+        unit = self.unit.read_bytes()
+        result = self.run_installer(INSTALL_BAD_RESTART="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("journalctl", result.stderr)
+        self.assertEqual(self.link.read_text(), "previous launcher")
+        self.assertEqual(self.unit.read_bytes(), unit)
+        self.assertEqual(self.log.read_text().splitlines()[-2:], ["daemon-reload", f"restart {UNIT}"])
+
+    def test_truncated_script_runs_nothing(self):
+        result = self.run_installer(piped=True, truncated=True)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+        self.assertFalse(self.log.exists())
+        self.assertFalse(self.lib.exists())
+
+    def test_refusals(self):
+        for env, message in [({"INSTALL_OS": "Darwin"}, "Linux computer"),
+                             ({"INSTALL_UID": "0"}, "not as root"),
+                             ({"INSTALL_NO_SESSION": "1"}, "systemd user session")]:
+            with self.subTest(env=env):
+                result = self.run_installer(**env)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(message, result.stderr)
+        self.stub("python3", "exit 1")
+        self.assertIn("Python 3.9 or newer", self.run_installer().stderr)
+        (self.bin / "rex").unlink()
+        result = self.run_installer()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Install Rex", result.stderr)
+        self.assertNotIn(f"enable {UNIT}", self.log.read_text())
+        self.assertFalse(self.lib.exists())
