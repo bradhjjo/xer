@@ -26,6 +26,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.jeffarese.rexmobile.FakeRex
 import com.jeffarese.rexmobile.FakeRex.Companion.status
 import com.jeffarese.rexmobile.model.AppModel
+import com.jeffarese.rexmobile.model.ConnStatus
 import com.jeffarese.rexmobile.model.HostConnection
 import com.jeffarese.rexmobile.model.Target
 import com.jeffarese.rexmobile.rex.str
@@ -200,6 +201,25 @@ class HomeBoardTest {
         rule.onNodeWithText("Cancel").performClick()
         rule.onNodeWithTag("window:w1").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Done, new"))
         rule.onNodeWithText("4m", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun aQuickReconnectLeavesAWorkingTabAndItsHostAsTheyAre() {
+        show("b1" to "working")
+        val row = rule.onNodeWithTag("row:w1", useUnmergedTree = true)
+        row.assertIsDisplayed()
+        rule.mainClock.autoAdvance = false
+        conn().disconnect()
+        rule.waitUntil(5_000) { conn().state.value.status == ConnStatus.IDLE }
+        // Let the new status reach Home between frames, still within the wait.
+        repeat(5) { rule.waitForIdle(); rule.mainClock.advanceTimeBy(100) }
+        row.assertExists()
+        rule.onNodeWithText("1 working", useUnmergedTree = true).assertExists()
+        rule.mainClock.advanceTimeBy(2_500)
+        row.assertDoesNotExist()
+        rule.onNodeWithTag("idle:w1", useUnmergedTree = true).assertExists()
+        rule.onNodeWithText("1 working", useUnmergedTree = true).assertDoesNotExist()
+        rule.onNodeWithText("idle").assertDoesNotExist()
     }
 
     @Test

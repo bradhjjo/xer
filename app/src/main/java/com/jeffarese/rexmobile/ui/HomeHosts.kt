@@ -130,7 +130,8 @@ internal fun HostHeader(
     var newSession by remember { mutableStateOf(false) }
     val menus = LocalHoldMenus.current
     val key = "host/${conn.id}"
-    val online = state.status == ConnStatus.ONLINE
+    // A quick reconnect leaves the header as it is, as it does the tabs below: see rememberStaleHosts.
+    val online = state.status == ConnStatus.ONLINE || !stale && state.sessions.isNotEmpty()
     val working = if (!online) 0 else state.views.values.sumOf { view ->
         view.windows.orEmpty().count { tab -> tab.blocks.any { b -> state.blocks[b.blockId]?.statuses?.any { it.state == "working" } == true } }
     }

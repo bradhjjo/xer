@@ -375,7 +375,7 @@ fun HomeScreen(
                                     ) { tabs ->
                                         if (tabs.windows.isEmpty()) EmptySession(tabs.loaded)
                                         else WindowGroup(model, feedback, conn, s.sessionId, tabs.windows, state.blocks,
-                                            live = state.status == ConnStatus.ONLINE, canPin = state.status == ConnStatus.ONLINE,
+                                            live = !isStale, canPin = state.status == ConnStatus.ONLINE,
                                             pinned = pinned, now = now, onOpen = onOpen)
                                     }
                                 }

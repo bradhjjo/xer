@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -239,15 +240,10 @@ internal fun WindowGroup(
     AnimatedHomeRows(
         tabs, rowKey = { it.window.windowId }, wrap = { it.chip },
     ) { (w, chip), active, _ ->
-        val modeAlpha = remember { Animatable(1f) }
-        var wasChip by remember { mutableStateOf(chip) }
-        LaunchedEffect(chip) {
-            if (wasChip != chip) {
-                wasChip = chip
-                modeAlpha.snapTo(0.82f)
-                modeAlpha.animateTo(1f, Motion.fade())
-            }
-        }
+        // A tab that turns from chip to row, or back, fades in where it now belongs, once the others have made room.
+        val shownBefore = remember { booleanArrayOf(false) }
+        val modeAlpha = remember(chip) { Animatable(if (shownBefore[0]) 0f else 1f).also { shownBefore[0] = true } }
+        LaunchedEffect(modeAlpha) { modeAlpha.animateTo(1f, tween(Motion.FADE_MS, delayMillis = Motion.SIZE_MS / 2)) }
         Column(Modifier.graphicsLayer { alpha = modeAlpha.value }) {
             val menuKey = "tab/${conn.id}/$sessionId/${w.windowId}"
             val open = { onOpen(Target(conn.id, sessionId, w.windowId, null)) }

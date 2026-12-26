@@ -347,8 +347,9 @@ private fun kindText(s: ProgramStatus?): String? = when (s?.state) {
 
 @OptIn(ExperimentalAnimatableApi::class)
 private class HomeRowMotion {
-    val offset = DeferredTargetAnimation(IntOffset.VectorConverter)
+    var offset = DeferredTargetAnimation(IntOffset.VectorConverter)
     var position: IntOffset? = null
+    var wrapped: Boolean? = null
 }
 
 /** A small, non-scrolling group inside Home's lazy list, with the same keyed placement and fades. */
@@ -424,6 +425,11 @@ internal fun <T> AnimatedHomeRows(
             placeables.forEachIndexed { i, placeable ->
                 val motion = offsets[i]
                 val target = targets.getOrNull(i) ?: motion.position ?: IntOffset.Zero
+                // One that turns from chip to row, or back, starts at its new place: sliding there would cut off its end.
+                if (motion.wrapped != wraps[i]) {
+                    motion.wrapped = wraps[i]
+                    motion.offset = DeferredTargetAnimation(IntOffset.VectorConverter)
+                }
                 val position = motion.offset.updateTarget(target, scope, Motion.size())
                 motion.position = position
                 placeable.placeRelative(position.x, position.y)
