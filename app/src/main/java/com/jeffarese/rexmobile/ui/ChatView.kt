@@ -82,6 +82,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -720,6 +721,7 @@ private fun ChatTranscript(
     var openSources by remember(state.generation) { mutableStateOf<String?>(null) }
     val timeDividers = remember(items) { chatTimeDividers(items) }
     var laidOut by remember { mutableStateOf(false) }
+    var writing by rememberChatWriting(items.maxOfOrNull { it.liveArrivalNanos ?: Long.MIN_VALUE }, mounted, readOnly)
     Box(modifier) {
         LazyColumn(
             state = scroll, reverseLayout = true, verticalArrangement = Arrangement.Top, userScrollEnabled = !readOnly,
@@ -751,7 +753,7 @@ private fun ChatTranscript(
                     },
                     bottom = if (compact || backgroundTask == null) 0.dp else if (working) 16.dp else 31.dp,
                 ).then(if (laidOut && !readOnly) Modifier.animateItem(
-                    fadeInSpec = null, placementSpec = Motion.size(), fadeOutSpec = null,
+                    fadeInSpec = null, placementSpec = if (writing) null else Motion.size(), fadeOutSpec = null,
                 ) else Modifier).chatRowEntrance(openingElapsed, 0)
                 when {
                     working && runningRow == null -> ChatWorking(spin, footer, backgroundTask, onTasks,
@@ -770,7 +772,7 @@ private fun ChatTranscript(
                 val modifier = Modifier.padding(top = if (previous == null) 0.dp else entryGap(previous, first))
                     .then(if (laidOut && !readOnly) {
                         val fade = if (first.role == "tool") null else Motion.fade<Float>()
-                        Modifier.animateItem(fade, Motion.size(), fade)
+                        Modifier.animateItem(fade, if (writing) null else Motion.size(), fade)
                     } else Modifier).chatRowEntrance(openingElapsed, entranceRows[first.id])
                 val answers = questions[first.id]
                 when {
@@ -780,11 +782,14 @@ private fun ChatTranscript(
                         working && position == rows.lastIndex && runningRow == null && spin?.thinking != null,
                         workingPaint?.dots?.takeIf { first.id == runningRow }, readOnly, images, glass,
                     ) { openImage = it }
-                    else -> Column(modifier) {
-                        timeDividers[first.id]?.let { ChatTimeDivider(it) }
-                        ChatEntry(first, !cramped && (first.id in turnEnds || first.id in sources), Modifier, images,
-                            speech?.takeIf { it.answer.id == first.id }, speak, readOnly, showReadAloud, glass, mounted,
-                            sources[first.id].orEmpty(), { openSources = first.id }) { openImage = it }
+                    else -> {
+                        val reveal = rememberChatReveal(first.liveArrivalNanos, mounted, readOnly) { writing = false }
+                        Column(Modifier.chatRevealRow(reveal).then(modifier)) {
+                            timeDividers[first.id]?.let { ChatTimeDivider(it) }
+                            ChatEntry(first, !cramped && (first.id in turnEnds || first.id in sources), Modifier, images,
+                                speech?.takeIf { it.answer.id == first.id }, speak, readOnly, showReadAloud, glass, reveal,
+                                sources[first.id].orEmpty(), { openSources = first.id }) { openImage = it }
+                        }
                     }
                 }
             }
@@ -839,7 +844,7 @@ private fun entryGap(previous: ChatItem, item: ChatItem) = when {
 @Composable
 private fun ChatEntry(
     item: ChatItem, turnEnd: Boolean, modifier: Modifier, images: ChatImageSource?,
-    speech: SpeechState?, speak: ((ChatItem) -> Unit)?, readOnly: Boolean, showReadAloud: Boolean, glass: Boolean, mounted: Long,
+    speech: SpeechState?, speak: ((ChatItem) -> Unit)?, readOnly: Boolean, showReadAloud: Boolean, glass: Boolean, reveal: ChatReveal?,
     sources: List<ChatSource>, onSources: () -> Unit, onImage: (ChatImage) -> Unit,
 ) {
     when (item.role) {
@@ -864,9 +869,10 @@ private fun ChatEntry(
             }
         }
         "assistant" -> Column(modifier.fillMaxWidth()) {
-            ChatMarkdown(item.text, Modifier.fillMaxWidth().padding(horizontal = 4.dp)
-                .chatAnswerReveal(item.liveArrivalNanos, mounted, readOnly),
-                readOnly = readOnly, glass = glass)
+            CompositionLocalProvider(LocalChatRevealLines provides reveal?.lines) {
+                ChatMarkdown(item.text, Modifier.fillMaxWidth().padding(horizontal = 4.dp).chatAnswerReveal(reveal),
+                    readOnly = readOnly, glass = glass)
+            }
             if (turnEnd) ChatActions(item.text, speech, speak?.let { { it(item) } }, readOnly, showReadAloud, sources, onSources)
         }
         "notice" -> ChatNotice(item, modifier)
