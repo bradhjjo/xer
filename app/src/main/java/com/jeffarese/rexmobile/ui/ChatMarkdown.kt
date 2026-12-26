@@ -302,6 +302,8 @@ private fun MarkdownBlocks(blocks: List<MarkdownBlock>, style: TextStyle) {
 /** The space between a table's columns, and the least a wrapped column gets before the table is stacked instead. */
 private val TABLE_GAP = 15.dp
 private val TABLE_WRAPPED_MIN = 96.dp
+/** The column names of a stacked table; its values start 96dp in. */
+private val STACKED_NAME_WIDTH = 81.dp
 /** Full line heights at a cell's top and bottom too, so that rows with and without code are as tall. */
 private val TABLE_LINES = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None)
 
@@ -347,7 +349,7 @@ private fun MarkdownTable(table: MarkdownBlock.Table, style: TextStyle) {
             tableColumnWidths(natural, constraints.maxWidth - TABLE_GAP.roundToPx() * (columnCount - 1), TABLE_WRAPPED_MIN.roundToPx())
         }
         if (widths == null) {
-            RowLabelTable(cells, style, headerStyle)
+            StackedTable(cells, style, headerStyle)
         } else {
             Column(Modifier.fillMaxWidth()) {
                 cells.forEachIndexed { rowIndex, row ->
@@ -380,20 +382,25 @@ private fun MarkdownTable(table: MarkdownBlock.Table, style: TextStyle) {
     }
 }
 
+/** A table too wide for its columns: under each row's first cell in bold, a line for each other column with its name. */
 @Composable
-private fun RowLabelTable(cells: List<List<AnnotatedString>>, style: TextStyle, headerStyle: TextStyle) {
-    val labelStyle = style.copy(fontSize = style.fontSize * 0.85f, lineHeight = style.lineHeight * 0.8f, color = ChatLook.icon)
-    val rowLabelStyle = labelStyle.copy(fontWeight = FontWeight.SemiBold)
-    val cellStyle = style.copy(lineHeight = style.lineHeight * 0.94f)
+private fun StackedTable(cells: List<List<AnnotatedString>>, style: TextStyle, headerStyle: TextStyle) {
+    val valueStyle = style.copy(lineHeightStyle = TABLE_LINES)
+    val titleStyle = headerStyle.copy(lineHeightStyle = TABLE_LINES)
+    val nameStyle = valueStyle.copy(fontSize = style.fontSize * 0.85f, color = ChatLook.icon)
+    val header = cells.first()
     Column(Modifier.fillMaxWidth()) {
-        cells.forEachIndexed { index, row ->
-            if (index > 0) HorizontalDivider(thickness = 0.5.dp, color = ChatLook.panelEdge)
-            Column(Modifier.padding(top = if (index == 0) 0.dp else 8.dp, bottom = if (index == 0) 11.dp else 8.dp)) {
-                MarkdownLine(row.first(), if (index == 0) labelStyle else rowLabelStyle)
-                if (index == 0) HorizontalDivider(Modifier.padding(top = 6.dp, bottom = 10.dp), thickness = 0.5.dp, color = ChatLook.panelEdge)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    for (column in 1 until row.size) {
-                        MarkdownLine(row[column], if (index == 0) headerStyle else cellStyle, Modifier.weight(1f))
+        if (header.first().isNotBlank()) {
+            MarkdownLine(header.first(), nameStyle, Modifier.padding(top = 7.4.dp, bottom = 8.8.dp))
+        }
+        cells.drop(1).forEachIndexed { index, row ->
+            if (index > 0 || header.first().isNotBlank()) HorizontalDivider(thickness = 0.65.dp, color = ChatLook.tableLine)
+            Column(Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                if (row.first().isNotBlank()) MarkdownLine(row.first(), titleStyle)
+                for (column in 1 until row.size) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(TABLE_GAP)) {
+                        MarkdownLine(header[column], nameStyle, Modifier.width(STACKED_NAME_WIDTH))
+                        MarkdownLine(row[column], valueStyle, Modifier.weight(1f))
                     }
                 }
             }

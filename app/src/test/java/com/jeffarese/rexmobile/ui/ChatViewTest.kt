@@ -709,10 +709,15 @@ class ChatViewTest {
         val label = bounds("상태")
         val leftCell = bounds(left)
         val rightCell = bounds(right)
-        assertTrue("phone row label $label is not above the cell $leftCell", label.bottom <= leftCell.top)
-        assertEquals(leftCell.top, rightCell.top)
+        assertTrue("phone row title $label is not above the cell $leftCell", label.bottom <= leftCell.top)
+        // Each column gets a line of its own, after its name.
+        assertTrue(leftCell.bottom <= rightCell.top)
+        assertEquals(leftCell.left, rightCell.left)
+        for ((name, cell) in listOf("xer" to leftCell, "Claude 앱" to rightCell)) {
+            assertEquals(bounds(name).top, cell.top)
+            assertTrue(bounds(name).right <= cell.left)
+        }
         assertTrue(rightCell.right <= label.left + 220.dp)
-        assertTrue((leftCell.right - leftCell.left) - (rightCell.right - rightCell.left) in (-1).dp..1.dp)
         val longValue = bounds("줄바꿈이 필요한 훨씬 더 긴 두 번째 열을 끝까지 표시해.")
         assertEquals(bounds("두 열").top, longValue.top)
         assertTrue(longValue.right <= label.left + 220.dp)
