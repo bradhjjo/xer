@@ -119,7 +119,7 @@ class HomeShortcutRoutingTest {
         rule.runOnIdle { a.publish(state.copy(blocks = state.blocks + ("b1" to block))) }
         waitUntil { model.hostStates.value.any { (conn, st) -> conn === a && st.blocks["b1"]?.status?.state == "blocked" } }
         rule.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
-        rule.onNodeWithText("Needs you", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNode(hasText("Needs you") and hasText("1")).assertIsDisplayed()
         val prompt = rule.onNodeWithTag("agent:b1")
         assertTrue(prompt.getUnclippedBoundsInRoot().bottom <= rule.onNodeWithText("Favorites").getUnclippedBoundsInRoot().top)
     }

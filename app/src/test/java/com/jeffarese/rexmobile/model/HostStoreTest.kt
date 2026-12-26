@@ -28,6 +28,29 @@ class HostStoreTest {
         assertEquals("My Studio", HostStore(context).add("My Studio", "http://192.168.1.4:8080").label)
     }
 
+    @Test fun oldColorsAreAssignedOnceAndOnlyFreeSlotsAreReused() {
+        val prefs = context.getSharedPreferences("hosts", Context.MODE_PRIVATE)
+        prefs.edit().putString("list", """
+            [{"id":"a","label":"First","url":"https://first.test"},
+             {"id":"b","label":"Second","url":"https://second.test"}]
+        """.trimIndent()).commit()
+
+        val store = HostStore(context)
+        val (first, second) = store.hosts.value
+        assertEquals(0, first.colorIndex)
+        assertEquals(1, second.colorIndex)
+        val third = store.add("Third", "third.test")
+        assertEquals(2, third.colorIndex)
+        store.move(third.id, -2)
+        store.update(second.copy(label = "Renamed", colorIndex = null))
+        store.remove(first.id)
+        val restored = HostStore(context)
+        assertEquals(listOf(2, 1), restored.hosts.value.map { it.colorIndex })
+        assertEquals("Renamed", restored.hosts.value.last().label)
+        assertEquals(0, restored.add("First", "first.test").colorIndex)
+        assertEquals(listOf(2, 1, 0), HostStore(context).hosts.value.map { it.colorIndex })
+    }
+
     @Test fun addressAndValidatedFeedAreSavedTogetherAndDuplicateIsNotSilent() {
         val store = HostStore(context)
         val host = store.add("Studio", "studio.ts.net", chatFeedUrl = " studio.ts.net:8790/ ")

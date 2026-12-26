@@ -84,10 +84,10 @@ notifications. Pin a tab from its long-press menu and it appears in **Favorites*
 you**. A favorite opens the specific pane on its own server and appears only when that pane is
 available. Search and the agents-only filter apply to it too.
 
-Each host lists its sessions and each session groups its tabs. Under its
-name, a tab says whether its agent is working, done, failed or needs you, what it last said, and how
-long ago.
-Tap the session chevron to fold its tabs; long-press it or a tab to rename or close it.
+Each host has a box with a colored header and its sessions. Active tabs and tabs with new output
+appear as rows, with a status when available. Blocked and failed rows show the agent’s message,
+and finished rows show how long ago they finished. Idle tabs appear as chips under the rows.
+Tap the session chevron to fold its tabs. Long-press a session or tab to rename or close it.
 
 Tapping a card opens its exact pane. When Claude Code asks for permission or asks a
 question, its card offers the answers its notification would, three at most, so one tap answers

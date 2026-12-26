@@ -127,7 +127,7 @@ internal fun HomeFavorites(favorites: List<HomeWorkRow>, onOpen: (HomePane) -> U
 @Composable
 private fun WorkGroup(title: String, rows: List<HomeWorkRow>, onOpen: (HomePane) -> Unit, onUnpin: (HomeTab) -> Unit) {
     Text(title, Modifier.padding(start = 20.dp, top = 10.dp, bottom = 4.dp).semantics { heading() },
-        color = Rex.textDim, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        color = Rex.textDim, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
     Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Rex.surface)) {
         rows.forEachIndexed { index, row ->
             key(row.pane.tab) {
@@ -140,7 +140,7 @@ private fun WorkGroup(title: String, rows: List<HomeWorkRow>, onOpen: (HomePane)
                     ) {
                         ProgramIcon(row.program, size = 22.dp)
                         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                            TitleText(row.title, color = Rex.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            TitleText(row.title, color = Rex.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(row.source, color = Rex.textDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             row.address?.let { Text(it, color = Rex.textDim, fontSize = 12.sp) }
                         }

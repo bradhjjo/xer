@@ -35,6 +35,7 @@ import com.jeffarese.rexmobile.FakeRex
 import com.jeffarese.rexmobile.RexMobileApp
 import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.ConnStatus
+import com.jeffarese.rexmobile.model.Themes
 import kotlinx.coroutines.cancel
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -43,6 +44,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -62,6 +64,27 @@ class HomeScreenTest {
     private fun clearHosts() = model.hostStore.hosts.value.forEach { model.hostStore.remove(it.id) }
 
     private fun show() = rule.setContent { RexTheme { HomeScreen(model, onOpen = {}, onHosts = {}) } }
+
+    @Test
+    fun machineHeaderAndBadgeTextReadAcrossBuiltInThemes() {
+        val themes = Themes(ApplicationProvider.getApplicationContext()).all
+        assertTrue(themes.any { it.dark } && themes.any { !it.dark })
+        val palettes = listOf("Glass" to Palette.Default) + themes.map { it.id to paletteOf(it) }
+        palettes.forEach { (name, palette) ->
+            repeat(6) { index ->
+                val colors = MachineColors(index, palette)
+                assertEquals(colors.badge, MachineColors(index + 6, palette).badge)
+                listOf(
+                    colors.badgeText to colors.badge,
+                    colors.title to colors.header, colors.secondary to colors.header,
+                    colors.title to palette.keyActive, colors.secondary to palette.keyActive,
+                ).forEach { (text, background) ->
+                    val ratio = Palette.contrast(text, background)
+                    assertTrue("$name, machine slot $index: $ratio", ratio >= 4.5f)
+                }
+            }
+        }
+    }
 
     @Test
     fun pullingAtTheTopOpensThePaletteAndRunsSettings() {

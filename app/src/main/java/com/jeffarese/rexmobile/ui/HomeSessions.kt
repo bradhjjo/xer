@@ -2,8 +2,9 @@ package com.jeffarese.rexmobile.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -13,6 +14,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,6 +26,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
@@ -74,18 +78,9 @@ import com.jeffarese.rexmobile.model.statusRank
 import com.jeffarese.rexmobile.model.Target
 import com.jeffarese.rexmobile.rex.ProgramStatus
 import com.jeffarese.rexmobile.rex.WindowView
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-/** The corner of a session's card: its header and its tabs are two rows of Home's list that join into one box. */
-private val SESSION_CORNER = 18.dp
-
-/** The part of a session's card under its header. */
-@Composable
-private fun Modifier.sessionBody() = padding(horizontal = 16.dp).fillMaxWidth()
-    .clip(RoundedCornerShape(bottomStart = SESSION_CORNER, bottomEnd = SESSION_CORNER)).background(Rex.surface)
-
-/** The top of a session's card. A tap folds its [tabs] away; a long press opens the session's menu. */
+/** A session line. A tap folds its tabs away; a long press opens the session's menu. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun SessionHeader(
@@ -100,51 +95,52 @@ internal fun SessionHeader(
     onAdd: () -> Unit,
     onRename: () -> Unit,
     onClose: () -> Unit,
+    divider: Boolean,
+    stale: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val menus = LocalHoldMenus.current
     val rotation by animateFloatAsState(if (collapsed) -90f else 0f, Motion.fade(), label = "session chevron")
-    val bottom by animateDpAsState(if (collapsed) SESSION_CORNER else 0.dp, Motion.size(), label = "session corner")
-    Box(
-        modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp).fillMaxWidth()
-            .clip(RoundedCornerShape(SESSION_CORNER, SESSION_CORNER, bottom, bottom)).background(Rex.surface),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().background(if (menus.open == menuKey) Rex.keyActive else Color.Transparent).behindHoldMenu(menuKey),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+    Column(modifier) {
+        if (divider) HorizontalDivider(Modifier.padding(start = 12.dp), thickness = 0.5.dp, color = Rex.divider)
+        Box(Modifier.dimmed(stale)) {
             Row(
-                Modifier.weight(1f).heightIn(min = 48.dp).combinedClickable(
-                    role = Role.Button,
-                    onClick = if (canToggle) onToggle else ({ menus.open = menuKey }),
-                    onLongClickLabel = "Session menu",
-                    onLongClick = { menus.open = menuKey },
-                ).padding(start = 12.dp),
+                Modifier.fillMaxWidth().background(if (menus.open == menuKey) Rex.keyActive else Color.Transparent).behindHoldMenu(menuKey),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (canToggle) {
-                    Icon(
-                        Icons.Outlined.ExpandMore, if (collapsed) "Expand" else "Collapse", tint = Rex.textDim,
-                        modifier = Modifier.size(20.dp).rotate(rotation),
-                    )
-                } else Icon(Icons.Outlined.MoreHoriz, "Session menu", Modifier.size(20.dp), tint = Rex.textDim)
-                Spacer(Modifier.width(8.dp))
-                AnimatedContent(label, Modifier.weight(1f, fill = false), transitionSpec = { Motion.crossFade() }, label = "session title") { title ->
-                    TitleText(title, color = Rex.text.copy(alpha = .88f), fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(
+                    Modifier.weight(1f).heightIn(min = 44.dp).combinedClickable(
+                        role = Role.Button,
+                        onClick = if (canToggle) onToggle else ({ menus.open = menuKey }),
+                        onLongClickLabel = "Session menu",
+                        onLongClick = { menus.open = menuKey },
+                    ).padding(start = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (canToggle) {
+                        Icon(
+                            Icons.Outlined.ExpandMore, if (collapsed) "Expand" else "Collapse", tint = Rex.textDim,
+                            modifier = Modifier.size(14.dp).rotate(rotation),
+                        )
+                    } else Icon(Icons.Outlined.MoreHoriz, "Session menu", Modifier.size(14.dp), tint = Rex.textDim)
+                    Spacer(Modifier.width(6.dp))
+                    AnimatedContent(label, Modifier.weight(1f, fill = false), transitionSpec = { Motion.crossFade() }, label = "session title") { title ->
+                        TitleText(title, color = Rex.textDim, fontWeight = FontWeight.Medium, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (collapsed && tabs > 0) Text("$tabs", color = Rex.textDim, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp))
                 }
-                if (collapsed && tabs > 0) Text("$tabs", color = Rex.textDim, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp))
+                IconButton(onClick = onAdd, enabled = !adding, modifier = Modifier.size(44.dp)) {
+                    if (adding) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 1.5.dp, color = Rex.textDim)
+                    else Icon(Icons.Outlined.Add, "New tab", tint = Rex.textDim, modifier = Modifier.size(15.dp))
+                }
             }
-            IconButton(onClick = onAdd, enabled = !adding) {
-                if (adding) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 1.5.dp, color = Rex.textDim)
-                else Icon(Icons.Outlined.Add, "New tab", tint = Rex.textDim, modifier = Modifier.size(20.dp))
-            }
-        }
-        HoldMenu(menuKey, "Session", label) {
-            buildList {
-                onOpen?.let { add(HoldAction("Open", Icons.AutoMirrored.Outlined.OpenInNew, run = it)) }
-                add(HoldAction("New tab", Icons.Outlined.Add, run = onAdd))
-                add(HoldAction("Rename session", Icons.Outlined.Edit, run = onRename))
-                add(HoldAction("Close session", Icons.Outlined.Close, destructive = true, run = onClose))
+            HoldMenu(menuKey, "Session", label) {
+                buildList {
+                    onOpen?.let { add(HoldAction("Open", Icons.AutoMirrored.Outlined.OpenInNew, run = it)) }
+                    add(HoldAction("New tab", Icons.Outlined.Add, run = onAdd))
+                    add(HoldAction("Rename session", Icons.Outlined.Edit, run = onRename))
+                    add(HoldAction("Close session", Icons.Outlined.Close, destructive = true, run = onClose))
+                }
             }
         }
     }
@@ -164,11 +160,13 @@ internal fun HomeRowVisibility(visible: Boolean, modifier: Modifier = Modifier, 
 internal fun EmptySession(loaded: Boolean) {
     Text(
         if (loaded) "No tabs" else "Loading…", color = Rex.textDim, fontSize = 14.sp,
-        modifier = Modifier.sessionBody().behindHoldMenu().padding(start = 40.dp, end = 20.dp, top = 2.dp, bottom = 14.dp),
+        modifier = Modifier.behindHoldMenu().padding(start = 32.dp, end = 12.dp, top = 2.dp),
     )
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+private data class SessionTab(val window: WindowView, val chip: Boolean)
+
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun WindowGroup(
     model: AppModel,
@@ -236,13 +234,17 @@ internal fun WindowGroup(
         HoldAction("Split right", Icons.Outlined.VerticalSplit) { split(bid, "horizontal") },
         HoldAction("Split down", Icons.Outlined.HorizontalSplit) { split(bid, "vertical") },
     )
-    val ordered = remember(windows, metas, live) { windows.sortedBy { tabOrder(it, metas, live) } }
+    val (rows, chips) = windows.partition { tabUsesRow(it, metas, live, it.windowId in closing) }
+    val tabs = rows.sortedBy { tabOrder(it, metas, live) }.map { SessionTab(it, false) } +
+        chips.map { SessionTab(it, true) }
     AnimatedHomeRows(
-        ordered, rowKey = { it.windowId },
-        modifier = Modifier.sessionBody(),
-    ) { w, active, _ ->
-        Column {
-            HorizontalDivider(color = Rex.divider, thickness = 0.5.dp)
+        tabs, rowKey = { it.window.windowId }, wrap = { it.chip },
+    ) { (w, chip), active, _ ->
+        // A tab that turns from chip to row, or back, fades in where it now belongs, once the others have made room.
+        val shownBefore = remember { booleanArrayOf(false) }
+        val modeAlpha = remember(chip) { Animatable(if (shownBefore[0]) 0f else 1f).also { shownBefore[0] = true } }
+        LaunchedEffect(modeAlpha) { modeAlpha.animateTo(1f, tween(Motion.FADE_MS, delayMillis = Motion.SIZE_MS / 2)) }
+        Column(Modifier.graphicsLayer { alpha = modeAlpha.value }) {
             val menuKey = "tab/${conn.id}/$sessionId/${w.windowId}"
             val open = { onOpen(Target(conn.id, sessionId, w.windowId, null)) }
             val isClosing = w.windowId in closing
@@ -259,17 +261,21 @@ internal fun WindowGroup(
                 }
             }
             Box {
-                HomeWindowRow(
-                    w, metas, live = live && active, closing = isClosing, now = now,
-                    modifier = Modifier.testTag("window:${w.windowId}")
-                        .background(if (menus.open == menuKey) Rex.keyActive else Color.Transparent)
-                        .behindHoldMenu(menuKey).combinedClickable(
-                            enabled = active && !isClosing,
-                            onClick = open,
-                            onLongClickLabel = "Tab menu",
-                            onLongClick = { menus.open = menuKey },
-                        ),
-                )
+                val target = Modifier.testTag("window:${w.windowId}").behindHoldMenu(menuKey)
+                    .combinedClickable(
+                        enabled = active && !isClosing,
+                        onClick = open,
+                        onLongClickLabel = "Tab menu",
+                        onLongClick = { menus.open = menuKey },
+                    )
+                if (chip) {
+                    IdleTabChip(w, metas, menus.open == menuKey, target)
+                } else {
+                    HomeWindowRow(
+                        w, metas, live = live && active, closing = isClosing, now = now,
+                        modifier = target.background(if (menus.open == menuKey) Rex.keyActive else Color.Transparent),
+                    )
+                }
                 HoldMenu(menuKey, "Tab", windowTitle(w, representativeBlock(w, metas)?.let { metas[it] })) {
                     buildList {
                         add(HoldAction("Open", Icons.AutoMirrored.Outlined.OpenInNew, run = open))
@@ -282,31 +288,27 @@ internal fun WindowGroup(
             }
             val panes = w.terminalBlocks
             if (panes.size > 1) {
-                Column(
-                    Modifier.padding(start = 60.dp, end = 14.dp, bottom = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                FlowRow(
+                    if (chip) Modifier else Modifier.padding(start = 48.dp, end = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (chip) 0.dp else 6.dp),
                 ) {
-                    panes.chunked(2).forEach { pair ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            pair.forEach { pane ->
-                                val bid = pane.blockId
-                                val paneKey = "pane/${conn.id}/$sessionId/$bid"
-                                val openPane = { onOpen(Target(conn.id, sessionId, w.windowId, bid)) }
-                                val name = displayProgram(metas[bid]).ifBlank { "Terminal" }
-                                Box(Modifier.weight(1f)) {
-                                    PaneChip(
-                                        name, metas[bid], live = live && active, enabled = active && !isClosing && bid !in closingPanes,
-                                        held = menus.open == paneKey,
-                                        modifier = Modifier.testTag("pane:$bid").behindHoldMenu(paneKey),
-                                        onClick = openPane, onHold = { menus.open = paneKey },
-                                    )
-                                    HoldMenu(paneKey, "Pane", name) {
-                                        listOf(HoldAction("Open", Icons.AutoMirrored.Outlined.OpenInNew, run = openPane)) + splitActions(bid) +
-                                            HoldAction("Close pane", Icons.Outlined.Close, destructive = true) { paneToClose = bid }
-                                    }
-                                }
+                    panes.forEach { pane ->
+                        val bid = pane.blockId
+                        val paneKey = "pane/${conn.id}/$sessionId/$bid"
+                        val openPane = { onOpen(Target(conn.id, sessionId, w.windowId, bid)) }
+                        val name = displayProgram(metas[bid]).ifBlank { "Terminal" }
+                        Box {
+                            if (!chip) PaneChip(
+                                name, metas[bid], live = live && active, enabled = active && !isClosing && bid !in closingPanes,
+                                held = menus.open == paneKey,
+                                modifier = Modifier.testTag("pane:$bid").behindHoldMenu(paneKey),
+                                onClick = openPane, onHold = { menus.open = paneKey },
+                            )
+                            // Keep the popup anchored here if the tab becomes an idle chip with this menu open.
+                            HoldMenu(paneKey, "Pane", name) {
+                                listOf(HoldAction("Open", Icons.AutoMirrored.Outlined.OpenInNew, run = openPane)) + splitActions(bid) +
+                                    HoldAction("Close pane", Icons.Outlined.Close, destructive = true) { paneToClose = bid }
                             }
-                            if (pair.size == 1) Spacer(Modifier.weight(1f))
                         }
                     }
                 }
@@ -334,18 +336,54 @@ private fun PaneChip(
     modifier: Modifier, onClick: () -> Unit, onHold: () -> Unit,
 ) {
     val status = meta?.statuses?.filter { statusRank(it.state) > 0 && (live || it.state != "working") }?.maxByOrNull { statusRank(it.state) }
-    val shape = RoundedCornerShape(11.dp)
-    Row(
-        modifier.fillMaxWidth().heightIn(min = 48.dp).graphicsLayer { alpha = if (enabled) 1f else 0.5f }
-            .clip(shape).background(if (held) Rex.keyActive else Rex.bg).border(1.dp, Rex.divider, shape)
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        modifier.heightIn(min = 44.dp).widthIn(min = 44.dp).graphicsLayer { alpha = if (enabled) 1f else 0.5f }
             .combinedClickable(enabled = enabled, role = Role.Button, onClick = onClick, onLongClickLabel = "Pane menu", onLongClick = onHold)
             .semantics { tabState(status, unseen = meta?.unseen == true)?.let { stateDescription = it } }
-            .padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(vertical = 7.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.size(7.dp).background(statusColor(status?.state.orEmpty()), CircleShape))
-        Spacer(Modifier.width(8.dp))
-        Text(name, color = Rex.text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(
+            Modifier.heightIn(min = 30.dp).background(if (held) Rex.keyActive else Rex.bg, shape)
+                .border(1.dp, Rex.divider, shape).padding(horizontal = 10.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(6.dp).background(statusColor(status?.state.orEmpty()), CircleShape))
+            Text(name, color = Rex.text, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun IdleTabChip(w: WindowView, metas: Map<String, BlockMeta>, held: Boolean, modifier: Modifier) {
+    val meta = representativeBlock(w, metas)?.let(metas::get)
+    val panes = w.terminalBlocks.size
+    Box(
+        modifier.heightIn(min = 44.dp).widthIn(max = 232.dp)
+            .semantics { if (panes > 1) contentDescription = "$panes panes" }
+            .padding(vertical = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            Modifier.testTag("idle:${w.windowId}").heightIn(min = 36.dp)
+                .background(if (held) Rex.keyActive else Rex.surfaceHigh, RoundedCornerShape(10.dp))
+                .padding(horizontal = 11.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ProgramIcon(programOf(meta), size = 16.dp, modifier = Modifier.graphicsLayer { alpha = if (meta?.exited == true) 0.55f else 1f })
+            TitleText(
+                windowTitle(w, meta), modifier = Modifier.weight(1f, fill = false),
+                color = if (meta?.exited == true) Rex.textFaint else Rex.textDim,
+                fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            if (panes > 1) Text(
+                "$panes panes", Modifier.clearAndSetSemantics {}, color = Rex.textFaint,
+                fontSize = 12.sp, lineHeight = 16.sp,
+            )
+        }
     }
 }
 
@@ -371,103 +409,89 @@ internal fun tabStatus(w: WindowView, metas: Map<String, BlockMeta>, live: Boole
         .filter { (_, s) -> statusRank(s.state) > 0 && (live || s.state != "working") }
         .maxByOrNull { (_, s) -> statusRank(s.state) }
 
-/** What a tab's second line says after its state: what the agent last said, or else the folder, unless that's the title. */
-internal fun tabDetail(shown: Pair<BlockMeta, ProgramStatus>?, title: String, path: String?): String? {
-    val said = shown?.let { (meta, status) ->
-        if (status == meta.status) agentDetail(meta, title) else status.msg?.takeIf { it.isNotBlank() }
-    }
-    return (said ?: path)?.takeUnless { it.equals(title, ignoreCase = true) }
+internal fun tabUsesRow(w: WindowView, metas: Map<String, BlockMeta>, live: Boolean, closing: Boolean): Boolean =
+    closing || tabStatus(w, metas, live) != null || w.blocks.any { metas[it.blockId]?.unseen == true }
+
+/** The line under a blocked or failed tab, when its agent has more to say. */
+internal fun tabDetail(shown: Pair<BlockMeta, ProgramStatus>?, title: String): String? {
+    val (meta, status) = shown ?: return null
+    if (status.state != "blocked" && status.state != "error") return null
+    return (if (status == meta.status) agentDetail(meta, title) else status.msg)
+        ?.takeIf { it.isNotBlank() && !it.equals(title, ignoreCase = true) }
 }
 
-/** One tab: its name, then its state, what it last said and when. [live] is false while its host is unreachable, when a working agent may well have stopped. */
 @Composable
 private fun HomeWindowRow(
     w: WindowView, metas: Map<String, BlockMeta>, live: Boolean, closing: Boolean, now: Long, modifier: Modifier = Modifier,
 ) {
-    val bid = representativeBlock(w, metas)
-    val meta = bid?.let { metas[it] }
+    val meta = representativeBlock(w, metas)?.let(metas::get)
     val title = windowTitle(w, meta)
     val shown = tabStatus(w, metas, live)
-    val detail = tabDetail(shown, title, prettyPath(meta?.pwd))
-    // A split tab can have work and a result in different panes. Don't claim work on an offline host.
-    var unseen = false
-    var work: ProgramStatus? = null
-    var result: ProgramStatus? = null
-    for (block in w.blocks) {
-        val pane = metas[block.blockId] ?: continue
-        unseen = unseen || pane.unseen
-        for (s in pane.statuses) {
-            when (s.state) {
-                "working" -> work = s
-                "error" -> result = s
-                "done" -> if (result == null) result = s
-            }
-        }
-    }
-    val working = work.takeIf { live && !closing }
-    val status = result ?: meta?.status?.takeIf { it.state == "blocked" }
+    val detail = tabDetail(shown, title)
+    val panes = w.blocks.mapNotNull { metas[it.blockId] }
+    val unseen = panes.any { it.unseen }
+    val statuses = panes.flatMap { it.statuses }
+    // Announce both when different panes have work and a result.
+    val working = live && !closing && statuses.any { it.state == "working" }
+    val result = statuses.lastOrNull { it.state == "error" } ?: statuses.firstOrNull { it.state == "done" }
+        ?: meta?.status?.takeIf { it.state == "blocked" }
+    val status = shown?.second
+    val ago = spokenSince(status?.updatedAt, now)
     val rowAlpha by animateFloatAsState(if (closing) 0.5f else 1f, Motion.fade(), label = "closing-alpha")
     Row(
-        modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 14.dp, vertical = 12.dp)
+        modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 12.dp, vertical = 4.dp)
             .graphicsLayer { alpha = rowAlpha }
             .semantics {
-                val state = if (working != null && status != null) "Working, ${tabState(status, unseen)}"
-                else tabState(status ?: working, unseen, closing)
+                val state = if (working && result != null) "Working, ${tabState(result, unseen)}"
+                else tabState(result ?: status, unseen, closing)
                 if (state != null) stateDescription = state
-                if (w.blocks.size > 1) contentDescription = "${w.blocks.size} panes"
+                if (w.blocks.size > 1 || ago != null) {
+                    contentDescription = listOfNotNull("${w.blocks.size} panes".takeIf { w.blocks.size > 1 }, ago).joinToString(", ")
+                }
             },
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.align(Alignment.Top)) {
-            ProgramIcon(programOf(meta), size = 34.dp)
+        Box(Modifier.testTag("row:${w.windowId}")) {
+            ProgramIcon(programOf(meta), size = 24.dp)
             if (unseen) {
                 Box(
-                    Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-3).dp).size(10.dp)
+                    Modifier.align(Alignment.TopEnd).offset(x = 2.dp, y = (-2).dp).size(9.dp)
                         .clip(CircleShape).background(Rex.surface).padding(1.5.dp).clip(CircleShape).background(Rex.unseen),
                 )
             }
         }
-        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            WindowTitle(title, meta?.exited == true)
-            if (shown != null) {
-                val color = statusColor(shown.second.state)
-                Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(7.dp).background(color, CircleShape))
-                    Spacer(Modifier.width(6.dp))
-                    // The row's state description says this, with "new" when it is.
-                    Text(
-                        tabState(shown.second, unseen = false).orEmpty(), color = color,
-                        fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
-                        modifier = Modifier.clearAndSetSemantics {},
-                    )
-                    since(shown.second.updatedAt, now)?.let { ago ->
-                        val spoken = spokenSince(shown.second.updatedAt, now).orEmpty()
-                        Text(
-                            ago, color = Rex.textDim, fontSize = 13.sp, maxLines = 1,
-                            modifier = Modifier.padding(start = 6.dp).clearAndSetSemantics { contentDescription = spoken },
-                        )
-                    }
-                }
+            AnimatedContent(title, contentKey = ::titleAnimationKey,
+                transitionSpec = { Motion.crossFade() }, label = "tab title",
+            ) { name ->
+                TitleText(
+                    name, color = if (meta?.exited == true) Rex.textDim else Rex.text,
+                    fontSize = 14.sp,
+                    fontWeight = if (status?.state in setOf("working", "blocked", "error")) FontWeight.Medium else FontWeight.Normal,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
             }
             if (detail != null) {
-                Text(detail, Modifier.padding(top = 3.dp), color = Rex.textDim, fontSize = 14.sp, lineHeight = 19.sp,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(detail, color = Rex.textDim, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (status != null) {
+            val color = statusColor(status.state)
+            Row(
+                Modifier.widthIn(max = 120.dp).clearAndSetSemantics {},
+                horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(6.dp).background(color, CircleShape))
+                val done = status.state == "done"
+                val text = if (done) since(status.updatedAt, now) else tabState(status, unseen = false)
+                if (text != null) Text(text, color = if (done) Rex.textDim else color, fontSize = 12.sp,
+                    lineHeight = 16.sp, fontWeight = if (done) FontWeight.Normal else FontWeight.Medium)
             }
         }
         if (closing) {
-            CircularProgressIndicator(Modifier.padding(start = 10.dp).size(14.dp), strokeWidth = 1.5.dp, color = Rex.textDim)
+            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.5.dp, color = Rex.textDim)
         }
-    }
-}
-
-@Composable
-private fun WindowTitle(title: String, exited: Boolean, modifier: Modifier = Modifier) {
-    AnimatedContent(
-        title, modifier, contentKey = ::titleAnimationKey,
-        transitionSpec = { Motion.crossFade() }, label = "tab title",
-    ) { name ->
-        TitleText(name, color = if (exited) Rex.textDim else Rex.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
