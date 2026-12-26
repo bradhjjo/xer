@@ -3,6 +3,7 @@
 import argparse
 from collections import OrderedDict, deque
 from contextlib import ExitStack, contextmanager
+import errno
 import fcntl
 from hashlib import blake2b, sha256
 import ipaddress
@@ -328,7 +329,18 @@ class Feed:
             return self.panes[pane]
 
 
-class Server(ThreadingHTTPServer):
+class Listener(ThreadingHTTPServer):
+    def get_request(self):
+        try:
+            return super().get_request()
+        except OSError as exc:
+            if exc.errno in (errno.EMFILE, errno.ENFILE):
+                # The pending connection keeps the listener readable until accept succeeds.
+                time.sleep(0.1)
+            raise
+
+
+class Server(Listener):
     def __init__(self, address, feed, allowed, insecure=False):
         ip = ipaddress.ip_address(address[0])
         if not ip.is_loopback:
@@ -345,7 +357,7 @@ class Server(ThreadingHTTPServer):
                           self.allowed, self.insecure)
 
 
-class UnixServer(ThreadingHTTPServer):
+class UnixServer(Listener):
     address_family = socket.AF_UNIX
     server_bind = TCPServer.server_bind  # HTTPServer expects a host and port here.
     peercred = Struct("iII")  # Linux struct ucred: pid, uid, gid.
@@ -410,6 +422,8 @@ def unix_listener(path, feed):
 
 
 class Handler(BaseHTTPRequestHandler):
+    timeout = 10  # Bound idle reads of the request line and headers before authentication.
+
     def address_string(self):
         return "unix" if self.server.address_family == socket.AF_UNIX else super().address_string()
 

@@ -1,4 +1,5 @@
 from contextlib import ExitStack, closing, contextmanager
+import errno
 import http.client
 import json
 import os
@@ -15,7 +16,7 @@ import unittest
 from unittest.mock import patch
 
 from chatfeed.resolver import SessionFile
-from chatfeed.server import Feed, Server, UnixServer, unix_listener
+from chatfeed.server import Feed, Handler, Server, UnixServer, unix_listener
 from tests.test_server import FixedResolver, line
 
 
@@ -189,6 +190,53 @@ class TransportTest(unittest.TestCase):
                 conn.endheaders()
                 with conn.getresponse() as response:
                     self.assertEqual(response.status, 403)
+
+    def test_idle_tcp_request_line_and_headers_expire_without_interrupting_sse(self):
+        feed = Feed(FixedResolver())
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(Handler, "timeout", Handler.timeout / 100))
+            stack.enter_context(patch("chatfeed.server.PING_INTERVAL", 0.01))
+            unix = stack.enter_context(unix_listener(self.path, feed))
+            tcp = stack.enter_context(Server(("127.0.0.1", 0), feed, {"owner"}))
+            stack.enter_context(serving(unix))
+            stack.enter_context(serving(tcp))
+            target = tcp.server_address
+            idle = stack.enter_context(socket.create_connection(target, timeout=1))
+            partial = stack.enter_context(socket.create_connection(target, timeout=1))
+            partial.sendall(b"GET /v1/health HTTP/1.1\r\nHost: localhost\r\n")
+            conn = stack.enter_context(closing(http.client.HTTPConnection(*target, timeout=1)))
+            conn.request("GET", "/v1/panes/block%3Aone/chat", headers=OWNER)
+            response = stack.enter_context(conn.getresponse())
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.readline(), b"event: unsupported\n")
+            self.assertTrue(response.readline().startswith(b"data:"))
+            self.assertEqual(response.readline(), b"\n")
+            self.assertEqual(idle.recv(1), b"")
+            self.assertEqual(partial.recv(1), b"")
+            self.assertEqual(request(self.path)[0], 200)
+            for _ in range(3):
+                self.assertEqual(response.readline(), b": ping\n")
+                self.assertEqual(response.readline(), b"\n")
+
+    def test_accept_backs_off_on_descriptor_exhaustion_then_recovers(self):
+        accept = socket.socket.accept
+        attempts = []
+        errors = iter((errno.EMFILE, errno.ENFILE))
+
+        with Server(("127.0.0.1", 0), Feed(FixedResolver()), {"owner"}) as tcp:
+            def pressured(sock):
+                if sock is tcp.socket:
+                    attempts.append(time.monotonic())
+                    error = next(errors, None)
+                    if error is not None:
+                        raise OSError(error, os.strerror(error))
+                return accept(sock)
+
+            with patch.object(socket.socket, "accept", pressured), serving(tcp):
+                self.assertEqual(request(tcp.server_address, headers=OWNER)[0], 200)
+            self.assertEqual(len(attempts), 3)
+            for first, second in zip(attempts, attempts[1:]):
+                self.assertGreaterEqual(second - first, 0.08)
 
     def test_tcp_can_resume_unix_pane_and_reuses_usage_cache(self):
         log = self.home / "chat.jsonl"
