@@ -12,8 +12,12 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import okhttp3.OkHttpClient
 import okhttp3.Request
 import okio.ByteString.Companion.encodeUtf8
+import okio.buffer
+import okio.sink
+import okio.source
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -21,6 +25,12 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit.MILLISECONDS
+import java.util.concurrent.TimeUnit.SECONDS
 
 class RexTunnelTest {
     @Test fun concurrentRequestsReuseOneDetachedBlockAndIdleClosesIt() = runBlocking {
@@ -43,6 +53,73 @@ class RexTunnelTest {
             tunnel.dispose()
         }
         assertEquals(listOf("tunnel-1", "tunnel-2"), rex.closed)
+    }
+
+    @Test fun stalledHttpReaderSurvivesTheControlClientsPingInterval() = runBlocking {
+        val pingIntervalMs = 50L
+        val workers = Executors.newSingleThreadExecutor()
+        val released = CountDownLatch(1)
+        ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { server ->
+            val rex = RexFixture(endpoint = "http://localhost:${server.localPort}")
+            val http = OkHttpClient.Builder().pingInterval(pingIntervalMs, MILLISECONDS).build()
+            val framesSent = CountDownLatch(1)
+            val worker = workers.submit {
+                server.accept().use { socket ->
+                    val source = socket.source().buffer()
+                    val sink = socket.sink().buffer()
+                    var key: String? = null
+                    while (true) {
+                        val line = source.readUtf8LineStrict()
+                        if (line.isEmpty()) break
+                        if (line.startsWith("Sec-WebSocket-Key:", ignoreCase = true)) key = line.substringAfter(':').trim()
+                    }
+                    val accept = ("${requireNotNull(key)}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encodeUtf8().sha1().base64()
+                    sink.writeUtf8("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n" +
+                        "Sec-WebSocket-Accept: $accept\r\nSec-WebSocket-Protocol: $BYTES_PROTOCOL\r\n\r\n").flush()
+                    sink.writeByte(0x82).writeByte(32).write(ByteArray(32).apply { this[0] = 0x81.toByte() }).flush()
+                    for (part in listOf("HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\na", "bc", "def")) {
+                        val data = part.encodeUtf8()
+                        sink.writeByte(0x82).writeByte(data.size).write(data).flush()
+                    }
+                    // Leave the peer open without sending any pongs.
+                    framesSent.countDown()
+                    assertTrue(released.await(5, SECONDS))
+                }
+            }
+            val tunnel = RexTunnel(this, http, { rex }, MemoryJournal())
+            try {
+                val request = Request.Builder().url(TUNNEL_HTTP_BASE).build()
+                tunnel.http.newCall(request).execute().use { response ->
+                    assertTrue(framesSent.await(2, SECONDS))
+                    delay(6 * pingIntervalMs)
+                    assertEquals("abcdef", requireNotNull(response.body).string())
+                }
+                assertEquals(pingIntervalMs.toInt(), http.pingIntervalMillis)
+            } finally {
+                released.countDown()
+                tunnel.dispose()
+                workers.shutdown()
+                worker.get(5, SECONDS)
+                http.dispatcher.executorService.shutdown()
+            }
+        }
+    }
+
+    @Test fun cleanupAcceptsAnOmittedPathButRejectsADifferentPath() = runBlocking {
+        val rex = RexFixture()
+        val store = MemoryJournal()
+        val saved = TunnelRecord("s1", "xer chat orphan", "previous", "orphan")
+        rex.blocks["orphan"] = saved
+        store.write(rex.endpoint, saved)
+        rex.reportedPath = "/other/service.sock"
+        cleanupRexTunnel(rex, store)
+        assertTrue(rex.closed.isEmpty())
+
+        store.write(rex.endpoint, saved)
+        rex.reportedPath = null
+        cleanupRexTunnel(rex, store)
+        assertEquals(listOf("orphan"), rex.closed)
+        assertNull(store.read(rex.endpoint))
     }
 
     @Test fun resumedClientReclaimsItsBlockAndAnotherClientCleansItUp() = runBlocking {
@@ -130,8 +207,10 @@ class RexTunnelTest {
             requireNotNull(it.body).string()
         }
 
-    private class RexFixture(response: String = "first") : TunnelPeer {
-        val http = TunnelWebSockets("http://localhost:${if (response == "first") 10000 else 10001}") { socket, bytes ->
+    private class RexFixture(
+        response: String = "first", endpoint: String = "http://localhost:${if (response == "first") 10000 else 10001}",
+    ) : TunnelPeer {
+        val http = TunnelWebSockets(endpoint) { socket, bytes ->
             if (bytes.utf8().startsWith("GET ")) {
                 socket.receive("HTTP/1.1 200 OK\r\nContent-Length: ${response.length}\r\n\r\n$response".encodeUtf8())
             }
@@ -148,6 +227,7 @@ class RexTunnelTest {
         var creates = 0
         var claims = 0
         var createdPath: String? = null
+        var reportedPath: String? = CHAT_SOCKET_PATH
 
         override suspend fun call(method: String, payload: JsonObject): JsonObject {
             val id = payload.str("block_id").orEmpty()
@@ -184,7 +264,7 @@ class RexTunnelTest {
                 }
                 "com.superlogical.tunnel.info" -> buildJsonObject {
                     put("last_owner", blocks.getValue(id).owner)
-                    put("requested_path", CHAT_SOCKET_PATH)
+                    reportedPath?.let { put("requested_path", it) }
                 }
                 "block.close" -> buildJsonObject {
                     closed.add(id)

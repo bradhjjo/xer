@@ -91,6 +91,7 @@ class AppModel(
     val hostStore = HostStore(context)
 
     private val tunnelPrefs = context.getSharedPreferences("chat-tunnels", Context.MODE_PRIVATE)
+    private val retiredTunnels = RetiredTunnelRecovery(tunnelPrefs, http, { hostStore.hosts.value })
 
     internal fun chatRoutes(host: HostConfig) = connection(host.id)?.takeIf {
         host.url in ControlConnection.urlsToTry(it.config.url)
@@ -267,7 +268,7 @@ class AppModel(
 
     init {
         scope.launch(Dispatchers.IO) {
-            recoverRemovedTunnels(tunnelPrefs, http, { hostStore.hosts.value })
+            retiredTunnels.recover()
         }
         scope.launch {
             hostStore.hosts.collect { syncConnections(it) }
@@ -465,7 +466,7 @@ class AppModel(
                 } finally {
                     host.disconnect()
                 }
-                recoverRemovedTunnels(tunnelPrefs, http, { hostStore.hosts.value }, host.id)
+                retiredTunnels.recover(host.id)
             }
         }
         withContext(Dispatchers.Main) {

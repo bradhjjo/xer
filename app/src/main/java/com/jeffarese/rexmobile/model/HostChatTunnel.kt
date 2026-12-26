@@ -15,6 +15,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -25,6 +26,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonObject
 import okhttp3.OkHttpClient
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 internal class HostChatTunnel(
     private val host: HostConnection,
@@ -67,13 +69,19 @@ internal class HostChatTunnel(
     }
 }
 
-private class HostTunnelJournal(private val prefs: SharedPreferences, private val hostId: String) : TunnelJournal {
+private class HostTunnelJournal(
+    private val prefs: SharedPreferences,
+    private val hostId: String,
+    private val matches: ((TunnelRecord) -> Boolean)? = null,
+) : TunnelJournal {
     private fun key(endpoint: String) = "$hostId:$endpoint"
 
     override fun read(endpoint: String) =
         prefs.getString(key(endpoint), null)?.let { RexJson.decodeFromString<TunnelRecord>(it) }
+            ?.takeIf { matches?.invoke(it) != false }
 
-    override fun write(endpoint: String, record: TunnelRecord?) {
+    override fun write(endpoint: String, record: TunnelRecord?) = synchronized(prefs) {
+        if (matches != null && read(endpoint) == null) return@synchronized
         // This must reach disk before asking Rex to create a block.
         val editor = prefs.edit()
         if (record == null) editor.remove(key(endpoint))
@@ -92,44 +100,86 @@ private fun ControlConnection.tunnelPeer(id: String, sessionIds: List<String>) =
         this@tunnelPeer.call(method, payload, 4_000) as? JsonObject ?: throw IOException("Unexpected Rex response")
 }
 
-/** A host removed while offline can still have a detached block waiting on its server. */
-internal suspend fun recoverRemovedTunnels(
-    prefs: SharedPreferences, http: OkHttpClient, savedHosts: () -> List<HostConfig>,
-    hostId: String? = null,
-) = kotlinx.coroutines.coroutineScope {
-    val savedIds = savedHosts().mapTo(mutableSetOf()) { it.id }
-    for (key in prefs.all.keys) {
-        val id = key.substringBefore(':')
-        val endpoint = key.substringAfter(':', "")
-        if (id in savedIds || (hostId != null && hostId != id) || endpoint.isBlank()) continue
-        launch(Dispatchers.IO) {
-            val journal = HostTunnelJournal(prefs, id)
-            var retry = 5_000L
-            while (journal.read(endpoint) != null && savedHosts().none { it.id == id }) {
-                val greeting = CompletableDeferred<Welcome>()
-                val control = ControlConnection(http, endpoint, object : ControlListener {
-                    override fun onWelcome(welcome: Welcome) { greeting.complete(welcome) }
-                    override fun onEvent(seq: Long, event: JsonObject) = Unit
-                    override fun onClosed(code: Int, reason: String) {
-                        greeting.completeExceptionally(IOException("Rex unavailable for chat tunnel cleanup"))
-                    }
-                }, reconnectToken = null)
-                try {
-                    val client = withTimeout(5_000) { greeting.await() }
-                    cleanupRexTunnel(control.tunnelPeer(client.clientId.orEmpty(), emptyList()), journal)
-                } catch (_: TimeoutCancellationException) {
-                    // Retry when the removed host can be reached.
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    // Retry when the removed host can be reached.
-                } finally {
-                    control.close()
+/** Make a bounded number of cleanup attempts for the former endpoints of saved or removed hosts. */
+internal class RetiredTunnelRecovery(
+    private val prefs: SharedPreferences,
+    private val http: OkHttpClient,
+    private val savedHosts: () -> List<HostConfig>,
+    private val retryDelayMs: Long = 5_000,
+) {
+    private val triedThisStart = ConcurrentHashMap.newKeySet<Pair<String, String>>()
+
+    suspend fun recover(hostId: String? = null) = coroutineScope {
+        for (key in prefs.all.keys) {
+            val id = key.substringBefore(':')
+            val endpoint = key.substringAfter(':', "")
+            if ((hostId != null && hostId != id) || endpoint.isBlank() || !isRetired(id, endpoint)) continue
+            launch(Dispatchers.IO) {
+                val saved = HostTunnelJournal(prefs, id).read(endpoint) ?: return@launch
+                if (!triedThisStart.add(key to saved.label)) return@launch
+                val journal = HostTunnelJournal(prefs, id) {
+                    it.label == saved.label && isRetired(id, endpoint)
                 }
-                if (journal.read(endpoint) == null) break
-                delay(retry)
-                retry = (retry * 2).coerceAtMost(60_000L)
+                try {
+                    recoverEndpoint(endpoint, journal)
+                } catch (_: IOException) {
+                    // Leave cleanup pending if its budget cannot be saved.
+                }
             }
         }
+    }
+
+    private fun isRetired(id: String, endpoint: String) =
+        savedHosts().none { it.id == id && sameRexAddress(endpoint, it.url) }
+
+    private suspend fun recoverEndpoint(endpoint: String, journal: TunnelJournal) {
+        repeat(ATTEMPTS_PER_START) { attempt ->
+            val saved = journal.read(endpoint) ?: return
+            if (saved.retirementAttempts >= ATTEMPTS_TOTAL) {
+                journal.write(endpoint, null)
+                return
+            }
+            val charged = saved.copy(retirementAttempts = saved.retirementAttempts + 1)
+            // A crash or cancellation after opening the connection must count toward the limit.
+            journal.write(endpoint, charged)
+            if (journal.read(endpoint) != charged) return
+            try {
+                attemptCleanup(endpoint, journal)
+            } finally {
+                if (charged.retirementAttempts >= ATTEMPTS_TOTAL) journal.write(endpoint, null)
+            }
+            if (journal.read(endpoint) == null) return
+            if (attempt + 1 < ATTEMPTS_PER_START) delay(retryDelayMs)
+        }
+    }
+
+    private suspend fun attemptCleanup(endpoint: String, journal: TunnelJournal) {
+        val greeting = CompletableDeferred<Welcome>()
+        var control: ControlConnection? = null
+        try {
+            val connection = ControlConnection(http, endpoint, object : ControlListener {
+                override fun onWelcome(welcome: Welcome) { greeting.complete(welcome) }
+                override fun onEvent(seq: Long, event: JsonObject) = Unit
+                override fun onClosed(code: Int, reason: String) {
+                    greeting.completeExceptionally(IOException("Rex unavailable for chat tunnel cleanup"))
+                }
+            }, reconnectToken = null)
+            control = connection
+            val client = withTimeout(5_000) { greeting.await() }
+            cleanupRexTunnel(connection.tunnelPeer(client.clientId.orEmpty(), emptyList()), journal)
+        } catch (_: TimeoutCancellationException) {
+            // A later attempt can still reach the server.
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // A later attempt can still reach the server.
+        } finally {
+            control?.close()
+        }
+    }
+
+    private companion object {
+        const val ATTEMPTS_PER_START = 2
+        const val ATTEMPTS_TOTAL = 6
     }
 }

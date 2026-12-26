@@ -98,13 +98,16 @@ Transcript images follow the route that supplied the displayed events.
 for that host across requests. With no Rex session, the app can still use a saved legacy address.
 The app journals the detached block's identity in private preferences so a later connection can
 verify and clean up an abandoned block. Active streams delay idle cleanup. Host removal closes
-the streams and requests block cleanup. If the host is offline, xer retries with a temporary
-control connection.
+the streams and requests block cleanup. If the old endpoint is unreachable after a host is removed
+or its address is changed, xer makes at most two cleanup attempts per app start and six total per
+record. After the sixth attempt, xer deletes the journal entry. Cleanup verifies the block's identity
+and ownership even on Rex versions that omit the requested socket path.
 
 Each HTTP connection gets a separate `rex.data.bytes.v1` WebSocket and an ordinary HTTP/1.1
 socket interface. The stream consumes a bounded number of incoming frames and caps the outgoing
-queue. An empty message half-closes its direction. Read deadlines and socket cancellation also
-apply to SSE. Rex sees only requests for the paired host's local chat feed socket.
+queue. The data WebSocket sends no client pings because queued data can delay a pong when the
+reader is blocked. An empty message half-closes its direction. Read deadlines and socket
+cancellation also apply to SSE. Rex sees only requests for the paired host's local chat feed socket.
 
 Add host and first-run pairing need the Rex address. When the feed is missing, the pane's setup
 sheet offers to copy the install command or run it in a separate tab on the host. The sheet checks

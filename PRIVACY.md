@@ -90,7 +90,9 @@ storage. You can remove them in Settings → Read aloud. The accepted model lice
 locally in Settings.
 
 xer keeps the IDs of its detached Rex tunnels in private preferences to clean them up after a
-reconnect or app restart.
+reconnect or app restart. If a host is removed or its address changes while unreachable, xer may
+contact the old address solely to close its tunnel. It makes at most two attempts per app start
+and six total per tunnel, then deletes the record.
 
 For Home shortcuts, xer saves the host, session, tab and pane IDs of your favorites in private
 preferences. Titles and working directories come from the

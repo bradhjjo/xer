@@ -35,7 +35,13 @@ internal class TunnelUnsupported(cause: Throwable) : IOException("Update Rex to 
 internal class TunnelNoSession : IOException("Open a Rex session to use chat")
 
 @Serializable
-internal data class TunnelRecord(val session: String, val label: String, val owner: String, val block: String? = null)
+internal data class TunnelRecord(
+    val session: String,
+    val label: String,
+    val owner: String,
+    val block: String? = null,
+    val retirementAttempts: Int = 0,
+)
 
 /** A journal per saved host and resolved Rex endpoint. Persist the label before sending new_block. */
 internal interface TunnelJournal {
@@ -66,11 +72,14 @@ internal class RexTunnel(
     private var idle: Job? = null
     @Volatile private var removed = false
 
+    // A reader held by back-pressure cannot process a pong queued behind the data frames.
+    private val dataHttp = if (http.pingIntervalMillis == 0) http else http.newBuilder().pingInterval(0, SECONDS).build()
+
     // The placeholder HTTP authority is resolved locally and never makes a network connection.
     // The Rex control connection decides the actual host. Each host gets its own HTTP pool.
     val http: OkHttpClient = http.newBuilder()
         .socketFactory(TunnelSocketFactory {
-            TunnelSocket(scope, http, ::ticket, ::released)
+            TunnelSocket(scope, dataHttp, ::ticket, ::released)
         })
         .proxy(Proxy.NO_PROXY)
         .dns(object : Dns {
@@ -238,7 +247,8 @@ internal suspend fun cleanupRexTunnel(rex: TunnelPeer, journal: TunnelJournal, p
                     val info = rex.call("com.superlogical.tunnel.info", blockPayload(record) { putJsonObject("args") {} })
                     val lastOwner = info.str("last_owner")
                     val ours = lastOwner == saved.owner || (lastOwner == null && saved.block == id)
-                    if (ours && info.str("requested_path") == path) {
+                    val requestedPath = info.str("requested_path")
+                    if (ours && (requestedPath == null || requestedPath == path)) {
                         rex.call("block.close", blockPayload(record))
                     }
                 } catch (e: RexCallException) {
