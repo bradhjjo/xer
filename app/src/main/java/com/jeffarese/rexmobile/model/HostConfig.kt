@@ -21,6 +21,7 @@ data class HostConfig(
     val icon: String? = null,
     /** The desktop chat feed's base URL, such as https://studio.tail1234.ts.net:8790, or null when not set up. */
     val chatFeedUrl: String? = null,
+    val colorIndex: Int? = null,
 )
 
 /** The hosts this phone connects to, kept in shared preferences. */
@@ -32,10 +33,19 @@ class HostStore(context: Context) {
 
     private fun load(): List<HostConfig> {
         val raw = prefs.getString("list", null)
-        if (raw != null) return runCatching { RexJson.decodeFromString(serializer, raw) }.getOrDefault(emptyList())
+        val saved = if (raw == null) defaults()
+        else runCatching { RexJson.decodeFromString(serializer, raw) }.getOrDefault(emptyList())
+        val used = saved.mapNotNullTo(mutableSetOf()) { it.colorIndex }
+        val assigned = saved.map { host ->
+            if (host.colorIndex != null) host
+            else host.copy(colorIndex = nextColorIndex(used).also { used.add(it) })
+        }
         // Runs while _hosts is being created, so it writes the preference only.
-        return defaults().also { persist(it) }
+        if (raw == null || saved != assigned) persist(assigned)
+        return assigned
     }
+
+    private fun nextColorIndex(used: Set<Int>): Int = (0..used.size).first { it !in used }
 
     private fun persist(list: List<HostConfig>) {
         prefs.edit().putString("list", RexJson.encodeToString(serializer, list)).apply()
@@ -50,12 +60,15 @@ class HostStore(context: Context) {
         val url = normalizeRexAddress(address)
         val feed = normalizeChatFeedAddress(chatFeedUrl.orEmpty())
         duplicateHost(url, _hosts.value)?.let { throw IllegalArgumentException("Already added as ${it.label}") }
-        val host = HostConfig(label = label.ifBlank { hostLabelFrom(url) }, url = url, icon = icon, chatFeedUrl = feed)
+        val host = HostConfig(
+            label = label.ifBlank { hostLabelFrom(url) }, url = url, icon = icon, chatFeedUrl = feed,
+            colorIndex = nextColorIndex(_hosts.value.mapNotNullTo(mutableSetOf()) { it.colorIndex }),
+        )
         save(_hosts.value + host)
         return host
     }
 
-    fun update(host: HostConfig) = save(_hosts.value.map { if (it.id == host.id) host else it })
+    fun update(host: HostConfig) = save(_hosts.value.map { if (it.id == host.id) host.copy(colorIndex = it.colorIndex) else it })
 
     fun remove(id: String) = save(_hosts.value.filterNot { it.id == id })
 
