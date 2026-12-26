@@ -186,7 +186,7 @@ internal fun observeChatFeed(
     var feed by remember(host, blockId) { mutableStateOf<ChatFeed?>(null) }
     var snapshot by remember(host, blockId) { mutableStateOf(initial ?: ChatFeedState()) }
     DisposableEffect(host, blockId, enabled) {
-        val opened = if (enabled && !host.chatFeedUrl.isNullOrBlank()) open(host, blockId) else null
+        val opened = if (enabled) open(host, blockId) else null
         feed = opened
         onDispose { opened?.close() }
     }
@@ -199,12 +199,12 @@ internal fun observeChatFeed(
             if (it.synced || it.status is ChatFeedStatus.Unsupported || it.status is ChatFeedStatus.WaitingForCodex ||
                 it.status is ChatFeedStatus.WaitingForClaude || it.status is ChatFeedStatus.WaitingForAntigravity ||
                 it.status is ChatFeedStatus.WaitingForOmp ||
-                it.status == ChatFeedStatus.NotConfigured
+                it.status == ChatFeedStatus.NotConfigured || it.status == ChatFeedStatus.UpdateRex || it.status == ChatFeedStatus.NoSession
             ) waitingForInitialSync = false
             if (!waitingForInitialSync) snapshot = it
         }
     }
-    return if (host.chatFeedUrl.isNullOrBlank()) ChatFeedState(ChatFeedStatus.NotConfigured) else snapshot
+    return snapshot
 }
 
 /** Measure the lower slot first: even a card currently animating out owns its occupied space. */
@@ -327,7 +327,9 @@ internal fun ChatView(
                     }),
             ) {
                 when (val status = state.status) {
-                    ChatFeedStatus.NotConfigured -> ChatExplanation("Chat isn’t configured for this host.", "Set up chat", onHostSettings.takeUnless { readOnly })
+                    ChatFeedStatus.NotConfigured -> ChatExplanation("Chat isn’t installed on this host.", "Set up chat", onHostSettings.takeUnless { readOnly })
+                    ChatFeedStatus.UpdateRex -> ChatExplanation("Update Rex on this host to use chat.")
+                    ChatFeedStatus.NoSession -> ChatExplanation("Open a Rex session to use chat.")
                     is ChatFeedStatus.WaitingForClaude -> ChatExplanation(status.reason)
                     is ChatFeedStatus.WaitingForCodex -> ChatExplanation(status.reason)
                     is ChatFeedStatus.WaitingForAntigravity -> ChatExplanation(status.reason)
@@ -341,7 +343,7 @@ internal fun ChatView(
                         }
                         val emptyFailure = offline != null && (!state.synced || state.items.isEmpty())
                         when {
-                            emptyFailure -> ChatExplanation(offline, "Edit chat feed", onHostSettings.takeUnless { readOnly })
+                            emptyFailure -> ChatExplanation(offline)
                             state.synced && (state.items.isNotEmpty() || queued.isNotEmpty()) -> key(state.generation) {
                                 ChatTranscriptOverlay(offline, compact) { bannerHeight ->
                                     ChatTranscript(state, scroll, working, spin, awaitingApproval, underlay,
@@ -1308,11 +1310,13 @@ internal fun ComposerCircle(
     }
 }
 
+private fun chatSupportKey(host: HostConfig) = host.chatFeedUrl ?: "rex:${host.url}"
+
 /** Remembers that the feed found no supported agent for this host's feed and program, so the palette says so. */
-internal fun noteChatSupport(pane: PaneChatState?, status: ChatFeedStatus?, host: HostConfig, program: String) {
+internal fun noteChatSupport(pane: PaneChatState?, chat: ChatFeedState?, host: HostConfig, program: String) {
     if (pane == null) return
-    when (status) {
-        is ChatFeedStatus.Unsupported -> pane.unsupportedFor = host.chatFeedUrl to program
+    when (chat?.status) {
+        is ChatFeedStatus.Unsupported -> pane.unsupportedFor = (chat.supportKey ?: chatSupportKey(host)) to program
         ChatFeedStatus.Live, is ChatFeedStatus.WaitingForClaude, is ChatFeedStatus.WaitingForCodex,
         is ChatFeedStatus.WaitingForAntigravity,
         is ChatFeedStatus.WaitingForOmp -> pane.unsupportedFor = null
@@ -1324,21 +1328,22 @@ internal fun canOfferChat(program: String, isClaude: Boolean): Boolean =
     isClaude || program.isEmpty() || agentProgramOf(program) != null
 
 /** Why the palette's Chat view can't help in this pane, or null when it can. */
-internal fun chatUnavailable(pane: PaneChatState, host: HostConfig, program: String, isClaude: Boolean): String? = when {
-    host.chatFeedUrl.isNullOrBlank() -> "Chat is not configured for this host"
-    pane.unsupportedFor == (host.chatFeedUrl to program) -> "No supported agent in this pane"
+internal fun chatUnavailable(
+    pane: PaneChatState, host: HostConfig, program: String, isClaude: Boolean, supportKey: String? = null,
+): String? = when {
+    pane.unsupportedFor == ((supportKey ?: chatSupportKey(host)) to program) -> "No supported agent in this pane"
     // The feed is authoritative; a shell or a wrapper can still host a supported agent.
     !canOfferChat(program, isClaude) -> "No supported agent detected"
     else -> null
 }
 
 internal fun shouldObserveChatFeed(
-    active: Boolean, pane: PaneChatState?, host: HostConfig, program: String, isClaude: Boolean,
+    active: Boolean, pane: PaneChatState?, host: HostConfig, program: String, isClaude: Boolean, supportKey: String? = null,
 ): Boolean {
     if (!active || pane == null) return false
     if (pane.shown) return true
     // An unknown program is allowed for manual chat, but don't pre-open before pane metadata arrives.
-    return (program.isNotEmpty() || isClaude) && chatUnavailable(pane, host, program, isClaude) == null
+    return (program.isNotEmpty() || isClaude) && chatUnavailable(pane, host, program, isClaude, supportKey) == null
 }
 
 private const val READY_WAIT_MS = 8_000L

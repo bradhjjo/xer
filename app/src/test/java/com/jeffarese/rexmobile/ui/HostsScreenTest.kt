@@ -99,19 +99,17 @@ class HostsScreenTest {
 
     @Test
     @Config(qualifiers = "w640dp-h300dp-land")
-    fun terminalChatEditorValidatesAndSavesOnlyTheFeedAtLargeFont() {
+    fun advancedChatAddressValidatesAndSavesAtLargeFont() {
         val initial = store.add("Studio", "http://127.0.0.1:7297")
         var closed = false
         rule.setContent {
             val density = LocalDensity.current.density
             CompositionLocalProvider(LocalDensity provides Density(density, fontScale = 1.8f)) {
-                RexTheme { EditHostDialog(model, initial.id, chatSetup = true, onClose = { closed = true }) }
+                RexTheme { EditHostDialog(model, initial.id, onClose = { closed = true }) }
             }
         }
-        rule.onNodeWithText("Set up chat").assertExists()
-        rule.onNodeWithText(initial.url).assertExists()
-        rule.onNodeWithText("Chat feed installation guide").assertExists()
-        rule.onNode(hasSetTextAction() and hasText("Address")).assertDoesNotExist()
+        rule.onNodeWithText("Chat feed address").assertDoesNotExist()
+        rule.onNodeWithText("Advanced").performScrollTo().performClick()
         val chat = rule.onNode(hasSetTextAction() and hasText("Chat feed address"))
         chat.performScrollTo().performTextReplacement("https://who@studio.test:8790")
         rule.onNodeWithText("Save").performScrollTo().performClick()
@@ -128,11 +126,11 @@ class HostsScreenTest {
         val initial = store.add("Studio", "http://127.0.0.1:1")
         rule.setContent { RexTheme { EditHostDialog(model, initial.id, onClose = {}) } }
         rule.onNode(hasSetTextAction() and hasText("Name (optional)")).performScrollTo().performTextReplacement("Renamed")
-        rule.onNodeWithText("Add a chat feed (optional)").performScrollTo().performClick()
+        rule.onNodeWithText("Advanced").performScrollTo().performClick()
         val feed = rule.onNode(hasSetTextAction() and hasText("Chat feed address"))
         feed.performScrollTo().performTextReplacement("https://feed.test:8790/")
         rule.onNodeWithText("Hide chat feed settings").performScrollTo().performClick()
-        rule.onNodeWithText("Add a chat feed (optional)").performScrollTo().performClick()
+        rule.onNodeWithText("Advanced").performScrollTo().performClick()
         rule.onNodeWithText("https://feed.test:8790/").assertExists()
         rule.onNodeWithText("Hide chat feed settings").performScrollTo().performClick()
         rule.onNodeWithText("Save").performScrollTo().performClick()

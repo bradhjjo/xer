@@ -23,7 +23,6 @@ import com.jeffarese.rexmobile.model.HostConfig
 import com.jeffarese.rexmobile.model.HostStore
 import com.jeffarese.rexmobile.model.duplicateHost
 import com.jeffarese.rexmobile.model.normalizeRexAddress
-import com.jeffarese.rexmobile.chat.normalizeChatFeedAddress
 import com.jeffarese.rexmobile.rex.ControlConnection
 import com.jeffarese.rexmobile.rex.ControlListener
 import com.jeffarese.rexmobile.rex.SessionList
@@ -338,17 +337,15 @@ class AddHostStep(
     private val tailscale: () -> Tailscale = { Tailscale.ON },
     private val test: suspend (url: String) -> Probe,
 ) {
-    suspend fun connect(address: String, label: String, chatFeedUrl: String? = null): Probe {
+    suspend fun connect(address: String, label: String): Probe {
         val url = when (val check = checkAddress(address)) {
             is AddressCheck.Invalid -> return Probe.Invalid(check.message)
             is AddressCheck.Ok -> check.url
         }
         duplicateHost(url, store.hosts.value)?.let { return Probe.Invalid("Already added as ${it.label}") }
-        val feed = try { normalizeChatFeedAddress(chatFeedUrl.orEmpty()) }
-        catch (_: IllegalArgumentException) { return Probe.Invalid("Enter a valid chat feed base address.") }
         return when (val result = verify(url)) {
             is Probe.Connected -> try {
-                result.copy(host = store.add(label.trim(), result.host.url, chatFeedUrl = feed))
+                result.copy(host = store.add(label.trim(), result.host.url))
             } catch (e: IllegalArgumentException) {
                 Probe.Invalid(e.message ?: "Couldn't save this host.")
             }
@@ -385,9 +382,9 @@ class AddHostStep(
             ?: probes.firstOrNull { (it as? Probe.Failed)?.problem != Problem.NO_ANSWER } ?: probes[0]!!
     }
 
-    fun addAnyway(address: String, label: String, chatFeedUrl: String? = null): HostConfig? {
+    fun addAnyway(address: String, label: String): HostConfig? {
         val url = (checkAddress(address) as? AddressCheck.Ok)?.url ?: return null
-        return try { store.add(label.trim(), url, chatFeedUrl = chatFeedUrl) }
+        return try { store.add(label.trim(), url) }
         catch (_: IllegalArgumentException) { null }
     }
 

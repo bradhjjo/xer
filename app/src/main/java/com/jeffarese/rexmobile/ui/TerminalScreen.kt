@@ -453,10 +453,10 @@ internal fun TerminalScreen(
             chatPane.toggleMode()
         }
     }
-    val chatControls = terminalChatControls(model, conn, chatPane, active, programOf(meta), isClaude, switchChat)
+    val chatControls = terminalChatControls(model, conn, sid, chatPane, active, programOf(meta), isClaude, switchChat)
     val chat = blockId?.let {
         observeChatFeed(chatControls.host, it, openChatFeed ?: model.chatFeeds::open,
-            shouldObserveChatFeed(active, chatPane, chatControls.host, programOf(meta), isClaude),
+            shouldObserveChatFeed(active && chatControls.feedEnabled, chatPane, chatControls.host, programOf(meta), isClaude, chatControls.supportKey),
             initial = paneSwitch.overviewCover?.preview?.takeIf { preview -> preview.id == it }?.chat?.state)
     }
     if (chatPane != null && chat != null && chatPane.queuedMessages.isNotEmpty()) {
@@ -474,7 +474,7 @@ internal fun TerminalScreen(
     DisposableEffect(model, speechOwner, speechEnabled) {
         onDispose { if (speechEnabled) model.readAloud.stop(speechOwner) }
     }
-    if (chatShown) SideEffect { noteChatSupport(chatPane, chat?.status, chatControls.host, programOf(meta)) }
+    if (chatShown) SideEffect { noteChatSupport(chatPane, chat, chatControls.host, programOf(meta)) }
     val chatInput = ChatPaneInput(terminal, conn, chatPane, acceptsInput, paneSwitch, chat?.agent, controls::interrupt)
 
     fun copy(text: String) {
@@ -694,7 +694,7 @@ internal fun TerminalScreen(
                         ChatView(
                             chat, chatPane.scroll, working = working,
                             backgroundTask = backgroundTaskLabel(live, isClaude, info.value, meta?.status),
-                            onTerminal = { if (chatPane.shown) switchChat() }, onHostSettings = chatControls.editFeed,
+                            onTerminal = { if (chatPane.shown) switchChat() }, onHostSettings = chatControls.setupChat,
                             modifier = Modifier.fillMaxSize(),
                             screen = info,
                             awaitingApproval = placement.transcriptBlocked,
@@ -796,13 +796,7 @@ internal fun TerminalScreen(
                                 Text(command.title)
                                 command.subtitle?.let { Text(it, color = Rex.textDim, fontSize = 12.sp) }
                             }
-                        }, onClick = { menu = false; command.run() })
-                    }
-                    if (chatShown && !chatControls.host.chatFeedUrl.isNullOrBlank()) {
-                        DropdownMenuItem(text = { Text("Edit chat feed") }, onClick = {
-                            menu = false
-                            chatControls.editFeed()
-                        })
+                        }, enabled = command.subtitle == null, onClick = { menu = false; command.run() })
                     }
                     DropdownMenuItem(text = { Text(addTab.title) }, enabled = opening == null, onClick = {
                         menu = false
