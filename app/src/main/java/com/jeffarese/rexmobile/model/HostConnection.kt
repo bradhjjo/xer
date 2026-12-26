@@ -428,7 +428,10 @@ class HostConnection(
             "process_changed" -> {
                 val fg = data.obj("foreground")
                 changed(bid) { it.copy(process = it.process + 1) }
-                patch(sid, bid) { it.copy(process = fg?.str("name"), argv0 = fg?.str("argv0"), exited = false) }
+                // Rex clears the foreground after child_exited. Keep the exit until another process appears.
+                patch(sid, bid) {
+                    it.copy(process = fg?.str("name"), argv0 = fg?.str("argv0"), exited = it.exited && fg == null)
+                }
             }
             "child_exited" -> patch(sid, bid) { it.copy(exited = true) }
             "program_status_changed" -> {

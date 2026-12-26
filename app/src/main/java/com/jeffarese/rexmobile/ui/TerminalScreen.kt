@@ -796,7 +796,7 @@ internal fun TerminalScreen(
                                 Text(command.title)
                                 command.subtitle?.let { Text(it, color = Rex.textDim, fontSize = 12.sp) }
                             }
-                        }, enabled = command.subtitle == null, onClick = { menu = false; command.run() })
+                        }, onClick = { menu = false; command.run() })
                     }
                     DropdownMenuItem(text = { Text(addTab.title) }, enabled = opening == null, onClick = {
                         menu = false
