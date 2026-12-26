@@ -100,6 +100,7 @@ class FakeRex(vararg blockIds: String = arrayOf("b1")) : OkHttpClient() {
                 putJsonArray("attached_sessions") { add(buildJsonObject { put("session", session()); put("view", view()) }) }
             }
             "session.view" -> view()
+            "session.new_block" -> return CompletableFuture.failedFuture(Fail("not_found", "Unknown block flavor"))
             "session.own_block", "session.disown_block" -> JsonObject(emptyMap())
             "data.connect" -> buildJsonObject {
                 put("ticket", Base64.getUrlEncoder().encodeToString(ByteArray(16) { it.toByte() }))

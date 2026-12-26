@@ -6,6 +6,12 @@ import android.content.res.Configuration
 import android.content.Intent
 import android.net.ConnectivityManager
 import androidx.core.content.ContextCompat
+import com.jeffarese.rexmobile.chat.ChatAvailability
+import com.jeffarese.rexmobile.chat.ChatFeeds
+import com.jeffarese.rexmobile.chat.ChatResolution
+import com.jeffarese.rexmobile.chat.UsageFeed
+import com.jeffarese.rexmobile.chat.chooseChatRoute
+import com.jeffarese.rexmobile.chat.legacyChatRoute
 import com.jeffarese.rexmobile.BuildConfig
 import com.jeffarese.rexmobile.UpdateJob
 import com.jeffarese.rexmobile.WatchService
@@ -84,8 +90,20 @@ class AppModel(
 
     val hostStore = HostStore(context)
 
+    private val tunnelPrefs = context.getSharedPreferences("chat-tunnels", Context.MODE_PRIVATE)
+
+    internal fun chatRoutes(host: HostConfig) = connection(host.id)?.takeIf {
+        host.url in ControlConnection.urlsToTry(it.config.url)
+    }?.chatTunnel?.routes
+
+    private suspend fun resolveChat(host: HostConfig, force: Boolean) =
+        chatRoutes(host)?.resolve(host, force) ?: chooseChatRoute(
+            ChatResolution(ChatAvailability.Offline),
+            legacyChatRoute(host),
+        )
+
     /** The chat view's source: each pane's conversation from the desktop chat feed. */
-    val chatFeeds = com.jeffarese.rexmobile.chat.ChatFeeds(scope, http)
+    val chatFeeds = ChatFeeds(scope, http, resolve = ::resolveChat)
 
     internal val paneChats = PaneChatStore()
 
@@ -94,7 +112,7 @@ class AppModel(
         if (connection(host.id) === host) paneChats.getOrCreate(host.id, blockId) else null
 
     /** Account and agent usage from each host's chat feed sidecar. */
-    val usageFeed = com.jeffarese.rexmobile.chat.UsageFeed(http)
+    val usageFeed = UsageFeed(http, ::resolveChat)
 
     /** Small UI preferences, such as the terminal size mode. */
     val prefs = context.getSharedPreferences("ui", Context.MODE_PRIVATE)
@@ -248,6 +266,9 @@ class AppModel(
     private val keeping = Dispatchers.IO.limitedParallelism(1)
 
     init {
+        scope.launch(Dispatchers.IO) {
+            recoverRemovedTunnels(tunnelPrefs, http, { hostStore.hosts.value })
+        }
         scope.launch {
             hostStore.hosts.collect { syncConnections(it) }
         }
@@ -418,7 +439,6 @@ class AppModel(
             if (existing != null && ControlConnection.urlsToTry(existing.config.url).any { it.equals(cfg.url, ignoreCase = true) }) {
                 existing.also { it.config = cfg }
             } else {
-                existing?.disconnect()
                 HostConnection(
                     cfg, http, scope,
                     // As the host is kept by then, which may have a new name since.
@@ -426,7 +446,10 @@ class AppModel(
                     reviewed = Reviewed(reviewedPrefs, cfg.id),
                     away = { !foreground }, hasNetwork = { networkWatch.connected }, onAlert = ::onAlert,
                 )
-                    .also { if (foreground || settings.watchInBackground.value) it.connect() }
+                    .also {
+                        it.chatTunnel = HostChatTunnel(it, scope, http, tunnelPrefs)
+                        if (foreground || settings.watchInBackground.value) it.connect()
+                    }
             }
         }
         val gone = current.values.filter { c -> next.none { it === c } }
@@ -434,7 +457,17 @@ class AppModel(
             synchronized(homeShortcuts) { _connections.value = next }
             return
         }
-        gone.forEach { it.disconnect() }
+        gone.forEach { host ->
+            chatFeeds.removeHost(host.config)
+            scope.launch(Dispatchers.IO) {
+                try {
+                    host.chatTunnel?.dispose()
+                } finally {
+                    host.disconnect()
+                }
+                recoverRemovedTunnels(tunnelPrefs, http, { hostStore.hosts.value }, host.id)
+            }
+        }
         withContext(Dispatchers.Main) {
             // A replacement address might belong to a different server, even with the same saved host ID.
             val ids = gone.mapTo(HashSet()) { it.id }

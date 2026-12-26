@@ -27,15 +27,20 @@ import java.util.concurrent.TimeUnit.SECONDS
 class ChatFeeds internal constructor(
     private val scope: CoroutineScope,
     private val http: OkHttpClient,
+    private val resolve: ResolveChat? = null,
     private val waitForGrace: suspend () -> Unit,
 ) {
-    constructor(scope: CoroutineScope, http: OkHttpClient) : this(scope, http, { delay(30_000) })
+    constructor(scope: CoroutineScope, http: OkHttpClient) : this(scope, http, null, { delay(30_000) })
 
-    private data class Key(val hostId: String, val blockId: String)
+    internal constructor(scope: CoroutineScope, http: OkHttpClient, resolve: ResolveChat) :
+        this(scope, http, resolve, { delay(30_000) })
 
-    private class Entry(val address: String?) {
+    private data class Key(val hostId: String, val hostUrl: String, val blockId: String)
+
+    private class Entry(val address: String?, enabled: Boolean) {
+        @Volatile var imageRoute: ChatRoute? = null
         val state = MutableStateFlow(ChatFeedState(
-            status = if (address == null) ChatFeedStatus.NotConfigured else ChatFeedStatus.Connecting,
+            status = if (!enabled) ChatFeedStatus.NotConfigured else ChatFeedStatus.Connecting,
         ))
         val view = state.asStateFlow()
         var references = 0
@@ -52,26 +57,43 @@ class ChatFeeds internal constructor(
     }
     private val images by lazy { ChatImages(http) }
 
+    internal fun removeHost(host: HostConfig) {
+        synchronized(entries) {
+            val iterator = entries.iterator()
+            while (iterator.hasNext()) {
+                val (key, entry) = iterator.next()
+                if (key.hostId == host.id) {
+                    iterator.remove()
+                    entry.expiry?.cancel()
+                    entry.stream?.cancel()
+                }
+            }
+        }
+    }
+
     internal fun onNetworkChanged() {
         networkChanges.update { it + 1 }
     }
 
     internal fun imagesFor(host: HostConfig, blockId: String?): ChatImageSource? {
-        val pane = paneEndpoint(host.chatFeedUrl, blockId) ?: return null
-        return ChatImageSource(pane, images)
+        if (blockId == null) return null
+        val entry = synchronized(entries) { entries[Key(host.id, host.url, blockId)] }
+        val route = entry?.imageRoute ?: legacyChatRoute(host) ?: return null
+        return ChatImageSource(paneEndpoint(route.base, blockId), host.id, host.url, route.images ?: images)
     }
 
     fun open(host: HostConfig, blockId: String): ChatFeed = synchronized(entries) {
-        val key = Key(host.id, blockId)
+        val key = Key(host.id, host.url, blockId)
         val address = host.chatFeedUrl?.trim()?.takeIf { it.isNotEmpty() }
         val existing = entries[key]
         val entry = if (existing != null && existing.address == address) existing else {
             // Don't reuse a conversation after the settings point to a different service.
             existing?.expiry?.cancel()
             existing?.stream?.cancel()
-            Entry(address).also { next ->
+            val enabled = address != null || resolve != null
+            Entry(address, enabled).also { next ->
                 entries[key] = next
-                if (address != null) next.stream = scope.launch { stream(next, address, blockId) }
+                if (enabled) next.stream = scope.launch { stream(next, host, blockId) }
             }
         }
         entry.references++
@@ -99,14 +121,10 @@ class ChatFeeds internal constructor(
         }
     }
 
-    private suspend fun stream(entry: Entry, address: String, blockId: String) {
-        val pane = paneEndpoint(address, blockId)
-        if (pane == null) {
-            entry.state.value = ChatFeedState(status = ChatFeedStatus.Offline("Invalid chat feed address"))
-            return
-        }
-        val endpoint = pane.newBuilder().addPathSegment("chat").build()
+    private suspend fun stream(entry: Entry, host: HostConfig, blockId: String) {
         var timeline = ChatTimeline()
+        var lastRoute: ChatRoute? = null
+        var changingRoute = false
         // A network change interrupts both a blocked read and retry backoff. Finish cancelling
         // the old read before reconnecting, so only one socket can advance this pane's cursor.
         networkChanges.collectLatest {
@@ -116,29 +134,53 @@ class ChatFeeds internal constructor(
             }
             var backoff = 1_000L
             while (true) {
-                val url = endpoint.newBuilder().apply {
-                    timeline.cursor?.let { addQueryParameter("since", it) }
-                }.build()
-                val message = try {
-                    readEvents(url) { events ->
-                        if (events.any { it is ChatEvent.Hello }) backoff = 1_000L
-                        timeline = timeline.reduce(events)
-                        entry.state.value = timeline.state.visibleHistory()
+                val resolution = resolve?.invoke(host, lastRoute != null)
+                val route = resolution?.route ?: legacyChatRoute(host)
+                if (route == null) {
+                    val status = when (resolution?.availability) {
+                        ChatAvailability.NotInstalled -> ChatFeedStatus.NotConfigured
+                        ChatAvailability.UpdateRex -> ChatFeedStatus.UpdateRex
+                        ChatAvailability.NoSession -> ChatFeedStatus.NoSession
+                        ChatAvailability.Checking -> ChatFeedStatus.Connecting
+                        ChatAvailability.Offline -> ChatFeedStatus.Offline("Host offline")
+                        else -> ChatFeedStatus.Offline("Invalid chat feed address")
                     }
-                    "The chat feed disconnected"
-                } catch (e: IOException) {
-                    e.message ?: "The chat feed could not be reached"
+                    entry.state.value = entry.state.value.copy(status = status)
+                } else {
+                    if (lastRoute != null && lastRoute != route) {
+                        timeline = ChatTimeline()
+                        changingRoute = true
+                    }
+                    lastRoute = route
+                    val url = paneEndpoint(route.base, blockId).newBuilder().addPathSegment("chat").apply {
+                        timeline.cursor?.let { addQueryParameter("since", it) }
+                    }.build()
+                    val message = try {
+                        readEvents(route.sse ?: sseHttp, url) { events ->
+                            if (events.any { it is ChatEvent.Hello }) backoff = 1_000L
+                            timeline = timeline.reduce(events)
+                            val snapshot = timeline.state.visibleHistory()
+                            if (snapshot.synced || snapshot.status !is ChatFeedStatus.Connecting) changingRoute = false
+                            if (!changingRoute || !entry.state.value.synced) {
+                                entry.imageRoute = route
+                                entry.state.value = snapshot.copy(supportKey = route.supportKey(host))
+                            }
+                        }
+                        "The chat feed disconnected"
+                    } catch (e: IOException) {
+                        e.message ?: "The chat feed could not be reached"
+                    }
+                    currentCoroutineContext().ensureActive()
+                    entry.state.value = entry.state.value.copy(status = ChatFeedStatus.Offline(message))
                 }
-                currentCoroutineContext().ensureActive()
-                entry.state.value = timeline.state.visibleHistory().copy(status = ChatFeedStatus.Offline(message))
                 delay(backoff)
                 backoff = (backoff * 2).coerceAtMost(15_000L)
             }
         }
     }
 
-    private suspend fun readEvents(url: HttpUrl, onEvents: (List<ChatEvent>) -> Unit) = coroutineScope {
-        val call = sseHttp.newCall(Request.Builder().url(url).header("Accept", "text/event-stream").build())
+    private suspend fun readEvents(client: OkHttpClient, url: HttpUrl, onEvents: (List<ChatEvent>) -> Unit) = coroutineScope {
+        val call = client.newCall(Request.Builder().url(url).header("Accept", "text/event-stream").build())
         val read = async(Dispatchers.IO) {
             call.execute().use { response ->
                 if (response.code == 403) throw IOException("The chat feed refused this phone: check its --allow-login")
@@ -173,9 +215,7 @@ class ChatFeeds internal constructor(
 // Keep the cursor and pending history in the reducer, not in the published transcript.
 private fun ChatFeedState.visibleHistory() = if (synced) this else copy(items = emptyList())
 
-private fun paneEndpoint(address: String?, blockId: String?): HttpUrl? {
-    if (blockId == null) return null
-    val base = parseStoredChatFeedBase(address) ?: return null
+private fun paneEndpoint(base: HttpUrl, blockId: String): HttpUrl {
     val encodedId = URLEncoder.encode(blockId, "UTF-8").replace("+", "%20")
     return base.newBuilder().addPathSegments("v1/panes").addEncodedPathSegment(encodedId).build()
 }

@@ -373,8 +373,8 @@ class UsageFeedTest {
         val invalidChat = HostConfig(id = "3", label = "C", url = "https://c.example", chatFeedUrl = "http://public.example.com")
         val validChat = HostConfig(id = "4", label = "D", url = "https://d.example", chatFeedUrl = "studio.ts.net:8790")
 
-        assertFalse(hasUsageHost(listOf(noChat, blankChat, invalidChat)))
-        assertTrue(hasUsageHost(listOf(noChat, validChat)))
+        assertFalse(UsageFeedState().showsUsage(listOf(noChat, blankChat, invalidChat)))
+        assertTrue(UsageFeedState().showsUsage(listOf(noChat, validChat)))
     }
     @Test fun `failed refresh retains data and reports its failure`() = runBlocking {
         val host = testHost("Studio")

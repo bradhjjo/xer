@@ -149,6 +149,8 @@ class HostConnection(
     private val hasNetwork: () -> Boolean = { true },
     private val onAlert: (Alert) -> Unit,
 ) {
+    internal var chatTunnel: HostChatTunnel? = null
+
     /** The host as kept: a new name or icon is taken as it is, while a new address is another connection (see AppModel). */
     @Volatile var config: HostConfig = config
         internal set
@@ -652,6 +654,32 @@ class HostConnection(
             putJsonObject("layout") { putJsonObject("block") { put("flavor", SHELL_FLAVOR) } }
         }) as? JsonObject
         return r?.str("window_id")
+    }
+
+    internal suspend fun installChatFeed(sid: String, command: String): String {
+        val result = call("session.new_window", buildJsonObject {
+            put("session_id", sid)
+            put("window_label", "Install chat")
+            put("focus", false)
+            putJsonObject("layout") {
+                putJsonObject("block") {
+                    put("flavor", SHELL_FLAVOR)
+                    putJsonObject("options") {
+                        put("shell", "none")
+                        putJsonArray("command") {
+                            add(JsonPrimitive("bash"))
+                            add(JsonPrimitive("-o"))
+                            add(JsonPrimitive("pipefail"))
+                            add(JsonPrimitive("-c"))
+                            add(JsonPrimitive(command))
+                        }
+                        putJsonObject("exit") { put("on_completion", false) }
+                    }
+                }
+            }
+        }) as? JsonObject
+        return ((result?.get("block_ids") as? JsonArray)?.firstOrNull() as? JsonPrimitive)?.content
+            ?: error("Rex didn’t return the install tab")
     }
 
     suspend fun splitBlock(sid: String, anchorBlockId: String, direction: String) {
