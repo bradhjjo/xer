@@ -60,12 +60,32 @@ class TabOrderTest {
     }
 
     @Test
-    fun aTabsDetailIsWhatItLastSaidOrElseItsFolder() {
-        val said = BlockMeta("s1", statuses = listOf(ProgramStatus(state = "working", msg = "Running tests")))
-        val quiet = meta("working")
-        assertEquals("Running tests", tabDetail(said to said.statuses[0], "Fix login", "~/src"))
-        assertEquals("~/src", tabDetail(quiet to quiet.statuses[0], "Fix login", "~/src"))
-        assertEquals("~/src", tabDetail(null, "bash", "~/src"))
-        assertNull(tabDetail(null, "~/src", "~/src"))
+    fun activityAndNewOutputUseRowsWhileIdleTabsUseChips() {
+        val w = window("w", "a", "b")
+        fun row(a: BlockMeta = meta(), b: BlockMeta = meta(), live: Boolean = true, closing: Boolean = false) =
+            tabUsesRow(w, mapOf("a" to a, "b" to b), live, closing)
+        assertEquals(false, row())
+        assertEquals(false, row(meta("idle")))
+        assertEquals(false, row(meta().copy(exited = true)))
+        assertEquals(true, row(b = meta().copy(unseen = true)))
+        for (state in listOf("working", "blocked", "error", "done")) {
+            assertEquals(state, true, row(b = meta(state)))
+        }
+        assertEquals(true, row(closing = true))
+        assertEquals(false, row(b = meta("working"), live = false))
+        assertEquals(true, row(b = meta("working").copy(unseen = true), live = false))
+    }
+
+    @Test
+    fun onlyBlockedAndFailedTabsShowWhatTheAgentSaid() {
+        fun detail(state: String, msg: String?) =
+            ProgramStatus(state = state, msg = msg).let { tabDetail(BlockMeta("s1", statuses = listOf(it)) to it, "Fix login") }
+        assertNull(detail("working", "Running tests"))
+        assertNull(detail("done", "Tests passed"))
+        assertEquals("Tests failed", detail("error", "Tests failed"))
+        assertEquals("Confirm access", detail("blocked", "Confirm access"))
+        assertNull(detail("error", null))
+        assertNull(detail("error", "Fix login"))
+        assertNull(tabDetail(null, "bash"))
     }
 }

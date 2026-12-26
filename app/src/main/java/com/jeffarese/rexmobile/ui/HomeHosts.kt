@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -45,9 +47,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -92,6 +97,30 @@ internal suspend fun refreshHosts(connections: List<HostConnection>, timeoutMs: 
     return connections.filter { it.state.value.status != ConnStatus.ONLINE }.map { it.config.label }
 }
 
+private val machineColors = listOf(
+    Color(0xFFFF7A3C), Color(0xFFB87DFF), Color(0xFFE36CDA),
+    Color(0xFF8F96FF), Color(0xFFC9A27E), Color(0xFFA9A9B8),
+)
+
+internal class MachineColors(index: Int, palette: Palette) {
+    private val color = machineColors[index.mod(machineColors.size)]
+    val badge = if (palette.dark) color else lerp(color, palette.text, 0.65f)
+    val badgeText = palette.bg
+    val header = badge.copy(alpha = 0.18f).compositeOver(palette.surface)
+    val title = palette.text
+    val secondary = Palette.legible(palette.textDim, palette.text, listOf(header, palette.keyActive))
+}
+
+/** Flat, opaque segments touch at the item boundaries. Only the fixed ends round the box. */
+@Composable
+internal fun Modifier.machineSegment(top: Boolean = false, bottom: Boolean = false): Modifier {
+    val topCorner = if (top) 16.dp else 0.dp
+    val bottomCorner = if (bottom) 16.dp else 0.dp
+    val segment = padding(horizontal = 12.dp).fillMaxWidth()
+    return (if (top || bottom) segment.clip(RoundedCornerShape(topCorner, topCorner, bottomCorner, bottomCorner)) else segment)
+        .background(Rex.surface)
+}
+
 /** A host's name with how it is doing. A tap or a long press on it opens its menu. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -101,30 +130,44 @@ internal fun HostHeader(
     var newSession by remember { mutableStateOf(false) }
     val menus = LocalHoldMenus.current
     val key = "host/${conn.id}"
-    val working = if (state.status != ConnStatus.ONLINE) 0 else state.views.values.sumOf { view ->
-        view.windows.orEmpty().count { w -> w.blocks.any { b -> state.blocks[b.blockId]?.statuses?.any { it.state == "working" } == true } }
+    val online = state.status == ConnStatus.ONLINE
+    val working = if (!online) 0 else state.views.values.sumOf { view ->
+        view.windows.orEmpty().count { tab -> tab.blocks.any { b -> state.blocks[b.blockId]?.statuses?.any { it.state == "working" } == true } }
     }
-    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 18.dp).behindHoldMenu(key)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    val colors = remember(config.colorIndex, Rex.palette) { MachineColors(config.colorIndex ?: 0, Rex.palette) }
+    val initial = config.label.firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString().orEmpty()
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.background(colors.header).behindHoldMenu(key), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp))
-                        .background(if (menus.open == key) Rex.keyActive else Color.Transparent)
+                    Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                        .background(if (menus.open == key) Rex.keyActive else colors.header)
                         .combinedClickable(
                             role = Role.Button, onClickLabel = "Host menu", onClick = { menus.open = key },
                             onLongClickLabel = "Host menu", onLongClick = { menus.open = key },
-                        ).padding(horizontal = 10.dp, vertical = 6.dp),
+                        ).padding(start = 12.dp, top = 3.dp, bottom = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    ConnectionDot(state.status)
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f, fill = false)) {
-                        Text(config.label, color = Rex.text, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        address?.let { Text(it, color = Rex.textDim, fontSize = 12.sp) }
+                    Box(
+                        Modifier.widthIn(min = 22.dp).heightIn(min = 22.dp)
+                            .background(colors.badge, RoundedCornerShape(7.dp)).padding(horizontal = 3.dp)
+                            .clearAndSetSemantics {},
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(initial, color = colors.badgeText, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold)
                     }
-                    if (working > 0) Text("$working working", color = Rex.textDim, fontSize = 13.sp, maxLines = 1,
-                        modifier = Modifier.padding(start = 10.dp))
+                    if (!online) ConnectionDot(state.status)
+                    Column(Modifier.weight(1f, fill = false)) {
+                        Text(config.label, color = colors.title, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        address?.let { Text(it, color = colors.secondary, fontSize = 12.sp, lineHeight = 16.sp) }
+                    }
+                    if (online) Text(
+                        if (working > 0) "$working working" else "idle",
+                        color = colors.secondary, fontSize = 12.sp, lineHeight = 16.sp,
+                        modifier = Modifier.widthIn(max = 112.dp),
+                    )
                 }
                 HoldMenu(key, "Host", config.label) {
                     buildList {
@@ -134,7 +177,9 @@ internal fun HostHeader(
                     }
                 }
             }
-            IconButton(onClick = { newSession = true }) { Icon(Icons.Outlined.AddBox, "New session", Modifier.size(22.dp), tint = Rex.textDim) }
+            IconButton(onClick = { newSession = true }, modifier = Modifier.size(44.dp)) {
+                Icon(Icons.Outlined.AddBox, "New session", Modifier.size(18.dp), tint = colors.secondary)
+            }
         }
         AnimatedContent(
             state.takeIf { stale }, contentKey = { it != null }, transitionSpec = { Motion.crossFade() }, label = "stale host",
@@ -148,7 +193,7 @@ internal fun HostHeader(
 /** Under an unreachable host's name: that its sessions below are as last seen, and why. */
 @Composable
 private fun StaleLine(conn: HostConnection, config: HostConfig, state: HostState, onEditHost: (String) -> Unit) {
-    Column(Modifier.padding(start = 10.dp, end = 12.dp, bottom = 2.dp)) {
+    Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 2.dp)) {
         AnimatedContent(
             state, contentKey = { Triple(it.status == ConnStatus.IDLE, it.error != null, it.invalidAddress) },
             transitionSpec = { Motion.crossFade() }, label = "stale host detail",
@@ -267,8 +312,7 @@ private fun hostBodyKind(state: HostState): HostBody = when {
 @Composable
 internal fun HostStatusCard(conn: HostConnection, config: HostConfig, state: HostState, onEditHost: (String) -> Unit) {
     Column(
-        Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp)).background(Rex.surface).padding(16.dp),
+        Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp),
     ) {
         AnimatedContent(
             state, contentKey = ::hostBodyKind, transitionSpec = { Motion.crossFade() }, label = "host status",

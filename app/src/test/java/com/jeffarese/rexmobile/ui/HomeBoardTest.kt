@@ -7,6 +7,9 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -16,6 +19,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.test.core.app.ApplicationProvider
 import com.jeffarese.rexmobile.FakeRex
@@ -35,6 +40,7 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.runner.RunWith
 import org.junit.Test
@@ -119,14 +125,18 @@ class HomeBoardTest {
     }
 
     @Test
-    fun aTabLongPressOffersRenameAndClose() {
+    fun anIdleChipOpensTheTabAndOffersTheSameActions() {
         rex.windowLabel = "Named tab"
         show()
         val row = rule.onNodeWithTag("window:w1").fetchSemanticsNode()
         assertEquals("Tab menu", row.config[SemanticsActions.OnLongClick].label)
         assertEquals(true, row.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("3 panes"))
         rule.onNodeWithText("Named tab").assertIsDisplayed()
-        rule.onNodeWithText("/tmp").assertIsDisplayed()
+        rule.onNodeWithText("/tmp").assertDoesNotExist()
+        rule.onNodeWithTag("idle:w1", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithTag("pane:b2").assertDoesNotExist()
+        rule.onNodeWithTag("window:w1").assertHeightIsEqualTo(44.dp).performClick()
+        rule.runOnIdle { assertEquals(Target(conn().id, "s1", "w1", null), opened) }
         rule.onNodeWithTag("window:w1").performTouchInput { longClick() }
         rule.onNodeWithText("Rename tab").assertIsDisplayed()
         rule.onNodeWithText("Close tab").assertIsDisplayed()
@@ -137,7 +147,13 @@ class HomeBoardTest {
         show("b2" to "working")
         val requests = CopyOnWriteArrayList<Pair<String, JsonObject>>()
         rex.handle = { method, payload -> requests += method to payload; rex.answer(method, payload) }
-        rule.onNodeWithTag("pane:b2").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Working")).performClick()
+        val first = rule.onNodeWithTag("pane:b1").assertHeightIsEqualTo(44.dp).getUnclippedBoundsInRoot()
+        val second = rule.onNodeWithTag("pane:b2").assertHeightIsEqualTo(44.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Working"))
+        val secondBounds = second.getUnclippedBoundsInRoot()
+        assertEquals(first.top, secondBounds.top)
+        assertTrue(first.right < secondBounds.left)
+        second.performClick()
         rule.runOnIdle { assertEquals(Target(conn().id, "s1", "w1", "b2"), opened) }
 
         rule.onNodeWithTag("pane:b2").performTouchInput { longClick() }
@@ -154,6 +170,66 @@ class HomeBoardTest {
         rule.onNodeWithText("Close").performClick()
         rule.waitUntil(5_000) { requests.any { it.first == "block.close" } }
         assertEquals("b3", requests.first { it.first == "block.close" }.second.str("block_id"))
+    }
+
+    @Test
+    fun theSameTabKeepsItsMenuAndDialogAsItChangesFromIdleToWorkingToDone() {
+        rex.windowLabel = "Named tab"
+        show()
+        val chip = rule.onNodeWithTag("idle:w1", useUnmergedTree = true)
+        val row = rule.onNodeWithTag("row:w1", useUnmergedTree = true)
+        chip.assertIsDisplayed()
+        rule.onNodeWithTag("window:w1").performTouchInput { longClick() }
+
+        fun report(state: String) {
+            rex.controls.single().blockEvent("b1", "program_status_changed", buildJsonObject {
+                put("record", status("agent", state, at = fourMinutesAgo))
+            })
+            rule.waitUntil(5_000) { conn().state.value.blocks["b1"]?.status?.state == state }
+        }
+
+        report("working")
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("row:w1", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        row.assertExists()
+        chip.assertDoesNotExist()
+        rule.onNodeWithText("Rename tab").assertIsDisplayed()
+        rule.onNodeWithText("Close tab").performClick()
+        rule.onNodeWithText("Close this tab?").assertIsDisplayed()
+        report("done")
+        rule.onNodeWithText("Close this tab?").assertIsDisplayed()
+        rule.onNodeWithText("Cancel").performClick()
+        rule.onNodeWithTag("window:w1").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Done, new"))
+        rule.onNodeWithText("4m", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun searchFindsIdleChipsByFolderAndAgentsStillFiltersThem() {
+        rex.windowLabel = "Named tab"
+        show()
+        rule.onNodeWithText("Agents").performClick()
+        rule.onNodeWithTag("window:w1").assertDoesNotExist()
+        rule.onNodeWithText("All").performClick()
+        rule.onNodeWithContentDescription("Search").performClick()
+        rule.onNode(hasSetTextAction()).performTextInput("/tmp")
+        rule.onNodeWithTag("idle:w1", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNode(hasSetTextAction()).performTextInput("/other")
+        rule.onNodeWithTag("window:w1").assertDoesNotExist()
+    }
+
+    @Test
+    fun aHostStartingWorkDoesNotPassAnIdleHost() {
+        show()
+        val second = model.hostStore.add("Laptop", "laptop.test")
+        rule.waitUntil(5_000) { model.connection(second.id) != null }
+        model.connection(second.id)!!.connect()
+        rule.waitUntil(5_000) { model.connection(second.id)!!.state.value.blocks["b1"]?.pwd == "/tmp" }
+        rex.controls.single { it.request().url.host == "laptop.test" }.blockEvent("b1", "program_status_changed", buildJsonObject {
+            put("record", status("agent", "working"))
+        })
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("1 working").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(rule.onNodeWithText("Studio").getUnclippedBoundsInRoot().top <
+            rule.onNodeWithText("Laptop").getUnclippedBoundsInRoot().top)
+        rule.onNodeWithText("idle").assertIsDisplayed()
     }
 
     @Test

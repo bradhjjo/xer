@@ -52,6 +52,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jeffarese.rexmobile.model.BlockMeta
@@ -138,9 +139,9 @@ internal fun BoardHeader(count: Int, modifier: Modifier = Modifier) {
             .semantics(mergeDescendants = true) { heading() },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("Needs you", color = Rex.blocked, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+        Text("Needs you", color = Rex.blocked, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
         Spacer(Modifier.width(6.dp))
-        Text("$count", color = Rex.textFaint, fontSize = 13.sp)
+        Text("$count", color = Rex.textFaint, fontSize = 12.sp)
     }
 }
 
@@ -198,17 +199,17 @@ internal fun AgentCard(
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        TitleText(title, color = Rex.text, fontSize = 16.sp, fontWeight = FontWeight.Medium,
+                        TitleText(title, color = Rex.text, fontSize = 14.sp, fontWeight = FontWeight.Medium,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                         AnimatedContent(
                             taskLine, contentKey = { it != null }, transitionSpec = { Motion.crossFade() }, label = "agent task",
                         ) { line ->
-                            if (line != null) TitleText(line, color = Rex.textDim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (line != null) TitleText(line, color = Rex.textDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         AnimatedContent(
                             detail, contentKey = { it != null }, transitionSpec = { Motion.crossFade() }, label = "agent detail",
                         ) { line ->
-                            if (line != null) Text(line, color = color, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            if (line != null) Text(line, color = color, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                         // Where it runs. The title and message come from the program, so this is what tells a real
                         // agent from a program dressed up as one in another terminal, as OSC 7501 asks.
@@ -222,7 +223,7 @@ internal fun AgentCard(
                     }
                     Spacer(Modifier.width(10.dp))
                     // Spoken in the card's state, in words rather than as "4m".
-                    since(status?.updatedAt, now)?.let { Text(it, color = Rex.textFaint, fontSize = 13.sp, modifier = Modifier.clearAndSetSemantics {}) }
+                    since(status?.updatedAt, now)?.let { Text(it, color = Rex.textFaint, fontSize = 12.sp, modifier = Modifier.clearAndSetSemantics {}) }
                 }
                 Subtasks(e.meta, status, task)
                 AnimatedContent(
@@ -316,10 +317,10 @@ private fun Subtasks(meta: BlockMeta, top: ProgramStatus?, title: String) {
                 Spacer(Modifier.width(8.dp))
                 TitleText(
                     s.title?.takeIf { it.isNotBlank() } ?: s.id.substringAfterLast('/'),
-                    color = Rex.textDim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                    color = Rex.textDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
                 )
                 val what = s.msg ?: kindText(s) ?: s.progress?.let { "$it%" }
-                if (what != null) Text("  $what", color = Rex.textFaint, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (what != null) Text("  $what", color = Rex.textFaint, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
     }
 }
@@ -346,8 +347,8 @@ private fun kindText(s: ProgramStatus?): String? = when (s?.state) {
 
 @OptIn(ExperimentalAnimatableApi::class)
 private class HomeRowMotion {
-    val offset = DeferredTargetAnimation(Int.VectorConverter)
-    var position: Int? = null
+    val offset = DeferredTargetAnimation(IntOffset.VectorConverter)
+    var position: IntOffset? = null
 }
 
 /** A small, non-scrolling group inside Home's lazy list, with the same keyed placement and fades. */
@@ -357,12 +358,14 @@ internal fun <T> AnimatedHomeRows(
     rows: List<T>,
     rowKey: (T) -> Any?,
     modifier: Modifier = Modifier,
+    wrap: ((T) -> Boolean)? = null,
     content: @Composable (T, active: Boolean, last: Boolean) -> Unit,
 ) {
     val current = rows.associateBy(rowKey)
     val retained = remember { mutableStateMapOf<Any?, T>().apply { putAll(current) } }
     val ids = current.keys + retained.keys
     val scope = rememberCoroutineScope()
+    val wraps = ids.map { id -> wrap?.invoke(current[id] ?: retained.getValue(id)) == true }
     SideEffect { retained.putAll(current) }
     val offsets = ids.map { id -> key(id) { remember { HomeRowMotion() } } }
     Layout(
@@ -388,18 +391,42 @@ internal fun <T> AnimatedHomeRows(
             }
         },
     ) { measurables, constraints ->
-        val placeables = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
-        val height = placeables.take(current.size).sumOf { it.height }
-        val width = placeables.maxOfOrNull { it.width } ?: 0
+        val inset = 12.dp.roundToPx()
+        val gap = 6.dp.roundToPx()
+        val placeables = measurables.mapIndexed { i, measurable ->
+            val maxWidth = if (wraps[i]) (constraints.maxWidth - inset * 2).coerceAtLeast(0) else constraints.maxWidth
+            measurable.measure(constraints.copy(minWidth = 0, minHeight = 0, maxWidth = maxWidth))
+        }
+        var x = inset
+        var y = 0
+        var lineHeight = 0
+        val targets = placeables.take(current.size).mapIndexed { i, placeable ->
+            if (!wraps[i]) {
+                y += lineHeight
+                x = inset
+                lineHeight = 0
+                IntOffset(0, y).also { y += placeable.height }
+            } else {
+                if (x > inset && x + placeable.width > constraints.maxWidth - inset) {
+                    y += lineHeight
+                    x = inset
+                    lineHeight = 0
+                }
+                IntOffset(x, y).also {
+                    x += placeable.width + gap
+                    lineHeight = maxOf(lineHeight, placeable.height)
+                }
+            }
+        }
+        val width = if (wrap != null) constraints.maxWidth else placeables.maxOfOrNull { it.width } ?: 0
+        val height = y + lineHeight
         layout(width.coerceIn(constraints.minWidth, constraints.maxWidth), height.coerceIn(constraints.minHeight, constraints.maxHeight)) {
-            var next = 0
             placeables.forEachIndexed { i, placeable ->
                 val motion = offsets[i]
-                val target = if (i < current.size) next else motion.position ?: next
-                val y = motion.offset.updateTarget(target, scope, Motion.size())
-                motion.position = y
-                placeable.placeRelative(0, y)
-                if (i < current.size) next += placeable.height
+                val target = targets.getOrNull(i) ?: motion.position ?: IntOffset.Zero
+                val position = motion.offset.updateTarget(target, scope, Motion.size())
+                motion.position = position
+                placeable.placeRelative(position.x, position.y)
             }
         }
     }

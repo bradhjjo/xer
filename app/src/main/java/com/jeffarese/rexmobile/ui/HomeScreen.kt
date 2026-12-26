@@ -329,19 +329,19 @@ fun HomeScreen(
                     val isStale = conn.id in stale
                     val config = configured[conn.id] ?: conn.config
                     item("host-${conn.id}") {
-                        Box(Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade())) {
+                        Box(Modifier.machineSegment(top = true)) {
                             HostHeader(conn, config, state, isStale, addresses[conn.id], onEditHost)
                         }
                     }
                     if (state.sessions.isEmpty()) {
                         item("host-status-${conn.id}") {
-                            Box(Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade())) {
+                            Box(Modifier.machineSegment()) {
                                 HostStatusCard(conn, config, state, onEditHost)
                             }
                         }
                     }
-                    sessions.forEach session@{ (s, windows) ->
-                        if (filtering && windows.isEmpty()) return@session
+                    val visibleSessions = if (filtering) sessions.filter { it.second.isNotEmpty() } else sessions
+                    visibleSessions.forEachIndexed { index, (s, windows) ->
                         val view = state.views[s.sessionId]
                         val key = "${conn.id}/${s.sessionId}"
                         val isCollapsed = key in collapsed && query.isBlank()
@@ -360,22 +360,30 @@ fun HomeScreen(
                                 onAdd = { newTab(conn, s.sessionId) },
                                 onRename = { requestRenameSession(managementTarget) },
                                 onClose = { requestCloseSession(managementTarget) },
-                                modifier = Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade()).dimmed(isStale),
+                                divider = index > 0,
+                                modifier = Modifier.machineSegment(),
+                                stale = isStale,
                             )
                         }
                         item("windows-$key") {
-                            HomeRowVisibility(!isCollapsed, Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade()).dimmed(isStale)) {
-                                val body = SessionBodyState(windows, view != null)
-                                AnimatedContent(
-                                    body, contentKey = { it.kind }, transitionSpec = { Motion.crossFade() },
-                                    label = "session tabs",
-                                ) { tabs ->
-                                    if (tabs.windows.isEmpty()) EmptySession(tabs.loaded)
-                                    else WindowGroup(model, feedback, conn, s.sessionId, tabs.windows, state.blocks,
-                                        live = !isStale, canPin = state.status == ConnStatus.ONLINE, pinned = pinned, now = now, onOpen = onOpen)
+                            Box(Modifier.machineSegment()) {
+                                HomeRowVisibility(!isCollapsed, Modifier.dimmed(isStale)) {
+                                    val body = SessionBodyState(windows, view != null)
+                                    AnimatedContent(
+                                        body, contentKey = { it.kind }, transitionSpec = { Motion.crossFade() },
+                                        label = "session tabs",
+                                    ) { tabs ->
+                                        if (tabs.windows.isEmpty()) EmptySession(tabs.loaded)
+                                        else WindowGroup(model, feedback, conn, s.sessionId, tabs.windows, state.blocks,
+                                            live = state.status == ConnStatus.ONLINE, canPin = state.status == ConnStatus.ONLINE,
+                                            pinned = pinned, now = now, onOpen = onOpen)
+                                    }
                                 }
                             }
                         }
+                    }
+                    item("host-end-${conn.id}") {
+                        Spacer(Modifier.padding(bottom = 14.dp).machineSegment(bottom = true).height(16.dp))
                     }
                 }
             }
@@ -464,7 +472,7 @@ private fun rememberStaleHosts(hosts: List<Pair<HostConnection, HostState>>): Se
 
 /** Faded to half, for a host's rows while what they show is out of date. */
 @Composable
-private fun Modifier.dimmed(on: Boolean): Modifier {
+internal fun Modifier.dimmed(on: Boolean): Modifier {
     val alpha by animateFloatAsState(if (on) 0.5f else 1f, Motion.size(), label = "dim")
     return graphicsLayer { this.alpha = alpha }
 }
