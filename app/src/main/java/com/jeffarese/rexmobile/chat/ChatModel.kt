@@ -82,9 +82,11 @@ data class ChatTool(
 }
 
 sealed interface ChatFeedStatus {
-    /** The host has no chat feed address in its settings. */
+    /** Rex answered, and no feed is listening on the host. */
     data object NotConfigured : ChatFeedStatus
     data object Connecting : ChatFeedStatus
+    data object UpdateRex : ChatFeedStatus
+    data object NoSession : ChatFeedStatus
     /** Local Claude is running, but its active transcript is not available yet. */
     data class WaitingForClaude(val reason: String) : ChatFeedStatus
     /** Codex is running, but has not published a transcript we can read yet. */
@@ -111,6 +113,7 @@ data class ChatFeedState(
     val items: List<ChatItem> = emptyList(),
     /** Initial history for this generation has arrived, even if the connection is now retrying. */
     val synced: Boolean = status == ChatFeedStatus.Live,
+    internal val supportKey: String? = null,
 )
 
 /** The live conversation of one pane. Open it with [ChatFeeds.open] and close it when the chat view leaves. */

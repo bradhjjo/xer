@@ -12,10 +12,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
-import okhttp3.WebSocketListener
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import java.io.IOException
@@ -23,7 +21,6 @@ import java.io.InputStream
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
-internal const val BYTES_PROTOCOL = "rex.data.bytes.v1"
 private const val UPLOAD_REVISION = 23
 private const val FS_CREATOR = "com.superlogical.fs"
 private const val CHUNK_BYTES = 64 * 1024
@@ -162,7 +159,6 @@ internal suspend fun sendUploadBytes(
     http: OkHttpClient, baseUrl: String, ticket: String,
     write: suspend (suspend (ByteArray, Int) -> Unit) -> Unit,
 ) = withTimeout(60_000) {
-    val hello = DataHandshake.hello(ticket).toByteString()
     val ready = CompletableDeferred<Unit>()
     val done = CompletableDeferred<Unit>()
     val eof = AtomicBoolean()
@@ -171,39 +167,25 @@ internal suspend fun sendUploadBytes(
         ready.completeExceptionally(error)
         done.completeExceptionally(error)
     }
-    val socket = http.newWebSocket(
-        Request.Builder().url("${ControlConnection.toWs(baseUrl)}/api/data")
-            .header("Sec-WebSocket-Protocol", BYTES_PROTOCOL).build(),
-        object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) {
-                if (response.header("Sec-WebSocket-Protocol") != BYTES_PROTOCOL || !webSocket.send(hello)) {
-                    fail(IOException("Could not open the Rex upload stream."))
-                }
-            }
+    val socket = openBytesWebSocket(http, baseUrl, ticket, object : BytesListener() {
+        override fun onReady() { ready.complete(Unit) }
 
-            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                // Rex can finish its output first, e.g. if it rejects the tar early. The following
-                // close reports the actual outcome; the server's EOF alone isn't success.
-                if (bytes.size == 0 && ready.isCompleted && serverEof.compareAndSet(false, true)) return
-                when (val reply = DataHandshake.decode(bytes.toByteArray())) {
-                    is DataHandshake.Welcome -> if (!ready.complete(Unit)) fail(IOException("Unexpected upload response."))
-                    is DataHandshake.Reject -> fail(IOException("Upload rejected: ${DataHandshake.rejectReasons[reply.reason] ?: reply.reason}."))
-                    null -> fail(IOException("Unexpected Rex upload frame (${bytes.size} bytes, type ${bytes.toByteArray().firstOrNull()?.toInt()?.and(255)})."))
-                }
-            }
+        override fun onBytes(bytes: ByteString) {
+            // Rex can finish its output first, e.g. if it rejects the tar early. The following
+            // close reports the actual outcome; the server's EOF alone isn't success.
+            if (bytes.size == 0 && serverEof.compareAndSet(false, true)) return
+            fail(IOException("Unexpected Rex upload frame (${bytes.size} bytes)."))
+        }
 
-            override fun onMessage(webSocket: WebSocket, text: String) = fail(IOException("Unexpected text frame from Rex during upload."))
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            webSocket.close(1000, null)
+            if (code == 1000 && eof.get() && serverEof.get()) done.complete(Unit)
+            else fail(IOException("Rex upload stream closed ($code)${if (reason.isBlank()) "." else ": $reason"}"))
+        }
 
-            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                webSocket.close(1000, null)
-                if (code == 1000 && eof.get() && serverEof.get()) done.complete(Unit)
-                else fail(IOException("Rex upload stream closed ($code)${if (reason.isBlank()) "." else ": $reason"}"))
-            }
-
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) =
-                fail(IOException("Lost the Rex upload connection.", t))
-        },
-    )
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) =
+            fail(IOException("Lost the Rex upload connection.", t))
+    })
     var succeeded = false
     try {
         withTimeout(10_000) { ready.await() }

@@ -43,7 +43,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -73,7 +72,6 @@ import com.jeffarese.rexmobile.ui.onboarding.tailscaleState
 import com.jeffarese.rexmobile.ui.onboarding.testConnection
 import kotlinx.coroutines.launch
 
-private const val CHAT_FEED_GUIDE = "https://github.com/bradhjjo/xer/blob/main/desktop/chatfeed/README.md"
 internal typealias PairingScanner = suspend (Context, (String) -> Unit, (String) -> Unit, (String) -> Unit) -> Unit
 
 internal fun checkHostAddress(address: String, hosts: List<HostConfig>, editing: HostConfig?): AddressCheck {
@@ -84,24 +82,23 @@ internal fun checkHostAddress(address: String, hosts: List<HostConfig>, editing:
 
 @Composable
 internal fun EditHostDialog(
-    model: AppModel, hostId: String, chatSetup: Boolean = false,
-    onChatSaved: (HostConfig) -> Unit = {}, onClose: () -> Unit,
+    model: AppModel, hostId: String, onClose: () -> Unit,
 ) {
     val hosts by model.hostStore.hosts.collectOnMain()
     key(hostId) {
         val host = hosts.firstOrNull { it.id == hostId }
-        if (host != null) HostEditorDialog(model, host, onChatSaved.takeIf { chatSetup }, onClose)
+        if (host != null) HostEditorDialog(model, host, onClose)
         else LaunchedEffect(Unit) { onClose() }
     }
 }
 
 @Composable
 internal fun AddHostDialog(model: AppModel, onClose: () -> Unit) {
-    HostEditorDialog(model, null, null, onClose)
+    HostEditorDialog(model, null, onClose)
 }
 
 @Composable
-private fun HostEditorDialog(model: AppModel, host: HostConfig?, onChatSaved: ((HostConfig) -> Unit)?, onClose: () -> Unit) {
+private fun HostEditorDialog(model: AppModel, host: HostConfig?, onClose: () -> Unit) {
     Dialog(
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -111,8 +108,7 @@ private fun HostEditorDialog(model: AppModel, host: HostConfig?, onChatSaved: ((
             shape = RoundedCornerShape(24.dp),
             color = Rex.surface,
         ) {
-            if (host != null && onChatSaved != null) ChatOnlyEditor(model.hostStore, host, onChatSaved, onClose)
-            else HostEditor(model, host = host, onSaved = onClose, onCancel = onClose)
+            HostEditor(model, host = host, onSaved = onClose, onCancel = onClose)
         }
     }
 }
@@ -138,7 +134,7 @@ internal fun HostEditor(
     var addressDraft by rememberSaveable { mutableStateOf<String?>(null) }
     var labelDraft by rememberSaveable { mutableStateOf<String?>(null) }
     var chatDraft by rememberSaveable { mutableStateOf<String?>(null) }
-    var chatExpanded by rememberSaveable { mutableStateOf(host?.chatFeedUrl != null) }
+    var chatExpanded by rememberSaveable { mutableStateOf(false) }
     var approvedAddress by rememberSaveable { mutableStateOf<String?>(null) }
     var approvedFeed by rememberSaveable { mutableStateOf<String?>(null) }
     var reviewFeed by remember { mutableStateOf(false) }
@@ -196,7 +192,7 @@ internal fun HostEditor(
                 return null
             }
             return try {
-                if (latest == null) store.add(name, keptUrl, chatFeedUrl = feed)
+                if (latest == null) store.add(name, keptUrl)
                 else {
                     val other = duplicateHost(keptUrl, store.hosts.value, latest.id)
                     require(other == null) { "Already added as ${other?.label}" }
@@ -215,7 +211,7 @@ internal fun HostEditor(
         canSaveOffline = false
         probe = Probe.Testing
         scope.launch {
-            val result = if (current == null) step.connect(url, name, feed) else step.verify(url)
+            val result = if (current == null) step.connect(url, name) else step.verify(url)
             when (result) {
                 is Probe.Connected -> (if (current == null) result.host else commit(result.host.url))?.let { saved ->
                     if (onboarding) {
@@ -333,9 +329,9 @@ internal fun HostEditor(
                         changed()
                     }) { Text("Hide chat feed settings", color = Rex.accent) }
                 }
-            } else {
+            } else if (host != null) {
                 OutlinedButton(enabled = editable, onClick = { chatExpanded = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (host?.chatFeedUrl == null) "Add a chat feed (optional)" else "Show chat feed settings", color = Rex.accent)
+                    Text("Advanced", color = Rex.accent)
                 }
                 if (chatDraft != null) Text("Hidden chat feed changes won’t be saved.", color = Rex.textDim)
             }
@@ -360,42 +356,9 @@ internal fun HostEditor(
     }
 }
 
-/** Terminal changes only the feed on its current host, without probing or moving its control connection. */
-@Composable
-private fun ChatOnlyEditor(store: HostStore, host: HostConfig, onSaved: (HostConfig) -> Unit, onClose: () -> Unit) {
-    var draft by rememberSaveable { mutableStateOf<String?>(null) }
-    var error by remember { mutableStateOf(false) }
-    val focus = LocalFocusManager.current
-    fun save() {
-        val latest = store.hosts.value.firstOrNull { it.id == host.id } ?: return
-        val feed = try { normalizeChatFeedAddress(draft ?: latest.chatFeedUrl.orEmpty()) }
-        catch (_: IllegalArgumentException) { error = true; return }
-        focus.clearFocus()
-        val saved = latest.copy(chatFeedUrl = feed)
-        store.update(saved)
-        onSaved(saved)
-        onClose()
-    }
-    Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(if (host.chatFeedUrl == null) "Set up chat" else "Edit chat feed", style = MaterialTheme.typography.headlineSmall, color = Rex.text)
-        Text(host.label, color = Rex.text, fontWeight = FontWeight.Medium)
-        Text(host.url, color = Rex.textDim)
-        ChatFields(draft ?: host.chatFeedUrl.orEmpty(), { draft = it; error = false }, true, error, ::save)
-        EditorAction("Save", onClick = ::save)
-        TextButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) { Text("Cancel", color = Rex.textDim) }
-    }
-}
-
 @Composable
 private fun ChatFields(value: String, onChange: (String) -> Unit, enabled: Boolean, error: Boolean, onDone: () -> Unit) {
-    val uriHandler = LocalUriHandler.current
-    Text("Chat needs a separate feed running on your desktop. Copy its base URL here. Leave it blank to use terminals only.", color = Rex.textDim)
-    TextButton(onClick = { runCatching { uriHandler.openUri(CHAT_FEED_GUIDE) } }) {
-        Text("Chat feed installation guide", color = Rex.accent)
-    }
+    Text("Optional address for an existing chat feed. xer tries the Rex connection first.", color = Rex.textDim)
     OutlinedTextField(
         value, onChange,
         label = { Text("Chat feed address") }, placeholder = { Text("studio.tail1234.ts.net:8790") },

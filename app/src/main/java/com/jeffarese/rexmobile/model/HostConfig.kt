@@ -86,13 +86,12 @@ class HostStore(context: Context) {
 }
 
 /** A portless address and its possible :7297 fallback are aliases, in either order. */
-internal fun duplicateHost(url: String, hosts: List<HostConfig>, exceptId: String? = null): HostConfig? {
-    val candidates = ControlConnection.urlsToTry(url)
-    return hosts.firstOrNull { host ->
-        host.id != exceptId && (candidates.any { it.equals(host.url, ignoreCase = true) } ||
-            ControlConnection.urlsToTry(host.url).any { it.equals(url, ignoreCase = true) })
-    }
-}
+internal fun sameRexAddress(first: String, second: String): Boolean =
+    ControlConnection.urlsToTry(first).any { it.equals(second, ignoreCase = true) } ||
+        ControlConnection.urlsToTry(second).any { it.equals(first, ignoreCase = true) }
+
+internal fun duplicateHost(url: String, hosts: List<HostConfig>, exceptId: String? = null): HostConfig? =
+    hosts.firstOrNull { it.id != exceptId && sameRexAddress(url, it.url) }
 
 internal fun normalizeRexAddress(address: String): String {
     val text = address.trim()

@@ -24,10 +24,10 @@ Rex server
   -> terminal view and screen state
   -> ui/ Compose terminal screen
 
-Agent session files
-  -> desktop/chatfeed -> chat/ -> AppModel -> ui/ chat
-Provider usage
-  -> desktop/chatfeed -> chat/ -> AppModel -> ui/ Usage
+Agent session files and provider usage
+  -> desktop/chatfeed Unix socket
+  -> detached Rex dial tunnel -> rex/ byte streams
+  -> chat/ HTTP clients -> AppModel -> ui/ Chat and Usage
 
 Compose chat reply text -> tts/ -> audio output
 ```
@@ -87,7 +87,31 @@ serves Usage as JSON. `desktop/chatfeed/chatfeed/usage.py` collects and caches U
 The feed supplies transcript items. The composer sends input to the Rex pane through the
 terminal. The pane's draft and attachments live in its chat state.
 Usage takes its own path through `chat/UsageFeed.kt`, which fetches and merges data from
-configured sidecars. `ui/UsageScreen.kt` presents the result.
+reachable sidecars. `ui/UsageScreen.kt` presents the result.
+
+`chat/ChatRoutes.kt` checks `/v1/health` over the Rex connection first. A legacy chat feed address
+in Edit host → Advanced is the fallback. A live transcript keeps its route until the stream fails.
+Transcript images follow the route that supplied the displayed events.
+
+`model/HostChatTunnel.kt` binds a transport to one host's paired Rex control connection.
+`rex/RexTunnel.kt` creates a detached block in an attached session on demand and keeps one block
+for that host across requests. With no Rex session, the app can still use a saved legacy address.
+The app journals the detached block's identity in private preferences so a later connection can
+verify and clean up an abandoned block. Active streams delay idle cleanup. Host removal closes
+the streams and requests block cleanup. If the old endpoint is unreachable after a host is removed
+or its address is changed, xer makes at most two cleanup attempts per app start and six total per
+record. After the sixth attempt, xer deletes the journal entry. Cleanup verifies the block's identity
+and ownership even on Rex versions that omit the requested socket path.
+
+Each HTTP connection gets a separate `rex.data.bytes.v1` WebSocket and an ordinary HTTP/1.1
+socket interface. The stream consumes a bounded number of incoming frames and caps the outgoing
+queue. The data WebSocket sends no client pings because queued data can delay a pong when the
+reader is blocked. An empty message half-closes its direction. Read deadlines and socket
+cancellation also apply to SSE. Rex sees only requests for the paired host's local chat feed socket.
+
+Add host and first-run pairing need the Rex address. When the feed is missing, the pane's setup
+sheet offers to copy the install command or run it in a separate tab on the host. The sheet checks
+health after the install tap and opens Chat when it answers.
 
 ### Read aloud
 
@@ -148,7 +172,8 @@ Each of these questions has one answer in the code. Ask it there; don't re-deriv
 | What program name does a block report? | `model/ProgramName.kt` (`programOf`) |
 | Where do the approval card and question prompts sit, over the terminal or the chat? | `ui/PanePromptPlacement.kt` (`promptPlacement`, `BottomOverlayMode`) |
 | Which pane status is most urgent? | `statusRank` in `model/HostConnection.kt` (tab order and the representative block both use it) |
-| Is a chat feed address valid, and what base does a stored one mean? | `chat/ChatFeedAddress.kt` (`validatedChatFeedBase`, `parseStoredChatFeedBase`) |
+| Which route serves a host's Chat and Usage? | `chat/ChatRoutes.kt` |
+| Is a legacy chat feed address valid, and what base does a stored one mean? | `chat/ChatFeedAddress.kt` (`validatedChatFeedBase`, `parseStoredChatFeedBase`) |
 | Claude's mode, model and effort from its footer | `terminal/ClaudeFooter.kt` |
 | A pane's chat state (draft, attachments, stop guard) | `ui/PaneChatStore.kt`, owned by `AppModel.paneChats` |
 | Keeping the screen on while an agent works | `ui/TerminalKeepScreenOn.kt` |

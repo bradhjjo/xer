@@ -1,28 +1,31 @@
 package com.jeffarese.rexmobile.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.jeffarese.rexmobile.chat.ChatAvailability
 import com.jeffarese.rexmobile.model.AppModel
+import com.jeffarese.rexmobile.model.ConnStatus
 import com.jeffarese.rexmobile.model.HostConfig
 import com.jeffarese.rexmobile.model.HostConnection
 
 internal class TerminalChatControls(
     val host: HostConfig,
     val toggle: PaletteCommand?,
-    val editFeed: () -> Unit,
+    val feedEnabled: Boolean,
+    val supportKey: String?,
+    val setupChat: () -> Unit,
     private val hostLabel: String?,
 ) {
     fun sessionLabel(session: String) = if (hostLabel == null) session else "$hostLabel · $session"
 }
 
-/** A feed edit keeps the control connection alive. Observe the saved host directly so the
- * transcript and its images switch together, without waiting for a terminal state change. */
 @Composable
 internal fun terminalChatControls(
-    model: AppModel, conn: HostConnection, pane: PaneChatState?, active: Boolean,
+    model: AppModel, conn: HostConnection, sid: String, pane: PaneChatState?, active: Boolean,
     program: String, isClaude: Boolean, switchChat: () -> Unit,
 ): TerminalChatControls {
     val hosts by model.hostStore.hosts.collectOnMain()
@@ -30,22 +33,52 @@ internal fun terminalChatControls(
     val label = remember(hosts, host) {
         if (hosts.size > 1) homeHostAddresses(hosts)[host.id] ?: host.label else null
     }
-    var editing by remember(conn, pane, active) { mutableStateOf(false) }
-    val edit: () -> Unit = { if (active) editing = true }
-    if (editing && pane != null && active) {
-        EditHostDialog(model, host.id, chatSetup = true, onChatSaved = { saved ->
-            if (model.connection(saved.id) === conn) {
-                if (pane.shown && saved.chatFeedUrl.isNullOrBlank()) switchChat()
-                else if (!pane.shown && chatUnavailable(pane, saved, program, isClaude) == null) switchChat()
-            }
-        }) { editing = false }
+    val routes = model.chatRoutes(host)
+    val result = routes?.resolution?.collectOnMain()?.value
+    val probed = result?.availability ?: ChatAvailability.Checking
+    val supportKey = result?.route?.supportKey(host)
+    val availability = if (probed == ChatAvailability.Checking && host.chatFeedUrl != null) ChatAvailability.Ready else probed
+    val eligible = pane != null && active && (pane.shown || canOfferChat(program, isClaude))
+    val connStatus = conn.state.collectOnMain().value.status
+    LaunchedEffect(routes, host, connStatus, eligible) {
+        if (eligible && connStatus == ConnStatus.ONLINE) routes?.resolve(host, force = true)
+    }
+    val status = if (connStatus == ConnStatus.OFFLINE && host.chatFeedUrl == null) ChatAvailability.Offline else availability
+
+    var settingUp by remember(conn, pane, active) { mutableStateOf(false) }
+    val setup: () -> Unit = { if (eligible) settingUp = true }
+    if (settingUp && routes != null && eligible) {
+        ChatSetupSheet(
+            hostLabel = host.label,
+            check = { routes.resolve(host, force = true).availability },
+            install = { conn.installChatFeed(sid, CHAT_INSTALL_COMMAND) },
+            exited = { conn.state.value.blocks[it]?.exited == true },
+            onReady = {
+                settingUp = false
+                if (!pane.shown) switchChat()
+            },
+            onDismiss = { settingUp = false },
+        )
     }
     val toggle = pane?.let {
-        if (!pane.shown && host.chatFeedUrl.isNullOrBlank() && canOfferChat(program, isClaude)) {
-            PaletteCommand("chat-view", "Set up chat", keywords = listOf("chat view", "feed", "address"), run = edit)
-        } else {
-            chatViewCommand(pane.shown, chatUnavailable(pane, host, program, isClaude), switchChat)
+        when {
+            pane.shown -> chatViewCommand(true, null, switchChat)
+            !canOfferChat(program, isClaude) -> chatViewCommand(false, "No supported agent detected", switchChat)
+            status == ChatAvailability.NotInstalled ->
+                PaletteCommand("chat-view", "Set up chat", keywords = listOf("chat", "install"), run = setup)
+            else -> chatViewCommand(
+                false, chatAvailabilityMessage(status) ?: chatUnavailable(pane, host, program, isClaude, supportKey), switchChat,
+            )
         }
     }
-    return TerminalChatControls(host, toggle, edit, label)
+    return TerminalChatControls(host, toggle, availability == ChatAvailability.Ready || pane?.shown == true, supportKey, setup, label)
+}
+
+internal fun chatAvailabilityMessage(status: ChatAvailability): String? = when (status) {
+    ChatAvailability.Checking -> "Checking chat…"
+    ChatAvailability.NotInstalled -> "Chat isn’t installed on this host."
+    ChatAvailability.UpdateRex -> "Update Rex on this host to use chat."
+    ChatAvailability.Offline -> "Host offline"
+    ChatAvailability.NoSession -> "Open a Rex session to use chat."
+    ChatAvailability.Ready -> null
 }

@@ -1,5 +1,6 @@
 package com.jeffarese.rexmobile
 
+import com.jeffarese.rexmobile.rex.BYTES_PROTOCOL
 import com.jeffarese.rexmobile.rex.CONTROL_PROTOCOL
 import com.jeffarese.rexmobile.rex.TERMINAL_CREATOR
 import com.jeffarese.rexmobile.rex.obj
@@ -68,6 +69,8 @@ class FakeRex(vararg blockIds: String = arrayOf("b1")) : OkHttpClient() {
     @Volatile var resumable = true
     /** Whether a fresh stream's snapshot waits for [Data.endSnapshot], as a long one over a slow link does. */
     @Volatile var slowSnapshots = false
+    /** A dial tunnel is available, but nothing is listening on the chat feed socket. */
+    @Volatile var missingChatSocket = false
     /** What a fresh stream starts with: by default nothing the app can read, which it redraws instead. */
     @Volatile var snapshot: ByteArray = "SNAPSHOT".toByteArray()
     /** What a fresh stream sends right after its snapshot ends, in the same burst. */
@@ -100,6 +103,12 @@ class FakeRex(vararg blockIds: String = arrayOf("b1")) : OkHttpClient() {
                 putJsonArray("attached_sessions") { add(buildJsonObject { put("session", session()); put("view", view()) }) }
             }
             "session.view" -> view()
+            "session.new_block" -> {
+                if (!missingChatSocket || payload.str("flavor") != "com.superlogical.tunnel.dial") {
+                    return CompletableFuture.failedFuture(Fail("not_found", "Unknown block flavor"))
+                }
+                buildJsonObject { put("block_id", "chat-tunnel") }
+            }
             "session.own_block", "session.disown_block" -> JsonObject(emptyMap())
             "data.connect" -> buildJsonObject {
                 put("ticket", Base64.getUrlEncoder().encodeToString(ByteArray(16) { it.toByte() }))
@@ -194,7 +203,12 @@ class FakeRex(vararg blockIds: String = arrayOf("b1")) : OkHttpClient() {
             private set
 
         fun open() = post {
-            listener.onOpen(this, Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(101).message("Switching Protocols").build())
+            val response = Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(101).message("Switching Protocols")
+            if (request.header("Sec-WebSocket-Protocol") == BYTES_PROTOCOL) {
+                response.header("Sec-WebSocket-Protocol", BYTES_PROTOCOL)
+            }
+            listener.onOpen(this, response.build())
         }
 
         /** Deliver to the app on this socket's thread, unless it has ended by then. */
@@ -353,6 +367,10 @@ class FakeRex(vararg blockIds: String = arrayOf("b1")) : OkHttpClient() {
             when (bytes[0].toInt()) {
                 0x01 -> {
                     welcome()
+                    if (request().header("Sec-WebSocket-Protocol") == BYTES_PROTOCOL) {
+                        serverClose(1001, "data provider canceled")
+                        return
+                    }
                     // The snapshot, then the first message, which ends it.
                     post {
                         listener.onMessage(this, snapshot.toByteString())

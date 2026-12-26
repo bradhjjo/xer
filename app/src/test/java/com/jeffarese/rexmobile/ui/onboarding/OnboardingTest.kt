@@ -84,13 +84,13 @@ class OnboardingTest {
             shadowOf(Looper.getMainLooper()).idle()
             compose.onNodeWithText("Enter address").performClick()
             compose.onNode(hasSetTextAction() and hasText("Address")).performTextInput("http://127.0.0.1:$port")
-            compose.onNodeWithText("Add a chat feed (optional)").performScrollTo().performClick()
-            compose.onNode(hasSetTextAction() and hasText("Chat feed address")).performScrollTo().performTextInput("http://127.0.0.1:8790/")
+            compose.onNodeWithText("Chat feed address").assertDoesNotExist()
+            compose.onNodeWithText("Advanced").assertDoesNotExist()
             compose.onNodeWithText("Connect").performScrollTo().performClick()
             compose.waitUntil(10_000) { compose.onAllNodesWithText("Save offline").fetchSemanticsNodes().isNotEmpty() }
             assertTrue(HostStore(context).hosts.value.isEmpty())
             compose.onNodeWithText("Save offline").performScrollTo().performClick()
-            assertEquals("http://127.0.0.1:8790", HostStore(context).hosts.value.single().chatFeedUrl)
+            assertEquals(null, HostStore(context).hosts.value.single().chatFeedUrl)
             compose.onNodeWithText("Notify me").assertExists()
             compose.onNodeWithText("Not now").performScrollTo().performClick()
             compose.onNodeWithText("Notify me").assertDoesNotExist()
@@ -258,12 +258,9 @@ class OnboardingTest {
         val store = HostStore(context)
         val step = AddHostStep(store) { url -> Probe.Connected(HostConfig(label = "x", url = url), "0.0.1", 2) }
 
-        val invalid = step.connect("mac-rex.tail1234.ts.net", "Studio", "https://user@studio.ts.net:8790")
-        assertTrue(invalid is Probe.Invalid)
-        assertTrue(store.hosts.value.isEmpty())
-        val named = step.connect("mac-rex.tail1234.ts.net", " Studio ", " studio.ts.net:8790/ ") as Probe.Connected
+        val named = step.connect("mac-rex.tail1234.ts.net", " Studio ") as Probe.Connected
         assertEquals("Studio", named.host.label)
-        assertEquals("https://studio.ts.net:8790", named.host.chatFeedUrl)
+        assertEquals(null, named.host.chatFeedUrl)
         val unnamed = step.connect("laptop-rex.tail1234.ts.net", "") as Probe.Connected
         assertEquals("laptop-rex", unnamed.host.label)
         assertEquals(listOf("https://mac-rex.tail1234.ts.net", "https://laptop-rex.tail1234.ts.net"), store.hosts.value.map { it.url })

@@ -1,6 +1,6 @@
 # xer's privacy policy
 
-Last updated: 13 December 2026
+Last updated: 25 December 2026
 
 xer is an Android client for Rex servers you run yourself. It has no servers, accounts, analytics,
 ads or crash reporting of its own. Its developer receives nothing from the app.
@@ -10,13 +10,16 @@ ads or crash reporting of its own. Its developer receives nothing from the app.
 - **The Rex servers you add.** What you see and type in a terminal, what you send from Chat view,
   and your agents' status go between your phone and your Rex server. Read aloud, if you choose it,
   uses the answer as described below.
-- **Your optional chat feed.** When you configure a chat feed address, xer requests transcripts by
-  Rex pane ID. The service reads local Claude Code, Codex, or Pi session logs and sends conversation
-  text, notices, and tool details to the phone. Inline images recorded in those logs are fetched
-  separately by image ID; the service doesn't open attachment paths or follow image URLs from the
-  logs. It does not accept new messages or uploads. In the documented setup, Tailscale Serve
-  supplies the caller's login to the loopback service; an allowed login can read chats from any
-  pane the feed can resolve and can query the host's usage.
+- **Your optional chat feed.** When the feed is installed, xer requests transcripts and Usage
+  through the paired Rex connection. Rex reaches the feed over a Unix socket restricted to its
+  operating system account. The service reads local Claude Code, Codex, or Pi session logs and
+  sends conversation text, notices, and tool details to the phone. Inline images recorded in those
+  logs are fetched separately by image ID. The service does not open attachment paths, follow image
+  URLs, or accept messages or uploads. An older setup can keep its chat feed address in Edit host.
+  In those setups Tailscale Serve may supply the caller's login to the feed. An allowed login can
+  read chats from any pane the feed can resolve and query the host's usage.
+- **GitHub, if you tap Install on your Rex host.** The installation command runs on that host
+  and downloads the chat feed installer from GitHub. GitHub receives the host's request.
 - **Google's site icons for chat search sources.** When chat shows web search sources, xer
   requests their public host names from Google's favicon service. The request includes the
   host name and icon size. It carries no source path, source query, cookies or chat feed credentials.
@@ -85,6 +88,11 @@ They stay in the app's private storage, aren't included in Android's backups, an
 uninstall xer. The optional model and any partially downloaded files stay in private, non-backed-up
 storage. You can remove them in Settings → Read aloud. The accepted model license revision is saved
 locally in Settings.
+
+xer keeps the IDs of its detached Rex tunnels in private preferences to clean them up after a
+reconnect or app restart. If a host is removed or its address changes while unreachable, xer may
+contact the old address solely to close its tunnel. It makes at most two attempts per app start
+and six total per tunnel, then deletes the record.
 
 For Home shortcuts, xer saves the host, session, tab and pane IDs of your favorites in private
 preferences. Titles and working directories come from the

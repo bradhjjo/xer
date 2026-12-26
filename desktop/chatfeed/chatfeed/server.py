@@ -2,14 +2,22 @@
 
 import argparse
 from collections import OrderedDict, deque
+from contextlib import ExitStack, contextmanager
+import errno
+import fcntl
 from hashlib import blake2b, sha256
 import ipaddress
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
+from pathlib import Path
 import re
+import selectors
+import signal
 import socket
+from socketserver import TCPServer
 import stat
+from struct import Struct
 import subprocess
 from threading import BoundedSemaphore, Lock
 import time
@@ -306,17 +314,9 @@ class Pane:
             return events, (generation, size), True, None
 
 
-class Server(ThreadingHTTPServer):
-    def __init__(self, address, resolver, allowed, insecure=False):
-        ip = ipaddress.ip_address(address[0])
-        if not ip.is_loopback:
-            raise ValueError("Chat feed must listen on a loopback address")
-        if ip.version == 6:
-            self.address_family = socket.AF_INET6
-        super().__init__(address, Handler)
+class Feed:
+    def __init__(self, resolver):
         self.resolver = resolver
-        self.allowed = frozenset(allowed)
-        self.insecure = insecure
         self.panes = {}
         self.lock = Lock()
         self.image_slots = BoundedSemaphore(4)
@@ -329,10 +329,106 @@ class Server(ThreadingHTTPServer):
             return self.panes[pane]
 
 
+class Listener(ThreadingHTTPServer):
+    def get_request(self):
+        try:
+            return super().get_request()
+        except OSError as exc:
+            if exc.errno in (errno.EMFILE, errno.ENFILE):
+                # The pending connection keeps the listener readable until accept succeeds.
+                time.sleep(0.1)
+            raise
+
+
+class Server(Listener):
+    def __init__(self, address, feed, allowed, insecure=False):
+        ip = ipaddress.ip_address(address[0])
+        if not ip.is_loopback:
+            raise ValueError("Chat feed must listen on a loopback address")
+        if ip.version == 6:
+            self.address_family = socket.AF_INET6
+        self.feed = feed
+        self.allowed = frozenset(allowed)
+        self.insecure = insecure
+        super().__init__(address, Handler)
+
+    def authorized(self, handler):
+        return authorized(handler.client_address[0], handler.headers.get_all("Tailscale-User-Login", []),
+                          self.allowed, self.insecure)
+
+
+class UnixServer(Listener):
+    address_family = socket.AF_UNIX
+    server_bind = TCPServer.server_bind  # HTTPServer expects a host and port here.
+    peercred = Struct("iII")  # Linux struct ucred: pid, uid, gid.
+
+    def authorized(self, handler):
+        try:
+            creds = handler.connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, self.peercred.size)
+            return self.peercred.unpack(creds)[1] == os.geteuid()
+        except OSError:
+            return False
+
+
+@contextmanager
+def socket_directory(path):
+    # Serialize stale removal, bind/listen, and cleanup with other feed instances.
+    fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def unix_listener(path, feed):
+    with UnixServer(str(path), Handler, bind_and_activate=False) as server:
+        server.feed = feed
+        identity = None
+        try:
+            with socket_directory(path):
+                try:
+                    existing = path.lstat()
+                except FileNotFoundError:
+                    pass
+                else:
+                    if not stat.S_ISSOCK(existing.st_mode):
+                        raise ValueError(f"{path} is not a socket")
+                    with socket.socket(socket.AF_UNIX) as probe:
+                        probe.settimeout(1)
+                        try:
+                            probe.connect(str(path))
+                        except ConnectionRefusedError:
+                            path.unlink()
+                        else:
+                            raise ValueError(f"{path} already has a listener")
+                mask = os.umask(0o177)
+                try:
+                    server.server_bind()
+                finally:
+                    os.umask(mask)
+                identity = path.lstat()
+                server.server_activate()
+            yield server
+        finally:
+            if identity is not None:
+                try:
+                    with socket_directory(path):
+                        if os.path.samestat(identity, path.lstat()):
+                            path.unlink()
+                except FileNotFoundError:
+                    pass
+
+
 class Handler(BaseHTTPRequestHandler):
+    timeout = 10  # Bound idle reads of the request line and headers before authentication.
+
+    def address_string(self):
+        return "unix" if self.server.address_family == socket.AF_UNIX else super().address_string()
+
     def do_GET(self):
-        if not authorized(self.client_address[0], self.headers.get_all("Tailscale-User-Login", []),
-                          self.server.allowed, self.server.insecure):
+        if not self.server.authorized(self):
             self.send_error(403)
             return
         try:
@@ -343,7 +439,7 @@ class Handler(BaseHTTPRequestHandler):
         if url.path in ("/v1/health", "/v1/usage"):
             is_usage = url.path == "/v1/usage"
             if is_usage:
-                data = self.server.usage_cache.get(refresh=parse_qs(url.query).get("refresh") == ["1"])
+                data = self.server.feed.usage_cache.get(refresh=parse_qs(url.query).get("refresh") == ["1"])
             else:
                 data = {"ok": True, "version": VERSION, "protocol": 1}
             body = json.dumps(data).encode()
@@ -370,18 +466,19 @@ class Handler(BaseHTTPRequestHandler):
         since = query.get("since", ())
         cursor = parse_since(since[0]) if len(since) == 1 else None
         try:
-            self.stream(self.server.pane(pane), cursor)
+            self.stream(self.server.feed.pane(pane), cursor)
         except (ConnectionError, TimeoutError):
             pass
 
     def image(self, pane, ident, original, square=False):
         # Image IDs can only have been issued by an existing chat stream in this pane.
-        with self.server.lock:
-            target = self.server.panes.get(pane)
+        feed = self.server.feed
+        with feed.lock:
+            target = feed.panes.get(pane)
         if target is None:
             self.send_error(404)
             return
-        if not self.server.image_slots.acquire(blocking=False):
+        if not feed.image_slots.acquire(blocking=False):
             self.send_error(503)
             return
         try:
@@ -399,7 +496,7 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
         finally:
-            self.server.image_slots.release()
+            feed.image_slots.release()
 
     def stream(self, pane, cursor):
         self.connection.settimeout(10)
@@ -438,17 +535,37 @@ def listen_address(value):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--listen", type=listen_address, default="127.0.0.1:8790",
-                     help="loopback IP and port (default: 127.0.0.1:8790)")
+    cli.add_argument("--socket", type=Path, help="Unix socket path (default: ~/.local/state/xer/chatfeed.sock)")
+    cli.add_argument("--listen", type=listen_address, help="also listen on a loopback IP and port")
     cli.add_argument("--allow-login", action="append", help="allow this Tailscale login (repeatable)")
     cli.add_argument("--insecure-no-auth", action="store_true", help="skip login checks for local tests")
     cli.add_argument("--rex", default="rex", help="path to Rex (default: rex on PATH)")
     args = cli.parse_args()
+    stopping = False
+
+    def stop(*_):
+        nonlocal stopping
+        stopping = True
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
     try:
-        allowed = args.allow_login or ([] if args.insecure_no_auth else [node_login()])
-        with Server(args.listen, Resolver(args.rex), allowed, args.insecure_no_auth) as server:
-            server.serve_forever()
-    except KeyboardInterrupt:
-        return
+        directory = Path.home() / ".local/state/xer"
+        path = args.socket.expanduser() if args.socket else directory / "chatfeed.sock"
+        if path.parent == directory:
+            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+            directory.chmod(0o700)
+        feed = Feed(Resolver(args.rex))
+        with ExitStack() as stack, selectors.DefaultSelector() as ready:
+            unix = stack.enter_context(unix_listener(path, feed))
+            ready.register(unix, selectors.EVENT_READ, unix)
+            if args.listen and not stopping:
+                allowed = args.allow_login or ([] if args.insecure_no_auth else [node_login()])
+                tcp = stack.enter_context(Server(args.listen, feed, allowed, args.insecure_no_auth))
+                ready.register(tcp, selectors.EVENT_READ, tcp)
+            while not stopping:
+                for key, _ in ready.select(0.25):
+                    if not stopping:
+                        key.data.handle_request()
     except (OSError, ValueError) as exc:
         cli.exit(1, f"{cli.prog}: {exc}\n")

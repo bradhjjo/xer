@@ -6,7 +6,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URI
 
 /**
- * A blank address disables chat. Require a base URL, not credentials or a request URL, and TLS unless
+ * The optional legacy address must be a base URL without credentials or a query, using TLS unless
  * the host is on a tailnet or this network, the same rule as a Rex server's address.
  */
 internal fun validatedChatFeedBase(address: String): HttpUrl? {

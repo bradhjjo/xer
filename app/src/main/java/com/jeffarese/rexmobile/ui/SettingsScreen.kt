@@ -230,6 +230,7 @@ private fun SettingsPage(
     }
 
     val hosts by model.hostStore.hosts.collectOnMain()
+    KeepUsageFresh(model, active = true)
     val textPx by settings.textSizePx.flow.collectOnMain()
     val terminalFont by settings.terminalFont.flow.collectOnMain()
     val chatFont by settings.chatFont.flow.collectOnMain()

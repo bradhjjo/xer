@@ -31,8 +31,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jeffarese.rexmobile.chat.MergedUsage
 import com.jeffarese.rexmobile.chat.UsageAccount
-import com.jeffarese.rexmobile.chat.hasUsageHost
 import com.jeffarese.rexmobile.model.AppModel
+import com.jeffarese.rexmobile.model.ConnStatus
 import com.jeffarese.rexmobile.model.agentProgramOf
 import kotlinx.coroutines.delay
 
@@ -102,12 +102,18 @@ internal fun agentGauge(usage: MergedUsage?, hostId: String, program: String, no
 @Composable
 internal fun KeepUsageFresh(model: AppModel, active: Boolean) {
     val hosts by model.hostStore.hosts.collectOnMain()
-    LaunchedEffect(hosts, active) {
-        if (!active || !hasUsageHost(hosts)) return@LaunchedEffect
+    val states by model.hostStates.collectOnMain()
+    val ready = states.map { (connection, state) ->
+        connection.id to (state.status == ConnStatus.ONLINE && state.sessions.isNotEmpty())
+    }
+    LaunchedEffect(hosts, active, ready) {
+        if (!active || hosts.isEmpty()) return@LaunchedEffect
+        var first = true
         while (true) {
             val state = model.usageFeed.state.value
             val age = state.lastSuccessAt?.let { System.currentTimeMillis() - it } ?: Long.MAX_VALUE
-            if (!state.loading && age >= USAGE_FRESH_MS) runCatching { model.usageFeed.load(hosts) }
+            if (!state.loading && (first || age >= USAGE_FRESH_MS)) model.usageFeed.load(hosts)
+            first = false
             delay(USAGE_FRESH_MS)
         }
     }

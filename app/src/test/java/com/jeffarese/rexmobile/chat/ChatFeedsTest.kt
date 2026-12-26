@@ -12,6 +12,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
@@ -23,12 +24,70 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.TimeUnit.MILLISECONDS
 import java.util.concurrent.TimeUnit.SECONDS
 
 class ChatFeedsTest {
     private val http = OkHttpClient.Builder().readTimeout(0, SECONDS).build()
     private val host = HostConfig(id = "host", label = "Test", url = "https://rex.example")
+
+    @Test fun healthyLegacyStreamStaysPinnedUntilFailure() = runBlocking<Unit> {
+        val scope = CoroutineScope(coroutineContext + SupervisorJob())
+        val changed = AtomicBoolean()
+        val resolutions = AtomicInteger()
+        val disconnect = CountDownLatch(1)
+        val executor = Executors.newSingleThreadExecutor()
+        ServerSocket(0).use { server ->
+            server.soTimeout = 5_000
+            val base = "http://127.0.0.1:${server.localPort}"
+            val feeds = ChatFeeds(scope, http, resolve = { _, _ ->
+                resolutions.incrementAndGet()
+                val path = if (changed.get()) "rex" else "legacy"
+                ChatResolution(ChatAvailability.Ready, ChatRoute("$base/$path".toHttpUrl()))
+            })
+            val worker = executor.submit {
+                server.accept().use { socket ->
+                    assertEquals("GET /legacy/v1/panes/a/chat HTTP/1.1", socket.requestLine())
+                    socket.sse(transcript("legacy"))
+                    assertTrue(disconnect.await(5, SECONDS))
+                }
+                server.accept().use { socket ->
+                    assertEquals("GET /rex/v1/panes/a/chat HTTP/1.1", socket.requestLine())
+                    socket.sse(transcript("rex"))
+                    assertEquals(-1, socket.getInputStream().read())
+                }
+            }
+            try {
+                val feed = feeds.open(host, "a")
+                withTimeout(5_000) { feed.state.first { it.items.singleOrNull()?.text == "legacy" } }
+                changed.set(true)
+                assertEquals(1, resolutions.get())
+                assertEquals("/legacy/v1/panes/a", feeds.imagesFor(host, "a")?.pane?.encodedPath)
+                disconnect.countDown()
+                withTimeout(5_000) { feed.state.first { it.items.singleOrNull()?.text == "rex" } }
+                assertEquals("/rex/v1/panes/a", feeds.imagesFor(host, "a")?.pane?.encodedPath)
+                assertEquals(2, resolutions.get())
+                scope.cancel()
+                withContext(Dispatchers.IO) { worker.get(5, SECONDS) }
+            } finally {
+                scope.cancel()
+                executor.shutdownNow()
+            }
+        }
+    }
+
+    private fun transcript(text: String) = """
+        event: hello
+        data: {"agent":"pi","generation":1}
+
+        event: item
+        data: {"id":"reply","role":"assistant","text":"$text","seq":1}
+
+        event: synced
+        data: {"generation":1,"seq":1}
+    """.trimIndent()
 
     @Test fun `blank is not configured and feed identity includes host and pane`() {
         val scope = CoroutineScope(SupervisorJob())

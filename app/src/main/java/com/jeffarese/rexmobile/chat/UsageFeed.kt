@@ -24,6 +24,7 @@ import okhttp3.Request
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
+private const val MAX_USAGE_BYTES = 1024L * 1024
 private const val UNSUPPORTED_PROTOCOL = "This host's usage format is newer than the app"
 
 private val PROVIDER_ORDER = listOf("claude", "codex", "antigravity")
@@ -125,9 +126,11 @@ data class MergedUsage(
         agents.filter { it.agent.accountKey == account.key }
 }
 
-data class UsageHostKey(val id: String, val chatFeedUrl: String?)
+data class UsageHostKey(
+    val id: String, val chatFeedUrl: String?, val rexUrl: String = "", val tunneled: Boolean = false,
+)
 
-private fun HostConfig.usageKey() = UsageHostKey(id, chatFeedUrl)
+private fun HostConfig.usageKey(tunneled: Boolean = false) = UsageHostKey(id, chatFeedUrl, url, tunneled)
 
 /** UI state exposed by [UsageFeed]. */
 data class UsageFeedState(
@@ -137,23 +140,26 @@ data class UsageFeedState(
     val lastSuccessAt: Long? = null,
     val protocolWarning: String? = null,
     private val unavailableHosts: Set<UsageHostKey> = emptySet(),
+    private val tunnelHosts: Set<UsageHostKey> = emptySet(),
 ) {
 
-    fun showsUsage(hosts: List<HostConfig>): Boolean =
-        hasUsageHost(hosts.filterNot { it.usageKey() in unavailableHosts })
+    fun showsUsage(hosts: List<HostConfig>): Boolean = hosts.any {
+        val tunnel = it.usageKey(tunneled = true)
+        if (tunnel in tunnelHosts) tunnel !in unavailableHosts
+        else it.usageKey() !in unavailableHosts && usageEndpoint(it) != null
+    }
 }
 
 /** Returns the `<address>/v1/usage` URL for [host], or null if it has no valid chat feed address. */
 internal fun usageEndpoint(host: HostConfig, refresh: Boolean = false): HttpUrl? {
     val base = host.chatFeedUrl?.let { runCatching { validatedChatFeedBase(it) }.getOrNull() } ?: return null
-    return base.newBuilder()
+    return usageEndpoint(base, refresh)
+}
+
+private fun usageEndpoint(base: HttpUrl, refresh: Boolean) = base.newBuilder()
         .addPathSegments("v1/usage")
         .apply { if (refresh) addQueryParameter("refresh", "1") }
         .build()
-}
-
-/** True when at least one host has a valid chat feed address to query for usage. */
-fun hasUsageHost(hosts: List<HostConfig>): Boolean = hosts.any { usageEndpoint(it) != null }
 
 internal fun parseUsageResponse(json: String): UsageResponse = usageJson.decodeFromString<UsageResponse>(json)
 
@@ -247,7 +253,10 @@ private fun defaultProviderTitle(id: String): String = when (id) {
 }
 
 /** Fetches and merges `GET /v1/usage` from configured hosts' chat feed sidecars. */
-class UsageFeed(http: OkHttpClient) {
+class UsageFeed internal constructor(http: OkHttpClient, private val resolve: ResolveChat?) {
+    constructor(http: OkHttpClient) : this(http, null)
+
+    private data class Target(val host: HostConfig, val route: ChatRoute?, val key: UsageHostKey)
     private val client = http.newBuilder().followRedirects(false).callTimeout(15, TimeUnit.SECONDS).build()
     private data class CachedResponse(val response: UsageResponse, val receivedAt: Long)
 
@@ -267,21 +276,32 @@ class UsageFeed(http: OkHttpClient) {
     }
 
     suspend fun load(hosts: List<HostConfig>, refresh: Boolean = false): UsageFeedState = loadMutex.withLock {
-        val targets = hosts.mapNotNull { host -> usageEndpoint(host, refresh)?.let { host to it } }
-        val keys = targets.map { (host, _) -> host.usageKey() }.toSet()
-        lastGood.keys.retainAll(keys)
-        unavailableHosts.retainAll(keys)
-        if (targets.isEmpty()) {
-            return@withLock UsageFeedState(error = "No host has a chat feed address").also { _state.value = it }
-        }
-
         _state.value = _state.value.copy(loading = true)
         try {
-            val results = coroutineScope {
-                targets.map { (_, url) ->
+            val targets = coroutineScope {
+                hosts.map { host ->
                     async {
+                        val route = if (resolve != null) resolve.invoke(host, refresh).route
+                        else host.chatFeedUrl?.let { runCatching { validatedChatFeedBase(it) }.getOrNull() }?.let(::ChatRoute)
+                        // Retain the preferred route's last good result through an outage.
+                        val key = host.usageKey(tunneled = route?.tunnel != null ||
+                            (route == null && host.usageKey(tunneled = true) in lastGood))
+                        Target(host, route, key)
+                    }
+                }.awaitAll()
+            }.filter { it.route != null || it.key in lastGood }
+            val keys = targets.map { it.key }.toSet()
+            lastGood.keys.retainAll(keys)
+            unavailableHosts.retainAll(keys)
+            if (targets.isEmpty()) {
+                return@withLock UsageFeedState(error = "No chat feed is reachable").also { _state.value = it }
+            }
+            val results = coroutineScope {
+                targets.map { target ->
+                    async {
+                        val route = target.route ?: return@async HostFetch.Unreachable
                         try {
-                            fetchHost(url)
+                            fetchHost(route.usage ?: client, usageEndpoint(route.base, refresh))
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
@@ -294,8 +314,8 @@ class UsageFeed(http: OkHttpClient) {
             val unsupportedHosts = mutableListOf<String>()
             val receivedAt = System.currentTimeMillis()
             val responses = targets.zip(results).mapNotNull { (target, result) ->
-                val host = target.first
-                val key = host.usageKey()
+                val host = target.host
+                val key = target.key
                 when (result) {
                     is HostFetch.Ok -> {
                         unavailableHosts.remove(key)
@@ -306,7 +326,7 @@ class UsageFeed(http: OkHttpClient) {
                 }
                 val response = lastGood[key]?.response
                 if (result !is HostFetch.Ok && response != null) {
-                    hostNotes[key] = "${host.label}: not reachable"
+                    hostNotes[host.usageKey()] = "${host.label}: not reachable"
                 }
                 if (result == HostFetch.UnsupportedProtocol) unsupportedHosts += host.label
                 response?.let { host to it }
@@ -315,13 +335,14 @@ class UsageFeed(http: OkHttpClient) {
             val anySuccess = results.any { it is HostFetch.Ok }
             val next = UsageFeedState(
                 usage = responses.takeIf { it.isNotEmpty() }?.let { mergeUsage(it, hostNotes) },
-                error = if (anySuccess) null else failureMessage(targets.map { it.first }, results),
+                error = if (anySuccess) null else failureMessage(targets.map { it.host }, results),
                 lastSuccessAt = lastGood.values.maxOfOrNull { it.receivedAt },
                 protocolWarning = if (responses.isNotEmpty() && unsupportedHosts.isNotEmpty()) {
                     if (targets.size == 1) UNSUPPORTED_PROTOCOL
                     else "${unsupportedHosts.joinToString()}: $UNSUPPORTED_PROTOCOL"
                 } else null,
                 unavailableHosts = unavailableHosts.toSet(),
+                tunnelHosts = keys.filterTo(mutableSetOf()) { it.tunneled },
             )
             _state.value = next
             next
@@ -342,7 +363,7 @@ class UsageFeed(http: OkHttpClient) {
             else "Couldn't reach usage on your hosts"
     }
 
-    private suspend fun fetchHost(url: HttpUrl): HostFetch = coroutineScope {
+    private suspend fun fetchHost(client: OkHttpClient, url: HttpUrl): HostFetch = coroutineScope {
         val call = client.newCall(Request.Builder().url(url).header("Accept", "application/json").build())
         val job = async(Dispatchers.IO) {
             try {
@@ -351,8 +372,12 @@ class UsageFeed(http: OkHttpClient) {
                         response.code == 404 -> HostFetch.NoUsage
                         !response.isSuccessful -> HostFetch.HttpError(response.code)
                         else -> {
-                            val body = response.body?.string() ?: return@use HostFetch.ParseError
-                            val json = usageJson.parseToJsonElement(body)
+                            val body = response.body ?: return@use HostFetch.ParseError
+                            if (body.contentLength() > MAX_USAGE_BYTES || body.source().request(MAX_USAGE_BYTES + 1)) {
+                                return@use HostFetch.ParseError
+                            }
+                            // The buffered source reached EOF within the cap. Keep OkHttp's charset handling.
+                            val json = usageJson.parseToJsonElement(body.string())
                             val protocol = ((json as? JsonObject)?.get("protocol") as? JsonPrimitive)?.intOrNull
                             if (protocol != null && protocol != 1) {
                                 HostFetch.UnsupportedProtocol
