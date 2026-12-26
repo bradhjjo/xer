@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -380,11 +381,11 @@ private fun MarkdownLine(text: String, style: TextStyle) {
 private fun MarkdownLine(annotated: AnnotatedString, style: TextStyle, modifier: Modifier = Modifier) {
     val chips = remember(annotated) { annotated.getStringAnnotations(CHIP, 0, annotated.length) }
     if (chips.isEmpty()) {
-        Text(annotated, modifier = modifier, style = style)
+        RevealedText(annotated, modifier, style)
         return
     }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
-    Text(
+    RevealedText(
         annotated, style = style, onTextLayout = { layout = it },
         modifier = modifier.drawBehind {
             val result = layout ?: return@drawBehind
@@ -394,6 +395,20 @@ private fun MarkdownLine(annotated: AnnotatedString, style: TextStyle, modifier:
                 drawChip(result, chip.start, chip.end, chipHeight, radius)
             }
         },
+    )
+}
+
+/** Text whose lines take part in [chatAnswerReveal]. */
+@Composable
+private fun RevealedText(
+    text: AnnotatedString, modifier: Modifier, style: TextStyle, softWrap: Boolean = true,
+    onTextLayout: (TextLayoutResult) -> Unit = {},
+) {
+    val lines = LocalChatRevealLines.current
+    val key = remember { Any() }
+    Text(
+        text, if (lines == null) modifier else modifier.onPlaced { lines.placed(key, it) }, style = style, softWrap = softWrap,
+        onTextLayout = { lines?.laidOut(key, it); onTextLayout(it) },
     )
 }
 
@@ -446,9 +461,9 @@ internal fun ChatCodeBlock(language: String, text: String, modifier: Modifier = 
         }
         Box(if (glass) Modifier.fillMaxWidth().background(bodyColor.copy(alpha = ChatLook.glassCodeAlpha)) else Modifier) {
             val padding = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 15.dp)
-            if (wide) Text(highlighted, Modifier.horizontalScroll(rememberScrollState(), enabled = !readOnly).then(padding),
+            if (wide) RevealedText(highlighted, Modifier.horizontalScroll(rememberScrollState(), enabled = !readOnly).then(padding),
                 style = ChatLook.code, softWrap = false)
-            else Text(highlighted, padding, style = ChatLook.code)
+            else RevealedText(highlighted, padding, style = ChatLook.code)
         }
     }
 }
