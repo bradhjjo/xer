@@ -244,7 +244,13 @@ internal suspend fun cleanupRexTunnel(rex: TunnelPeer, journal: TunnelJournal, p
             for (id in ids) {
                 val record = saved.copy(block = id)
                 try {
-                    val info = rex.call("com.superlogical.tunnel.info", blockPayload(record) { putJsonObject("args") {} })
+                    val info = try {
+                        rex.call("com.superlogical.tunnel.info", blockPayload(record) { putJsonObject("args") {} })
+                    } catch (e: RexCallException) {
+                        // It needs a newer API revision than the app's connection has. The journal still knows its own block.
+                        if (e.code != "revision_too_low") throw e
+                        JsonObject(emptyMap())
+                    }
                     val lastOwner = info.str("last_owner")
                     val ours = lastOwner == saved.owner || (lastOwner == null && saved.block == id)
                     val requestedPath = info.str("requested_path")

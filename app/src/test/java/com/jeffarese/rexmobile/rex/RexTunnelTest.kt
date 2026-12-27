@@ -122,6 +122,24 @@ class RexTunnelTest {
         assertNull(store.read(rex.endpoint))
     }
 
+    @Test fun aRexThatRefusesTunnelInfoStillLetsGoOfTheOldBlock() = runBlocking {
+        val rex = RexFixture()
+        val store = MemoryJournal()
+        val saved = TunnelRecord("s1", "xer chat orphan", "previous", "orphan")
+        rex.blocks["orphan"] = saved
+        rex.blocks["other"] = saved.copy(block = "other")
+        store.write(rex.endpoint, saved)
+        rex.infoError = "revision_too_low"
+        val tunnel = RexTunnel(this, rex.http, { rex }, store)
+        try {
+            assertEquals("first", get(tunnel))
+            assertEquals(listOf("orphan"), rex.closed)
+            assertEquals("tunnel-1", store.read(rex.endpoint)?.block)
+        } finally {
+            tunnel.dispose()
+        }
+    }
+
     @Test fun resumedClientReclaimsItsBlockAndAnotherClientCleansItUp() = runBlocking {
         val rex = RexFixture()
         val store = MemoryJournal()
@@ -228,6 +246,7 @@ class RexTunnelTest {
         var claims = 0
         var createdPath: String? = null
         var reportedPath: String? = CHAT_SOCKET_PATH
+        var infoError: String? = null
 
         override suspend fun call(method: String, payload: JsonObject): JsonObject {
             val id = payload.str("block_id").orEmpty()
@@ -263,6 +282,7 @@ class RexTunnelTest {
                     }
                 }
                 "com.superlogical.tunnel.info" -> buildJsonObject {
+                    infoError?.let { throw RexCallException(method, RexErrorBody(it, status = 400)) }
                     put("last_owner", blocks.getValue(id).owner)
                     reportedPath?.let { put("requested_path", it) }
                 }
