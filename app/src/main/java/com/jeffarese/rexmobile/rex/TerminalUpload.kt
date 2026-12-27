@@ -3,10 +3,13 @@ package com.jeffarese.rexmobile.rex
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -19,12 +22,16 @@ import okio.ByteString.Companion.toByteString
 import java.io.IOException
 import java.io.InputStream
 import java.util.UUID
+import java.util.concurrent.TimeUnit.MILLISECONDS
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 private const val UPLOAD_REVISION = 23
 private const val FS_CREATOR = "com.superlogical.fs"
 private const val CHUNK_BYTES = 64 * 1024
 private const val TAR_BLOCK = 512
+/** A large upload on a slow link takes as long as it needs, but not this long without getting anywhere. */
+private const val STALL_MS = 60_000L
 
 internal data class TerminalUploadFile(val name: String, val size: Long, val open: () -> InputStream, val image: Boolean = false)
 internal data class UploadedChatFile(val path: String, val image: Boolean)
@@ -136,7 +143,10 @@ internal suspend fun uploadTerminalFiles(
         val ticket = result?.str("ticket") ?: throw IOException("Rex did not return an upload ticket.")
         val home = result.str("path") ?: throw IOException("Rex did not return an upload path.")
         val paths = archive.uploaded(home)
-        sendUploadBytes(http, baseUrl, ticket, archive::write)
+        // On a slow link a pong waits behind the data on its way, so a ping would end the upload, and one
+        // write can take longer than OkHttp's usual 10 s.
+        val dataHttp = http.newBuilder().pingInterval(0, MILLISECONDS).writeTimeout(STALL_MS, MILLISECONDS).build()
+        sendUploadBytes(dataHttp, baseUrl, ticket, write = archive::write)
         paths
     } finally {
         withContext(NonCancellable) {
@@ -156,9 +166,9 @@ internal suspend fun uploadTerminalFiles(
 
 /** Binary HELLO/WELCOME, raw tar chunks, then empty binary EOF in each direction and a normal close. */
 internal suspend fun sendUploadBytes(
-    http: OkHttpClient, baseUrl: String, ticket: String,
+    http: OkHttpClient, baseUrl: String, ticket: String, stallMs: Long = STALL_MS,
     write: suspend (suspend (ByteArray, Int) -> Unit) -> Unit,
-) = withTimeout(60_000) {
+) = coroutineScope {
     val ready = CompletableDeferred<Unit>()
     val done = CompletableDeferred<Unit>()
     val eof = AtomicBoolean()
@@ -187,12 +197,23 @@ internal suspend fun sendUploadBytes(
             fail(IOException("Lost the Rex upload connection.", t))
     })
     var succeeded = false
+    val queued = AtomicLong()
+    // Failing this scope also ends a write waiting on a file that gives nothing.
+    val watchdog = launch {
+        while (true) {
+            val sent = queued.get() - socket.queueSize()
+            withTimeoutOrNull(stallMs) {
+                while (queued.get() - socket.queueSize() == sent) delay(minOf(250, stallMs / 10))
+            } ?: throw IOException("The upload stopped getting through. Check the connection and try again.")
+        }
+    }
     try {
         withTimeout(10_000) { ready.await() }
         write { bytes, count ->
             while (socket.queueSize() >= 4L * CHUNK_BYTES && !done.isCompleted) delay(10)
             if (done.isCompleted) done.await()
             if (!socket.send(bytes.toByteString(0, count))) throw IOException("Could not send upload bytes.")
+            queued.addAndGet(count.toLong())
         }
         if (done.isCompleted) done.await()
         eof.set(true)
@@ -200,6 +221,7 @@ internal suspend fun sendUploadBytes(
         done.await()
         succeeded = true
     } finally {
+        watchdog.cancel()
         if (!succeeded) socket.cancel()
     }
 }

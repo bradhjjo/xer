@@ -1,5 +1,6 @@
 package com.jeffarese.rexmobile.rex
 
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.jsonObject
 import okhttp3.OkHttpClient
@@ -59,7 +60,7 @@ class TerminalUploadTest {
             }
         })
         val archive = ChatUploadArchive(listOf(file))
-        sendUploadBytes(socket, host, ticket, archive::write)
+        sendUploadBytes(socket, host, ticket, write = archive::write)
         val tar = socket.received.toByteArray()
         assertEquals(".cache/", tar.decodeToString(0, 7))
         assertEquals("binary", tar.decodeToString(3 * 512, 3 * 512 + 6))
@@ -73,7 +74,7 @@ class TerminalUploadTest {
     @Test fun brokenConnectionAndChangedFileNeverCommit() = runBlocking {
         for (socket in listOf(UploadSocket(ticket, failAfterChunk = true), UploadSocket(ticket))) {
             val file = TerminalUploadFile("changed", 6, { ByteArrayInputStream(ByteArray(5)) })
-            val failure = runCatching { sendUploadBytes(socket, host, ticket, ChatUploadArchive(listOf(file))::write) }
+            val failure = runCatching { sendUploadBytes(socket, host, ticket, write = ChatUploadArchive(listOf(file))::write) }
             assertTrue(failure.exceptionOrNull() is IOException)
             assertFalse(socket.eof)
             assertTrue(socket.canceled)
@@ -83,7 +84,7 @@ class TerminalUploadTest {
     @Test fun unexpectedServerCloseAfterEofIsAnError() = runBlocking {
         val socket = UploadSocket(ticket, completionCode = 4006)
         val file = TerminalUploadFile("empty", 0, { ByteArrayInputStream(ByteArray(0)) })
-        val failure = runCatching { sendUploadBytes(socket, host, ticket, ChatUploadArchive(listOf(file))::write) }
+        val failure = runCatching { sendUploadBytes(socket, host, ticket, write = ChatUploadArchive(listOf(file))::write) }
         assertTrue(failure.exceptionOrNull() is IOException)
         assertTrue(socket.eof)
     }
@@ -95,11 +96,40 @@ class TerminalUploadTest {
         assertTrue(socket.eof)
     }
 
+    @Test fun slowUploadTakesAsLongAsItKeepsMoving() = runBlocking {
+        val began = System.nanoTime()
+        // Each chunk takes 150 ms to leave, with at most four waiting.
+        val socket = UploadSocket(ticket, chunkMs = 150)
+        val chunk = ByteArray(64 * 1024)
+        sendUploadBytes(socket, host, ticket, stallMs = 1_000) { send -> repeat(16) { send(chunk, chunk.size) } }
+        assertTrue(System.nanoTime() - began > 1_500_000_000)
+        assertEquals(16 * chunk.size, socket.received.size())
+        assertFalse(socket.canceled)
+    }
+
+    @Test fun uploadThatStopsMovingFails() = runBlocking {
+        val stuck = UploadSocket(ticket, chunkMs = 1_000_000)
+        val chunk = ByteArray(64 * 1024)
+        val failure = runCatching {
+            sendUploadBytes(stuck, host, ticket, stallMs = 300) { send -> repeat(16) { send(chunk, chunk.size) } }
+        }
+        assertEquals("The upload stopped getting through. Check the connection and try again.", failure.exceptionOrNull()?.message)
+        assertFalse(stuck.eof)
+        assertTrue(stuck.canceled)
+
+        val unread = UploadSocket(ticket)
+        val reading = runCatching { sendUploadBytes(unread, host, ticket, stallMs = 300) { awaitCancellation() } }
+        assertTrue(reading.exceptionOrNull() is IOException)
+        assertTrue(unread.canceled)
+    }
+
     private class UploadSocket(
         val ticket: String,
         val failAfterChunk: Boolean = false,
         val completionCode: Int = 1000,
         val serverEof: Boolean = true,
+        /** How long each chunk takes to leave the queue. */
+        val chunkMs: Long = 0,
     ) : OkHttpClient() {
         val received = ByteArrayOutputStream()
         var eof = false
@@ -110,7 +140,12 @@ class TerminalUploadTest {
             val socket = object : WebSocket {
                 private var hello = false
                 override fun request() = request
-                override fun queueSize() = 0L
+                private var emptyAt = 0L
+                override fun queueSize(): Long {
+                    if (chunkMs == 0L) return 0
+                    val left = emptyAt - System.nanoTime() / 1_000_000
+                    return (left + chunkMs - 1).coerceAtLeast(0) / chunkMs * 64 * 1024
+                }
                 override fun cancel() { canceled = true }
                 override fun close(code: Int, reason: String?) = true
                 override fun send(text: String) = error("Unexpected text")
@@ -128,6 +163,7 @@ class TerminalUploadTest {
                         }
                         else -> {
                             received.write(bytes.toByteArray())
+                            emptyAt = maxOf(emptyAt, System.nanoTime() / 1_000_000) + chunkMs
                             if (failAfterChunk) listener.onFailure(this, IOException("lost"), null)
                         }
                     }
