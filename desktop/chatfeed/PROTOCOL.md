@@ -96,7 +96,8 @@ with the same limits. `original=1` takes precedence.
 Its `Content-Type` is checked against the image signature, not just the log's MIME type.
 The thumbnail and viewer show the first frame of animated images. Responses are private and
 not cacheable by HTTP caches. `404` means the image is invalid, unavailable or out of scope;
-IDs expire when the generation changes or the pane's 4,096 most recent image references fill.
+IDs expire when the generation changes, the pane's 4,096 most recent image references fill, or
+nobody has streamed the pane for an hour.
 `503` means all four image request slots are busy.
 
 ### Chat item

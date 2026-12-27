@@ -459,6 +459,23 @@ class UsageTest(unittest.TestCase):
         self.assertEqual(agy["accounts"][0]["windows"], [])
         self.assertEqual(agy["error"], "Live usage unavailable for main.")
 
+    def test_agy_failures_wait_as_long_as_answers(self):
+        self.agy_login("", "main@example.com")
+        self.agy_login(".agy-profiles/sub1", "sub1@example.com")
+        now, minute = stamp("2026-01-01T10:00:00"), 60_000
+        calls, asked = [], {}
+
+        def ask(home, profile):
+            calls.append((profile, (at - now) // minute))
+            raise OSError("fixture")
+
+        for at in range(now, now + 16 * minute, minute):
+            agy = usage(home=self.home, now=at, memo={}, pause={}, ask_agy=ask, asked=asked)["providers"][2]
+            # Still said while the next try waits.
+            self.assertEqual(agy["error"], "Live usage unavailable for main. Live usage unavailable for sub1.")
+        self.assertEqual([when for profile, when in calls if profile == "sub1"], [0, 15])
+        self.assertEqual([when for profile, when in calls if profile == "main"], list(range(0, 16, 2)))
+
     def test_agy_command(self):
         launcher = self.home / ".agy-profiles/bin/agy"
         launcher.parent.mkdir(parents=True)

@@ -34,6 +34,8 @@ from .usage import UsageCache, usage
 VERSION = "0.4.27"
 RESOLVE_INTERVAL = 2
 PING_INTERVAL = 15
+# Keep an unwatched pane this long, so a phone that comes back resumes instead of replaying it all.
+PANE_IDLE = 60 * 60
 MAX_EVENT_BYTES = 256 * 1024
 MAX_IMAGE_REFS = 4096
 # A replay can also include hello, reset and synced. Reserve room for all three.
@@ -142,6 +144,8 @@ class Pane:
         self.limited = None
         self.images = OrderedDict()
         self.image_key = os.urandom(16)
+        self.streams = 0  # With idle_since, guarded by the feed's lock.
+        self.idle_since = 0
 
     def start_generation(self):
         # An integer (xer keeps it as a Long) that a restarted service never repeats.
@@ -322,11 +326,27 @@ class Feed:
         self.image_slots = BoundedSemaphore(4)
         self.usage_cache = UsageCache(usage)
 
-    def pane(self, pane):
+    @contextmanager
+    def streaming(self, pane):
         with self.lock:
             if pane not in self.panes:
                 self.panes[pane] = Pane(pane, self.resolver)
-            return self.panes[pane]
+            target = self.panes[pane]
+            target.streams += 1
+        try:
+            yield target
+        finally:
+            with self.lock:
+                target.streams -= 1
+                target.idle_since = time.monotonic()
+
+    def expire(self):
+        """Forget the history of panes that nobody has streamed for a while."""
+        limit = time.monotonic() - PANE_IDLE
+        with self.lock:
+            for ident in [ident for ident, pane in self.panes.items()
+                          if not pane.streams and pane.idle_since <= limit]:
+                del self.panes[ident]
 
 
 class Listener(ThreadingHTTPServer):
@@ -466,7 +486,8 @@ class Handler(BaseHTTPRequestHandler):
         since = query.get("since", ())
         cursor = parse_since(since[0]) if len(since) == 1 else None
         try:
-            self.stream(self.server.feed.pane(pane), cursor)
+            with self.server.feed.streaming(pane) as target:
+                self.stream(target, cursor)
         except (ConnectionError, TimeoutError):
             pass
 
@@ -567,5 +588,6 @@ def main():
                 for key, _ in ready.select(0.25):
                     if not stopping:
                         key.data.handle_request()
+                feed.expire()
     except (OSError, ValueError) as exc:
         cli.exit(1, f"{cli.prog}: {exc}\n")

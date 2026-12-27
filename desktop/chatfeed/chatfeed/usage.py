@@ -371,7 +371,7 @@ def agy_account(path, home, profile, ask, now, asked):
     with ThreadPoolExecutor(max_workers=1) as pool:
         previous = asked.get(profile)
         every = AGY_EVERY_MS if profile == "main" else AGY_SUB_EVERY_MS
-        due = previous is None or now - previous["at"] >= every
+        due = previous is None or now - previous["tried"] >= every
         answer = pool.submit(ask, home, profile) if due else None
         try:
             item, failed = agy_profile(path, profile, now)
@@ -380,7 +380,7 @@ def agy_account(path, home, profile, ask, now, asked):
         if failed:
             errors.append("Could not read Antigravity logs.")
         # Another account may have signed in to this profile since it was last asked.
-        live = previous if previous and previous["key"] == item["key"] else None
+        live = previous if previous and previous["windows"] and previous["key"] == item["key"] else None
         if answer is not None:
             try:
                 data = answer.result()
@@ -388,10 +388,14 @@ def agy_account(path, home, profile, ask, now, asked):
                     windows = agy_windows(data)
                     if not windows:
                         raise ValueError("agy reported no limits")
-                    live = asked[profile] = {"at": now, "key": item["key"], "windows": windows}
+                    live = asked[profile] = {"at": now, "key": item["key"], "windows": windows,
+                                              "tried": now, "failed": False}
             except SOURCE_ERRORS:
-                if live is None:
-                    errors.append(f"Live usage unavailable for {profile}.")
+                # A failed try waits its turn too: asking is what locks the profile.
+                asked[profile] = {**(previous or {"at": None, "key": None, "windows": None}),
+                                  "tried": now, "failed": True}
+        if live is None and mapping(asked.get(profile)).get("failed"):
+            errors.append(f"Live usage unavailable for {profile}.")
     if live is not None:
         out, until = agy_out(live["windows"], now)
         item.update(windows=deepcopy(live["windows"]), seenAt=live["at"], outUntil=until,

@@ -218,6 +218,39 @@ class TransportTest(unittest.TestCase):
                 self.assertEqual(response.readline(), b": ping\n")
                 self.assertEqual(response.readline(), b"\n")
 
+    def test_unwatched_pane_is_forgotten_after_a_while(self):
+        feed = Feed(FixedResolver())
+        with patch("chatfeed.server.time.monotonic", lambda: clock), patch("chatfeed.server.PANE_IDLE", 100):
+            clock = 1000
+            with feed.streaming("block:one") as pane, feed.streaming("block:one") as again:
+                self.assertIs(pane, again)
+                clock += 1000
+                feed.expire()
+                self.assertIs(feed.panes["block:one"], pane)
+            clock += 99
+            feed.expire()
+            with feed.streaming("block:one") as resumed:
+                self.assertIs(resumed, pane)
+            clock += 99
+            feed.expire()
+            self.assertIn("block:one", feed.panes)
+            clock += 1
+            feed.expire()
+            self.assertEqual(feed.panes, {})
+
+    def test_closed_stream_leaves_its_pane_idle(self):
+        feed = Feed(FixedResolver())
+        with patch("chatfeed.server.PING_INTERVAL", 0.01), unix_listener(self.path, feed) as server, serving(server):
+            with closing(UnixConnection(self.path)) as conn:
+                conn.request("GET", "/v1/panes/block%3Aone/chat")
+                with conn.getresponse() as response:
+                    self.assertEqual(response.readline(), b"event: unsupported\n")
+                    self.assertEqual(feed.panes["block:one"].streams, 1)
+            deadline = time.monotonic() + 5
+            while feed.panes["block:one"].streams and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertEqual(feed.panes["block:one"].streams, 0)
+
     def test_accept_backs_off_on_descriptor_exhaustion_then_recovers(self):
         accept = socket.socket.accept
         attempts = []
