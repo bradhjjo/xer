@@ -31,7 +31,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.layout.wrapContentSize
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
@@ -42,9 +42,14 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.UnfoldLess
+import androidx.compose.material.icons.outlined.UnfoldMore
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -94,6 +99,7 @@ import com.jeffarese.rexmobile.model.HostState
 import com.jeffarese.rexmobile.model.PanePrompt
 import com.jeffarese.rexmobile.model.PanePrompts
 import com.jeffarese.rexmobile.model.Target
+import com.jeffarese.rexmobile.model.programOf
 import com.jeffarese.rexmobile.rex.ControlConnection
 import com.jeffarese.rexmobile.rex.SessionSummary
 import com.jeffarese.rexmobile.rex.WindowView
@@ -181,6 +187,40 @@ fun HomeScreen(
         }
     }
 
+    fun sessionActions(conn: HostConnection, sessionId: String, label: String, tabs: Int): List<HoldAction> = buildList {
+        val key = "${conn.id}/$sessionId"
+        val target = SessionManagementTarget(conn, sessionId, label)
+        add(HoldAction("New tab", Icons.Outlined.Add) { newTab(conn, sessionId) })
+        // A search shows folded sessions' tabs too.
+        if (query.isBlank()) {
+            if (key in collapsed) add(HoldAction("Unfold session", Icons.Outlined.UnfoldMore) { collapsed = collapsed - key })
+            else if (tabs > 0) add(HoldAction("Fold session", Icons.Outlined.UnfoldLess) { collapsed = collapsed + key })
+        }
+        add(HoldAction("Rename session", Icons.Outlined.Edit) { requestRenameSession(target) })
+        add(HoldAction("Close session", Icons.Outlined.Close, destructive = true) { requestCloseSession(target) })
+    }
+
+    /** A session in its host's menu: a page with its panes, each a tap away, then what can be done with the session. */
+    fun sessionMenu(conn: HostConnection, state: HostState, s: SessionSummary): HoldAction {
+        val view = state.views[s.sessionId]
+        val label = view?.label ?: s.label
+        val windows = view?.windows.orEmpty()
+        return HoldAction(label, Icons.Outlined.Layers, id = "session/${s.sessionId}", run = null, more = {
+            windows.flatMap { w ->
+                val title = homeTitle(w, tabMeta(w, state.blocks), label)
+                val panes = w.terminalBlocks
+                if (panes.size <= 1) listOf(HoldAction(title, program = programOf(tabMeta(w, state.blocks)), id = "tab/${w.windowId}") {
+                    onOpen(Target(conn.id, s.sessionId, w.windowId, null))
+                }) else panes.map { pane ->
+                    val meta = state.blocks[pane.blockId]
+                    HoldAction("${paneName(meta)} · $title", program = programOf(meta), id = "pane/${pane.blockId}") {
+                        onOpen(Target(conn.id, s.sessionId, w.windowId, pane.blockId))
+                    }
+                }
+            } + sessionActions(conn, s.sessionId, label, windows.size)
+        })
+    }
+
     fun setWatchOnly(on: Boolean) {
         model.settings.watchOnly.value = on
     }
@@ -250,9 +290,11 @@ fun HomeScreen(
             scope.launch { snackbar.showSnackbar("This pane is no longer available.", duration = SnackbarDuration.Short) }
         }
     }
+    var allCards by rememberSaveable { mutableStateOf(false) }
+    val cards = if (allCards) board else board.take(BOARD_CARDS)
     // A search hides the board, and with it the answers.
     if (query.isBlank()) {
-        prompts.ReadScreens(model, board, online = hosts.filter { it.second.status == ConnStatus.ONLINE }.map { it.first.id }.toSet())
+        prompts.ReadScreens(model, cards, online = hosts.filter { it.second.status == ConnStatus.ONLINE }.map { it.first.id }.toSet())
     }
     val now by produceState(System.currentTimeMillis()) {
         while (true) {
@@ -304,15 +346,19 @@ fun HomeScreen(
                 // Prompts that need a person come first; their tabs are still in their sessions.
                 if (board.isNotEmpty() && query.isBlank()) {
                     val multiHost = configs.size > 1
-                    item("board-needs-you") { BoardHeader(board.size, Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade()).behindHoldMenu()) }
-                    itemsIndexed(board, key = { _, e -> "agent-${e.key}" }) { i, e ->
+                    items(cards, key = { e -> "agent-${e.key}" }) { e ->
                         AgentCard(
-                            e, multiHost, now, first = i == 0, last = i == board.lastIndex, onOpen,
+                            e, multiHost, now, onOpen,
                             prompt = prompts.promptOf(e), answering = prompts.answering[e.key],
                             onAnswer = { p, o -> answer(e, p, o) }, modifier = Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade()).behindHoldMenu(),
                         )
                     }
-                    item("board-end") { Spacer(Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade()).height(6.dp)) }
+                    if (board.size > BOARD_CARDS) item("board-more") {
+                        TextButton(
+                            onClick = { allCards = !allCards },
+                            modifier = Modifier.animateItem(Motion.fade(), Motion.size(), Motion.fade()).behindHoldMenu().padding(start = HOME_SIDE),
+                        ) { Text(if (allCards) "Show fewer" else "Show all waiting (${board.size})", color = Rex.accent) }
+                    }
                 }
                 if (favorites.isNotEmpty()) {
                     item("home-work") {
@@ -329,13 +375,15 @@ fun HomeScreen(
                     val isStale = conn.id in stale
                     val config = configured[conn.id] ?: conn.config
                     item("host-${conn.id}") {
-                        Box(Modifier.machineSegment(top = true)) {
-                            HostHeader(conn, config, state, isStale, addresses[conn.id], onEditHost)
+                        Box(Modifier.padding(top = 4.dp)) {
+                            HostHeader(conn, config, state, isStale, addresses[conn.id], onEditHost) {
+                                state.sessions.map { s -> sessionMenu(conn, state, s) }
+                            }
                         }
                     }
                     if (state.sessions.isEmpty()) {
                         item("host-status-${conn.id}") {
-                            Box(Modifier.machineSegment()) {
+                            Box(Modifier.padding(bottom = 10.dp).machineSegment(top = true, bottom = true)) {
                                 HostStatusCard(conn, config, state, onEditHost)
                             }
                         }
@@ -344,46 +392,35 @@ fun HomeScreen(
                     visibleSessions.forEachIndexed { index, (s, windows) ->
                         val view = state.views[s.sessionId]
                         val key = "${conn.id}/${s.sessionId}"
-                        val isCollapsed = key in collapsed && query.isBlank()
+                        val isLast = index == visibleSessions.lastIndex
                         item("session-$key") {
-                            val managementTarget = SessionManagementTarget(conn, s.sessionId, view?.label ?: s.label)
-                            val shownWindow = view?.windows.orEmpty().let { all -> all.firstOrNull { it.windowId == view?.activeWindowId } ?: all.firstOrNull() }
-                            SessionHeader(
-                                menuKey = "session/$key",
-                                label = managementTarget.label,
-                                tabs = windows.size,
-                                collapsed = isCollapsed,
-                                adding = key in addingTab,
-                                onToggle = { collapsed = if (key in collapsed) collapsed - key else collapsed + key },
-                                canToggle = query.isBlank(),
-                                onOpen = shownWindow?.let { w -> { onOpen(Target(conn.id, s.sessionId, w.windowId, null)) } },
-                                onAdd = { newTab(conn, s.sessionId) },
-                                onRename = { requestRenameSession(managementTarget) },
-                                onClose = { requestCloseSession(managementTarget) },
-                                divider = index > 0,
-                                modifier = Modifier.machineSegment(),
-                                stale = isStale,
-                            )
-                        }
-                        item("windows-$key") {
-                            Box(Modifier.machineSegment()) {
-                                HomeRowVisibility(!isCollapsed, Modifier.dimmed(isStale)) {
-                                    val body = SessionBodyState(windows, view != null)
+                            val label = view?.label ?: s.label
+                            val actions = { sessionActions(conn, s.sessionId, label, windows.size) }
+                            val body = SessionBodyState(windows, loaded = view != null, folded = key in collapsed && query.isBlank())
+                            Box(Modifier.padding(bottom = if (isLast) 10.dp else 0.dp).machineSegment(top = index == 0, bottom = isLast)) {
+                                Column(Modifier.dimmed(isStale)) {
+                                    if (index > 0) RowDivider()
                                     AnimatedContent(
-                                        body, contentKey = { it.kind }, transitionSpec = { Motion.crossFade() },
-                                        label = "session tabs",
-                                    ) { tabs ->
-                                        if (tabs.windows.isEmpty()) EmptySession(tabs.loaded)
-                                        else WindowGroup(model, feedback, conn, s.sessionId, tabs.windows, state.blocks,
-                                            live = !isStale, canPin = state.status == ConnStatus.ONLINE,
-                                            pinned = pinned, now = now, onOpen = onOpen)
+                                        body, contentKey = { it.kind }, transitionSpec = { Motion.crossFade() }, label = "session tabs",
+                                    ) { shownBody ->
+                                        val menuKey = "session/$key"
+                                        when (shownBody.kind) {
+                                            SessionBody.FOLDED -> SessionLine(
+                                                menuKey, label, if (shownBody.windows.size == 1) "1 tab" else "${shownBody.windows.size} tabs",
+                                                onUnfold = { collapsed = collapsed - key }, actions,
+                                            )
+                                            SessionBody.EMPTY -> SessionLine(menuKey, label, "No tabs", onUnfold = null, actions)
+                                            SessionBody.LOADING -> SessionLine(menuKey, label, "Loading…", onUnfold = null, actions)
+                                            SessionBody.TABS -> WindowGroup(
+                                                model, feedback, conn, s.sessionId, label, shownBody.windows, state.blocks,
+                                                live = !isStale, canPin = state.status == ConnStatus.ONLINE,
+                                                pinned = pinned, now = now, sessionActions = actions, onOpen = onOpen,
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
-                    item("host-end-${conn.id}") {
-                        Spacer(Modifier.padding(bottom = 14.dp).machineSegment(bottom = true).height(16.dp))
                     }
                 }
             }
@@ -492,7 +529,7 @@ private fun SearchField(query: String, autoFocus: Boolean, onFocused: () -> Unit
         }
     }
     Row(
-        Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth()
+        Modifier.padding(horizontal = HOME_SIDE, vertical = 8.dp).fillMaxWidth()
             .clip(RoundedCornerShape(12.dp)).background(Rex.surface).padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -529,7 +566,7 @@ private fun SearchField(query: String, autoFocus: Boolean, onFocused: () -> Unit
 @Composable
 private fun NothingShown(query: String, watchOnly: Boolean, onShowAll: () -> Unit) {
     Column(
-        Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth()
+        Modifier.padding(horizontal = HOME_SIDE, vertical = 8.dp).fillMaxWidth()
             .clip(RoundedCornerShape(16.dp)).background(Rex.surface).padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 6.dp),
     ) {
         val q = query.trim()
@@ -547,10 +584,11 @@ private fun NothingShown(query: String, watchOnly: Boolean, onShowAll: () -> Uni
     }
 }
 
-private enum class SessionBody { LOADING, EMPTY, TABS }
+private enum class SessionBody { LOADING, EMPTY, FOLDED, TABS }
 
-private data class SessionBodyState(val windows: List<WindowView>, val loaded: Boolean) {
+private data class SessionBodyState(val windows: List<WindowView>, val loaded: Boolean, val folded: Boolean) {
     val kind get() = when {
+        folded && windows.isNotEmpty() -> SessionBody.FOLDED
         windows.isNotEmpty() -> SessionBody.TABS
         loaded -> SessionBody.EMPTY
         else -> SessionBody.LOADING
@@ -560,7 +598,7 @@ private data class SessionBodyState(val windows: List<WindowView>, val loaded: B
 @Composable
 private fun EmptyState(onHosts: () -> Unit) {
     Column(
-        Modifier.padding(16.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Rex.surface).padding(20.dp),
+        Modifier.padding(horizontal = HOME_SIDE, vertical = 16.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Rex.surface).padding(20.dp),
     ) {
         Text("Connect to a Rex server", style = MaterialTheme.typography.titleMedium, color = Rex.text)
         Spacer(Modifier.height(6.dp))

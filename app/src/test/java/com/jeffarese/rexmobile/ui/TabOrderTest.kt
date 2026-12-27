@@ -60,20 +60,20 @@ class TabOrderTest {
     }
 
     @Test
-    fun activityAndNewOutputUseRowsWhileIdleTabsUseChips() {
+    fun activityAndNewOutputPutATabAboveIdleOnes() {
         val w = window("w", "a", "b")
-        fun row(a: BlockMeta = meta(), b: BlockMeta = meta(), live: Boolean = true, closing: Boolean = false) =
-            tabUsesRow(w, mapOf("a" to a, "b" to b), live, closing)
-        assertEquals(false, row())
-        assertEquals(false, row(meta("idle")))
-        assertEquals(false, row(meta().copy(exited = true)))
-        assertEquals(true, row(b = meta().copy(unseen = true)))
+        fun active(a: BlockMeta = meta(), b: BlockMeta = meta(), live: Boolean = true, closing: Boolean = false) =
+            tabIsActive(w, mapOf("a" to a, "b" to b), live, closing)
+        assertEquals(false, active())
+        assertEquals(false, active(meta("idle")))
+        assertEquals(false, active(meta().copy(exited = true)))
+        assertEquals(true, active(b = meta().copy(unseen = true)))
         for (state in listOf("working", "blocked", "error", "done")) {
-            assertEquals(state, true, row(b = meta(state)))
+            assertEquals(state, true, active(b = meta(state)))
         }
-        assertEquals(true, row(closing = true))
-        assertEquals(false, row(b = meta("working"), live = false))
-        assertEquals(true, row(b = meta("working").copy(unseen = true), live = false))
+        assertEquals(true, active(closing = true))
+        assertEquals(false, active(b = meta("working"), live = false))
+        assertEquals(true, active(b = meta("working").copy(unseen = true), live = false))
     }
 
     @Test

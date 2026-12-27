@@ -123,7 +123,7 @@ fun UpdateCard(updater: Updater, onOpen: () -> Unit) {
                 }
                 AnimatedContent(
                     retained,
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                    modifier = Modifier.padding(start = HOME_SIDE, end = HOME_SIDE, bottom = 4.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp))
                         .background(Rex.surface).clickable(enabled = live != null, onClick = onOpen)
                         .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
                     contentKey = { it.step }, transitionSpec = { Motion.crossFade() }, label = "Update card",

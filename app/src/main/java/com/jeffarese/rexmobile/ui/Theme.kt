@@ -47,6 +47,14 @@ data class Palette(
 ) {
     val accentSoft get() = accent.copy(alpha = 0.2f)
 
+    /** Between [text] and [textDim]: the line under a tab's title on Home. */
+    val textSub = lerp(textDim, text, 0.29f)
+
+    /** A Needs you card's: [surface] washed with [blocked]. */
+    val needsCard = blocked.copy(alpha = 0.1f).compositeOver(surface)
+    val onNeedsCard = legible(blocked, text, listOf(needsCard))
+    val dimOnNeedsCard = legible(textDim, text, listOf(needsCard))
+
     /** For text on [blocked]: amber is bright in a dark theme and deep in a light one. */
     val onBlocked get() = if (dark) Color.Black else Color.White
 
@@ -176,6 +184,7 @@ object Rex {
     val divider get() = palette.divider
     val text get() = palette.text
     val textDim get() = palette.textDim
+    val textSub get() = palette.textSub
     val textFaint get() = palette.textFaint
     val accent get() = palette.accent
     val accentSoft get() = palette.accentSoft

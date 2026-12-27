@@ -101,8 +101,8 @@ internal fun homeFavorites(
         val window = pane.liveWindow(state) ?: return null
         if (!matches(window, state.blocks)) return null
         val block = state.blocks[pane.blockId]
-        val title = windowTitle(window, block)
         val session = state.views[pane.tab.sessionId]?.label ?: state.sessions.firstOrNull { it.sessionId == pane.tab.sessionId }?.label
+        val title = homeTitle(window, block, session)
         val source = listOfNotNull(cfg.label, session?.takeUnless { it.isBlank() || it.equals(title, true) }).joinToString(" · ")
         return HomeWorkRow(pane, title, source, addresses[cfg.id], programOf(block))
     }
@@ -126,9 +126,9 @@ internal fun HomeFavorites(favorites: List<HomeWorkRow>, onOpen: (HomePane) -> U
 
 @Composable
 private fun WorkGroup(title: String, rows: List<HomeWorkRow>, onOpen: (HomePane) -> Unit, onUnpin: (HomeTab) -> Unit) {
-    Text(title, Modifier.padding(start = 20.dp, top = 10.dp, bottom = 4.dp).semantics { heading() },
+    Text(title, Modifier.padding(start = 18.dp, top = 10.dp, bottom = 4.dp).semantics { heading() },
         color = Rex.textDim, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-    Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Rex.surface)) {
+    Column(Modifier.padding(horizontal = HOME_SIDE).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Rex.surface)) {
         rows.forEachIndexed { index, row ->
             key(row.pane.tab) {
                 if (index != 0) HorizontalDivider(Modifier.padding(start = 48.dp), thickness = 0.5.dp, color = Rex.divider)

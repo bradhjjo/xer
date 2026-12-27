@@ -7,9 +7,13 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -26,14 +30,19 @@ import androidx.test.core.app.ApplicationProvider
 import com.jeffarese.rexmobile.FakeRex
 import com.jeffarese.rexmobile.FakeRex.Companion.status
 import com.jeffarese.rexmobile.model.AppModel
+import com.jeffarese.rexmobile.model.BlockMeta
 import com.jeffarese.rexmobile.model.ConnStatus
 import com.jeffarese.rexmobile.model.HostConnection
+import com.jeffarese.rexmobile.model.HostState
 import com.jeffarese.rexmobile.model.Target
+import com.jeffarese.rexmobile.rex.ProgramStatus
 import com.jeffarese.rexmobile.rex.str
+import com.jeffarese.rexmobile.rex.WindowView
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.put
@@ -88,6 +97,17 @@ class HomeBoardTest {
         }
     }
 
+    /** An item of the open menu: its text can be on Home behind it too. */
+    private fun menuItem(text: String) = rule.onNode(hasText(text) and hasAnyAncestor(isPopup()))
+
+    /** Change what the host says of b1. */
+    private fun publish(change: (BlockMeta) -> BlockMeta) {
+        val state = conn().state.value
+        (conn().state as MutableStateFlow<HostState>).value = state.copy(blocks = state.blocks + ("b1" to change(state.blocks.getValue("b1"))))
+    }
+
+    private fun openTabMenu() = rule.onNodeWithTag("window:w1").performTouchInput { longClick() }
+
     private fun conn(): HostConnection = model.connections.value.single()
 
     @Test
@@ -114,58 +134,153 @@ class HomeBoardTest {
     }
 
     @Test
-    fun theSessionChevronFoldsTabsAndLongPressOpensManagement() {
+    fun aTabsMenuFoldsItsSessionToALineThatUnfoldsIt() {
         show()
-        rule.onNodeWithContentDescription("Collapse").performClick()
+        openTabMenu()
+        menuItem("Session · one").performClick()
+        menuItem("New tab").assertIsDisplayed()
+        menuItem("Rename session").assertIsDisplayed()
+        menuItem("Close session").assertIsDisplayed()
+        menuItem("Fold session").performClick()
         rule.onNodeWithTag("window:w1").assertDoesNotExist()
-        rule.onNodeWithContentDescription("Expand").performClick()
+        rule.onNode(hasText("one") and hasText("1 tab")).assertIsDisplayed().performTouchInput { longClick() }
+        menuItem("Rename session").assertIsDisplayed()
+        menuItem("Unfold session").performClick()
         rule.onNodeWithTag("window:w1").assertIsDisplayed()
-        rule.onNodeWithContentDescription("Collapse").performTouchInput { longClick() }
-        rule.onNodeWithText("Rename session").assertIsDisplayed()
-        rule.onNodeWithText("Close session").assertIsDisplayed()
     }
 
     @Test
-    fun anIdleChipOpensTheTabAndOffersTheSameActions() {
+    fun anIdleTabIsARowThatOpensItAndOffersTheSameActions() {
         rex.windowLabel = "Named tab"
         show()
         val row = rule.onNodeWithTag("window:w1").fetchSemanticsNode()
         assertEquals("Tab menu", row.config[SemanticsActions.OnLongClick].label)
+        assertEquals("Idle", row.config[SemanticsProperties.StateDescription])
         assertEquals(true, row.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("3 panes"))
         rule.onNodeWithText("Named tab").assertIsDisplayed()
-        rule.onNodeWithText("/tmp").assertDoesNotExist()
-        rule.onNodeWithTag("idle:w1", useUnmergedTree = true).assertIsDisplayed()
-        rule.onNodeWithTag("pane:b2").assertDoesNotExist()
-        rule.onNodeWithTag("window:w1").assertHeightIsEqualTo(44.dp).performClick()
+        rule.onNodeWithText("one · 3 panes").assertIsDisplayed()
+        rule.onNodeWithTag("window:w1").assertHeightIsAtLeast(64.dp).performClick()
         rule.runOnIdle { assertEquals(Target(conn().id, "s1", "w1", null), opened) }
-        rule.onNodeWithTag("window:w1").performTouchInput { longClick() }
+        openTabMenu()
         rule.onNodeWithText("Rename tab").assertIsDisplayed()
         rule.onNodeWithText("Close tab").assertIsDisplayed()
     }
 
     @Test
-    fun aSplitTabShowsItsPanesWhichOpenAndHaveTheirOwnMenu() {
+    fun aRowIsAsTallWhateverItsState() {
+        show()
+        fun height() = rule.onNodeWithTag("window:w1").getUnclippedBoundsInRoot().let { it.bottom - it.top }
+        val idle = height()
+        for (state in listOf("working", "blocked", "error", "done")) {
+            rex.controls.single().blockEvent("b1", "program_status_changed", buildJsonObject {
+                put("record", status("agent", state, title = "Task b1", at = fourMinutesAgo))
+            })
+            rule.waitUntil(5_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                conn().state.value.blocks["b1"]?.status?.state == state
+            }
+            rule.waitForIdle()
+            assertEquals(state, idle, height())
+        }
+    }
+
+    @Test
+    fun aTabNamedByItsSessionShowsTheQuestionWithoutTheAgentsName() {
+        rex.block("b1").process = "claude"
+        rex.block("b1").title = "Claude Code"
+        show()
+        publish { it.copy(statuses = listOf(ProgramStatus(state = "blocked")), notification = "Claude Code · Run the tests?") }
+        rule.waitUntil(5_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            rule.onAllNodesWithTag("agent:b1").fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithTag("window:w1").assert(hasText("one")).assert(hasText("Run the tests?"))
+        rule.onNodeWithTag("agent:b1").assert(hasText("one")).assert(hasText("Run the tests?"))
+    }
+
+    @Test
+    fun aTabFadesOutLookingAsItDid() {
+        rex.block("b1").title = "Fix login"
+        show()
+        rule.onNodeWithTag("window:w1").assert(hasText("Fix login"))
+        val state = conn().state.value
+        val view = state.views.getValue("s1")
+        val window = view.windows.orEmpty().single()
+        val other = window.copy(windowId = "w2", layers = window.layers.orEmpty().map { l -> l.copy(blocks = l.blocks.orEmpty().filter { it.blockId == "b2" }) })
+        fun show(vararg windows: WindowView, blocks: Map<String, BlockMeta>) {
+            (conn().state as MutableStateFlow<HostState>).value = state.copy(views = state.views + ("s1" to view.copy(windows = windows.toList())), blocks = blocks)
+        }
+        show(window, other, blocks = state.blocks)
+        rule.waitUntil(5_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            rule.onAllNodesWithTag("window:w2").fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.waitForIdle()
+        rule.mainClock.autoAdvance = false
+        show(other, blocks = state.blocks - "b1")
+        // Its outgoing row is hidden from a screen reader, but still drawn.
+        val outgoing = rule.onNodeWithTag("row:w1", useUnmergedTree = true)
+        rule.waitUntil(5_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            rule.mainClock.advanceTimeByFrame()
+            rule.onAllNodes(hasText("Fix login") and hasClickAction()).fetchSemanticsNodes().isEmpty()
+        }
+        outgoing.assertExists()
+        rule.onNodeWithText("Fix login", useUnmergedTree = true).assertExists()
+        rule.onNodeWithText("Offline", useUnmergedTree = true).assertDoesNotExist()
+        rule.onNodeWithText("Terminal", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun theLatestThreeRequestsShowUntilAllAreAskedFor() {
+        show()
+        val state = conn().state.value
+        val view = state.views.getValue("s1")
+        val ids = (1..5).map { "b$it" }
+        val windows = view.windows.orEmpty().map { w -> w.copy(layers = w.layers.orEmpty().map { l -> l.copy(blocks = ids.map { l.blocks.orEmpty().first().copy(blockId = it) }) }) }
+        val blocks = ids.associateWith { id ->
+            state.blocks.getValue("b1").copy(statuses = listOf(ProgramStatus(state = "blocked", title = "Task $id", updatedAt = "2026-12-01T00:00:0${id.last()}Z")))
+        }
+        (conn().state as MutableStateFlow<HostState>).value = state.copy(views = state.views + ("s1" to view.copy(windows = windows)), blocks = blocks)
+        fun waitForCard(id: String) = rule.waitUntil(5_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            rule.onAllNodesWithTag("agent:$id").fetchSemanticsNodes().isNotEmpty()
+        }
+        waitForCard("b5")
+        rule.waitForIdle()
+        fun top(id: String) = rule.onNodeWithTag("agent:$id").getUnclippedBoundsInRoot().top
+        assertTrue(top("b5") < top("b4") && top("b4") < top("b3"))
+        rule.onNodeWithTag("agent:b2").assertDoesNotExist()
+        rule.onNodeWithTag("window:w1").assertExists()
+        rule.onNodeWithText("Show all waiting (5)").performClick()
+        waitForCard("b1")
+        rule.onNodeWithText("Show fewer").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("agent:b2").assertDoesNotExist()
+    }
+
+    @Test
+    fun aSplitTabsMenuOpensItsPanesAndActsOnEach() {
+        rex.block("b2").process = "claude"
+        rex.block("b3").process = "codex"
         show("b2" to "working")
         val requests = CopyOnWriteArrayList<Pair<String, JsonObject>>()
         rex.handle = { method, payload -> requests += method to payload; rex.answer(method, payload) }
-        val first = rule.onNodeWithTag("pane:b1").assertHeightIsEqualTo(44.dp).getUnclippedBoundsInRoot()
-        val second = rule.onNodeWithTag("pane:b2").assertHeightIsEqualTo(44.dp)
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Working"))
-        val secondBounds = second.getUnclippedBoundsInRoot()
-        assertEquals(first.top, secondBounds.top)
-        assertTrue(first.right < secondBounds.left)
-        second.performClick()
+        openTabMenu()
+        menuItem("Claude").performClick()
         rule.runOnIdle { assertEquals(Target(conn().id, "s1", "w1", "b2"), opened) }
 
-        rule.onNodeWithTag("pane:b2").performTouchInput { longClick() }
-        rule.onNodeWithText("Split down").performClick()
+        openTabMenu()
+        rule.onNodeWithContentDescription("More for Claude").performClick()
+        menuItem("Split down").performClick()
         rule.waitUntil(5_000) { requests.any { it.first == "session.new_split" } }
         val split = requests.first { it.first == "session.new_split" }.second
         assertEquals("b2", split.str("anchor_id"))
         assertEquals("vertical", split.str("direction"))
 
-        rule.onNodeWithTag("pane:b3").performTouchInput { longClick() }
-        rule.onNodeWithText("Close pane").performClick()
+        openTabMenu()
+        rule.onNodeWithContentDescription("More for Codex").performClick()
+        menuItem("Close pane").performClick()
         rule.onNodeWithText("Close this pane?").assertIsDisplayed()
         assertEquals(0, requests.count { it.first == "block.close" })
         rule.onNodeWithText("Close").performClick()
@@ -177,10 +292,7 @@ class HomeBoardTest {
     fun theSameTabKeepsItsMenuAndDialogAsItChangesFromIdleToWorkingToDone() {
         rex.windowLabel = "Named tab"
         show()
-        val chip = rule.onNodeWithTag("idle:w1", useUnmergedTree = true)
-        val row = rule.onNodeWithTag("row:w1", useUnmergedTree = true)
-        chip.assertIsDisplayed()
-        rule.onNodeWithTag("window:w1").performTouchInput { longClick() }
+        openTabMenu()
 
         fun report(state: String) {
             rex.controls.single().blockEvent("b1", "program_status_changed", buildJsonObject {
@@ -190,9 +302,6 @@ class HomeBoardTest {
         }
 
         report("working")
-        rule.waitUntil(5_000) { rule.onAllNodesWithTag("row:w1", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
-        row.assertExists()
-        chip.assertDoesNotExist()
         rule.onNodeWithText("Rename tab").assertIsDisplayed()
         rule.onNodeWithText("Close tab").performClick()
         rule.onNodeWithText("Close this tab?").assertIsDisplayed()
@@ -200,7 +309,9 @@ class HomeBoardTest {
         rule.onNodeWithText("Close this tab?").assertIsDisplayed()
         rule.onNodeWithText("Cancel").performClick()
         rule.onNodeWithTag("window:w1").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Done, new"))
-        rule.onNodeWithText("4m", useUnmergedTree = true).assertIsDisplayed()
+            .assert(SemanticsMatcher("says when it finished") { node ->
+                node.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("3 panes, 4 minutes ago") == true
+            })
     }
 
     @Test
@@ -213,17 +324,20 @@ class HomeBoardTest {
         rule.waitUntil(5_000) { conn().state.value.status == ConnStatus.IDLE }
         // Let the new status reach Home between frames, still within the wait.
         repeat(5) { rule.waitForIdle(); rule.mainClock.advanceTimeBy(100) }
-        row.assertExists()
-        rule.onNodeWithText("1 working", useUnmergedTree = true).assertExists()
-        rule.mainClock.advanceTimeBy(2_500)
-        row.assertDoesNotExist()
-        rule.onNodeWithTag("idle:w1", useUnmergedTree = true).assertExists()
-        rule.onNodeWithText("1 working", useUnmergedTree = true).assertDoesNotExist()
-        rule.onNodeWithText("idle").assertDoesNotExist()
+        fun says(state: String) = rule.onNodeWithTag("window:w1")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, state))
+        says("Working")
+        rule.waitUntil(5_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            rule.mainClock.advanceTimeBy(100)
+            rule.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Working")).fetchSemanticsNodes().isEmpty()
+        }
+        // Not that it is idle, which isn't known.
+        says("Offline")
     }
 
     @Test
-    fun searchFindsIdleChipsByFolderAndAgentsStillFiltersThem() {
+    fun searchFindsIdleTabsByFolderAndAgentsStillFiltersThem() {
         rex.windowLabel = "Named tab"
         show()
         rule.onNodeWithText("Agents").performClick()
@@ -231,7 +345,7 @@ class HomeBoardTest {
         rule.onNodeWithText("All").performClick()
         rule.onNodeWithContentDescription("Search").performClick()
         rule.onNode(hasSetTextAction()).performTextInput("/tmp")
-        rule.onNodeWithTag("idle:w1", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithTag("window:w1").assertIsDisplayed()
         rule.onNode(hasSetTextAction()).performTextInput("/other")
         rule.onNodeWithTag("window:w1").assertDoesNotExist()
     }
@@ -246,26 +360,32 @@ class HomeBoardTest {
         rex.controls.single { it.request().url.host == "laptop.test" }.blockEvent("b1", "program_status_changed", buildJsonObject {
             put("record", status("agent", "working"))
         })
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("1 working").fetchSemanticsNodes().isNotEmpty() }
+        val working = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Working")
+        rule.waitUntil(5_000) { rule.onAllNodes(working).fetchSemanticsNodes().isNotEmpty() }
         assertTrue(rule.onNodeWithText("Studio").getUnclippedBoundsInRoot().top <
             rule.onNodeWithText("Laptop").getUnclippedBoundsInRoot().top)
-        rule.onNodeWithText("idle").assertIsDisplayed()
     }
 
     @Test
-    fun holdingASessionOrHostTitleActsOnIt() {
+    fun aHostsMenuActsOnItAndOpensItsSessionsPanes() {
+        rex.block("b2").process = "claude"
+        rex.windowLabel = "Named tab"
         show()
-        rule.onNodeWithContentDescription("Collapse").performTouchInput { longClick() }
-        rule.onNodeWithText("Open").performClick()
-        rule.runOnIdle { assertEquals(Target(conn().id, "s1", "w1", null), opened) }
-        // The long press that opened the menu didn't fold the session too.
-        rule.onNodeWithTag("window:w1").assertIsDisplayed()
-
         rule.onNodeWithText("Studio").performTouchInput { longClick() }
-        rule.onNodeWithText("Reconnect").assertIsDisplayed()
-        rule.onNodeWithText("New session").assertIsDisplayed()
-        rule.onNodeWithText("Edit host").performClick()
+        menuItem("Reconnect").assertIsDisplayed()
+        menuItem("New session").assertIsDisplayed()
+        menuItem("one").performClick()
+        menuItem("New tab").assertIsDisplayed()
+        menuItem("Claude · Named tab").performClick()
+        rule.runOnIdle { assertEquals(Target(conn().id, "s1", "w1", "b2"), opened) }
+
+        // It opens on its first page again, and back leaves a session's.
+        rule.onNodeWithText("Studio").performClick()
+        menuItem("one").performClick()
+        rule.onNodeWithContentDescription("Back").performClick()
+        menuItem("Edit host").performClick()
         rule.runOnIdle { assertEquals(conn().id, edited) }
+        rule.onNodeWithContentDescription("New session on Studio").assertIsDisplayed()
     }
 
     @Test
@@ -291,14 +411,17 @@ class HomeBoardTest {
     @Test
     fun sessionCollapseFadesTabsOutMidTransition() {
         show()
+        openTabMenu()
+        menuItem("Session · one").performClick()
+        rule.waitForIdle()
         rule.mainClock.autoAdvance = false
-        rule.onNodeWithContentDescription("Collapse").performClick()
+        menuItem("Fold session").performClick()
         rule.mainClock.advanceTimeByFrame()
         rule.mainClock.advanceTimeBy(Motion.FADE_MS / 2L)
         rule.onNodeWithTag("window:w1").assertExists()
         rule.mainClock.advanceTimeBy(Motion.SIZE_MS + 64L)
         rule.onNodeWithTag("window:w1").assertDoesNotExist()
-        rule.onNodeWithContentDescription("Expand").assertExists()
+        rule.onNodeWithText("1 tab").assertExists()
     }
 
     @Test

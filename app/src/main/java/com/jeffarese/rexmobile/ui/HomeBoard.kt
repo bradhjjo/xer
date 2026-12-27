@@ -18,15 +18,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -47,10 +45,10 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -82,25 +80,26 @@ internal data class BoardEntry(
     val key get() = "$hostId/$blockId"
 }
 
-/** Blocked agents and unhandled bells or notifications, longest waiting first. */
+/** Blocked agents and unhandled bells or notifications, the latest first. */
 internal fun agentBoard(
     hosts: List<Pair<HostConfig, HostState>>,
     addresses: Map<String, String> = homeHostAddresses(hosts.map { it.first }),
 ): List<BoardEntry> = buildList {
     for ((host, state) in hosts) {
         for (view in state.views.values) {
+            val session = view.label ?: state.sessions.firstOrNull { it.sessionId == view.sessionId }?.label
             for (window in view.windows.orEmpty()) {
                 for (block in window.blocks) {
                     val meta = state.blocks[block.blockId] ?: continue
                     val status = meta.status
                     if (status?.state == "blocked" || status == null && meta.unseen) {
-                        add(BoardEntry(host.id, host.label, view.sessionId ?: meta.sessionId, view.label, window, block.blockId, meta, addresses[host.id]))
+                        add(BoardEntry(host.id, host.label, view.sessionId ?: meta.sessionId, session, window, block.blockId, meta, addresses[host.id]))
                     }
                 }
             }
         }
     }
-}.sortedWith(compareBy<BoardEntry> { it.meta.status?.updatedAt.orEmpty() }.thenBy { it.blockId })
+}.sortedWith(compareByDescending<BoardEntry> { it.meta.status?.updatedAt.orEmpty() }.thenBy { it.blockId })
 
 /** How long ago [updatedAt] (RFC 3339, the server's clock) was, as "now", "4m", "2h" or "3d"; null if it can't be read. */
 internal fun since(updatedAt: String?, now: Long): String? {
@@ -131,23 +130,14 @@ private fun minutesSince(updatedAt: String?, now: Long): Long? {
     return ((now - then) / 60_000).coerceAtLeast(0)
 }
 
-/** The board's heading and count, read together. */
-@Composable
-internal fun BoardHeader(count: Int, modifier: Modifier = Modifier) {
-    Row(
-        modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 4.dp)
-            .semantics(mergeDescendants = true) { heading() },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text("Needs you", color = Rex.blocked, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-        Spacer(Modifier.width(6.dp))
-        Text("$count", color = Rex.textFaint, fontSize = 12.sp)
-    }
-}
+/** How many cards the board shows until it is asked for all. */
+internal const val BOARD_CARDS = 3
+
+// Korean breaks between words here, not inside them.
+private val byWord = LineBreak.Paragraph.copy(wordBreak = LineBreak.WordBreak.Phrase)
 
 /**
- * A waiting agent: its program, what it needs, and when it asked. A tap opens its exact pane.
- * The cards join into one rounded box, with [first] and [last] rounding its ends.
+ * A waiting agent: its program, what it needs, and where it runs. A tap opens its exact pane.
  *
  * With [prompt], the Claude prompt its pane shows, the card offers its answers too, which [onAnswer] gives;
  * [answering] is the one under way. The rest of the options are a tap away, in the terminal.
@@ -157,8 +147,6 @@ internal fun AgentCard(
     e: BoardEntry,
     showHost: Boolean,
     now: Long,
-    first: Boolean,
-    last: Boolean,
     onOpen: (Target) -> Unit,
     prompt: PanePrompt? = null,
     answering: PromptOption? = null,
@@ -166,74 +154,70 @@ internal fun AgentCard(
     modifier: Modifier = Modifier,
 ) {
     val status = e.meta.status
-    val color = Rex.blocked
+    val dim = Rex.palette.dimOnNeedsCard
     // The tab's own name leads when someone gave it one, as in the tab list; what the agent says it's doing
     // follows. Its subtasks and message are still told apart from the agent's task, not from the tab's name.
     val task = blockTitle(e.meta)
     val title = boardTitle(e)
-    val taskLine = task.takeUnless { it.equals(title, ignoreCase = true) }
+    val taskLine = task.takeUnless { it.equals(title, ignoreCase = true) || isAgentName(it, e.meta) }
     val detail = agentDetail(e.meta, task)
-    val shape = RoundedCornerShape(
-        topStart = if (first) 18.dp else 0.dp, topEnd = if (first) 18.dp else 0.dp,
-        bottomStart = if (last) 18.dp else 0.dp, bottomEnd = if (last) 18.dp else 0.dp,
-    )
-    Box(modifier.padding(start = 16.dp, end = 16.dp, bottom = if (last) 4.dp else 0.dp)) {
+    Box(modifier.padding(start = HOME_SIDE, end = HOME_SIDE, bottom = 8.dp)) {
         Column(
             Modifier.fillMaxWidth()
-                .clip(shape).background(Rex.surface)
+                .clip(RoundedCornerShape(16.dp)).background(Rex.palette.needsCard)
                 .testTag("agent:${e.blockId}")
                 .clickable { onOpen(Target(e.hostId, e.sessionId, e.window.windowId, e.blockId)) }
-                .semantics { stateDescription = boardState(e, task, now) },
+                .semantics { stateDescription = boardState(e, task, now) }
+                .padding(horizontal = 14.dp, vertical = 12.dp).animateContentSize(Motion.size()),
         ) {
-            if (!first) HorizontalDivider(color = Rex.divider, thickness = 0.5.dp, modifier = Modifier.padding(start = 52.dp))
-            Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 12.dp).animateContentSize(Motion.size())) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    // The group's colour as a dot on the icon's corner, ringed in the card's colour so it sits apart. It
-                    // has nothing to say to a screen reader: the card's state says the group.
-                    Box {
-                        ProgramIcon(programOf(e.meta), size = 26.dp)
-                        Box(
-                            Modifier.align(Alignment.BottomEnd).offset(3.dp, 3.dp).size(11.dp)
-                                .background(Rex.surface, CircleShape).padding(2.dp).background(color, CircleShape),
-                        )
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        TitleText(title, color = Rex.text, fontSize = 14.sp, fontWeight = FontWeight.Medium,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        AnimatedContent(
-                            taskLine, contentKey = { it != null }, transitionSpec = { Motion.crossFade() }, label = "agent task",
-                        ) { line ->
-                            if (line != null) TitleText(line, color = Rex.textDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        AnimatedContent(
-                            detail, contentKey = { it != null }, transitionSpec = { Motion.crossFade() }, label = "agent detail",
-                        ) { line ->
-                            if (line != null) Text(line, color = color, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        }
-                        // Where it runs. The title and message come from the program, so this is what tells a real
-                        // agent from a program dressed up as one in another terminal, as OSC 7501 asks.
-                        val source = agentSource(e, title, showHost || e.hostAddress != null)
-                        AnimatedContent(
-                            source, contentKey = { it != null }, transitionSpec = { Motion.crossFade() }, label = "agent source",
-                        ) { line ->
-                            if (line != null) Text(line, color = Rex.textFaint, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        e.hostAddress?.let { Text(it, color = Rex.textDim, fontSize = 12.sp) }
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    // Spoken in the card's state, in words rather than as "4m".
-                    since(status?.updatedAt, now)?.let { Text(it, color = Rex.textFaint, fontSize = 12.sp, modifier = Modifier.clearAndSetSemantics {}) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ProgramIcon(programOf(e.meta), size = 24.dp)
+                Spacer(Modifier.width(10.dp))
+                TitleText(title, Modifier.weight(1f), color = Rex.text, fontSize = 16.sp, lineHeight = 22.sp,
+                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.width(10.dp))
+                // The card's state says this to a screen reader.
+                Row(Modifier.clearAndSetSemantics {}, verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(7.dp).background(Rex.palette.onNeedsCard, CircleShape))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Needs you", color = Rex.palette.onNeedsCard, fontSize = 14.sp, lineHeight = 20.sp,
+                        fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
-                Subtasks(e.meta, status, task)
-                AnimatedContent(
-                    prompt, contentKey = { it?.permission }, transitionSpec = { Motion.crossFade() }, label = "board answers",
-                ) { displayed ->
-                    if (displayed != null) BoardAnswers(
-                        displayed, detail, answering, onAnswer = { if (displayed == prompt) onAnswer(displayed, it) },
-                        Modifier.padding(start = 38.dp, top = 10.dp),
-                    )
-                }
+            }
+            AnimatedContent(
+                taskLine, contentKey = { it != null }, transitionSpec = { Motion.crossFade() }, label = "agent task",
+            ) { line ->
+                if (line != null) TitleText(line, Modifier.padding(top = 5.dp), color = dim, fontSize = 13.sp, lineHeight = 18.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            AnimatedContent(
+                detail ?: "Waiting for you".takeIf { status != null }, contentKey = { it != null },
+                transitionSpec = { Motion.crossFade() }, label = "agent detail",
+            ) { line ->
+                if (line != null) Text(line, Modifier.padding(top = 5.dp), color = Rex.text, fontSize = 15.sp, lineHeight = 21.sp,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis, style = LocalTextStyle.current.copy(lineBreak = byWord))
+            }
+            // Where it runs. The title and message come from the program, so this is what tells a real
+            // agent from a program dressed up as one in another terminal, as OSC 7501 asks.
+            val source = listOfNotNull(
+                agentSource(e, title, showHost || e.hostAddress != null),
+                e.window.terminalBlocks.size.takeIf { it > 1 }?.let { "$it panes" },
+            ).joinToString(" · ").ifEmpty { null }
+            AnimatedContent(
+                source, contentKey = { it != null }, transitionSpec = { Motion.crossFade() }, label = "agent source",
+            ) { line ->
+                if (line != null) Text(line, Modifier.padding(top = 5.dp), color = dim, fontSize = 13.sp, lineHeight = 18.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            e.hostAddress?.let { Text(it, color = dim, fontSize = 13.sp, lineHeight = 18.sp) }
+            Subtasks(e.meta, status, task)
+            AnimatedContent(
+                prompt, contentKey = { it?.permission }, transitionSpec = { Motion.crossFade() }, label = "board answers",
+            ) { displayed ->
+                if (displayed != null) BoardAnswers(
+                    displayed, detail, answering, onAnswer = { if (displayed == prompt) onAnswer(displayed, it) },
+                    Modifier.padding(top = 10.dp),
+                )
             }
         }
     }
@@ -258,8 +242,8 @@ internal fun boardState(e: BoardEntry, title: String, now: Long): String {
  * as a notification often starts with it, or the group's name, as "Finished" would under Done. What it said
  * may come from the record the title came from, which [subtasks] leaves out.
  */
-/** A card's main line: the tab's name when someone gave it one, else what the agent is doing. */
-internal fun boardTitle(e: BoardEntry): String = windowTitle(e.window, e.meta)
+/** A card's main line: the tab's name when someone gave it one, else what the agent is doing, else its session. */
+internal fun boardTitle(e: BoardEntry): String = homeTitle(e.window, e.meta, e.sessionLabel)
 
 internal fun agentDetail(meta: BlockMeta, title: String): String? {
     val status = meta.status
@@ -305,10 +289,10 @@ private fun Subtasks(meta: BlockMeta, top: ProgramStatus?, title: String) {
     val subs = subtasks(meta, top, title)
     data class SubtaskRow(val status: ProgramStatus?, val more: Int = 0)
     val rows = subs.take(3).map { SubtaskRow(it) } + if (subs.size > 3) listOf(SubtaskRow(null, subs.size - 3)) else emptyList()
-    AnimatedHomeRows(rows, rowKey = { it.status?.id }, modifier = Modifier.padding(start = 38.dp)) { row, _, _ ->
+    AnimatedHomeRows(rows, rowKey = { it.status?.id }) { row, _, _ ->
             val s = row.status
             if (s == null) {
-                Text("+${row.more} more", color = Rex.textFaint, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
+                Text("+${row.more} more", color = Rex.palette.dimOnNeedsCard, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
                 return@AnimatedHomeRows
             }
             val depth = s.id!!.count { it == '/' }
@@ -317,10 +301,10 @@ private fun Subtasks(meta: BlockMeta, top: ProgramStatus?, title: String) {
                 Spacer(Modifier.width(8.dp))
                 TitleText(
                     s.title?.takeIf { it.isNotBlank() } ?: s.id.substringAfterLast('/'),
-                    color = Rex.textDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                    color = Rex.palette.dimOnNeedsCard, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
                 )
                 val what = s.msg ?: kindText(s) ?: s.progress?.let { "$it%" }
-                if (what != null) Text("  $what", color = Rex.textFaint, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (what != null) Text("  $what", color = Rex.palette.dimOnNeedsCard, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
     }
 }
@@ -347,9 +331,8 @@ private fun kindText(s: ProgramStatus?): String? = when (s?.state) {
 
 @OptIn(ExperimentalAnimatableApi::class)
 private class HomeRowMotion {
-    var offset = DeferredTargetAnimation(IntOffset.VectorConverter)
+    val offset = DeferredTargetAnimation(IntOffset.VectorConverter)
     var position: IntOffset? = null
-    var wrapped: Boolean? = null
 }
 
 /** A small, non-scrolling group inside Home's lazy list, with the same keyed placement and fades. */
@@ -359,14 +342,12 @@ internal fun <T> AnimatedHomeRows(
     rows: List<T>,
     rowKey: (T) -> Any?,
     modifier: Modifier = Modifier,
-    wrap: ((T) -> Boolean)? = null,
     content: @Composable (T, active: Boolean, last: Boolean) -> Unit,
 ) {
     val current = rows.associateBy(rowKey)
     val retained = remember { mutableStateMapOf<Any?, T>().apply { putAll(current) } }
     val ids = current.keys + retained.keys
     val scope = rememberCoroutineScope()
-    val wraps = ids.map { id -> wrap?.invoke(current[id] ?: retained.getValue(id)) == true }
     SideEffect { retained.putAll(current) }
     val offsets = ids.map { id -> key(id) { remember { HomeRowMotion() } } }
     Layout(
@@ -392,44 +373,14 @@ internal fun <T> AnimatedHomeRows(
             }
         },
     ) { measurables, constraints ->
-        val inset = 12.dp.roundToPx()
-        val gap = 6.dp.roundToPx()
-        val placeables = measurables.mapIndexed { i, measurable ->
-            val maxWidth = if (wraps[i]) (constraints.maxWidth - inset * 2).coerceAtLeast(0) else constraints.maxWidth
-            measurable.measure(constraints.copy(minWidth = 0, minHeight = 0, maxWidth = maxWidth))
-        }
-        var x = inset
-        var y = 0
-        var lineHeight = 0
-        val targets = placeables.take(current.size).mapIndexed { i, placeable ->
-            if (!wraps[i]) {
-                y += lineHeight
-                x = inset
-                lineHeight = 0
-                IntOffset(0, y).also { y += placeable.height }
-            } else {
-                if (x > inset && x + placeable.width > constraints.maxWidth - inset) {
-                    y += lineHeight
-                    x = inset
-                    lineHeight = 0
-                }
-                IntOffset(x, y).also {
-                    x += placeable.width + gap
-                    lineHeight = maxOf(lineHeight, placeable.height)
-                }
-            }
-        }
-        val width = if (wrap != null) constraints.maxWidth else placeables.maxOfOrNull { it.width } ?: 0
-        val height = y + lineHeight
+        val placeables = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
+        var height = 0
+        val targets = placeables.take(current.size).map { placeable -> IntOffset(0, height).also { height += placeable.height } }
+        val width = placeables.maxOfOrNull { it.width } ?: 0
         layout(width.coerceIn(constraints.minWidth, constraints.maxWidth), height.coerceIn(constraints.minHeight, constraints.maxHeight)) {
             placeables.forEachIndexed { i, placeable ->
                 val motion = offsets[i]
                 val target = targets.getOrNull(i) ?: motion.position ?: IntOffset.Zero
-                // One that turns from chip to row, or back, starts at its new place: sliding there would cut off its end.
-                if (motion.wrapped != wraps[i]) {
-                    motion.wrapped = wraps[i]
-                    motion.offset = DeferredTargetAnimation(IntOffset.VectorConverter)
-                }
                 val position = motion.offset.updateTarget(target, scope, Motion.size())
                 motion.position = position
                 placeable.placeRelative(position.x, position.y)

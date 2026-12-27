@@ -66,7 +66,7 @@ class HomeScreenTest {
     private fun show() = rule.setContent { RexTheme { HomeScreen(model, onOpen = {}, onHosts = {}) } }
 
     @Test
-    fun machineHeaderAndBadgeTextReadAcrossBuiltInThemes() {
+    fun homesTextReadsAcrossBuiltInThemes() {
         val themes = Themes(ApplicationProvider.getApplicationContext()).all
         assertTrue(themes.any { it.dark } && themes.any { !it.dark })
         val palettes = listOf("Glass" to Palette.Default) + themes.map { it.id to paletteOf(it) }
@@ -76,8 +76,8 @@ class HomeScreenTest {
                 assertEquals(colors.badge, MachineColors(index + 6, palette).badge)
                 listOf(
                     colors.badgeText to colors.badge,
-                    colors.title to colors.header, colors.secondary to colors.header,
-                    colors.title to palette.keyActive, colors.secondary to palette.keyActive,
+                    palette.text to palette.bg, palette.textSub to palette.bg, palette.textSub to palette.surface,
+                    palette.text to palette.needsCard, palette.onNeedsCard to palette.needsCard, palette.dimOnNeedsCard to palette.needsCard,
                 ).forEach { (text, background) ->
                     val ratio = Palette.contrast(text, background)
                     assertTrue("$name, machine slot $index: $ratio", ratio >= 4.5f)
@@ -222,7 +222,7 @@ class HomeScreenTest {
         show()
         val card = rule.onNodeWithText("Connect to a Rex server").getUnclippedBoundsInRoot()
         // 640dp wide in the middle of 1000dp, and the card's own 16dp margin and 20dp padding inside that.
-        assertEquals(180.dp + 36.dp, card.left)
+        assertEquals(180.dp + 34.dp, card.left)
         val agents = rule.onNodeWithText("Agents").getUnclippedBoundsInRoot()
         val search = rule.onNodeWithContentDescription("Search").getUnclippedBoundsInRoot()
         val settings = rule.onNodeWithContentDescription("Settings").getUnclippedBoundsInRoot()

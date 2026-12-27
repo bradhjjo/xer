@@ -25,7 +25,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
@@ -47,7 +46,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -106,80 +104,74 @@ internal class MachineColors(index: Int, palette: Palette) {
     private val color = machineColors[index.mod(machineColors.size)]
     val badge = if (palette.dark) color else lerp(color, palette.text, 0.65f)
     val badgeText = palette.bg
-    val header = badge.copy(alpha = 0.18f).compositeOver(palette.surface)
-    val title = palette.text
-    val secondary = Palette.legible(palette.textDim, palette.text, listOf(header, palette.keyActive))
 }
+
+/** How far Home's boxes and cards stand from the sides. */
+internal val HOME_SIDE = 14.dp
 
 /** Flat, opaque segments touch at the item boundaries. Only the fixed ends round the box. */
 @Composable
 internal fun Modifier.machineSegment(top: Boolean = false, bottom: Boolean = false): Modifier {
-    val topCorner = if (top) 16.dp else 0.dp
-    val bottomCorner = if (bottom) 16.dp else 0.dp
-    val segment = padding(horizontal = 12.dp).fillMaxWidth()
+    val topCorner = if (top) 18.dp else 0.dp
+    val bottomCorner = if (bottom) 18.dp else 0.dp
+    val segment = padding(horizontal = HOME_SIDE).fillMaxWidth()
     return (if (top || bottom) segment.clip(RoundedCornerShape(topCorner, topCorner, bottomCorner, bottomCorner)) else segment)
         .background(Rex.surface)
 }
 
-/** A host's name with how it is doing. A tap or a long press on it opens its menu. */
+/** A host's name, over the box of its tabs. A tap or a long press on it opens its menu, with [sessions] a page each. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun HostHeader(
     conn: HostConnection, config: HostConfig, state: HostState, stale: Boolean, address: String?, onEditHost: (String) -> Unit,
+    sessions: () -> List<HoldAction>,
 ) {
     var newSession by remember { mutableStateOf(false) }
     val menus = LocalHoldMenus.current
     val key = "host/${conn.id}"
     // A quick reconnect leaves the header as it is, as it does the tabs below: see rememberStaleHosts.
     val online = state.status == ConnStatus.ONLINE || !stale && state.sessions.isNotEmpty()
-    val working = if (!online) 0 else state.views.values.sumOf { view ->
-        view.windows.orEmpty().count { tab -> tab.blocks.any { b -> state.blocks[b.blockId]?.statuses?.any { it.state == "working" } == true } }
-    }
     val colors = remember(config.colorIndex, Rex.palette) { MachineColors(config.colorIndex ?: 0, Rex.palette) }
     val initial = config.label.firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString().orEmpty()
-    Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.background(colors.header).behindHoldMenu(key), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.padding(horizontal = HOME_SIDE).fillMaxWidth()) {
+        Row(Modifier.behindHoldMenu(key), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 44.dp)
-                        .background(if (menus.open == key) Rex.keyActive else colors.header)
+                    Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp))
+                        .background(if (menus.open == key) Rex.keyActive else Color.Transparent)
                         .combinedClickable(
                             role = Role.Button, onClickLabel = "Host menu", onClick = { menus.open = key },
                             onLongClickLabel = "Host menu", onLongClick = { menus.open = key },
-                        ).padding(start = 12.dp, top = 3.dp, bottom = 3.dp),
+                        ).padding(start = 4.dp, end = 4.dp, top = 3.dp, bottom = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Box(
-                        Modifier.widthIn(min = 22.dp).heightIn(min = 22.dp)
+                        Modifier.widthIn(min = 24.dp).heightIn(min = 24.dp)
                             .background(colors.badge, RoundedCornerShape(7.dp)).padding(horizontal = 3.dp)
                             .clearAndSetSemantics {},
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(initial, color = colors.badgeText, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold)
                     }
-                    if (!online) ConnectionDot(state.status)
                     Column(Modifier.weight(1f, fill = false)) {
-                        Text(config.label, color = colors.title, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold,
+                        Text(config.label, color = Rex.text, fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        address?.let { Text(it, color = colors.secondary, fontSize = 12.sp, lineHeight = 16.sp) }
+                        address?.let { Text(it, color = Rex.textSub, fontSize = 12.sp, lineHeight = 16.sp) }
                     }
-                    if (online) Text(
-                        if (working > 0) "$working working" else "idle",
-                        color = colors.secondary, fontSize = 12.sp, lineHeight = 16.sp,
-                        modifier = Modifier.widthIn(max = 112.dp),
-                    )
+                    if (!online) ConnectionDot(state.status)
                 }
                 HoldMenu(key, "Host", config.label) {
                     buildList {
                         add(HoldAction("New session", Icons.Outlined.Add) { newSession = true })
                         if (!state.invalidAddress) add(HoldAction("Reconnect", Icons.Outlined.Refresh) { retryHost(conn) })
                         add(HoldAction("Edit host", Icons.Outlined.Edit) { onEditHost(config.id) })
+                        addAll(sessions())
                     }
                 }
             }
             IconButton(onClick = { newSession = true }, modifier = Modifier.size(44.dp)) {
-                Icon(Icons.Outlined.AddBox, "New session", Modifier.size(18.dp), tint = colors.secondary)
+                Icon(Icons.Outlined.Add, "New session on ${config.label}", Modifier.size(22.dp), tint = Rex.textSub)
             }
         }
         AnimatedContent(
@@ -194,7 +186,7 @@ internal fun HostHeader(
 /** Under an unreachable host's name: that its sessions below are as last seen, and why. */
 @Composable
 private fun StaleLine(conn: HostConnection, config: HostConfig, state: HostState, onEditHost: (String) -> Unit) {
-    Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 2.dp)) {
+    Column(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 6.dp)) {
         AnimatedContent(
             state, contentKey = { Triple(it.status == ConnStatus.IDLE, it.error != null, it.invalidAddress) },
             transitionSpec = { Motion.crossFade() }, label = "stale host detail",
@@ -313,7 +305,7 @@ private fun hostBodyKind(state: HostState): HostBody = when {
 @Composable
 internal fun HostStatusCard(conn: HostConnection, config: HostConfig, state: HostState, onEditHost: (String) -> Unit) {
     Column(
-        Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp),
+        Modifier.fillMaxWidth().padding(14.dp),
     ) {
         AnimatedContent(
             state, contentKey = ::hostBodyKind, transitionSpec = { Motion.crossFade() }, label = "host status",

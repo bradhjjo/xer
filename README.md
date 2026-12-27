@@ -84,10 +84,11 @@ notifications. Pin a tab from its long-press menu and it appears in **Favorites*
 you**. A favorite opens the specific pane on its own server and appears only when that pane is
 available. Search and the agents-only filter apply to it too.
 
-Each host has a box with a colored header and its sessions. Active tabs and tabs with new output
-appear as rows, with a status when available. Blocked and failed rows show the agent’s message,
-and finished rows show how long ago they finished. Idle tabs appear as chips under the rows.
-Tap the session chevron to fold its tabs. Long-press a session or tab to rename or close it.
+Each host is a heading over a box of its tabs, a row each: the tab's title, then its state, session
+and number of panes. A tab titled only "Claude Code", or another agent's name, shows its session's
+name instead. Blocked and failed rows show the agent’s message, and rows show how long ago their
+state changed. Idle tabs come last in their session. Hold a host's name for its sessions: open their
+panes, add a tab, or fold, rename or close them. A tab's menu does the same for its own session.
 
 Tapping a card opens its exact pane. When Claude Code asks for permission or asks a
 question, its card offers the answers its notification would, three at most, so one tap answers
@@ -109,8 +110,8 @@ rather than guessing from the screen:
   notification, so a finished build step doesn't.
 - **Every card says where it runs.** The title and message come from the program. The session and
   folder under them come from the host, so one program can't pass for an agent in another terminal.
-- **Cards keep their place.** The longest-waiting requests come first, and progress elsewhere
-  doesn't reshuffle them.
+- **The latest requests come first.** Three cards show, and **Show all waiting** opens the rest.
+  Progress elsewhere doesn't reshuffle them.
 - **A host that drops out is shown as unreachable.** Its tabs fade with the reason, and its agents
   leave the board instead of claiming to still be working.
 - **Answers come from the screen, and are checked again.** OSC 7501 says what an agent waits for,
@@ -230,8 +231,8 @@ app uses it:
   unless the news is more urgent: Claude needing you just after it finished still sounds.
   Each one opens its pane, Claude's prompts can be answered from it once the phone is unlocked, and
   the Settings page says when notification permission or battery limits would stop them.
-- Hold a host, session, tab or pane's title on Home to act on it there: open, split, rename, pin or
-  close it, without the command palette. A split tab lists its panes under it.
+- Hold a host or tab on Home to act on it there: open, split, rename, pin or close it, without the
+  command palette. A split tab's menu opens its panes, and **⋯** beside each splits or closes it.
 - In the tab overview, swipe sideways through the sessions, on from one host's last to the next
   host's first, and up or down between hosts, each at the session you last looked at. A page that
   scrolls goes to its end first.

@@ -81,6 +81,19 @@ fun windowTitle(win: WindowView, meta: BlockMeta?): String {
     return label ?: blockTitle(meta)
 }
 
+/** Whether [title] only names the agent, as "✳ Claude Code" does, which its icon already says. */
+internal fun isAgentName(title: String, meta: BlockMeta?): Boolean {
+    val agent = agentProgramOf(programOf(meta)) ?: return false
+    val name = title.trimStart { !it.isLetterOrDigit() }.trim()
+    return name.equals(displayProgram(meta), ignoreCase = true) || agent == AgentProgram.CLAUDE && name.equals("Claude Code", ignoreCase = true)
+}
+
+/** A tab's title on Home: [windowTitle], or its session's name when that only names the agent. */
+internal fun homeTitle(win: WindowView, meta: BlockMeta?, session: String?): String {
+    val title = windowTitle(win, meta)
+    return session?.trim()?.takeIf { it.isNotEmpty() && isAgentName(title, meta) } ?: title
+}
+
 /** True when the main line is just the program's name, so the path is worth showing beside it. */
 fun titleIsProgram(meta: BlockMeta?, title: String) = meta != null && title.equals(displayProgram(meta), ignoreCase = true)
 

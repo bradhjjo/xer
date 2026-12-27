@@ -36,12 +36,13 @@ internal fun TitleText(
     color: Color = Color.Unspecified,
     fontSize: TextUnit = TextUnit.Unspecified,
     fontWeight: FontWeight? = null,
+    lineHeight: TextUnit = TextUnit.Unspecified,
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Clip,
 ) {
     val inlineTitle = remember(text) { inlineBrailleTitle(text) }
     if (inlineTitle == null) {
-        Text(text, modifier, color = color, fontSize = fontSize, fontWeight = fontWeight,
+        Text(text, modifier, color = color, fontSize = fontSize, fontWeight = fontWeight, lineHeight = lineHeight,
             maxLines = maxLines, overflow = overflow)
         return
     }
@@ -51,7 +52,7 @@ internal fun TitleText(
     val cells = remember(ink) {
         mapOf(BRAILLE_CELL to InlineTextContent(braillePlaceholder) { BrailleCell(it.single(), ink) })
     }
-    Text(inlineTitle, modifier, color = color, fontSize = fontSize, fontWeight = fontWeight,
+    Text(inlineTitle, modifier, color = color, fontSize = fontSize, fontWeight = fontWeight, lineHeight = lineHeight,
         maxLines = maxLines, overflow = overflow, inlineContent = cells)
 }
 

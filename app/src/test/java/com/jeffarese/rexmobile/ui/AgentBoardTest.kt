@@ -68,12 +68,12 @@ class AgentBoardTest {
     }
 
     @Test
-    fun longestWaitingFirst() {
+    fun theLatestRequestFirst() {
         val entries = board(
             "ask-new" to meta(status("blocked", at = "2026-10-28T10:05:00Z")),
             "ask-old" to meta(status("blocked", at = "2026-10-28T10:01:00Z")),
         )
-        assertEquals(listOf("ask-old", "ask-new"), entries.map { it.blockId })
+        assertEquals(listOf("ask-new", "ask-old"), entries.map { it.blockId })
     }
 
     @Test
@@ -103,6 +103,22 @@ class AgentBoardTest {
         val named = e.copy(window = e.window.copy(label = "Xer 앱 개발"))
         assertEquals("Xer 앱 개발", boardTitle(named))
         assertEquals("Rerun the failed CI job", blockTitle(named.meta))
+    }
+
+    @Test
+    fun aTabNamedOnlyForItsAgentTakesItsSessionsName() {
+        fun title(title: String, process: String = "claude", session: String? = "test", label: String? = null) =
+            homeTitle(WindowView("w", label = label), BlockMeta("s", title = title, process = process), session)
+        assertEquals("test", title("Claude Code"))
+        assertEquals("test", title("✳ Claude Code"))
+        assertEquals("test", title(""))
+        assertEquals("test", title("Codex", process = "codex"))
+        assertEquals("Claude Code", title("Claude Code", session = null))
+        assertEquals("Claude Code", title("Claude Code", session = " "))
+        assertEquals("Fix login", title("Fix login"))
+        assertEquals("Local", title("Claude Code", label = "Local"))
+        // A shell isn't an agent, so its name stays.
+        assertEquals("zsh", title("", process = "zsh"))
     }
 
     @Test
