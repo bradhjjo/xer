@@ -84,10 +84,11 @@ notifications. Pin a tab from its long-press menu and it appears in **Favorites*
 you**. A favorite opens the specific pane on its own server and appears only when that pane is
 available. Search and the agents-only filter apply to it too.
 
-Each host is a heading over a box of its tabs, a row each: the tab's title, then its state, session
-and number of panes. A tab titled only "Claude Code", or another agent's name, shows its session's
-name instead. Blocked and failed rows show the agent’s message, and rows show how long ago their
-state changed. Idle tabs come last in their session. Hold a host's name for its sessions: open their
+Each host is a heading over a box of its tabs, a line each: a mark for the tab's state, its title, its
+session and number of panes, and how long ago its state changed. The marks are **!** for one that needs
+you, **✕** failed, a turning ring for working, **✓** done, green until you have looked at the result, and a
+small dot for idle. A tab titled only "Claude Code", or another agent's name, shows its session's
+name instead. Blocked and failed rows show the agent’s message. Idle tabs come last in their session. Hold a host's name for its sessions: open their
 panes, add a tab, or fold, rename or close them. A tab's menu does the same for its own session.
 
 Tapping a card opens its exact pane. When Claude Code asks for permission or asks a

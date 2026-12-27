@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -46,11 +45,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -95,17 +92,6 @@ internal suspend fun refreshHosts(connections: List<HostConnection>, timeoutMs: 
     return connections.filter { it.state.value.status != ConnStatus.ONLINE }.map { it.config.label }
 }
 
-private val machineColors = listOf(
-    Color(0xFFFF7A3C), Color(0xFFB87DFF), Color(0xFFE36CDA),
-    Color(0xFF8F96FF), Color(0xFFC9A27E), Color(0xFFA9A9B8),
-)
-
-internal class MachineColors(index: Int, palette: Palette) {
-    private val color = machineColors[index.mod(machineColors.size)]
-    val badge = if (palette.dark) color else lerp(color, palette.text, 0.65f)
-    val badgeText = palette.bg
-}
-
 /** How far Home's boxes and cards stand from the sides. */
 internal val HOME_SIDE = 14.dp
 
@@ -131,8 +117,6 @@ internal fun HostHeader(
     val key = "host/${conn.id}"
     // A quick reconnect leaves the header as it is, as it does the tabs below: see rememberStaleHosts.
     val online = state.status == ConnStatus.ONLINE || !stale && state.sessions.isNotEmpty()
-    val colors = remember(config.colorIndex, Rex.palette) { MachineColors(config.colorIndex ?: 0, Rex.palette) }
-    val initial = config.label.firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString().orEmpty()
     Column(Modifier.padding(horizontal = HOME_SIDE).fillMaxWidth()) {
         Row(Modifier.behindHoldMenu(key), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
@@ -146,16 +130,8 @@ internal fun HostHeader(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Box(
-                        Modifier.widthIn(min = 24.dp).heightIn(min = 24.dp)
-                            .background(colors.badge, RoundedCornerShape(7.dp)).padding(horizontal = 3.dp)
-                            .clearAndSetSemantics {},
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(initial, color = colors.badgeText, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold)
-                    }
                     Column(Modifier.weight(1f, fill = false)) {
-                        Text(config.label, color = Rex.text, fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold,
+                        Text(config.label, color = Rex.text, fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                         address?.let { Text(it, color = Rex.textSub, fontSize = 12.sp, lineHeight = 16.sp) }
                     }

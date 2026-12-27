@@ -11,6 +11,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,6 +41,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
@@ -58,7 +63,6 @@ import com.jeffarese.rexmobile.model.HostConfig
 import com.jeffarese.rexmobile.model.HostState
 import com.jeffarese.rexmobile.model.PanePrompt
 import com.jeffarese.rexmobile.model.Target
-import com.jeffarese.rexmobile.model.programOf
 import com.jeffarese.rexmobile.rex.ProgramStatus
 import com.jeffarese.rexmobile.rex.WindowView
 import com.jeffarese.rexmobile.terminal.PromptOption
@@ -137,7 +141,7 @@ internal const val BOARD_CARDS = 3
 private val byWord = LineBreak.Paragraph.copy(wordBreak = LineBreak.WordBreak.Phrase)
 
 /**
- * A waiting agent: its program, what it needs, and where it runs. A tap opens its exact pane.
+ * A waiting agent: what it needs, and where it runs. A tap opens its exact pane.
  *
  * With [prompt], the Claude prompt its pane shows, the card offers its answers too, which [onAnswer] gives;
  * [answering] is the one under way. The rest of the options are a tap away, in the terminal.
@@ -171,8 +175,6 @@ internal fun AgentCard(
                 .padding(horizontal = 14.dp, vertical = 12.dp).animateContentSize(Motion.size()),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                ProgramIcon(programOf(e.meta), size = 24.dp)
-                Spacer(Modifier.width(10.dp))
                 TitleText(title, Modifier.weight(1f), color = Rex.text, fontSize = 16.sp, lineHeight = 22.sp,
                     fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.width(10.dp))
@@ -412,6 +414,30 @@ fun WorkingDots(modifier: Modifier = Modifier, color: Color = Rex.working) {
             // Read in the layer, so each step only redraws the dots rather than recomposing every row with dots.
             Box(Modifier.size(4.dp).graphicsLayer { alpha = if (still) 1f else dotAlpha(i, lit) }.clip(CircleShape).background(color))
         }
+    }
+}
+
+/** The ring before a tab at work, turning an eighth at a time, and only that often, for the reasons [WorkingDots] steps. */
+@Composable
+internal fun WorkingRing(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val still = remember(context) { animationsOff(context) }
+    var step by remember { mutableIntStateOf(0) }
+    if (!still) {
+        LaunchedEffect(Unit) {
+            while (true) {
+                delay(DOTS_STEP_MS)
+                step = (step + 1) % 8
+            }
+        }
+    }
+    val color = Rex.working
+    Canvas(modifier.graphicsLayer { rotationZ = step * 45f }) {
+        val width = size.minDimension / 8
+        val inset = width
+        val arc = Size(size.width - 2 * inset, size.height - 2 * inset)
+        drawArc(color.copy(alpha = 0.3f), 0f, 360f, useCenter = false, Offset(inset, inset), arc, style = Stroke(width))
+        drawArc(color, -90f, 90f, useCenter = false, Offset(inset, inset), arc, style = Stroke(width, cap = StrokeCap.Round))
     }
 }
 

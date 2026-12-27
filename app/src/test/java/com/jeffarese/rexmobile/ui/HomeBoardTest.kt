@@ -159,7 +159,7 @@ class HomeBoardTest {
         assertEquals(true, row.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("3 panes"))
         rule.onNodeWithText("Named tab").assertIsDisplayed()
         rule.onNodeWithText("one · 3 panes").assertIsDisplayed()
-        rule.onNodeWithTag("window:w1").assertHeightIsAtLeast(64.dp).performClick()
+        rule.onNodeWithTag("window:w1").assertHeightIsAtLeast(48.dp).performClick()
         rule.runOnIdle { assertEquals(Target(conn().id, "s1", "w1", null), opened) }
         openTabMenu()
         rule.onNodeWithText("Rename tab").assertIsDisplayed()
@@ -182,6 +182,20 @@ class HomeBoardTest {
             rule.waitForIdle()
             assertEquals(state, idle, height())
         }
+    }
+
+    @Test
+    fun aLongTitleLeavesRoomForWhyItsAgentFailed() {
+        rex.windowLabel = "A tab with a title much too long to fit on one line of a phone"
+        show()
+        publish { it.copy(statuses = listOf(ProgramStatus(state = "error", msg = "No space left"))) }
+        rule.waitUntil(5_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            rule.onAllNodesWithText("No space left", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.waitForIdle()
+        val why = rule.onNodeWithText("No space left", useUnmergedTree = true).assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("${why.right - why.left}", why.right - why.left > 60.dp)
     }
 
     @Test

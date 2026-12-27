@@ -71,17 +71,12 @@ class HomeScreenTest {
         assertTrue(themes.any { it.dark } && themes.any { !it.dark })
         val palettes = listOf("Glass" to Palette.Default) + themes.map { it.id to paletteOf(it) }
         palettes.forEach { (name, palette) ->
-            repeat(6) { index ->
-                val colors = MachineColors(index, palette)
-                assertEquals(colors.badge, MachineColors(index + 6, palette).badge)
-                listOf(
-                    colors.badgeText to colors.badge,
-                    palette.text to palette.bg, palette.textSub to palette.bg, palette.textSub to palette.surface,
-                    palette.text to palette.needsCard, palette.onNeedsCard to palette.needsCard, palette.dimOnNeedsCard to palette.needsCard,
-                ).forEach { (text, background) ->
-                    val ratio = Palette.contrast(text, background)
-                    assertTrue("$name, machine slot $index: $ratio", ratio >= 4.5f)
-                }
+            listOf(
+                palette.text to palette.bg, palette.textSub to palette.bg, palette.textSub to palette.surface, palette.textDim to palette.surface,
+                palette.text to palette.needsCard, palette.onNeedsCard to palette.needsCard, palette.dimOnNeedsCard to palette.needsCard,
+            ).forEach { (text, background) ->
+                val ratio = Palette.contrast(text, background)
+                assertTrue("$name: $ratio", ratio >= 4.5f)
             }
         }
     }

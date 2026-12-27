@@ -39,7 +39,6 @@ import com.jeffarese.rexmobile.model.HomePane
 import com.jeffarese.rexmobile.model.HomeShortcutState
 import com.jeffarese.rexmobile.model.HomeTab
 import com.jeffarese.rexmobile.model.Target
-import com.jeffarese.rexmobile.model.programOf
 import com.jeffarese.rexmobile.rex.WindowView
 import java.net.URI
 
@@ -85,7 +84,6 @@ internal data class HomeWorkRow(
     val title: String,
     val source: String,
     val address: String?,
-    val program: String,
 )
 
 /** The pinned tabs that can be opened now. */
@@ -104,7 +102,7 @@ internal fun homeFavorites(
         val session = state.views[pane.tab.sessionId]?.label ?: state.sessions.firstOrNull { it.sessionId == pane.tab.sessionId }?.label
         val title = homeTitle(window, block, session)
         val source = listOfNotNull(cfg.label, session?.takeUnless { it.isBlank() || it.equals(title, true) }).joinToString(" · ")
-        return HomeWorkRow(pane, title, source, addresses[cfg.id], programOf(block))
+        return HomeWorkRow(pane, title, source, addresses[cfg.id])
     }
     return shortcuts.favorites.mapNotNull(::resolve)
 }
@@ -131,15 +129,14 @@ private fun WorkGroup(title: String, rows: List<HomeWorkRow>, onOpen: (HomePane)
     Column(Modifier.padding(horizontal = HOME_SIDE).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Rex.surface)) {
         rows.forEachIndexed { index, row ->
             key(row.pane.tab) {
-                if (index != 0) HorizontalDivider(Modifier.padding(start = 48.dp), thickness = 0.5.dp, color = Rex.divider)
+                if (index != 0) HorizontalDivider(thickness = 0.5.dp, color = Rex.divider)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Row(
                         Modifier.weight(1f).heightIn(min = 48.dp).clickable(role = Role.Button) { onOpen(row.pane) }
-                            .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                            .padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        ProgramIcon(row.program, size = 22.dp)
-                        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                        Column(Modifier.weight(1f)) {
                             TitleText(row.title, color = Rex.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(row.source, color = Rex.textDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             row.address?.let { Text(it, color = Rex.textDim, fontSize = 12.sp) }
