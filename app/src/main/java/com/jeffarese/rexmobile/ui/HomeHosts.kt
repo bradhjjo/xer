@@ -24,7 +24,10 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.LaptopMac
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -45,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -95,17 +99,18 @@ internal suspend fun refreshHosts(connections: List<HostConnection>, timeoutMs: 
 /** How far Home's boxes and cards stand from the sides. */
 internal val HOME_SIDE = 14.dp
 
-/** Flat, opaque segments touch at the item boundaries. Only the fixed ends round the box. */
+/** A card on Home: a session's tabs, or why a host has none to show. */
 @Composable
-internal fun Modifier.machineSegment(top: Boolean = false, bottom: Boolean = false): Modifier {
-    val topCorner = if (top) 18.dp else 0.dp
-    val bottomCorner = if (bottom) 18.dp else 0.dp
-    val segment = padding(horizontal = HOME_SIDE).fillMaxWidth()
-    return (if (top || bottom) segment.clip(RoundedCornerShape(topCorner, topCorner, bottomCorner, bottomCorner)) else segment)
-        .background(Rex.surface)
+internal fun Modifier.homeCard(): Modifier =
+    padding(horizontal = HOME_SIDE).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Rex.surface)
+
+/** The host's machine, by the icon its Rex server gives it: a laptop, or else a server. */
+private fun hostIcon(config: HostConfig): ImageVector {
+    val name = config.icon.orEmpty()
+    return if (listOf("laptop", "book").any { name.contains(it, ignoreCase = true) }) Icons.Outlined.LaptopMac else Icons.Outlined.Dns
 }
 
-/** A host's name, over the box of its tabs. A tap or a long press on it opens its menu, with [sessions] a page each. */
+/** A host's name, over its sessions. A tap or a long press on it, or its ⋯, opens its menu, with [sessions] a page each. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun HostHeader(
@@ -126,14 +131,15 @@ internal fun HostHeader(
                         .combinedClickable(
                             role = Role.Button, onClickLabel = "Host menu", onClick = { menus.open = key },
                             onLongClickLabel = "Host menu", onLongClick = { menus.open = key },
-                        ).padding(start = 4.dp, end = 4.dp, top = 3.dp, bottom = 3.dp),
+                        ).padding(horizontal = 6.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    Icon(hostIcon(config), null, Modifier.size(16.dp), tint = Rex.textSub)
                     Column(Modifier.weight(1f, fill = false)) {
-                        Text(config.label, color = Rex.text, fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold,
+                        Text(config.label, color = Rex.text, fontSize = HomeType.title, lineHeight = HomeType.titleLine, fontWeight = FontWeight.Bold,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        address?.let { Text(it, color = Rex.textSub, fontSize = 12.sp, lineHeight = 16.sp) }
+                        address?.let { Text(it, color = Rex.textSub, fontSize = HomeType.small, lineHeight = HomeType.smallLine) }
                     }
                     if (!online) ConnectionDot(state.status)
                 }
@@ -146,8 +152,8 @@ internal fun HostHeader(
                     }
                 }
             }
-            IconButton(onClick = { newSession = true }, modifier = Modifier.size(44.dp)) {
-                Icon(Icons.Outlined.Add, "New session on ${config.label}", Modifier.size(22.dp), tint = Rex.textSub)
+            IconButton(onClick = { menus.open = key }, modifier = Modifier.size(44.dp)) {
+                Icon(Icons.Outlined.MoreHoriz, "Menu for ${config.label}", Modifier.size(18.dp), tint = Rex.textSub)
             }
         }
         AnimatedContent(
@@ -180,11 +186,11 @@ private fun StaleLine(conn: HostConnection, config: HostConfig, state: HostState
                             displayed.error != null -> "Offline · trying again…"
                             else -> "Reconnecting…"
                         },
-                        color = Rex.textDim, fontSize = 13.sp,
+                        color = Rex.textDim, fontSize = HomeType.small,
                     )
                 }
                 displayed.error?.takeUnless { displayed.invalidAddress }?.let {
-                    Text(hint(classify(it), config.url, it), color = Rex.textDim, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(hint(classify(it), config.url, it), color = Rex.textDim, fontSize = HomeType.small, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 HostRecovery(conn, config.id, displayed, onEditHost)
             }
@@ -289,22 +295,22 @@ internal fun HostStatusCard(conn: HostConnection, config: HostConfig, state: Hos
             Column(Modifier.animateContentSize(Motion.size())) {
                 val error = displayed.error
                 when {
-                    displayed.status == ConnStatus.ONLINE -> Text("No sessions yet. Start one with the + button.", color = Rex.textDim, fontSize = 14.sp)
+                    displayed.status == ConnStatus.ONLINE -> Text("No sessions yet. Start one from the ⋯ menu.", color = Rex.textDim, fontSize = HomeType.small)
                     // The host keeps its last error while it tries again, so the card stays put between attempts
                     // instead of flicking to "Connecting…" and back each time.
                     displayed.status == ConnStatus.OFFLINE || (displayed.status == ConnStatus.CONNECTING && error != null) -> {
-                        Text("Can't reach this host", color = Rex.text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        Text("Can't reach this host", color = Rex.text, fontWeight = FontWeight.SemiBold, fontSize = HomeType.title)
                         Spacer(Modifier.height(4.dp))
                         when {
-                            displayed.invalidAddress -> Text("The saved host address is invalid.", color = Rex.textDim, fontSize = 14.sp)
-                            error != null -> HostProblem(error, config.url)
-                            else -> Text("Check that Rex is running and your phone can reach this server.", color = Rex.textDim, fontSize = 14.sp)
+                            displayed.invalidAddress -> Text("The saved host address is invalid.", color = Rex.textDim, fontSize = HomeType.small)
+                            error != null -> HostProblem(error, config.url, fontSize = HomeType.small)
+                            else -> Text("Check that Rex is running and your phone can reach this server.", color = Rex.textDim, fontSize = HomeType.small)
                         }
                         if (!displayed.invalidAddress) {
                             Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                                 CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = Rex.textFaint)
                                 Spacer(Modifier.width(8.dp))
-                                Text("Trying again…", color = Rex.textDim, fontSize = 13.sp)
+                                Text("Trying again…", color = Rex.textDim, fontSize = HomeType.small)
                             }
                         }
                         HostRecovery(conn, config.id, displayed, onEditHost)
@@ -312,10 +318,10 @@ internal fun HostStatusCard(conn: HostConnection, config: HostConfig, state: Hos
                     displayed.status == ConnStatus.CONNECTING -> Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = Rex.textDim)
                         Spacer(Modifier.width(8.dp))
-                        Text("Connecting…", color = Rex.textDim, fontSize = 14.sp)
+                        Text("Connecting…", color = Rex.textDim, fontSize = HomeType.small)
                     }
                     else -> {
-                        Text("Not connected", color = Rex.textDim, fontSize = 14.sp)
+                        Text("Not connected", color = Rex.textDim, fontSize = HomeType.small)
                         HostRecovery(conn, config.id, displayed, onEditHost)
                     }
                 }

@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,8 +33,6 @@ import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -50,9 +47,11 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.UnfoldLess
 import androidx.compose.material.icons.outlined.UnfoldMore
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
@@ -85,7 +84,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -383,7 +381,7 @@ fun HomeScreen(
                     }
                     if (state.sessions.isEmpty()) {
                         item("host-status-${conn.id}") {
-                            Box(Modifier.padding(bottom = 10.dp).machineSegment(top = true, bottom = true)) {
+                            Box(Modifier.padding(bottom = 10.dp).homeCard()) {
                                 HostStatusCard(conn, config, state, onEditHost)
                             }
                         }
@@ -397,26 +395,30 @@ fun HomeScreen(
                             val label = view?.label ?: s.label
                             val actions = { sessionActions(conn, s.sessionId, label, windows.size) }
                             val body = SessionBodyState(windows, loaded = view != null, folded = key in collapsed && query.isBlank())
-                            Box(Modifier.padding(bottom = if (isLast) 10.dp else 0.dp).machineSegment(top = index == 0, bottom = isLast)) {
-                                Column(Modifier.dimmed(isStale)) {
-                                    if (index > 0) RowDivider()
-                                    AnimatedContent(
-                                        body, contentKey = { it.kind }, transitionSpec = { Motion.crossFade() }, label = "session tabs",
-                                    ) { shownBody ->
-                                        val menuKey = "session/$key"
-                                        when (shownBody.kind) {
-                                            SessionBody.FOLDED -> SessionLine(
-                                                menuKey, label, if (shownBody.windows.size == 1) "1 tab" else "${shownBody.windows.size} tabs",
-                                                onUnfold = { collapsed = collapsed - key }, actions,
-                                            )
-                                            SessionBody.EMPTY -> SessionLine(menuKey, label, "No tabs", onUnfold = null, actions)
-                                            SessionBody.LOADING -> SessionLine(menuKey, label, "Loading…", onUnfold = null, actions)
-                                            SessionBody.TABS -> WindowGroup(
-                                                model, feedback, conn, s.sessionId, label, shownBody.windows, state.blocks,
-                                                live = !isStale, canPin = state.status == ConnStatus.ONLINE,
-                                                pinned = pinned, now = now, sessionActions = actions, onOpen = onOpen,
-                                            )
-                                        }
+                            Column(Modifier.padding(bottom = if (isLast) 10.dp else 2.dp).dimmed(isStale)) {
+                                SessionHeader(
+                                    "session/$key", label,
+                                    detail = when (body.kind) {
+                                        SessionBody.FOLDED -> if (windows.size == 1) "1 tab" else "${windows.size} tabs"
+                                        SessionBody.EMPTY -> "No tabs"
+                                        SessionBody.LOADING -> "Loading…"
+                                        SessionBody.TABS -> null
+                                    },
+                                    folded = body.folded,
+                                    // A search shows folded sessions' tabs too, so there is nothing to fold then.
+                                    onFold = if (windows.isEmpty() || query.isNotBlank()) null
+                                    else ({ collapsed = if (key in collapsed) collapsed - key else collapsed + key }),
+                                    onNewTab = { newTab(conn, s.sessionId) }, actions,
+                                )
+                                AnimatedContent(
+                                    body, contentKey = { it.kind == SessionBody.TABS }, transitionSpec = { Motion.crossFade() }, label = "session tabs",
+                                ) { shownBody ->
+                                    if (shownBody.kind == SessionBody.TABS) Box(Modifier.homeCard()) {
+                                        WindowGroup(
+                                            model, feedback, conn, s.sessionId, label, shownBody.windows, state.blocks,
+                                            live = !isStale, canPin = state.status == ConnStatus.ONLINE,
+                                            pinned = pinned, now = now, sessionActions = actions, onOpen = onOpen,
+                                        )
                                     }
                                 }
                             }
@@ -630,34 +632,25 @@ private fun BottomBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.floatingControl()) {
-            IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, "Settings", tint = Rex.text) }
+            IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, "Settings", Modifier.size(20.dp), tint = Rex.text) }
             if (updatePending) Box(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 9.dp).size(8.dp).background(Rex.accent, CircleShape))
         }
-        Box(Modifier.weight(1f).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
-            Row(Modifier.floatingControl().selectableGroup()) {
-                FilterSegment("All", selected = !watchOnly) { onWatch(false) }
-                FilterSegment("Agents", selected = watchOnly, unseen = hasUnseen) { onWatch(true) }
-            }
-        }
+        Spacer(Modifier.weight(1f))
         Box(Modifier.floatingControl()) {
             IconButton(onClick = onSearch) {
-                Icon(if (searching) Icons.Outlined.Close else Icons.Outlined.Search, "Search", tint = if (searching) Rex.accent else Rex.text)
+                Icon(if (searching) Icons.Outlined.Close else Icons.Outlined.Search, "Search", Modifier.size(20.dp),
+                    tint = if (searching) Rex.accent else Rex.text)
             }
         }
-    } }
-}
-
-/** One side of the bottom bar's filter, a finger tall; [unseen] marks it with a dot. */
-@Composable
-private fun FilterSegment(label: String, selected: Boolean, unseen: Boolean = false, onClick: () -> Unit) {
-    val fill by animateColorAsState(if (selected) Rex.divider else Color.Transparent, Motion.fade(), label = "filter fill")
-    val color by animateColorAsState(if (selected) Rex.text else Rex.textDim, Motion.fade(), label = "filter text")
-    Box(Modifier.height(48.dp).clip(CircleShape).selectable(selected, role = Role.RadioButton, onClick = onClick)) {
-        Box(Modifier.fillMaxHeight().padding(4.dp).clip(CircleShape).background(fill).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
-            Text(label, color = color, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Spacer(Modifier.width(10.dp))
+        val eyeFill by animateColorAsState(if (watchOnly) Rex.accent else Color.Transparent, Motion.fade(), label = "agents fill")
+        Box(Modifier.floatingControl().background(eyeFill)) {
+            IconToggleButton(checked = watchOnly, onCheckedChange = onWatch) {
+                Icon(Icons.Outlined.Visibility, "Agents only", Modifier.size(20.dp), tint = if (watchOnly) Rex.onAccent else Rex.text)
+            }
+            if (hasUnseen && !watchOnly) Box(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 9.dp).size(8.dp).background(Rex.unseen, CircleShape))
         }
-        if (unseen) Box(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 10.dp).size(8.dp).background(Rex.unseen, CircleShape))
-    }
+    } }
 }
 
 private fun Modifier.floatingControl() = clip(CircleShape)

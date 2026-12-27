@@ -2,7 +2,7 @@ package com.jeffarese.rexmobile
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasScrollToKeyAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -34,15 +34,15 @@ class HomeStateTest {
 
     @Test
     fun agentsOnlyFilterSurvivesNavigation() {
-        rule.onNodeWithText("Agents").performClick()
-        rule.onNodeWithText("Agents").assertIsSelected()
+        rule.onNodeWithContentDescription("Agents only").performClick()
+        rule.onNodeWithContentDescription("Agents only").assertIsOn()
 
         rule.onNodeWithContentDescription("Settings").performClick()
         rule.waitForIdle()
         rule.onNodeWithContentDescription("Back").performClick()
         rule.waitForIdle()
 
-        rule.onNodeWithText("Agents").assertIsSelected()
+        rule.onNodeWithContentDescription("Agents only").assertIsOn()
         val prefs = rule.activity.getSharedPreferences("ui", Context.MODE_PRIVATE)
         assertTrue(prefs.getBoolean("watch_only", false))
     }
@@ -92,7 +92,7 @@ class HomeStateTest {
         rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
         rule.waitForIdle()
         rule.onNodeWithText("Settings").assertDoesNotExist()
-        rule.onNodeWithText("Agents").assertExists()
+        rule.onNodeWithContentDescription("Agents only").assertExists()
     }
 
     @Test

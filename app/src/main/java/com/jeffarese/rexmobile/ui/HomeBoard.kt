@@ -11,7 +11,6 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,10 +40,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
@@ -175,28 +170,28 @@ internal fun AgentCard(
                 .padding(horizontal = 14.dp, vertical = 12.dp).animateContentSize(Motion.size()),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TitleText(title, Modifier.weight(1f), color = Rex.text, fontSize = 16.sp, lineHeight = 22.sp,
+                TitleText(title, Modifier.weight(1f), color = Rex.text, fontSize = HomeType.title, lineHeight = HomeType.titleLine,
                     fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.width(10.dp))
                 // The card's state says this to a screen reader.
                 Row(Modifier.clearAndSetSemantics {}, verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(7.dp).background(Rex.palette.onNeedsCard, CircleShape))
                     Spacer(Modifier.width(6.dp))
-                    Text("Needs you", color = Rex.palette.onNeedsCard, fontSize = 14.sp, lineHeight = 20.sp,
+                    Text("Needs you", color = Rex.palette.onNeedsCard, fontSize = HomeType.small, lineHeight = HomeType.smallLine,
                         fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
             }
             AnimatedContent(
                 taskLine, contentKey = { it != null }, transitionSpec = { Motion.crossFade() }, label = "agent task",
             ) { line ->
-                if (line != null) TitleText(line, Modifier.padding(top = 5.dp), color = dim, fontSize = 13.sp, lineHeight = 18.sp,
+                if (line != null) TitleText(line, Modifier.padding(top = 5.dp), color = dim, fontSize = HomeType.small, lineHeight = HomeType.smallLine,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             AnimatedContent(
                 detail ?: "Waiting for you".takeIf { status != null }, contentKey = { it != null },
                 transitionSpec = { Motion.crossFade() }, label = "agent detail",
             ) { line ->
-                if (line != null) Text(line, Modifier.padding(top = 5.dp), color = Rex.text, fontSize = 15.sp, lineHeight = 21.sp,
+                if (line != null) Text(line, Modifier.padding(top = 5.dp), color = Rex.text, fontSize = 12.sp, lineHeight = 17.sp,
                     maxLines = 2, overflow = TextOverflow.Ellipsis, style = LocalTextStyle.current.copy(lineBreak = byWord))
             }
             // Where it runs. The title and message come from the program, so this is what tells a real
@@ -208,10 +203,10 @@ internal fun AgentCard(
             AnimatedContent(
                 source, contentKey = { it != null }, transitionSpec = { Motion.crossFade() }, label = "agent source",
             ) { line ->
-                if (line != null) Text(line, Modifier.padding(top = 5.dp), color = dim, fontSize = 13.sp, lineHeight = 18.sp,
+                if (line != null) Text(line, Modifier.padding(top = 5.dp), color = dim, fontSize = HomeType.small, lineHeight = HomeType.smallLine,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            e.hostAddress?.let { Text(it, color = dim, fontSize = 13.sp, lineHeight = 18.sp) }
+            e.hostAddress?.let { Text(it, color = dim, fontSize = HomeType.small, lineHeight = HomeType.smallLine) }
             Subtasks(e.meta, status, task)
             AnimatedContent(
                 prompt, contentKey = { it?.permission }, transitionSpec = { Motion.crossFade() }, label = "board answers",
@@ -294,7 +289,7 @@ private fun Subtasks(meta: BlockMeta, top: ProgramStatus?, title: String) {
     AnimatedHomeRows(rows, rowKey = { it.status?.id }) { row, _, _ ->
             val s = row.status
             if (s == null) {
-                Text("+${row.more} more", color = Rex.palette.dimOnNeedsCard, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
+                Text("+${row.more} more", color = Rex.palette.dimOnNeedsCard, fontSize = HomeType.small, modifier = Modifier.padding(top = 2.dp))
                 return@AnimatedHomeRows
             }
             val depth = s.id!!.count { it == '/' }
@@ -303,10 +298,10 @@ private fun Subtasks(meta: BlockMeta, top: ProgramStatus?, title: String) {
                 Spacer(Modifier.width(8.dp))
                 TitleText(
                     s.title?.takeIf { it.isNotBlank() } ?: s.id.substringAfterLast('/'),
-                    color = Rex.palette.dimOnNeedsCard, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                    color = Rex.palette.dimOnNeedsCard, fontSize = HomeType.small, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
                 )
                 val what = s.msg ?: kindText(s) ?: s.progress?.let { "$it%" }
-                if (what != null) Text("  $what", color = Rex.palette.dimOnNeedsCard, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (what != null) Text("  $what", color = Rex.palette.dimOnNeedsCard, fontSize = HomeType.small, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
     }
 }
@@ -414,30 +409,6 @@ fun WorkingDots(modifier: Modifier = Modifier, color: Color = Rex.working) {
             // Read in the layer, so each step only redraws the dots rather than recomposing every row with dots.
             Box(Modifier.size(4.dp).graphicsLayer { alpha = if (still) 1f else dotAlpha(i, lit) }.clip(CircleShape).background(color))
         }
-    }
-}
-
-/** The ring before a tab at work, turning an eighth at a time, and only that often, for the reasons [WorkingDots] steps. */
-@Composable
-internal fun WorkingRing(modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    val still = remember(context) { animationsOff(context) }
-    var step by remember { mutableIntStateOf(0) }
-    if (!still) {
-        LaunchedEffect(Unit) {
-            while (true) {
-                delay(DOTS_STEP_MS)
-                step = (step + 1) % 8
-            }
-        }
-    }
-    val color = Rex.working
-    Canvas(modifier.graphicsLayer { rotationZ = step * 45f }) {
-        val width = size.minDimension / 8
-        val inset = width
-        val arc = Size(size.width - 2 * inset, size.height - 2 * inset)
-        drawArc(color.copy(alpha = 0.3f), 0f, 360f, useCenter = false, Offset(inset, inset), arc, style = Stroke(width))
-        drawArc(color, -90f, 90f, useCenter = false, Offset(inset, inset), arc, style = Stroke(width, cap = StrokeCap.Round))
     }
 }
 

@@ -12,6 +12,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -150,6 +151,38 @@ class HomeBoardTest {
     }
 
     @Test
+    fun aSessionsHeaderFoldsItAndAddsATab() {
+        show()
+        rule.onNodeWithContentDescription("Fold one").performClick()
+        rule.onNodeWithTag("window:w1").assertDoesNotExist()
+        rule.onNode(hasText("one") and hasText("1 tab")).performClick()
+        rule.onNodeWithTag("window:w1").assertIsDisplayed()
+
+        rex.handle = { method, payload ->
+            if (method == "session.new_window") CompletableFuture.completedFuture(buildJsonObject { put("window_id", "w9") })
+            else rex.answer(method, payload)
+        }
+        rule.onNodeWithContentDescription("New tab in one").performClick()
+        rule.waitUntil(5_000) { shadowOf(Looper.getMainLooper()).idle(); opened == Target(conn().id, "s1", "w9", null) }
+    }
+
+    @Test
+    fun aRowSaysWhatItsAgentIsDoing() {
+        rex.windowLabel = "Named tab"
+        show()
+        fun says(status: ProgramStatus, line: String) {
+            publish { it.copy(statuses = listOf(status)) }
+            rule.waitUntil(5_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                rule.onAllNodes(hasTestTag("window:w1") and hasText(line)).fetchSemanticsNodes().isNotEmpty()
+            }
+        }
+        says(ProgramStatus(state = "working", msg = "Adding Apple Pay"), "Adding Apple Pay")
+        says(ProgramStatus(state = "working"), "Working")
+        says(ProgramStatus(state = "done"), "Done")
+    }
+
+    @Test
     fun anIdleTabIsARowThatOpensItAndOffersTheSameActions() {
         rex.windowLabel = "Named tab"
         show()
@@ -158,7 +191,7 @@ class HomeBoardTest {
         assertEquals("Idle", row.config[SemanticsProperties.StateDescription])
         assertEquals(true, row.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("3 panes"))
         rule.onNodeWithText("Named tab").assertIsDisplayed()
-        rule.onNodeWithText("one · 3 panes").assertIsDisplayed()
+        rule.onNodeWithText("3 panes").assertIsDisplayed()
         rule.onNodeWithTag("window:w1").assertHeightIsAtLeast(48.dp).performClick()
         rule.runOnIdle { assertEquals(Target(conn().id, "s1", "w1", null), opened) }
         openTabMenu()
@@ -354,9 +387,9 @@ class HomeBoardTest {
     fun searchFindsIdleTabsByFolderAndAgentsStillFiltersThem() {
         rex.windowLabel = "Named tab"
         show()
-        rule.onNodeWithText("Agents").performClick()
+        rule.onNodeWithContentDescription("Agents only").performClick()
         rule.onNodeWithTag("window:w1").assertDoesNotExist()
-        rule.onNodeWithText("All").performClick()
+        rule.onNodeWithContentDescription("Agents only").performClick()
         rule.onNodeWithContentDescription("Search").performClick()
         rule.onNode(hasSetTextAction()).performTextInput("/tmp")
         rule.onNodeWithTag("window:w1").assertIsDisplayed()
@@ -399,7 +432,8 @@ class HomeBoardTest {
         rule.onNodeWithContentDescription("Back").performClick()
         menuItem("Edit host").performClick()
         rule.runOnIdle { assertEquals(conn().id, edited) }
-        rule.onNodeWithContentDescription("New session on Studio").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Menu for Studio").performClick()
+        menuItem("New session").assertIsDisplayed()
     }
 
     @Test

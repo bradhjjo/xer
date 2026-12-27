@@ -84,18 +84,18 @@ notifications. Pin a tab from its long-press menu and it appears in **Favorites*
 you**. A favorite opens the specific pane on its own server and appears only when that pane is
 available. Search and the agents-only filter apply to it too.
 
-Each host is a heading over a box of its tabs, a line each: a mark for the tab's state, its title, its
-session and number of panes, and how long ago its state changed. The marks are **!** for one that needs
-you, **✕** failed, a turning ring for working, **✓** done, green until you have looked at the result, and a
-small dot for idle. A tab titled only "Claude Code", or another agent's name, shows its session's
-name instead. Blocked and failed rows show the agent’s message. Idle tabs come last in their session. Hold a host's name for its sessions: open their
-panes, add a tab, or fold, rename or close them. A tab's menu does the same for its own session.
+Each host lists its sessions, and each session is a heading over a card of its tabs. A tab shows its
+program's icon, its title, and under that what its agent is doing, asks or failed at, with how long ago
+that changed. A blue dot on the icon marks something you have not looked at yet, **Needs you** marks a
+tab that waits for you, and moving dots one at work. A tab titled only "Claude Code", or another agent's
+name, shows its session's name instead. Idle tabs come last in their session. Tap a session's name to
+fold it and **+** to add a tab to it. Tap a host's name or its **⋯** to start a session, or to open, rename
+or close the ones it has. A tab's menu does the same for its own session.
 
 Tapping a card opens its exact pane. When Claude Code asks for permission or asks a
 question, its card offers the answers its notification would, three at most, so one tap answers
 it from Home.
-The floating search button finds tabs by name, program or folder, and **All** and **Agents** switch between
-all tabs and agent tabs only.
+The search button finds tabs by name, program or folder, and the eye beside it shows agent tabs only.
 
 The board follows the [OSC 7501 program status protocol](https://www.superlogical.com/rex/docs/build/program-status)
 rather than guessing from the screen:

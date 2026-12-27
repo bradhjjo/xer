@@ -65,7 +65,7 @@ class PredictiveBackTest {
         rule.waitForIdle()
         // Settings, with Home showing through.
         rule.onNodeWithText("Settings").assertExists()
-        rule.onNodeWithText("Agents").assertExists()
+        rule.onNodeWithContentDescription("Agents only").assertExists()
     }
 
     @Test
@@ -74,7 +74,7 @@ class PredictiveBackTest {
         rule.runOnUiThread { back.onBackPressed() }
         rule.waitForIdle()
         rule.onNodeWithText("Settings").assertDoesNotExist()
-        rule.onNodeWithText("Agents").assertExists()
+        rule.onNodeWithContentDescription("Agents only").assertExists()
     }
 
     @Test
@@ -179,7 +179,7 @@ class PredictiveBackTest {
         rule.runOnUiThread { back.dispatchOnBackCancelled() }
         rule.waitForIdle()
         rule.onNodeWithText("Settings").assertExists()
-        rule.onNodeWithText("Agents").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Agents only").assertDoesNotExist()
         // And Back still works afterwards.
         rule.runOnUiThread { back.onBackPressed() }
         rule.waitForIdle()

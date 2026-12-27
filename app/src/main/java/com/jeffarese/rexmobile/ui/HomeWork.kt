@@ -31,7 +31,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.jeffarese.rexmobile.model.BlockMeta
 import com.jeffarese.rexmobile.model.HostConfig
 import com.jeffarese.rexmobile.model.HostState
@@ -125,7 +124,7 @@ internal fun HomeFavorites(favorites: List<HomeWorkRow>, onOpen: (HomePane) -> U
 @Composable
 private fun WorkGroup(title: String, rows: List<HomeWorkRow>, onOpen: (HomePane) -> Unit, onUnpin: (HomeTab) -> Unit) {
     Text(title, Modifier.padding(start = 18.dp, top = 10.dp, bottom = 4.dp).semantics { heading() },
-        color = Rex.textDim, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        color = Rex.textDim, fontSize = HomeType.small, fontWeight = FontWeight.SemiBold)
     Column(Modifier.padding(horizontal = HOME_SIDE).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Rex.surface)) {
         rows.forEachIndexed { index, row ->
             key(row.pane.tab) {
@@ -137,13 +136,13 @@ private fun WorkGroup(title: String, rows: List<HomeWorkRow>, onOpen: (HomePane)
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {
-                            TitleText(row.title, color = Rex.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(row.source, color = Rex.textDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            row.address?.let { Text(it, color = Rex.textDim, fontSize = 12.sp) }
+                            TitleText(row.title, color = Rex.text, fontSize = HomeType.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(row.source, color = Rex.textDim, fontSize = HomeType.small, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            row.address?.let { Text(it, color = Rex.textDim, fontSize = HomeType.small) }
                         }
                     }
                     IconButton(onClick = { onUnpin(row.pane.tab) }) {
-                        Icon(Icons.Filled.PushPin, "Unpin ${row.title}", Modifier.size(18.dp), tint = Rex.accent)
+                        Icon(Icons.Filled.PushPin, "Unpin ${row.title}", Modifier.size(14.dp), tint = Rex.accent)
                     }
                 }
             }

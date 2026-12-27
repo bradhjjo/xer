@@ -218,13 +218,13 @@ class HomeScreenTest {
         val card = rule.onNodeWithText("Connect to a Rex server").getUnclippedBoundsInRoot()
         // 640dp wide in the middle of 1000dp, and the card's own 16dp margin and 20dp padding inside that.
         assertEquals(180.dp + 34.dp, card.left)
-        val agents = rule.onNodeWithText("Agents").getUnclippedBoundsInRoot()
+        val agents = rule.onNodeWithContentDescription("Agents only").getUnclippedBoundsInRoot()
         val search = rule.onNodeWithContentDescription("Search").getUnclippedBoundsInRoot()
         val settings = rule.onNodeWithContentDescription("Settings").getUnclippedBoundsInRoot()
         // IconButton semantics may inset the visible target from the floating control's edge.
-        assertEquals((1000.dp - 180.dp - 18.dp).value, search.right.value, 8f)
+        assertEquals((1000.dp - 180.dp - 18.dp).value, agents.right.value, 8f)
         assertEquals((180.dp + 18.dp).value, settings.left.value, 8f)
-        assertEquals(true, settings.right < agents.left && agents.right < search.left)
+        assertEquals(true, settings.right < search.left && search.right < agents.left)
     }
 
     @Test
@@ -289,15 +289,15 @@ class HomeScreenTest {
             rule.waitUntil(5_000) {
                 shadowOf(Looper.getMainLooper()).idle()
                 rule.mainClock.advanceTimeByFrame()
-                rule.onAllNodesWithText("No sessions yet. Start one with the + button.").fetchSemanticsNodes().isNotEmpty()
+                rule.onAllNodesWithText("No sessions yet. Start one from the ⋯ menu.").fetchSemanticsNodes().isNotEmpty()
             }
             rule.mainClock.advanceTimeBy(Motion.FADE_MS / 2L)
             rule.onNodeWithText("Connecting…").assertExists()
-            rule.onNodeWithText("No sessions yet. Start one with the + button.").assertExists()
+            rule.onNodeWithText("No sessions yet. Start one from the ⋯ menu.").assertExists()
 
             rule.mainClock.advanceTimeBy(Motion.SIZE_MS + 64L)
             rule.onNodeWithText("Connecting…").assertDoesNotExist()
-            rule.onNodeWithText("No sessions yet. Start one with the + button.").assertExists()
+            rule.onNodeWithText("No sessions yet. Start one from the ⋯ menu.").assertExists()
         } finally {
             heldSessions.complete(buildJsonObject { putJsonArray("sessions") {} })
             testModel.connections.value.forEach { it.disconnect() }

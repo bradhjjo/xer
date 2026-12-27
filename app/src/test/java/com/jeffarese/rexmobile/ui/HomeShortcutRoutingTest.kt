@@ -100,9 +100,9 @@ class HomeShortcutRoutingTest {
         favorite.performTouchInput { click() }
         assertEquals(listOf(Target(left.id, "s1", "w1", "b1")), opened)
 
-        rule.onNodeWithText("Agents").performClick()
+        rule.onNodeWithContentDescription("Agents only").performClick()
         rule.onNodeWithText("Favorites").assertDoesNotExist()
-        rule.onNodeWithText("All").performClick()
+        rule.onNodeWithContentDescription("Agents only").performClick()
         rule.onNodeWithContentDescription("Search").performClick()
         rule.onNode(hasSetTextAction()).performTextInput("not found")
         rule.onNodeWithText("Favorites").assertDoesNotExist()
