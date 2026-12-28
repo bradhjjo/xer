@@ -6,6 +6,8 @@ Pretendard sources, with implementation structure informed by Yeomil Mono.
 Generated Jetendard fonts must not use the reserved names of the upstream
 projects as their primary family name.
 
+xer bundles a modified version, made smaller by scripts/build-fonts.py and renamed "xer Mono J" inside, with the icons it shares with JetBrainsMono Nerd Font Mono in a font of their own.
+
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
 http://scripts.sil.org/OFL

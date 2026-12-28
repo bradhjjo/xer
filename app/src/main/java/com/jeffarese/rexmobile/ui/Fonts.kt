@@ -19,9 +19,10 @@ import android.graphics.fonts.Font as PlatformFont
 import android.graphics.fonts.FontFamily as PlatformFontFamily
 
 /**
- * The terminal uses D2Coding with JetBrainsMono Nerd Font Mono as a fallback, or Jetendard.
- * Both terminal fonts fall back to Noto's symbol fonts.
- * Compose text uses the Nerd Font and Noto's symbol fonts.
+ * The terminal uses D2Coding with JetBrains Mono as a fallback, or Jetendard.
+ * Both terminal fonts fall back to the Nerd Font icons and Noto's symbol fonts.
+ * Compose text uses JetBrains Mono, the icons and Noto's symbol fonts.
+ * The icons look the same in all of these fonts, so they are in one of their own (scripts/build-fonts.py).
  *
  * Custom fallback families need Android 10. Earlier versions use Android's system fallback.
  * Built on first use, or ahead of it by [prewarm]; anything that fails to load falls back rather than
@@ -118,7 +119,10 @@ object RexFonts {
 
         private val nerdFonts by lazy { font(R.font.jetbrains_mono) to font(R.font.jetbrains_mono_bold, FontStyle.FONT_WEIGHT_BOLD) }
         private val symbolFonts by lazy { SYMBOLS.map { font(it) } }
+        // Regular stands in for bold too, or Android would thicken the icons in bold text.
+        private val iconFonts by lazy { font(R.font.nerd_icons) to font(R.font.nerd_icons, FontStyle.FONT_WEIGHT_BOLD) }
         private val nerd by lazy { family(nerdFonts) }
+        private val icons by lazy { family(iconFonts) }
         private val symbols by lazy { symbolFonts.map { PlatformFontFamily.Builder(it).build() } }
 
         private fun family(fonts: Pair<PlatformFont, PlatformFont>): PlatformFontFamily =
@@ -130,24 +134,27 @@ object RexFonts {
             val primaryFonts = font(regular) to font(bold, FontStyle.FONT_WEIGHT_BOLD)
             val needsNerd = choice == TerminalFont.D2CODING
             if (needsNerd) nerdFonts
+            iconFonts
             symbolFonts
 
             val primary = family(primaryFonts)
             fun typeface(weight: Int): Typeface {
                 val builder = Typeface.CustomFallbackBuilder(primary)
                 if (needsNerd) builder.addCustomFallback(nerd)
-                return withSymbols(builder.setStyle(FontStyle(weight, FontStyle.FONT_SLANT_UPRIGHT)))
+                return withFallbacks(builder.setStyle(FontStyle(weight, FontStyle.FONT_SLANT_UPRIGHT)))
             }
             return TerminalTypefaces(typeface(FontStyle.FONT_WEIGHT_NORMAL), typeface(FontStyle.FONT_WEIGHT_BOLD))
         }
 
         fun mono(): Typeface {
             nerdFonts
+            iconFonts
             symbolFonts
-            return withSymbols(Typeface.CustomFallbackBuilder(nerd))
+            return withFallbacks(Typeface.CustomFallbackBuilder(nerd))
         }
 
-        private fun withSymbols(builder: Typeface.CustomFallbackBuilder): Typeface {
+        private fun withFallbacks(builder: Typeface.CustomFallbackBuilder): Typeface {
+            builder.addCustomFallback(icons)
             for (family in symbols) builder.addCustomFallback(family)
             return builder.setSystemFallback("monospace").build()
         }

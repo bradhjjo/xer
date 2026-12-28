@@ -113,6 +113,7 @@ android {
     }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
     // Fonts stored as they are load straight from the APK, where deflated ones are inflated into memory first.
+    // Jetendard is named .otf to be deflated, to half its size: only those who choose it load it.
     androidResources { noCompress += "ttf" }
     testOptions {
         // The emulator core touches android.util/graphics only for logging and color parsing.
@@ -180,6 +181,8 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     // A fallback when the phone's DNS can't find GitHub or the voice model host, as over Tailscale on mobile data.
     implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:4.12.0")
+    // Its Java classes only: src/main/jniLibs has a smaller native library, from scripts/build-onnxruntime.sh,
+    // to build again when this version changes.
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.24.3")
     // Scans a pairing code without the camera permission: Play services draws the scanner.
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")

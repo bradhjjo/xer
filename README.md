@@ -311,8 +311,10 @@ to exercise thumbnail generation as CI does; the tests can also run without Pill
 
 ## Building
 
-You need JDK 21 and the Android SDK (API 36, NDK 30). The native library is checked in, so Zig is
-only needed to rebuild it (`scripts/build-libghostty.sh`).
+You need JDK 21 and the Android SDK (API 36, NDK 30). The native libraries are checked in, so Zig is
+only needed to rebuild libghostty (`scripts/build-libghostty.sh`), and CMake and the NDK to rebuild ONNX
+Runtime (`scripts/build-onnxruntime.sh`), which has only the operators the Read aloud model uses.
+`scripts/build-fonts.py` makes the bundled fonts from the full ones.
 
 ```sh
 ./gradlew :app:assembleDebug
@@ -342,7 +344,7 @@ Without it, both are signed with the debug key, so they still install.
 | [docs/architecture.md](docs/architecture.md) | How the code fits together and where each decision lives |
 | `docs/perf`, `docs/demo` | The benchmark harness and [results](docs/perf/results.md); how the demo video, stills and Play's videos were made |
 | `docs/play`, `fastlane/` | How xer goes to Google Play, and its store listing |
-| `scripts/` | Building libghostty, benchmarks, publishing releases |
+| `scripts/` | Building libghostty, ONNX Runtime and the fonts, benchmarks, publishing releases |
 
 Copyright 2026 Jeff Arese. xer's own code is under the [Apache License 2.0](LICENSE);
 [`terminal/NOTICE.md`](terminal/NOTICE.md) lists what it builds on and their licenses.

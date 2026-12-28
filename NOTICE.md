@@ -19,7 +19,8 @@ still be merged. The terminal module's own notice is in [terminal/NOTICE.md](ter
 
 The Kotlin Supertonic port adapts the [Supertonic reference helpers](https://github.com/supertone-inc/supertonic),
 Copyright (c) 2025 Supertone Inc., under the [MIT license](app/src/main/assets/licenses/SUPERTONIC-MIT.txt).
-ONNX Runtime Android 1.24.3 is Copyright (c) Microsoft Corporation, under the
+ONNX Runtime 1.24.3, built from source for the CPU with only the operators the voice model uses
+(`scripts/build-onnxruntime.sh`), is Copyright (c) Microsoft Corporation, under the
 [MIT license](app/src/main/assets/licenses/ONNXRUNTIME-MIT.txt) with its
 [third-party notices](app/src/main/assets/licenses/ONNXRUNTIME-THIRD-PARTY.txt).
 

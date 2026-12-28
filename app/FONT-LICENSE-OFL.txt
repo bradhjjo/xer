@@ -2,7 +2,8 @@ The bundled fonts are JetBrainsMono Nerd Font Mono (Regular and Bold) from Nerd 
 (https://github.com/ryanoasis/nerd-fonts), JetBrains Mono patched with icon glyphs. Nerd Fonts is
 MIT licensed; the patched font stays under the OFL below, and the icon sets it adds keep their own
 licenses (Font Awesome, Material Design Icons, Octicons, Codicons, Devicons, Powerline and others,
-listed in the Nerd Fonts repository).
+listed in the Nerd Fonts repository). xer bundles them modified: scripts/build-fonts.py puts the icons in a
+font of their own and leaves out what no character uses, in these fonts and in the Noto ones below.
 
 Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
 

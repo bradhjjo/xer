@@ -118,7 +118,7 @@ health after the install tap and opens Chat when it answers.
 `tts/ReadAloudText.kt` turns Markdown into speakable text and splits it into chunks.
 `tts/ReadAloudController.kt` coordinates playback and audio focus.
 `tts/AndroidSpeech.kt` connects playback to Android's system voice and the Supertonic voice.
-`tts/SupertonicEngine.kt` runs the Supertonic model with ONNX Runtime.
+`tts/SupertonicEngine.kt` runs the Supertonic model with ONNX Runtime, built with only the operators that model uses (`scripts/build-onnxruntime.sh`).
 
 ### Android entry points
 
