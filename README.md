@@ -46,14 +46,15 @@ Add more servers under **Settings → Hosts → +**. Each host has its own optio
 
 ### Enable Chat and Usage
 
-After pairing xer with Rex, run this once on the Linux computer running Rex and your agents:
+Open a supported agent pane in xer and switch to **Chat view**. If the Linux computer running Rex
+doesn't have the chat feed yet, xer installs it there, and starts it again if it has stopped. Each
+time, xer shows the command it runs. You can also run it yourself on that computer:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/bradhjjo/xer/main/desktop/install.sh | sh
 ```
 
-Open a supported agent pane in xer and switch to **Chat view**, or open **Settings → Usage**.
-Both use the Rex connection you already paired. There's no second address or port to set up.
+Chat view and **Settings → Usage** both use the Rex connection you already paired. There's no second address or port to set up.
 See the [chat feed guide](desktop/chatfeed/README.md) for requirements, updates, and older setups.
 
 ## Chat and subscription usage

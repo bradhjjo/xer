@@ -35,7 +35,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class ChatSetupSheetTest {
     @get:Rule val rule = createComposeRule()
 
-    @Test fun explicitInstallOpensOneTabAndHealthAdvancesToChat() {
+    @Test fun openingTheSheetInstallsOnceAndHealthAdvancesToChat() {
         var attempts = 0
         var ready = false
         rule.setContent {
@@ -47,8 +47,6 @@ class ChatSetupSheetTest {
         }
         rule.onNodeWithText(CHAT_INSTALL_COMMAND).assertIsDisplayed()
         rule.onNodeWithText("Copy command").assertIsDisplayed()
-        rule.runOnIdle { assertEquals(0, attempts) }
-        rule.onNodeWithText("Install on Studio").performSemanticsAction(SemanticsActions.OnClick)
         rule.runOnIdle {
             assertEquals(1, attempts)
             assertTrue(ready)
@@ -66,7 +64,6 @@ class ChatSetupSheetTest {
                 }, exited = { false }, onReady = {}, onDismiss = {})
             }
         }
-        rule.onNodeWithText("Install on Studio").performSemanticsAction(SemanticsActions.OnClick)
         rule.onNodeWithText("Couldn’t open the install tab.").assertExists()
         rule.onNodeWithText("Retry on Studio").performSemanticsAction(SemanticsActions.OnClick)
         rule.onNodeWithText("Waiting for chat…").assertIsNotEnabled()
@@ -81,7 +78,7 @@ class ChatSetupSheetTest {
             }
         }
         rule.onNodeWithText("Update Rex on this host to use chat.").assertIsDisplayed()
-        rule.onNodeWithText("Install on Studio").assertIsNotEnabled()
+        rule.onNodeWithText("Retry on Studio").assertIsNotEnabled()
     }
 
     @Test fun failedChildThenNullForegroundOffersRetryWithinThreeHealthChecks() {
@@ -103,7 +100,6 @@ class ChatSetupSheetTest {
                         onReady = { error("The feed is still missing") }, onDismiss = {})
                 }
             }
-            rule.onNodeWithText("Install on Studio").performSemanticsAction(SemanticsActions.OnClick)
             rule.onNodeWithText("Waiting for chat…").assertIsNotEnabled()
 
             val control = rex.controls.single()

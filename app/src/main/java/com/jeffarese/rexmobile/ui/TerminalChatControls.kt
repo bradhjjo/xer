@@ -47,6 +47,14 @@ internal fun terminalChatControls(
 
     var settingUp by remember(conn, pane, active) { mutableStateOf(false) }
     val setup: () -> Unit = { if (eligible) settingUp = true }
+    if (eligible && pane.shown && status == ChatAvailability.NotInstalled) {
+        LaunchedEffect(conn, pane) {
+            if (!conn.chatSetupOffered) {
+                conn.chatSetupOffered = true
+                settingUp = true
+            }
+        }
+    }
     if (settingUp && routes != null && eligible) {
         ChatSetupSheet(
             hostLabel = host.label,
@@ -55,6 +63,7 @@ internal fun terminalChatControls(
             exited = { conn.state.value.blocks[it]?.exited == true },
             onReady = {
                 settingUp = false
+                conn.closeChatInstall()
                 if (!pane.shown) switchChat()
             },
             onDismiss = { settingUp = false },

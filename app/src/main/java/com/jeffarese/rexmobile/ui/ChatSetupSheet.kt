@@ -40,6 +40,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal const val CHAT_INSTALL_COMMAND =
     "curl -fsSL https://raw.githubusercontent.com/bradhjjo/xer/main/desktop/install.sh | sh"
 
+/** Installs the chat feed, or starts one that stopped, as soon as it opens. It asks for a tap only to retry. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ChatSetupSheet(
@@ -56,18 +57,19 @@ internal fun ChatSetupSheet(
     val startInstall by rememberUpdatedState(install)
     val tabExited by rememberUpdatedState(exited)
     var attempt by remember { mutableIntStateOf(0) }
-    var working by remember { mutableStateOf(false) }
+    var working by remember { mutableStateOf(true) }
     var failure by remember { mutableStateOf<String?>(null) }
     var canInstall by remember { mutableStateOf(true) }
     LaunchedEffect(attempt) {
         if (attempt == 0) {
             val status = statusCheck()
-            if (status == ChatAvailability.Ready) ready()
-            else if (status != ChatAvailability.NotInstalled) {
+            if (status != ChatAvailability.NotInstalled) {
+                working = false
                 canInstall = status != ChatAvailability.UpdateRex
                 failure = chatAvailabilityMessage(status)
+                if (status == ChatAvailability.Ready) ready()
+                return@LaunchedEffect
             }
-            return@LaunchedEffect
         }
         try {
             val block = startInstall()
@@ -94,7 +96,7 @@ internal fun ChatSetupSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("Set up chat", style = MaterialTheme.typography.headlineSmall)
-            Text("Install the chat feed on $hostLabel to read conversations and Usage.", color = Rex.textDim)
+            Text("xer runs this command on $hostLabel to install or start the chat feed, which reads conversations and Usage.", color = Rex.textDim)
             SelectionContainer {
                 Text(CHAT_INSTALL_COMMAND, modifier = Modifier.fillMaxWidth()
                     .background(Rex.surfaceHigh, RoundedCornerShape(12.dp)).padding(12.dp), fontFamily = FontFamily.Monospace)
@@ -106,11 +108,7 @@ internal fun ChatSetupSheet(
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = Rex.accent),
             ) {
-                Text(when {
-                    working -> "Waiting for chat…"
-                    attempt > 0 -> "Retry on $hostLabel"
-                    else -> "Install on $hostLabel"
-                })
+                Text(if (working) "Waiting for chat…" else "Retry on $hostLabel")
             }
             TextButton(
                 onClick = {

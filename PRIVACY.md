@@ -18,8 +18,9 @@ ads or crash reporting of its own. Its developer receives nothing from the app.
   URLs, or accept messages or uploads. An older setup can keep its chat feed address in Edit host.
   In those setups Tailscale Serve may supply the caller's login to the feed. An allowed login can
   read chats from any pane the feed can resolve and query the host's usage.
-- **GitHub, if you tap Install on your Rex host.** The installation command runs on that host
-  and downloads the chat feed installer from GitHub. GitHub receives the host's request.
+- **GitHub, when chat is set up on your Rex host.** If you open Chat view and the host has no
+  running chat feed, xer runs the installation command on that host without asking first. It
+  downloads the chat feed and its installer from GitHub. GitHub receives the host's request.
 - **Google's site icons for chat search sources.** When chat shows web search sources, xer
   requests their public host names from Google's favicon service. The request includes the
   host name and icon size. It carries no source path, source query, cookies or chat feed credentials.

@@ -659,7 +659,13 @@ class HostConnection(
         return r?.str("window_id")
     }
 
+    /** Chat sets itself up once per connection object. After that, it waits for a tap. */
+    internal var chatSetupOffered = false
+    private var chatInstall: Pair<String, String>? = null
+
+    /** Opens the install tab, or returns the one that's still running. */
     internal suspend fun installChatFeed(sid: String, command: String): String {
+        chatInstall?.let { (_, block) -> if (_state.value.blocks[block]?.exited == false) return block }
         val result = call("session.new_window", buildJsonObject {
             put("session_id", sid)
             put("window_label", "Install chat")
@@ -681,8 +687,17 @@ class HostConnection(
                 }
             }
         }) as? JsonObject
-        return ((result?.get("block_ids") as? JsonArray)?.firstOrNull() as? JsonPrimitive)?.content
+        val block = ((result?.get("block_ids") as? JsonArray)?.firstOrNull() as? JsonPrimitive)?.content
             ?: error("Rex didn’t return the install tab")
+        chatInstall = sid to block
+        return block
+    }
+
+    /** Closes the install tab once chat works. A failed install keeps its tab, which says why. */
+    internal fun closeChatInstall() {
+        val (sid, block) = chatInstall ?: return
+        chatInstall = null
+        scope.launch { runCatching { closeBlock(sid, block, undoable = false) } }
     }
 
     suspend fun splitBlock(sid: String, anchorBlockId: String, direction: String) {

@@ -312,20 +312,18 @@ class ChatViewTest {
     }
 
     @Test
-    fun moreOpensChatAndSetupForAnUnrecognizedProgram() =
+    fun openingChatWithoutAFeedInstallsItOnce() =
         withTerminal(program = "agent-wrapper", chatUrl = null, missingChatSocket = true) { fixture ->
             rule.onNodeWithContentDescription("Chat view").assertIsNotEnabled()
             rule.onNodeWithContentDescription("More").performClick()
             rule.onNodeWithText("No supported agent detected").assertExists()
             rule.onNodeWithText("Chat view").assertIsEnabled().performClick()
             waitUntil {
-                rule.onAllNodesWithText("Chat isn’t installed on this host.").fetchSemanticsNodes().isNotEmpty()
+                fixture.rex.count("session.new_window") == 1
             }
-
-            rule.onNodeWithText("Set up chat").performSemanticsAction(SemanticsActions.OnClick)
             rule.onNodeWithText(CHAT_INSTALL_COMMAND).assertExists()
-            rule.onNodeWithText("Install on Studio").assertIsEnabled()
-            assertEquals(0, fixture.rex.count("session.new_window"))
+            rule.waitForIdle()
+            assertEquals(1, fixture.rex.count("session.new_window"))
         }
 
     @Test
