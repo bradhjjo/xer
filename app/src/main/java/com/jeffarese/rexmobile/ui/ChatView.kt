@@ -328,7 +328,9 @@ internal fun ChatView(
                     }),
             ) {
                 when (val status = state.status) {
-                    ChatFeedStatus.NotConfigured -> ChatExplanation("Chat isn’t installed on this host.", "Set up chat", onHostSettings.takeUnless { readOnly })
+                    ChatFeedStatus.NotConfigured ->
+                        if (onHostSettings == null && !readOnly) ChatExplanation(CHAT_LINUX_ONLY)
+                        else ChatExplanation("Chat isn’t installed on this host.", "Set up chat", onHostSettings.takeUnless { readOnly })
                     ChatFeedStatus.UpdateRex -> ChatExplanation("Update Rex on this host to use chat.")
                     ChatFeedStatus.NoSession -> ChatExplanation("Open a Rex session to use chat.")
                     is ChatFeedStatus.WaitingForClaude -> ChatExplanation(status.reason)

@@ -17,7 +17,8 @@ internal class TerminalChatControls(
     val toggle: PaletteCommand?,
     val feedEnabled: Boolean,
     val supportKey: String?,
-    val setupChat: () -> Unit,
+    /** Null where the chat feed can't run. */
+    val setupChat: (() -> Unit)?,
     private val hostLabel: String?,
 ) {
     fun sessionLabel(session: String) = if (hostLabel == null) session else "$hostLabel · $session"
@@ -47,7 +48,7 @@ internal fun terminalChatControls(
 
     var settingUp by remember(conn, pane, active) { mutableStateOf(false) }
     val setup: () -> Unit = { if (eligible) settingUp = true }
-    if (eligible && pane.shown && status == ChatAvailability.NotInstalled) {
+    if (eligible && pane.shown && status == ChatAvailability.NotInstalled && !host.chatUnsupported) {
         LaunchedEffect(conn, pane) {
             if (!conn.chatSetupOffered) {
                 conn.chatSetupOffered = true
@@ -59,12 +60,18 @@ internal fun terminalChatControls(
         ChatSetupSheet(
             hostLabel = host.label,
             check = { routes.resolve(host, force = true).availability },
-            install = { conn.installChatFeed(sid, CHAT_INSTALL_COMMAND) },
+            install = { conn.installChatFeed(sid, CHAT_INSTALL_SCRIPT) },
             exited = { conn.state.value.blocks[it]?.exited == true },
+            unsupported = { conn.exitCode(sid, it) == CHAT_UNSUPPORTED_EXIT },
             onReady = {
                 settingUp = false
                 conn.closeChatInstall()
                 if (!pane.shown) switchChat()
+            },
+            onUnsupported = {
+                conn.closeChatInstall()
+                model.hostStore.hosts.value.firstOrNull { it.id == host.id && it.url == host.url }
+                    ?.let { model.hostStore.update(it.copy(chatUnsupportedUrl = it.url)) }
             },
             onDismiss = { settingUp = false },
         )
@@ -73,6 +80,7 @@ internal fun terminalChatControls(
         when {
             pane.shown -> chatViewCommand(true, null, switchChat)
             !canOfferChat(program, isClaude) -> chatViewCommand(false, "No supported agent detected", switchChat)
+            status == ChatAvailability.NotInstalled && host.chatUnsupported -> chatViewCommand(false, CHAT_LINUX_ONLY, switchChat)
             status == ChatAvailability.NotInstalled ->
                 PaletteCommand("chat-view", "Set up chat", keywords = listOf("chat", "install"), run = setup)
             else -> chatViewCommand(
@@ -80,7 +88,7 @@ internal fun terminalChatControls(
             )
         }
     }
-    return TerminalChatControls(host, toggle, availability == ChatAvailability.Ready || pane?.shown == true, supportKey, setup, label)
+    return TerminalChatControls(host, toggle, availability == ChatAvailability.Ready || pane?.shown == true, supportKey, setup.takeUnless { host.chatUnsupported }, label)
 }
 
 internal fun chatAvailabilityMessage(status: ChatAvailability): String? = when (status) {

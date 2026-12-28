@@ -14,7 +14,8 @@
 
 3. **Settings → Usage** uses the same feed. No second address or Tailscale Serve setup is needed.
 
-The feed needs Python 3.9+, `/proc`, and a Rex CLI that supports
+The feed runs only on Linux. On a Mac, xer says so and does not try again at that address. The
+feed needs Python 3.9+, `/proc`, and a Rex CLI that supports
 `block call … process`. Pillow 10.1+ (`python-pillow` or `python3-pil` on some distros) is
 optional for smaller thumbnails.
 

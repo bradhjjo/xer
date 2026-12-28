@@ -22,7 +22,11 @@ data class HostConfig(
     /** The desktop chat feed's base URL, such as https://studio.tail1234.ts.net:8790, or null when not set up. */
     val chatFeedUrl: String? = null,
     val colorIndex: Int? = null,
-)
+    /** The address where the chat feed can't run, as on a Mac. A new address is tried again. */
+    val chatUnsupportedUrl: String? = null,
+) {
+    val chatUnsupported get() = chatUnsupportedUrl?.let { sameRexAddress(it, url) } == true
+}
 
 /** The hosts this phone connects to, kept in shared preferences. */
 class HostStore(context: Context) {

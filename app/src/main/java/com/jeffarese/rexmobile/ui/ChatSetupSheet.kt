@@ -40,6 +40,16 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal const val CHAT_INSTALL_COMMAND =
     "curl -fsSL https://raw.githubusercontent.com/bradhjjo/xer/main/desktop/install.sh | sh"
 
+/** How the install tab's program exits on a computer the feed can't run on. */
+internal const val CHAT_UNSUPPORTED_EXIT = 86
+
+/** What the install tab runs: anything but Linux stops before downloading. */
+internal const val CHAT_INSTALL_SCRIPT = "[ \"\$(uname -s)\" = Linux ] || exit $CHAT_UNSUPPORTED_EXIT; $CHAT_INSTALL_COMMAND"
+
+internal const val CHAT_LINUX_ONLY = "Chat works only with Linux hosts for now."
+
+internal enum class ChatInstall { Ready, Failed, Unsupported }
+
 /** Installs the chat feed, or starts one that stopped, as soon as it opens. It asks for a tap only to retry. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -48,7 +58,9 @@ internal fun ChatSetupSheet(
     check: suspend () -> ChatAvailability,
     install: suspend () -> String,
     exited: (String) -> Boolean,
+    unsupported: suspend (String) -> Boolean,
     onReady: () -> Unit,
+    onUnsupported: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -56,6 +68,9 @@ internal fun ChatSetupSheet(
     val statusCheck by rememberUpdatedState(check)
     val startInstall by rememberUpdatedState(install)
     val tabExited by rememberUpdatedState(exited)
+    val tabUnsupported by rememberUpdatedState(unsupported)
+    val rejected by rememberUpdatedState(onUnsupported)
+    var linuxOnly by remember { mutableStateOf(false) }
     var attempt by remember { mutableIntStateOf(0) }
     var working by remember { mutableStateOf(true) }
     var failure by remember { mutableStateOf<String?>(null) }
@@ -73,9 +88,14 @@ internal fun ChatSetupSheet(
         }
         try {
             val block = startInstall()
-            val installed = withTimeoutOrNull(90_000) { awaitChatInstall(statusCheck, exited = { tabExited(block) }) }
-            if (installed == true) ready()
-            else failure = "Check the Install chat tab for details, then try again."
+            val result = withTimeoutOrNull(90_000) {
+                awaitChatInstall(statusCheck, exited = { tabExited(block) }, unsupported = { tabUnsupported(block) })
+            }
+            when (result) {
+                ChatInstall.Ready -> ready()
+                ChatInstall.Unsupported -> { linuxOnly = true; rejected() }
+                else -> failure = "Check the Install chat tab for details, then try again."
+            }
         } catch (_: TimeoutCancellationException) {
             failure = "The host didn’t confirm the install tab. Check Rex before retrying."
         } catch (e: CancellationException) {
@@ -96,6 +116,10 @@ internal fun ChatSetupSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("Set up chat", style = MaterialTheme.typography.headlineSmall)
+            if (linuxOnly) {
+                Text(CHAT_LINUX_ONLY, color = Rex.textDim)
+                return@Column
+            }
             Text("xer runs this command on $hostLabel to install or start the chat feed, which reads conversations and Usage.", color = Rex.textDim)
             SelectionContainer {
                 Text(CHAT_INSTALL_COMMAND, modifier = Modifier.fillMaxWidth()
@@ -124,12 +148,14 @@ internal fun ChatSetupSheet(
 internal suspend fun awaitChatInstall(
     check: suspend () -> ChatAvailability,
     exited: () -> Boolean,
+    unsupported: suspend () -> Boolean,
     wait: suspend () -> Unit = { delay(2_000) },
-): Boolean {
+): ChatInstall {
     var checksAfterExit = 0
     while (true) {
-        if (check() == ChatAvailability.Ready) return true
-        if (exited() && ++checksAfterExit >= 3) return false
+        if (check() == ChatAvailability.Ready) return ChatInstall.Ready
+        if (unsupported()) return ChatInstall.Unsupported
+        if (exited() && ++checksAfterExit >= 3) return ChatInstall.Failed
         wait()
     }
 }

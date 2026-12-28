@@ -28,6 +28,7 @@ import com.jeffarese.rexmobile.rex.Welcome
 import com.jeffarese.rexmobile.rex.long
 import com.jeffarese.rexmobile.rex.obj
 import com.jeffarese.rexmobile.rex.str
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -693,7 +694,16 @@ class HostConnection(
         return block
     }
 
-    /** Closes the install tab once chat works. A failed install keeps its tab, which says why. */
+    /** How a pane's program exited, or null while it runs or when the host doesn't say. */
+    internal suspend fun exitCode(sid: String, bid: String): Int? = try {
+        ((blockMethod(sid, bid, "process") as? JsonObject)?.obj("last_exit")?.get("exit_code") as? JsonPrimitive)?.content?.toIntOrNull()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+
+    /** Closes the install tab once chat works, or where it can't. A failed install keeps its tab, which says why. */
     internal fun closeChatInstall() {
         val (sid, block) = chatInstall ?: return
         chatInstall = null

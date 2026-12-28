@@ -42,7 +42,7 @@ class ChatSetupSheetTest {
             RexTheme {
                 ChatSetupSheet("Studio", check = {
                     if (attempts > 0) ChatAvailability.Ready else ChatAvailability.NotInstalled
-                }, install = { attempts++; "install-pane" }, exited = { false }, onReady = { ready = true }, onDismiss = {})
+                }, install = { attempts++; "install-pane" }, exited = { false }, unsupported = { false }, onReady = { ready = true }, onUnsupported = {}, onDismiss = {})
             }
         }
         rule.onNodeWithText(CHAT_INSTALL_COMMAND).assertIsDisplayed()
@@ -61,7 +61,7 @@ class ChatSetupSheetTest {
                     attempts++
                     if (attempts == 1) error("Couldn’t open the install tab.")
                     "install-pane"
-                }, exited = { false }, onReady = {}, onDismiss = {})
+                }, exited = { false }, unsupported = { false }, onReady = {}, onUnsupported = {}, onDismiss = {})
             }
         }
         rule.onNodeWithText("Couldn’t open the install tab.").assertExists()
@@ -74,7 +74,7 @@ class ChatSetupSheetTest {
         rule.setContent {
             RexTheme {
                 ChatSetupSheet("Studio", check = { ChatAvailability.UpdateRex }, install = { error("Install unavailable") },
-                    exited = { false }, onReady = {}, onDismiss = {})
+                    exited = { false }, unsupported = { false }, onReady = {}, onUnsupported = {}, onDismiss = {})
             }
         }
         rule.onNodeWithText("Update Rex on this host to use chat.").assertIsDisplayed()
@@ -97,7 +97,7 @@ class ChatSetupSheetTest {
                         ChatAvailability.NotInstalled
                     }, install = { "install" },
                         exited = { host.state.value.blocks[it]?.exited == true },
-                        onReady = { error("The feed is still missing") }, onDismiss = {})
+                        unsupported = { false }, onReady = { error("The feed is still missing") }, onUnsupported = {}, onDismiss = {})
                 }
             }
             rule.onNodeWithText("Waiting for chat…").assertIsNotEnabled()
@@ -131,11 +131,11 @@ class ChatSetupSheetTest {
 
     @Test fun exitedTabAllowsHealthToSettleThenReportsFailure() = runBlocking {
         var checks = 0
-        assertFalse(awaitChatInstall({ checks++; ChatAvailability.NotInstalled }, { true }, {}))
+        assertEquals(ChatInstall.Failed, awaitChatInstall({ checks++; ChatAvailability.NotInstalled }, { true }, { false }, {}))
         assertEquals(3, checks)
         checks = 0
-        assertTrue(awaitChatInstall({
+        assertEquals(ChatInstall.Ready, awaitChatInstall({
             if (++checks == 2) ChatAvailability.Ready else ChatAvailability.NotInstalled
-        }, { true }, {}))
+        }, { true }, { false }, {}))
     }
 }

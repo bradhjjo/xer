@@ -124,6 +124,11 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CompletableFuture
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w411dp-h914dp-xxhdpi")
@@ -324,6 +329,47 @@ class ChatViewTest {
             rule.onNodeWithText(CHAT_INSTALL_COMMAND).assertExists()
             rule.waitForIdle()
             assertEquals(1, fixture.rex.count("session.new_window"))
+        }
+
+    @Test
+    fun aHostThatIsNotLinuxIsToldSoAndNeverSetUpAgain() =
+        withTerminal(program = "agent-wrapper", chatUrl = null, missingChatSocket = true) { fixture ->
+            val commands = CopyOnWriteArrayList<String>()
+            val closed = CopyOnWriteArrayList<String>()
+            fixture.rex.handle = { method, payload ->
+                val block = (payload["block_id"] as? JsonPrimitive)?.content
+                when {
+                    method == "session.new_window" -> {
+                        commands += payload.toString()
+                        CompletableFuture.completedFuture(buildJsonObject { putJsonArray("block_ids") { add(JsonPrimitive("install")) } })
+                    }
+                    method.endsWith(".process") && block == "install" -> CompletableFuture.completedFuture(
+                        buildJsonObject { putJsonObject("last_exit") { put("exit_code", CHAT_UNSUPPORTED_EXIT) } })
+                    method == "block.close" -> {
+                        closed += block.orEmpty()
+                        CompletableFuture.completedFuture(JsonObject(emptyMap()))
+                    }
+                    else -> fixture.rex.answer(method, payload)
+                }
+            }
+            rule.onNodeWithContentDescription("More").performClick()
+            rule.onNodeWithText("Chat view").performClick()
+            waitUntil { fixture.model.hostStore.hosts.value.single().chatUnsupported }
+            waitUntil { closed.isNotEmpty() }
+            assertEquals(listOf("install"), closed)
+            assertTrue(commands.single(), "uname -s" in commands.single())
+            // In the sheet, and in the chat behind it, with nothing to tap.
+            waitUntil { rule.onAllNodesWithText(CHAT_LINUX_ONLY).fetchSemanticsNodes().size == 2 }
+            rule.onNodeWithText("Retry on Studio").assertDoesNotExist()
+            rule.onNodeWithText("Set up chat").assertExists()  // The sheet's title.
+            rule.onNodeWithText(CHAT_INSTALL_COMMAND).assertDoesNotExist()
+
+            // A new connection object doesn't try either, but a new address does.
+            rule.runOnIdle { fixture.model.connections.value.single().chatSetupOffered = false }
+            rule.waitForIdle()
+            assertEquals(1, commands.size)
+            val host = fixture.model.hostStore.hosts.value.single()
+            assertFalse(host.copy(url = "https://other.test").chatUnsupported)
         }
 
     @Test
