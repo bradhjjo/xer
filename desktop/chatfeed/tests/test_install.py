@@ -2,6 +2,7 @@ from http.server import BaseHTTPRequestHandler
 import os
 from pathlib import Path
 import shutil
+import signal
 import socketserver
 import stat
 import subprocess
@@ -36,7 +37,10 @@ class InstallerTest(unittest.TestCase):
         (self.bin / "python3").symlink_to(sys.executable)
         self.stub("uname", 'echo "${INSTALL_OS:-Linux}"')
         self.stub("id", 'echo "${INSTALL_UID:-1000}"')
-        self.stub("rex", "exit 0")
+        self.stub("rex", '[ "${INSTALL_REX_DOWN:-0}" = 0 ]')
+        # Rex looks for the socket under the account's home. Never let that be a real one here.
+        self.account = self.sandbox / "account"
+        self.stub("getent", f'echo "user:x:1000:1000::{self.account}:/bin/sh"')
         self.stub("loginctl", 'echo "${INSTALL_LINGER:-yes}"')
         self.stub("curl", '''
             [ "$1" = -fsSL ] && [ "$3" = -o ] || exit 2
@@ -74,7 +78,8 @@ class InstallerTest(unittest.TestCase):
         self.unit = self.home / ".config/systemd/user" / UNIT
         self.archive = self.sandbox / "checkout.tgz"
         self.env = dict(os.environ, HOME=str(self.home), PATH=str(self.bin), INSTALL_ARCHIVE=str(self.archive))
-        self.env.pop("XDG_CONFIG_HOME", None)
+        for name in ("XDG_CONFIG_HOME", "XDG_RUNTIME_DIR", "SUDO_UID"):
+            self.env.pop(name, None)
 
     def stub(self, name, body):
         path = self.bin / name
@@ -300,6 +305,79 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(self.unit.read_bytes(), unit)
         self.assertEqual(self.log.read_text().splitlines()[-2:], ["daemon-reload", f"restart {UNIT}"])
 
+    def feed_pid(self):
+        """The feed this test started, found by its own socket path."""
+        path = os.fsencode(self.account / ".local/state/xer/chatfeed.sock")
+        found = []
+        for proc in Path("/proc").glob("[0-9]*"):
+            try:
+                command = (proc / "cmdline").read_bytes().split(b"\0")
+            except OSError:
+                continue
+            if path in command and any(arg.endswith(b"/xer-chatfeed") for arg in command):
+                found.append(int(proc.name))
+        self.assertLessEqual(len(found), 1)
+        return found[0] if found else None
+
+    def stop_feed(self):
+        if pid := self.feed_pid():
+            os.kill(pid, signal.SIGKILL)
+
+    def test_without_a_user_session_the_feed_runs_in_the_background(self):
+        self.addCleanup(self.stop_feed)
+        env = {"INSTALL_NO_SESSION": "1", "INSTALL_UID": "0", "REX_BLOCK": "block:install", "REX_SERVER": "unix:///rex.sock"}
+        fresh = self.run_installer(**env)
+        self.assert_success(fresh)
+        self.assertIn("stops when this computer restarts", fresh.stdout)
+        first = self.feed_pid()
+        self.assertIsNotNone(first)
+        settings = Path(f"/proc/{first}/environ").read_bytes().split(b"\0")
+        self.assertIn(b"REX_SERVER=unix:///rex.sock", settings)
+        self.assertNotIn(b"REX_BLOCK=block:install", settings)
+        self.assertEqual(os.getsid(first), first)
+        self.assertEqual(stat.S_IMODE((self.account / ".local/state/xer").stat().st_mode), 0o700)
+        self.assertFalse(self.unit.exists())
+
+        # Running it again updates the feed, and starts one that stopped.
+        self.assert_success(self.run_installer(**env))
+        second = self.feed_pid()
+        self.assertNotIn(second, (None, first))
+        os.kill(second, signal.SIGKILL)
+        self.assert_success(self.run_installer(**env))
+        self.assertNotIn(self.feed_pid(), (None, second))
+
+        for _ in range(2):
+            result = self.run_installer("--uninstall", **env)
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "xer chat feed uninstalled.\n", ""))
+            self.assertIsNone(self.feed_pid())
+            self.assertFalse(self.lib.exists())
+            self.assertFalse(self.link.is_symlink())
+        self.assertEqual(set(self.log.read_text().splitlines()), {"show-environment"})
+
+    def test_background_feed_that_cannot_start_brings_the_previous_one_back(self):
+        self.addCleanup(self.stop_feed)
+        env = {"INSTALL_NO_SESSION": "1"}
+        self.assert_success(self.run_installer(**env))
+        first = self.feed_pid()
+        # Passes the --help startup check, then exits instead of listening.
+        broken = self.sandbox / "desktop"
+        shutil.copytree(FEED, broken / "chatfeed", ignore=shutil.ignore_patterns("tests", "__pycache__"))
+        shutil.copyfile(INSTALL, broken / "install.sh")
+        (broken / "chatfeed/xer-chatfeed").write_text(
+            "#!/usr/bin/env python3\nimport sys\nsys.exit(0 if '--help' in sys.argv else 'broken')\n")
+        result = self.run_installer(shell=("sh", str(broken / "install.sh")), **env)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("chatfeed.log", result.stderr)
+        self.assertEqual((self.lib / "xer-chatfeed").read_bytes(), (FEED / "xer-chatfeed").read_bytes())
+        self.assertNotIn(self.feed_pid(), (None, first))
+
+    def test_an_installed_unit_waits_for_its_user_session(self):
+        self.old_install()
+        result = self.run_installer(INSTALL_NO_SESSION="1")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("systemd user session", result.stderr)
+        self.assertEqual(self.link.read_text(), "previous launcher")
+
     def test_truncated_script_runs_nothing(self):
         result = self.run_installer(piped=True, truncated=True)
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
@@ -308,8 +386,8 @@ class InstallerTest(unittest.TestCase):
 
     def test_refusals(self):
         for env, message in [({"INSTALL_OS": "Darwin"}, "Linux computer"),
-                             ({"INSTALL_UID": "0"}, "not as root"),
-                             ({"INSTALL_NO_SESSION": "1"}, "systemd user session")]:
+                             ({"INSTALL_UID": "0", "SUDO_UID": "1000"}, "without sudo"),
+                             ({"INSTALL_UID": "0", "INSTALL_REX_DOWN": "1"}, "Rex is not running as root")]:
             with self.subTest(env=env):
                 result = self.run_installer(**env)
                 self.assertEqual(result.returncode, 1)

@@ -1,19 +1,20 @@
 # xer chat feed
 
-## Pair, then install
+## Pair, then open Chat
 
 1. On the computer running Rex, run `rex server tailscale pair`. In xer, tap **Scan pairing code**
    and connect to the host. The terminal works as soon as you're paired.
-2. On the same Linux computer, as the desktop user running Rex and your agents, run:
+2. Open a supported agent pane in xer and switch to **Chat view**. If the feed isn't running on
+   that computer, xer installs or starts it in an **Install chat** tab, which closes when chat
+   works. To install it yourself, run this as the user running Rex and your agents:
 
    ```sh
    curl -fsSL https://raw.githubusercontent.com/bradhjjo/xer/main/desktop/install.sh | sh
    ```
 
-3. Open a supported agent pane in xer and switch to **Chat view**, or go to **Settings → Usage**.
-   No second address or Tailscale Serve setup is needed.
+3. **Settings → Usage** uses the same feed. No second address or Tailscale Serve setup is needed.
 
-The feed needs Python 3.9+, `/proc`, a systemd user session, and a Rex CLI that supports
+The feed needs Python 3.9+, `/proc`, and a Rex CLI that supports
 `block call … process`. Pillow 10.1+ (`python-pillow` or `python3-pil` on some distros) is
 optional for smaller thumbnails.
 
@@ -24,6 +25,10 @@ puts the feed in `~/.local/lib/xer-chatfeed`, links it from `~/.local/bin/xer-ch
 enables the user unit in `~/.config/systemd/user` (or `$XDG_CONFIG_HOME/systemd/user`).
 If the installer says the feed stops at logout, run `loginctl enable-linger` to keep it running.
 For startup errors, see `journalctl --user -u xer-chatfeed.service -n 30`.
+
+On a computer without a systemd user session, such as a container where Rex runs as root, the
+installer starts the feed as a background process instead. It stops when the computer restarts, and
+opening Chat view in xer starts it again. Its log is `~/.local/state/xer/chatfeed.log`.
 
 To remove the feed and its user unit, keeping any custom systemd drop-ins:
 
