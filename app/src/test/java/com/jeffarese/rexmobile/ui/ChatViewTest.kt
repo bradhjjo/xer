@@ -2005,6 +2005,8 @@ class ChatViewTest {
     @Test
     fun codexExtraHighAsksForXhighFromUltra() =
         withTerminal(screen = modelCapture("codex", "ultra-empty"), agent = "codex", columns = 58) { fixture ->
+            // Until the screen is read, the controls don't know the model and refuse.
+            waitUntil { fixture.terminal.screenInfo.value.agentInput == "" }
             val command = "/model gpt-6.2-sol --reasoning=xhigh"
             val events = recordInput(fixture, echo = { text ->
                 val draft = modelCapture("codex", "ultra-draft").replace("hello from phone", text)
