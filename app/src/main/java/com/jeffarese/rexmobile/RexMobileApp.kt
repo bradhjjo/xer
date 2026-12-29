@@ -5,7 +5,7 @@ import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.Settings
 import kotlin.concurrent.thread
 
-class RexMobileApp : Application() {
+open class RexMobileApp : Application() {
     private val modelLazy = lazy { AppModel(this) }
     val model: AppModel by modelLazy
 
