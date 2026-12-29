@@ -249,9 +249,9 @@ app uses it:
   minutes ago". Dimmed text reads at 4.5:1 or more in every theme, and the key bar, tabs and
   Claude's strip take 48 dp touches without growing.
 - Shell panes get a keyboard without autocapitalisation or autocorrect, and Settings lets you
-  rearrange the key bar and Claude's strip. Hold Shift, Ctrl, or Alt to lock it, swipe up on a key
-  to send its corner label, or attach files in terminal mode to upload and insert their paths
-  without pressing Enter.
+  rearrange the key bar and Claude's strip. Hold Shift, Ctrl, or Alt to lock it, swipe up on an
+  arrow for Page Up, Page Down, Home or End, or attach files in terminal mode to upload and insert
+  their paths without pressing Enter.
 - The system's own copy confirmation on Android 13 and later, and landscape layouts that keep clear
   of cutouts.
 - Installed from GitHub, the app updates itself from its releases there. Every few hours, closed or

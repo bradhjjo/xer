@@ -196,7 +196,7 @@ private fun SettingsPage(
             val order by settings.keyOrder.flow.collectOnMain()
             ArrangePage(
                 "Key bar keys",
-                "The first $PINNED_KEYS stay put at the start of the bar; the rest scroll. Hold Shift, Ctrl, or Alt to lock it, and swipe up on a key to send its corner label.",
+                "The first $PINNED_KEYS stay put at the start of the bar; the rest scroll. Hold Shift, Ctrl, or Alt to lock it, and swipe up on an arrow for pgup, pgdn, home or end.",
                 shown = remember(hidden, order) { settings.shownKeys(KEY_BAR_IDS) },
                 all = KEY_BAR_IDS, label = ::keyBarLabel, mono = true,
                 onChange = { settings.showKeys(it, KEY_BAR_IDS) },

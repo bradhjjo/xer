@@ -362,11 +362,11 @@ class TerminalControlsUiTest {
         var shiftTab by mutableStateOf(true)
         rule.setContent { RexTheme { KeyBar(controls, directTyping = false, onPaste = {}, onToggleTyping = {}, shiftTab = shiftTab) } }
         fun left(label: String) = rule.onNodeWithText(label).getUnclippedBoundsInRoot().left
-        val order = listOf("esc", "^C", "↑", "↓", "←", "→", "⏎", "tab", "⇧⇥", "⌫", "⇧", "ctrl", "alt", "/")
+        val order = listOf("esc", "^C", "end", "↑", "↓", "home", "←", "→", "⏎", "tab", "⇧⇥", "⌫", "⇧", "ctrl", "alt", "/")
         assertEquals(order, order.sortedBy { left(it).value })
-        // At phone width the arrows and Enter show without scrolling the bar.
+        // At phone width the keys through Left show without scrolling the bar.
         val toggle = rule.onNodeWithContentDescription("Type straight into the terminal").getUnclippedBoundsInRoot().left
-        assertTrue(rule.onNodeWithText("⏎").getUnclippedBoundsInRoot().right <= toggle)
+        assertTrue(rule.onNodeWithText("←").getUnclippedBoundsInRoot().right <= toggle)
         // With Claude's strip there, its mode chip is the Shift+Tab.
         shiftTab = false
         rule.onNodeWithContentDescription("Shift Tab").assertDoesNotExist()
@@ -511,12 +511,12 @@ class TerminalControlsUiTest {
         assertEquals(before, shadowOf(view).lastHapticFeedbackPerformed())
     }
     @Test
-    fun directBarShowsTwelveKeysInOrderedColumnsAtPhoneWidth() {
+    fun directBarReadsInRowsAndShowsThroughCtrlAtPhoneWidth() {
         rule.setContent {
             RexTheme {
                 Box(Modifier.testTag("bar")) {
                     KeyBar(
-                        controls, directTyping = true, onPaste = {}, onToggleTyping = {}, onToggleStrip = {},
+                        controls, directTyping = true, onPaste = {}, onToggleTyping = {},
                         attach = { Spacer(Modifier.height(44.dp)) },
                     )
                 }
@@ -524,22 +524,38 @@ class TerminalControlsUiTest {
         }
         val bar = rule.onNodeWithTag("bar").getUnclippedBoundsInRoot()
         assertEquals(100.dp, bar.bottom - bar.top)
-        val order = listOf("esc", "^C", "↑", "↓", "←", "→", "⏎", "tab", "⇧⇥", "⌫", "⇧", "ctrl")
-        val strip = rule.onNodeWithContentDescription("Show Claude's controls").getUnclippedBoundsInRoot()
-        val bounds = order.map { label ->
-            rule.onNodeWithText(label).assertIsDisplayed().getUnclippedBoundsInRoot().also { assertTrue(it.right <= strip.left) }
+        val toggle = rule.onNodeWithContentDescription("Use the message box").getUnclippedBoundsInRoot()
+        fun bounds(keys: List<String>) = keys.map { label ->
+            rule.onNodeWithText(label).assertIsDisplayed().getUnclippedBoundsInRoot().also { assertTrue(it.right <= toggle.left) }
         }
-        for ((top, bottom) in bounds.chunked(2)) {
-            assertEquals(top.left, bottom.left)
-            assertEquals(top.right, bottom.right)
-            assertTrue(top.bottom <= bottom.top)
+        // The arrows carry no corner labels, so each of these is found once.
+        val top = bounds(listOf("esc", "end", "↑", "↓", "home", "←", "→"))
+        val bottom = bounds(listOf("^C", "⏎", "tab", "⇧⇥", "⌫", "⇧", "ctrl"))
+        for ((over, under) in top zip bottom) {
+            assertEquals(over.left, under.left)
+            assertEquals(over.right, under.right)
+            assertTrue(over.bottom <= under.top)
         }
-        assertEquals(bounds, bounds.sortedWith(compareBy({ it.left }, { it.top })))
-        for ((index, label) in order.withIndex()) {
+        assertEquals(top, top.sortedBy { it.left })
+        // A screen reader goes through them in the user's order.
+        for ((index, label) in KEY_BAR_IDS.take(14).withIndex()) {
             rule.onNodeWithText(label).assert(
                 SemanticsMatcher.expectValue(SemanticsProperties.TraversalIndex, index - KEY_BAR_IDS.size.toFloat()),
             )
         }
+    }
+
+    @Test
+    fun twoRowsPlaceEveryKeyOnce() {
+        assertEquals(listOf(listOf(0, 3), listOf(1, 4), listOf(2, 5), listOf(6, 8), listOf(7)), twoRows(9, 3))
+        for (count in 0..26) for (visible in 0..12) {
+            assertEquals((0 until count).toList(), twoRows(count, visible).flatten().sorted())
+        }
+    }
+
+    @Test
+    fun theBarStartsWithEndUpDownHome() {
+        assertEquals(listOf("esc", "^C", "end", "↑", "↓", "home", "←", "→"), KEY_BAR_IDS.take(8))
     }
 
     @Test

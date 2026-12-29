@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Row
@@ -59,6 +60,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -87,8 +89,10 @@ private val SHIFT_TAB = BarKey("⇧⇥", KeyEvent.KEYCODE_TAB, shift = true, des
 private val ALL_KEYS = listOf(
     BarKey("esc", KeyEvent.KEYCODE_ESCAPE, description = "Escape"),
     BarKey("^C", text = "\u0003", description = "Control C"),
+    BarKey("end", KeyEvent.KEYCODE_MOVE_END),
     BarKey("↑", KeyEvent.KEYCODE_DPAD_UP, repeat = true, description = "Up"),
     BarKey("↓", KeyEvent.KEYCODE_DPAD_DOWN, repeat = true, description = "Down"),
+    BarKey("home", KeyEvent.KEYCODE_MOVE_HOME),
     BarKey("←", KeyEvent.KEYCODE_DPAD_LEFT, repeat = true, description = "Left"),
     BarKey("→", KeyEvent.KEYCODE_DPAD_RIGHT, repeat = true, description = "Right"),
     BarKey("⏎", KeyEvent.KEYCODE_ENTER, description = "Enter"),
@@ -108,14 +112,25 @@ private val ALL_KEYS = listOf(
     BarKey("^L", text = "\u000c", description = "Control L"),
     BarKey("pgup", KeyEvent.KEYCODE_PAGE_UP, repeat = true),
     BarKey("pgdn", KeyEvent.KEYCODE_PAGE_DOWN, repeat = true),
-    BarKey("home", KeyEvent.KEYCODE_MOVE_HOME),
-    BarKey("end", KeyEvent.KEYCODE_MOVE_END),
     BarKey("paste", description = "Paste", paste = true),
 )
 
 private val KEYS_BY_ID = ALL_KEYS.associateBy { it.id }
 private val SWIPE_KEYS = mapOf("↑" to "pgup", "↓" to "pgdn", "←" to "home", "→" to "end", "-" to "|")
     .mapValues { (_, id) -> KEYS_BY_ID.getValue(id) }
+
+/**
+ * Which of [count] keys go in each column of two rows, top to bottom, when [visible] columns fit on
+ * screen. A screenful at a time reads like lines of text: the first keys fill the top row, the next
+ * ones the row under it, so the keys the user put first show without scrolling.
+ */
+internal fun twoRows(count: Int, visible: Int): List<List<Int>> {
+    val perRow = visible.coerceAtLeast(1)
+    return (0 until count).chunked(perRow * 2).flatMap { screen ->
+        val top = if (screen.size == perRow * 2) perRow else (screen.size + 1) / 2
+        screen.take(top).mapIndexed { i, key -> listOfNotNull(key, screen.getOrNull(top + i)) }
+    }
+}
 
 /** How many of the bar's first keys stay put while the rest scroll. */
 const val PINNED_KEYS = 2
@@ -164,28 +179,30 @@ fun KeyBar(
     val pinned = shown.take(PINNED_KEYS)
     val rest = shown.drop(PINNED_KEYS)
 
+    // Both keys of a column are this wide, with room for "ctrl" and "home" in a larger font.
+    val compactWidth = 42.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+
+    /** A column of the bar: the keys of [shown] at [indices], top to bottom. */
     @Composable
-    fun caps(items: List<BarKey>, startIndex: Int) {
-        val rows = if (directTyping) 2 else 1
-        items.chunked(rows).forEachIndexed { column, pair ->
-            Column(
-                Modifier.fillMaxHeight().padding(top = if (directTyping) 6.dp else 0.dp),
-                verticalArrangement = if (directTyping) Arrangement.spacedBy(12.dp) else Arrangement.Center,
-            ) {
-                pair.forEachIndexed { row, k ->
-                    val modifier = k.modifier
-                    val secondary = SWIPE_KEYS[k.id]
-                    val lock: (() -> Unit)? = modifier?.let { { haptics.keyTap(); mods.lock(it) } }
-                    KeyCap(
-                        key = k, secondary = secondary, compact = directTyping,
-                        // End buttons use the default index of zero, after the ordered keys.
-                        order = startIndex + column * rows + row - shown.size.toFloat(),
-                        active = modifier?.let(mods::isActive) == true,
-                        locked = modifier?.let(mods::isLocked) == true,
-                        enabled = enabled, onRefused = haptics::reject, onLock = lock,
-                        onSwipe = secondary?.let { { press(it) } }, onPress = { press(k) },
-                    )
-                }
+    fun column(indices: List<Int>) {
+        Column(
+            Modifier.fillMaxHeight().padding(top = if (directTyping) 6.dp else 0.dp),
+            verticalArrangement = if (directTyping) Arrangement.spacedBy(12.dp) else Arrangement.Center,
+        ) {
+            for (i in indices) {
+                val k = shown[i]
+                val modifier = k.modifier
+                val secondary = SWIPE_KEYS[k.id]
+                val lock: (() -> Unit)? = modifier?.let { { haptics.keyTap(); mods.lock(it) } }
+                KeyCap(
+                    key = k, secondary = secondary, width = compactWidth.takeIf { directTyping },
+                    // End buttons use the default index of zero, after the ordered keys.
+                    order = i - shown.size.toFloat(),
+                    active = modifier?.let(mods::isActive) == true,
+                    locked = modifier?.let(mods::isLocked) == true,
+                    enabled = enabled, onRefused = haptics::reject, onLock = lock,
+                    onSwipe = secondary?.let { { press(it) } }, onPress = { press(k) },
+                )
             }
         }
     }
@@ -196,17 +213,22 @@ fun KeyBar(
     ) {
         if (pinned.isNotEmpty()) {
             Row(Modifier.padding(start = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                caps(pinned, 0)
+                pinned.indices.chunked(if (directTyping) 2 else 1).forEach { column(it) }
             }
             if (rest.isNotEmpty()) Box(Modifier.padding(horizontal = 7.dp).width(1.dp)
                 .height(if (directTyping) 76.dp else 22.dp).background(Rex.divider))
         }
-        Row(
-            Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(start = if (pinned.isEmpty()) 8.dp else 0.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            caps(rest, pinned.size)
-            Spacer(Modifier.width(4.dp))
+        BoxWithConstraints(Modifier.weight(1f)) {
+            val start = if (pinned.isEmpty()) 8.dp else 0.dp
+            val columns = ((maxWidth - start + 6.dp) / (compactWidth + 6.dp)).toInt()
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(start = start),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val placed = if (directTyping) twoRows(rest.size, columns) else rest.indices.map { listOf(it) }
+                placed.forEach { c -> column(c.map { it + pinned.size }) }
+                Spacer(Modifier.width(4.dp))
+            }
         }
         if (onToggleStrip != null) {
             IconButton(onClick = onToggleStrip) {
@@ -240,7 +262,7 @@ fun KeyBar(
 private fun KeyCap(
     key: BarKey,
     secondary: BarKey?,
-    compact: Boolean,
+    width: Dp?,
     order: Float,
     active: Boolean,
     locked: Boolean,
@@ -257,8 +279,6 @@ private fun KeyCap(
     val refused by rememberUpdatedState(onRefused)
     val lock by rememberUpdatedState(onLock)
     val swipe by rememberUpdatedState(onSwipe)
-    // Both keys of a column are this wide, with room for "ctrl" and "home" in a larger font.
-    val compactWidth = 42.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
     // The corner label keeps its size in a larger font, so it stays clear of the key's own.
     val hintSize = with(LocalDensity.current) { 8.dp.toSp() }
     val touch = Modifier
@@ -345,7 +365,7 @@ private fun KeyCap(
         }
     Box(
         Modifier.reaching(touch)
-            .height(38.dp).then(if (compact) Modifier.width(compactWidth) else Modifier.widthIn(min = 42.dp))
+            .height(38.dp).then(if (width != null) Modifier.width(width) else Modifier.widthIn(min = 42.dp))
             .alpha(if (enabled) 1f else 0.4f).clip(RoundedCornerShape(9.dp))
             .background(if (locked) Rex.accent else if (active || pressed || swiping) Rex.keyActive else Rex.keyBg)
             .border(0.5.dp, if (active) Rex.accent else Color.Transparent, RoundedCornerShape(9.dp)),
@@ -354,11 +374,12 @@ private fun KeyCap(
         if (key.paste) Icon(Icons.Outlined.ContentPaste, null, tint = Rex.text, modifier = Modifier.size(18.dp))
         else Text(
             if (swiping && secondary != null) secondary.label else key.label,
-            modifier = if (compact) Modifier else Modifier.padding(horizontal = 11.dp),
+            modifier = if (width != null) Modifier else Modifier.padding(horizontal = 11.dp),
             color = if (locked) Rex.onAccent else if (active) Rex.accent else Rex.text,
             fontFamily = Rex.mono, fontSize = 13.sp, maxLines = 1, softWrap = false,
         )
-        if (secondary != null && !swiping) Text(
+        // The arrows go without one, to stay plain.
+        if (secondary != null && key.code == null && !swiping) Text(
             secondary.label, color = Rex.textDim, fontFamily = Rex.mono, fontSize = hintSize, lineHeight = hintSize,
             modifier = Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 3.dp).clearAndSetSemantics {},
         )
