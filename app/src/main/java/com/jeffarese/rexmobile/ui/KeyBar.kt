@@ -3,10 +3,14 @@ package com.jeffarese.rexmobile.ui
 import android.view.KeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,11 +41,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
@@ -50,9 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-
-/** What a key does besides send itself: hold a modifier for the next key, or paste. */
-private enum class Special { SHIFT, CTRL, ALT, PASTE }
+import kotlin.math.abs
 
 private data class BarKey(
     val label: String,
@@ -61,7 +72,8 @@ private data class BarKey(
     val repeat: Boolean = false,
     val shift: Boolean = false,
     val description: String? = null,
-    val special: Special? = null,
+    val modifier: StickyKey? = null,
+    val paste: Boolean = false,
     /** What Settings saves it as: the label, which hidden keys were always saved under. */
     val id: String = label,
 )
@@ -83,9 +95,9 @@ private val ALL_KEYS = listOf(
     BarKey("tab", KeyEvent.KEYCODE_TAB),
     SHIFT_TAB,
     BarKey("⌫", KeyEvent.KEYCODE_DEL, repeat = true, description = "Backspace"),
-    BarKey("⇧", description = "Shift", special = Special.SHIFT),
-    BarKey("ctrl", special = Special.CTRL),
-    BarKey("alt", special = Special.ALT),
+    BarKey("⇧", description = "Shift", modifier = StickyKey.SHIFT),
+    BarKey("ctrl", modifier = StickyKey.CTRL),
+    BarKey("alt", modifier = StickyKey.ALT),
     BarKey("/", text = "/"),
     BarKey("|", text = "|"),
     BarKey("~", text = "~"),
@@ -98,10 +110,12 @@ private val ALL_KEYS = listOf(
     BarKey("pgdn", KeyEvent.KEYCODE_PAGE_DOWN, repeat = true),
     BarKey("home", KeyEvent.KEYCODE_MOVE_HOME),
     BarKey("end", KeyEvent.KEYCODE_MOVE_END),
-    BarKey("paste", description = "Paste", special = Special.PASTE),
+    BarKey("paste", description = "Paste", paste = true),
 )
 
 private val KEYS_BY_ID = ALL_KEYS.associateBy { it.id }
+private val SWIPE_KEYS = mapOf("↑" to "pgup", "↓" to "pgdn", "←" to "home", "→" to "end", "-" to "|")
+    .mapValues { (_, id) -> KEYS_BY_ID.getValue(id) }
 
 /** How many of the bar's first keys stay put while the rest scroll. */
 const val PINNED_KEYS = 2
@@ -131,53 +145,67 @@ fun KeyBar(
     stripShown: Boolean = false,
     onToggleStrip: (() -> Unit)? = null,
     enabled: Boolean = true,
+    attach: (@Composable () -> Unit)? = null,
 ) {
     val haptics = rememberViewHaptics()
     val mods = controls.modifiers
     fun press(k: BarKey) {
         haptics.keyTap()
-        when (k.special) {
-            Special.SHIFT -> mods.shift = !mods.shift
-            Special.CTRL -> mods.ctrl = !mods.ctrl
-            Special.ALT -> mods.alt = !mods.alt
-            Special.PASTE -> onPaste()
-            null -> if (k.code != null) controls.key(k.code, shift = k.shift) else controls.type(k.text.orEmpty())
+        val modifier = k.modifier
+        when {
+            modifier != null -> mods.tap(modifier)
+            k.paste -> onPaste()
+            k.code != null -> controls.key(k.code, shift = k.shift)
+            else -> controls.type(k.text.orEmpty())
         }
     }
-    @Composable
-    fun cap(k: BarKey) {
-        val active = when (k.special) {
-            Special.SHIFT -> mods.shift
-            Special.CTRL -> mods.ctrl
-            Special.ALT -> mods.alt
-            else -> false
-        }
-        if (k.special == Special.PASTE) {
-            KeyCap(description = k.description, enabled = enabled, onPress = { press(k) }, onRefused = haptics::reject) {
-                Icon(Icons.Outlined.ContentPaste, null, tint = Rex.text, modifier = Modifier.size(18.dp))
-            }
-        } else {
-            KeyCap(
-                k.label, active = active, sticky = k.special in STICKY, repeat = k.repeat, description = k.description, enabled = enabled,
-                onRefused = haptics::reject,
-            ) { press(k) }
-        }
-    }
+
     val shown = keys.mapNotNull { KEYS_BY_ID[it] }.filter { shiftTab || it != SHIFT_TAB }
     val pinned = shown.take(PINNED_KEYS)
     val rest = shown.drop(PINNED_KEYS)
-    Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+
+    @Composable
+    fun caps(items: List<BarKey>, startIndex: Int) {
+        val rows = if (directTyping) 2 else 1
+        items.chunked(rows).forEachIndexed { column, pair ->
+            Column(
+                Modifier.fillMaxHeight().padding(top = if (directTyping) 6.dp else 0.dp),
+                verticalArrangement = if (directTyping) Arrangement.spacedBy(12.dp) else Arrangement.Center,
+            ) {
+                pair.forEachIndexed { row, k ->
+                    val modifier = k.modifier
+                    val secondary = SWIPE_KEYS[k.id]
+                    val lock: (() -> Unit)? = modifier?.let { { haptics.keyTap(); mods.lock(it) } }
+                    KeyCap(
+                        key = k, secondary = secondary, compact = directTyping,
+                        // End buttons use the default index of zero, after the ordered keys.
+                        order = startIndex + column * rows + row - shown.size.toFloat(),
+                        active = modifier?.let(mods::isActive) == true,
+                        locked = modifier?.let(mods::isLocked) == true,
+                        enabled = enabled, onRefused = haptics::reject, onLock = lock,
+                        onSwipe = secondary?.let { { press(it) } }, onPress = { press(k) },
+                    )
+                }
+            }
+        }
+    }
+
+    Row(
+        Modifier.fillMaxWidth().height(if (directTyping) 100.dp else 48.dp).semantics { isTraversalGroup = true },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         if (pinned.isNotEmpty()) {
             Row(Modifier.padding(start = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                pinned.forEach { cap(it) }
+                caps(pinned, 0)
             }
-            if (rest.isNotEmpty()) Box(Modifier.padding(horizontal = 7.dp).width(1.dp).height(22.dp).background(Rex.divider))
+            if (rest.isNotEmpty()) Box(Modifier.padding(horizontal = 7.dp).width(1.dp)
+                .height(if (directTyping) 76.dp else 22.dp).background(Rex.divider))
         }
         Row(
             Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(start = if (pinned.isEmpty()) 8.dp else 0.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            rest.forEach { cap(it) }
+            caps(rest, pinned.size)
             Spacer(Modifier.width(4.dp))
         }
         if (onToggleStrip != null) {
@@ -189,97 +217,150 @@ fun KeyBar(
                 )
             }
         }
-        IconButton(onClick = onToggleTyping) {
-            Icon(
-                if (directTyping) Icons.Outlined.KeyboardHide else Icons.Outlined.Keyboard,
-                if (directTyping) "Use the message box" else "Type straight into the terminal",
-                tint = if (directTyping) Rex.accent else Rex.text,
-            )
+        Column(
+            Modifier.fillMaxHeight(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = if (directTyping) Arrangement.SpaceAround else Arrangement.Center,
+        ) {
+            if (directTyping) {
+                if (attach != null) attach() else Spacer(Modifier.height(44.dp))
+            }
+            IconButton(onClick = onToggleTyping) {
+                Icon(
+                    if (directTyping) Icons.Outlined.KeyboardHide else Icons.Outlined.Keyboard,
+                    if (directTyping) "Use the message box" else "Type straight into the terminal",
+                    tint = if (directTyping) Rex.accent else Rex.text,
+                )
+            }
         }
     }
 }
 
-/** The keys held for the next key, which say whether they are on. */
-private val STICKY = setOf(Special.SHIFT, Special.CTRL, Special.ALT)
-
 @Composable
 private fun KeyCap(
-    label: String,
-    active: Boolean = false,
-    sticky: Boolean = false,
-    repeat: Boolean = false,
-    description: String? = null,
-    enabled: Boolean = true,
-    onRefused: () -> Unit = {},
+    key: BarKey,
+    secondary: BarKey?,
+    compact: Boolean,
+    order: Float,
+    active: Boolean,
+    locked: Boolean,
+    enabled: Boolean,
+    onRefused: () -> Unit,
+    onLock: (() -> Unit)?,
+    onSwipe: (() -> Unit)?,
     onPress: () -> Unit,
-) = KeyCap(active, sticky, repeat, description, enabled, onPress, onRefused) {
-    Text(label, color = if (active) Rex.accent else Rex.text, fontFamily = Rex.mono, fontSize = 13.sp)
-}
-
-@Composable
-private fun KeyCap(
-    active: Boolean = false,
-    sticky: Boolean = false,
-    repeat: Boolean = false,
-    description: String? = null,
-    enabled: Boolean = true,
-    onPress: () -> Unit,
-    onRefused: () -> Unit = {},
-    content: @Composable () -> Unit,
 ) {
-    var pressed by remember { mutableStateOf(false) }
+    var pressed by remember(key.id) { mutableStateOf(false) }
+    var swiping by remember(key.id) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val press by rememberUpdatedState(onPress)
     val refused by rememberUpdatedState(onRefused)
+    val lock by rememberUpdatedState(onLock)
+    val swipe by rememberUpdatedState(onSwipe)
+    // Both keys of a column are this wide, with room for "ctrl" and "home" in a larger font.
+    val compactWidth = 42.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+    // The corner label keeps its size in a larger font, so it stays clear of the key's own.
+    val hintSize = with(LocalDensity.current) { 8.dp.toSp() }
     val touch = Modifier
-        // One key to a screen reader, its label and state together.
         .semantics(mergeDescendants = true) {
-            description?.let { contentDescription = it }
-            // A held modifier is a switch, on until the next key uses it.
-            if (sticky) {
+            key.description?.let { contentDescription = it }
+            traversalIndex = order
+            if (key.modifier != null) {
                 role = Role.Switch
                 toggleableState = ToggleableState(active)
+                if (locked) stateDescription = "Locked"
             } else role = Role.Button
             if (!enabled) disabled()
             onClick { if (enabled) press(); enabled }
+            if (onLock != null) onLongClick("Lock") { if (enabled) lock?.invoke(); enabled }
+            if (secondary != null) customActions = listOf(
+                CustomAccessibilityAction("Send ${secondary.label}") { if (enabled) swipe?.invoke(); enabled },
+            )
         }
-        .pointerInput(repeat, enabled) {
-            // A dimmed key sends nothing, and says so.
+        .pointerInput(key.id, enabled) {
             if (!enabled) return@pointerInput detectTapGestures(onTap = { refused() })
-            // Whether this touch's hold has started repeating, so its release doesn't press once more.
-            var repeated = false
-            // A key fires on tap, not on touch, so scrolling the bar types nothing.
-            // Holding a repeating key still keeps it going until release.
-            detectTapGestures(
-                onPress = {
-                    pressed = true
-                    repeated = false
-                    val job = if (repeat) scope.launch {
-                        delay(400)
-                        repeated = true
+            if (secondary == null && !key.repeat && key.modifier == null) {
+                return@pointerInput detectTapGestures(
+                    onPress = {
+                        pressed = true
+                        try {
+                            tryAwaitRelease()
+                        } finally {
+                            pressed = false
+                        }
+                    },
+                    onTap = { press() },
+                )
+            }
+            val swipeDistance = 16.dp.toPx()
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                down.consume()
+                pressed = true
+                var held = false
+                var moved = false
+                var verticalSwipe = false
+                val hold = if (key.repeat || key.modifier != null) scope.launch {
+                    delay(if (key.repeat) 400 else viewConfiguration.longPressTimeoutMillis)
+                    held = true
+                    if (key.repeat) {
                         while (true) {
                             press()
                             delay(55)
                         }
-                    } else null
-                    // Also when the key is disabled mid-hold, which cancels this gesture.
-                    try {
-                        tryAwaitRelease()
-                    } finally {
-                        job?.cancel()
-                        pressed = false
+                    } else lock?.invoke()
+                } else null
+
+                try {
+                    while (true) {
+                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                        if (change.isConsumed) break
+                        val offset = change.position - down.position
+                        if (!held) {
+                            val upward = -offset.y >= swipeDistance && -offset.y > abs(offset.x)
+                            if (secondary != null && upward) verticalSwipe = true
+                            swiping = verticalSwipe && upward
+                            if (!moved && (verticalSwipe || offset.getDistance() > viewConfiguration.touchSlop)) {
+                                moved = true
+                                hold?.cancel()
+                                pressed = false
+                            }
+                        }
+                        if (!change.pressed) {
+                            if (!held && swiping) swipe?.invoke()
+                            else if (!held && !moved) press()
+                            if (held || verticalSwipe || !moved) change.consume()
+                            break
+                        }
+                        // Let the horizontal scroller claim a drag unless a swipe or hold already won.
+                        if (verticalSwipe || held) change.consume()
+                        else if (awaitPointerEvent(PointerEventPass.Final).changes.any { it.isConsumed }) break
                     }
-                },
-                onTap = { if (!repeated) press() },
-            )
+                } finally {
+                    hold?.cancel()
+                    pressed = false
+                    swiping = false
+                }
+            }
         }
-    // Drawn to fit the bar, and taking touches over the bar's height and the gaps beside it.
     Box(
         Modifier.reaching(touch)
-            .height(38.dp).widthIn(min = 42.dp).alpha(if (enabled) 1f else 0.4f).clip(RoundedCornerShape(9.dp))
-            .background(if (active || pressed) Rex.keyActive else Rex.keyBg)
-            .border(0.5.dp, if (active) Rex.accent else Color.Transparent, RoundedCornerShape(9.dp))
-            .padding(horizontal = 11.dp),
+            .height(38.dp).then(if (compact) Modifier.width(compactWidth) else Modifier.widthIn(min = 42.dp))
+            .alpha(if (enabled) 1f else 0.4f).clip(RoundedCornerShape(9.dp))
+            .background(if (locked) Rex.accent else if (active || pressed || swiping) Rex.keyActive else Rex.keyBg)
+            .border(0.5.dp, if (active) Rex.accent else Color.Transparent, RoundedCornerShape(9.dp)),
         contentAlignment = Alignment.Center,
-    ) { content() }
+    ) {
+        if (key.paste) Icon(Icons.Outlined.ContentPaste, null, tint = Rex.text, modifier = Modifier.size(18.dp))
+        else Text(
+            if (swiping && secondary != null) secondary.label else key.label,
+            modifier = if (compact) Modifier else Modifier.padding(horizontal = 11.dp),
+            color = if (locked) Rex.onAccent else if (active) Rex.accent else Rex.text,
+            fontFamily = Rex.mono, fontSize = 13.sp, maxLines = 1, softWrap = false,
+        )
+        if (secondary != null && !swiping) Text(
+            secondary.label, color = Rex.textDim, fontFamily = Rex.mono, fontSize = hintSize, lineHeight = hintSize,
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 3.dp).clearAndSetSemantics {},
+        )
+    }
 }

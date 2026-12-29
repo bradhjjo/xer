@@ -1,7 +1,12 @@
 package com.jeffarese.rexmobile.ui
 
+import android.content.ClipboardManager
+import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
@@ -9,9 +14,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -21,24 +33,40 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.invisibleToUser
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.jeffarese.rexmobile.model.AppModel
+import com.jeffarese.rexmobile.rex.TerminalUploadFile
+import com.jeffarese.rexmobile.rex.UploadedChatFile
 import com.jeffarese.rexmobile.terminal.ScreenInfo
 import com.jeffarese.rexmobile.terminal.ScreenPrompt
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 
 /**
  * Where the input panel puts its panel of every command: over the bottom of the terminal, which
@@ -59,6 +87,7 @@ internal class CommandsOverlay {
  * @param shell the pane runs a shell, so the keyboard leaves case and spelling alone.
  * @param composerFocus focuses the message box, as when leaving direct typing.
  * @param onTyped is told of each change to the message box, as the user being there.
+ * @param uploadFiles uploads to the current pane's host. Without it there's no attachment button.
  */
 @Composable
 internal fun InputPanel(
@@ -70,7 +99,7 @@ internal fun InputPanel(
     working: Boolean,
     directTyping: Boolean,
     hint: String,
-    onPaste: () -> Unit,
+    onPaste: (String) -> Unit = controls::paste,
     onToggleTyping: () -> Unit,
     overlay: CommandsOverlay? = null,
     waiting: String? = null,
@@ -80,6 +109,7 @@ internal fun InputPanel(
     claudePicker: ClaudePickerState = rememberClaudePicker(pane, info, isClaude),
     covered: Boolean = false,
     modeBounds: ChatModeBounds? = null,
+    uploadFiles: (suspend (List<TerminalUploadFile>) -> List<UploadedChatFile>)? = null,
 ) {
     var draft by remember(pane) {
         val saved = pane?.terminalDraft.orEmpty()
@@ -107,6 +137,92 @@ internal fun InputPanel(
         }
     }
     val ready = !covered && waiting == null
+    val context = LocalContext.current
+    fun attachmentError(message: String?) {
+        if (message != null) Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+    }
+    val attachments = pane?.terminalAttachments?.takeIf { uploadFiles != null }
+    val canAttach = !covered && waiting == null && (!directTyping || !menuOpen)
+    var clipboardUri by remember(attachments) { mutableStateOf<Uri?>(null) }
+    var uploadJob by remember(attachments) { mutableStateOf<Job?>(null) }
+    val attachButton: (@Composable () -> Unit)? = if (pane == null || attachments == null) null else {
+        val upload by rememberUpdatedState(uploadFiles)
+        val insert by rememberUpdatedState<(List<String>) -> Unit> { paths ->
+            if (paths.isNotEmpty()) {
+                if (directTyping && ready && !menuOpen) controls.pasteAttachmentPaths(paths)
+                else {
+                    updateDraft(insertAttachmentPaths(draft, paths))
+                    if (directTyping) attachmentError("Uploaded paths are in the message box.")
+                }
+            }
+        }
+        LaunchedEffect(attachments, clipboardUri) {
+            val uri = clipboardUri ?: return@LaunchedEffect
+            try {
+                attachments.readClipboard(context, uri, ::attachmentError)
+            } finally {
+                clipboardUri = null
+                attachments.picking = false
+            }
+        }
+        val picked = !attachments.picking && attachments.files.isNotEmpty()
+        LaunchedEffect(attachments, picked) {
+            if (!picked || attachments.uploading) return@LaunchedEffect
+            val sendFiles = upload ?: return@LaunchedEffect
+            uploadJob = currentCoroutineContext().job
+            try {
+                attachments.uploadTerminal { files ->
+                    val paths = sendFiles(files.map { it.upload(context.contentResolver) }).map(::escapedUploadPath)
+                    currentCoroutineContext().ensureActive()
+                    insert(paths)
+                }
+            } catch (_: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                attachmentError("The upload timed out.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                attachmentError(e.message ?: "Couldn’t upload the selected attachments.")
+            } finally {
+                uploadJob = null
+            }
+        }
+        DisposableEffect(attachments) {
+            onDispose {
+                if (!attachments.uploading) attachments.clearFiles()
+            }
+        }
+        LaunchedEffect(covered, canAttach) { if (!canAttach) attachments.menu = false }
+
+        // Move the same picker with the button so changing typing modes keeps its pending result.
+        val button = remember(pane, attachments) {
+            movableContentOf { direct: Boolean, enabled: Boolean, cancel: () -> Unit ->
+                AttachmentMenu(pane, attachments, active = true, reportError = ::attachmentError, followChatVisibility = false) {
+                    TerminalAttachButton(direct, attachments.uploading, enabled) {
+                        if (attachments.uploading) cancel() else attachments.menu = true
+                    }
+                }
+            }
+        }
+        val enabled = canAttach && !attachments.picking && attachments.files.isEmpty()
+        val render: @Composable () -> Unit = { button(directTyping, enabled) { uploadJob?.cancel() } }
+        render
+    }
+    fun paste() {
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        val clip = clipboard?.primaryClip ?: return
+        if (clip.itemCount == 0) return
+        val item = clip.getItemAt(0)
+        val uri = item.uri?.takeIf { it.scheme == "content" && item.text.isNullOrEmpty() && item.htmlText.isNullOrEmpty() }
+        if (uri == null) {
+            item.coerceToText(context)?.toString()?.let(onPaste)
+        } else if (attachments != null && canAttach && !attachments.picking && !attachments.uploading && attachments.files.isEmpty()) {
+            attachments.menu = false
+            attachments.picking = true
+            clipboardUri = uri
+        }
+    }
     /** Paste [text] and press Enter, unless a menu would take that Enter as its answer. True if it was sent. */
     fun send(text: String): Boolean {
         if (!ready || (text.isNotEmpty() && menuOpen)) return false
@@ -202,10 +318,11 @@ internal fun InputPanel(
         val keyOrder by model.settings.keyOrder.flow.collectOnMain()
         val keys = remember(hiddenKeys, keyOrder) { model.settings.shownKeys(KEY_BAR_IDS) }
         KeyBar(
-            controls, directTyping, onPaste, onToggleTyping, shiftTab = !(isClaude && stripShown && STRIP_MODE in strip), keys = keys,
+            controls, directTyping, ::paste, onToggleTyping, shiftTab = !(isClaude && stripShown && STRIP_MODE in strip), keys = keys,
             stripShown = stripShown,
             onToggleStrip = if (isClaude) ({ model.settings.claudeStripShown.value = !stripShown }) else null,
             enabled = ready,
+            attach = attachButton.takeIf { directTyping },
         )
         if (!directTyping) {
             Composer(
@@ -222,6 +339,7 @@ internal fun InputPanel(
                 shell = shell,
                 focusRequester = composerFocus.takeUnless { covered },
                 inputEnabled = !covered,
+                attach = attachButton,
             )
         }
     }
@@ -244,6 +362,36 @@ internal fun InputPanel(
             dismissButton = { TextButton(onClick = { confirming = null }) { Text("Cancel") } },
         )
     }
+}
+
+/** Keep the action the same size while the upload runs. */
+@Composable
+private fun TerminalAttachButton(direct: Boolean, uploading: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    val description = if (uploading) "Cancel upload" else "Attach files"
+    Box(
+        Modifier.size(44.dp).clip(CircleShape)
+            .then(if (direct) Modifier else Modifier.background(Rex.keyBg))
+            .clickable(enabled = enabled || uploading, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (uploading) CircularProgressIndicator(Modifier.size(18.dp), color = Rex.accent, strokeWidth = 2.dp)
+        else Icon(
+            if (direct) Icons.Outlined.AttachFile else Icons.Outlined.Add, null,
+            tint = if (enabled) Rex.text else Rex.textFaint, modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+/** Insert a batch at the current selection and leave the caret ready for more typing. */
+private fun insertAttachmentPaths(draft: TextFieldValue, paths: List<String>): TextFieldValue {
+    val start = draft.selection.min
+    val prefix = if (start > 0 && !draft.text[start - 1].isWhitespace()) " " else ""
+    val inserted = paths.joinToString(" ", prefix = prefix, postfix = " ")
+    return TextFieldValue(
+        draft.text.replaceRange(start, draft.selection.max, inserted),
+        TextRange(start + inserted.length),
+    )
 }
 
 private class TerminalInputIme {

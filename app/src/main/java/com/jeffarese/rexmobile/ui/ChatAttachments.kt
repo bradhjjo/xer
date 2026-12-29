@@ -4,6 +4,7 @@ import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.HorizontalDivider
 import android.content.ContentResolver
+import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.text.format.Formatter
@@ -97,7 +98,7 @@ internal const val MAX_CHAT_ATTACHMENT_BYTES = 25_000_000L
 private const val CAMERA_MAX_AGE_MS = 24 * 60 * 60 * 1000L
 private val cameraCleanup = CoroutineScope(Dispatchers.IO)
 
-private fun discardCamera(file: File?) {
+private fun discardAttachmentFile(file: File?) {
     if (file != null) cameraCleanup.launch { runCatching { file.delete() } }
 }
 
@@ -121,14 +122,18 @@ internal data class ChatAttachment(
     val size: Long,
     val image: Boolean,
     val cameraFile: File? = null,
+    val clipboardCopy: File? = null,
 ) {
     val chipKey: String = UUID.randomUUID().toString()
 
-    fun discard() = discardCamera(cameraFile)
+    fun discard() {
+        discardAttachmentFile(cameraFile)
+        discardAttachmentFile(clipboardCopy)
+    }
 
     // Keep the provider's display name on the chip; sanitize separately for the server.
     fun upload(resolver: ContentResolver) = TerminalUploadFile(name, size, {
-        resolver.openInputStream(uri) ?: throw IOException("Can’t open $name.")
+        clipboardCopy?.inputStream() ?: resolver.openInputStream(uri) ?: throw IOException("Can’t open $name.")
     }, image = image)
 }
 
@@ -172,13 +177,24 @@ internal class ChatAttachmentDraft {
     }
 
     fun closePicker() {
-        discardCamera(pendingCamera)
+        discardAttachmentFile(pendingCamera)
         pendingCamera = null
         menu = false
         picking = false
     }
 
-    private fun clearFiles() {
+    /** Terminal uploads consume the picker batch even if cancelled or unsuccessful. */
+    suspend fun uploadTerminal(upload: suspend (List<ChatAttachment>) -> Unit) {
+        uploading = true
+        try {
+            upload(files)
+        } finally {
+            clearFiles()
+            uploading = false
+        }
+    }
+
+    fun clearFiles() {
         files.forEach(ChatAttachment::discard)
         files = emptyList()
     }
@@ -251,7 +267,9 @@ internal class ChatAttachmentDraft {
     }
 }
 
-private fun readAttachment(resolver: ContentResolver, uri: Uri, camera: File?): ChatAttachment {
+private fun readAttachment(
+    resolver: ContentResolver, uri: Uri, camera: File?, clipboardCopy: File? = null,
+): ChatAttachment {
     var name = camera?.name ?: "Attachment"
     var size = camera?.length() ?: -1L
     if (camera != null && size == 0L) throw IOException("The camera did not save a photo.")
@@ -265,22 +283,70 @@ private fun readAttachment(resolver: ContentResolver, uri: Uri, camera: File?): 
             }
         }
     }
-    if (size < 0) {
-        // Some document providers omit SIZE. Count to the limit without retaining content.
+    if (size < 0 || clipboardCopy != null && size <= MAX_CHAT_ATTACHMENT_BYTES) {
+        // Providers may omit SIZE. Read only far enough to catch an oversized file.
         size = resolver.openInputStream(uri)?.use { input ->
-            var total = 0L
-            val bytes = ByteArray(64 * 1024)
-            while (total <= MAX_CHAT_ATTACHMENT_BYTES) {
-                val count = input.read(bytes)
-                if (count < 0) break
-                if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                total += count
+            clipboardCopy?.outputStream().use { output ->
+                var total = 0L
+                val bytes = ByteArray(64 * 1024)
+                while (total <= MAX_CHAT_ATTACHMENT_BYTES) {
+                    val count = input.read(bytes, 0, minOf(bytes.size.toLong(), MAX_CHAT_ATTACHMENT_BYTES + 1 - total).toInt())
+                    if (count < 0) break
+                    if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                    output?.write(bytes, 0, count)
+                    total += count
+                }
+                total
             }
-            total
         } ?: throw IOException("Can’t open $name.")
     }
     val image = camera != null || resolver.getType(uri)?.startsWith("image/") == true
-    return ChatAttachment(uri, name, size, image, camera)
+    return ChatAttachment(uri, name, size, image, camera, clipboardCopy)
+}
+
+/** Read picker results while their grants are still available. */
+private suspend fun ChatAttachmentDraft.readPicked(
+    resolver: ContentResolver, uris: List<Uri>, camera: File? = null,
+    current: () -> Boolean, reportError: (String?) -> Unit,
+) {
+    for (uri in uris) {
+        val limit = attachmentLimitProblem(files.size, 0, "")
+        if (limit != null) {
+            reportError(limit)
+            break
+        }
+        try {
+            val file = runInterruptible(Dispatchers.IO) { readAttachment(resolver, uri, camera) }
+            if (!current()) break
+            add(file)?.let(reportError)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            reportError("Couldn’t read the selected attachment.")
+        }
+    }
+}
+
+/** Copy under the clipboard grant so a later clipboard change can't interrupt the upload. */
+internal suspend fun ChatAttachmentDraft.readClipboard(
+    context: Context, uri: Uri, reportError: (String?) -> Unit,
+) {
+    var copy: File? = null
+    try {
+        val file = runInterruptible(Dispatchers.IO) {
+            val local = File.createTempFile("Pasted-", ".attachment", context.cacheDir).also { copy = it }
+            readAttachment(context.contentResolver, uri, camera = null, clipboardCopy = local)
+        }
+        val problem = add(file)
+        copy = null
+        problem?.let(reportError)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        reportError("Couldn’t read the clipboard attachment.")
+    } finally {
+        discardAttachmentFile(copy)
+    }
 }
 
 @Composable
@@ -303,9 +369,17 @@ internal fun rememberChatAttachmentDraft(pane: PaneChatState): ChatAttachmentDra
 internal fun AttachmentMenu(
     pane: PaneChatState, draft: ChatAttachmentDraft, active: Boolean,
     connector: (() -> Unit)? = null, connectorEnabled: Boolean = false,
-    permission: (() -> Unit)? = null, permissionLabel: String? = null, permissionWarning: Boolean = false, button: @Composable () -> Unit,
-) = key(pane, pane.shown, active) {
-    if (active) ActiveAttachmentMenu(pane, draft, connector, connectorEnabled, permission, permissionLabel, permissionWarning, button) else button()
+    permission: (() -> Unit)? = null, permissionLabel: String? = null, permissionWarning: Boolean = false,
+    reportError: (String?) -> Unit = { pane.error = it },
+    followChatVisibility: Boolean = true, button: @Composable () -> Unit,
+) = key(pane, pane.shown.takeIf { followChatVisibility }, active) {
+    if (active) ActiveAttachmentMenu(
+        draft, connector, connectorEnabled, permission, permissionLabel, permissionWarning,
+        reportError, isCurrent = if (followChatVisibility) {
+            val shown = pane.shown
+            { pane.shown == shown }
+        } else ({ true }), button = button,
+    ) else button()
 }
 
 private class AttachmentPickerRequest {
@@ -315,10 +389,10 @@ private class AttachmentPickerRequest {
 
 @Composable
 private fun ActiveAttachmentMenu(
-    pane: PaneChatState, draft: ChatAttachmentDraft, connector: (() -> Unit)?, connectorEnabled: Boolean,
-    permission: (() -> Unit)?, permissionLabel: String?, permissionWarning: Boolean, button: @Composable () -> Unit,
+    draft: ChatAttachmentDraft, connector: (() -> Unit)?, connectorEnabled: Boolean,
+    permission: (() -> Unit)?, permissionLabel: String?, permissionWarning: Boolean,
+    reportError: (String?) -> Unit, isCurrent: () -> Boolean, button: @Composable () -> Unit,
 ) {
-    val shown = pane.shown
     val request = remember { AttachmentPickerRequest() }
     var managing by remember { mutableStateOf(false) }
     DisposableEffect(request) {
@@ -327,7 +401,7 @@ private fun ActiveAttachmentMenu(
             draft.closePicker()
         }
     }
-    fun current() = !request.closed && pane.shown == shown
+    fun current() = !request.closed && isCurrent()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val resolver = context.contentResolver
@@ -335,31 +409,17 @@ private fun ActiveAttachmentMenu(
     fun picked(uris: List<Uri>, camera: File? = null) {
         if (!current()) return
         if (uris.isEmpty()) {
-            discardCamera(camera)
+            discardAttachmentFile(camera)
             draft.picking = false
             return
         }
         draft.picking = true
         scope.launch {
             try {
-                pane.error = null
-                for (uri in uris) {
-                    if (draft.files.size >= MAX_CHAT_ATTACHMENTS) {
-                        pane.error = attachmentLimitProblem(draft.files.size, 0, "")
-                        break
-                    }
-                    try {
-                        val file = runInterruptible(Dispatchers.IO) { readAttachment(resolver, uri, camera) }
-                        if (!current()) break
-                        draft.add(file)?.let { pane.error = it }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        pane.error = "Couldn’t read the selected attachment."
-                    }
-                }
+                reportError(null)
+                draft.readPicked(resolver, uris, camera, ::current, reportError)
             } finally {
-                if (camera != null && draft.files.none { it.cameraFile == camera }) discardCamera(camera)
+                if (camera != null && draft.files.none { it.cameraFile == camera }) discardAttachmentFile(camera)
                 if (current()) draft.picking = false
             }
         }
@@ -387,7 +447,7 @@ private fun ActiveAttachmentMenu(
         if (!current() || draft.uploading || draft.picking) return
         val problem = attachmentLimitProblem(draft.files.size, 0, "")
         if (problem != null) {
-            pane.error = problem
+            reportError(problem)
             return
         }
         draft.picking = true
@@ -400,7 +460,7 @@ private fun ActiveAttachmentMenu(
                 if (current()) {
                     request.awaitingResult = false
                     draft.closePicker()
-                    pane.error = "Couldn’t open the attachment picker."
+                    reportError("Couldn’t open the attachment picker.")
                 }
             }
         }
@@ -433,7 +493,7 @@ private fun ActiveAttachmentMenu(
                         }
                     } finally {
                         if (!launched) {
-                            discardCamera(created)
+                            discardAttachmentFile(created)
                             if (current()) {
                                 draft.pendingCamera = null
                                 draft.picking = false

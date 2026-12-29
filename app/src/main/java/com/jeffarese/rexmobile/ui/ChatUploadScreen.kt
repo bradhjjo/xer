@@ -44,23 +44,22 @@ internal fun piEditorInput(lines: List<String>, columns: Int, hasCursor: (Int) -
     return (listOf(first.drop(2)) + editor.drop(1).map { it.drop(2) }).joinToString("\n").trim()
 }
 
-/** POSIX absolute paths, with the same backslash-space form as Rex's previous path paste.
- * Filenames are already sanitized; refuse unsupported characters in the server's home path.
- */
+/** Escape spaces and refuse paths that could be interpreted as shell syntax or input. */
+internal fun escapedUploadPath(file: UploadedChatFile): String {
+    if (!file.path.matches(safePath)) throw IOException("The upload path can’t be pasted safely.")
+    return file.path.replace(" ", "\\ ")
+}
+
 internal fun chatPasteSteps(files: List<UploadedChatFile>, draft: String, agent: String): List<ChatPasteStep> {
     val (images, regular) = files.partition { agent != "pi" && it.image }
-    fun escaped(file: UploadedChatFile): String {
-        if (!file.path.matches(safePath)) throw IOException("The upload path can’t be pasted safely.")
-        return file.path.replace(" ", "\\ ")
-    }
     val body = draft.replace("\r\n", "\n").replace('\r', '\n')
     if (body.any { it.isISOControl() && it != '\n' && it != '\t' }) throw IOException("The draft contains unsupported control characters.")
-    val paths = regular.map(::escaped)
+    val paths = regular.map(::escapedUploadPath)
     val message = body.takeUnless(String::isBlank).orEmpty()
     return buildList {
         // Paste images one path at a time so each new attachment can be verified.
         images.forEachIndexed { index, file ->
-            val path = escaped(file)
+            val path = escapedUploadPath(file)
             add(ChatPasteStep(if (agent == "claude") path else file.path, settleBeforeEnterMs = settleMs(agent)) { input, before, _ ->
                 val old = composer(before, index, agent)
                 val new = composer(input, index + 1, agent)

@@ -1,17 +1,28 @@
 package com.jeffarese.rexmobile.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.net.Uri
 import android.view.KeyEvent
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.TextRange
+import androidx.core.app.ActivityOptionsCompat
 import androidx.compose.ui.Modifier
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.unit.height
@@ -24,7 +35,11 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextInputSelection
 import androidx.test.core.app.ApplicationProvider
+import com.jeffarese.rexmobile.rex.TerminalUploadFile
+import com.jeffarese.rexmobile.rex.UploadedChatFile
+import kotlinx.coroutines.CompletableDeferred
 import com.jeffarese.rexmobile.RexMobileApp
 import com.jeffarese.rexmobile.terminal.PromptOption
 import com.jeffarese.rexmobile.terminal.ScreenInfo
@@ -36,7 +51,12 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowToast
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** The controls under a Claude session while Claude asks something, and after. */
 @RunWith(RobolectricTestRunner::class)
@@ -321,4 +341,236 @@ class InputPanelTest {
         rule.onNodeWithContentDescription("Hide Claude's controls").performClick()
         assertFalse(model.settings.claudeStripShown.value)
     }
+    private val currentPane = mutableStateOf(pane)
+    private val attachmentInfo = mutableStateOf(ScreenInfo())
+    private val attachmentControls = TerminalControls(sink, StickyModifiers())
+    private var direct by mutableStateOf(false)
+    private var covered by mutableStateOf(false)
+    private var waiting by mutableStateOf<String?>(null)
+    private val path = UploadedChatFile("/srv/user files/photo.png", true)
+
+    private fun showAttachments(
+        picker: ActivityResultRegistryOwner? = null,
+        upload: suspend (List<TerminalUploadFile>) -> List<UploadedChatFile>,
+    ) {
+        val model = ApplicationProvider.getApplicationContext<RexMobileApp>().model
+        rule.setContent {
+            RexTheme {
+                CompositionLocalProvider(
+                    LocalActivityResultRegistryOwner provides (picker ?: requireNotNull(LocalActivityResultRegistryOwner.current)),
+                ) {
+                    Box(Modifier.testTag("input")) {
+                        InputPanel(
+                            pane = currentPane.value, model = model, controls = attachmentControls, info = attachmentInfo,
+                            isClaude = false, working = false, directTyping = direct, hint = "Run a command…",
+                            onToggleTyping = { direct = !direct }, covered = covered, waiting = waiting,
+                            uploadFiles = upload,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun picked() {
+        rule.runOnIdle {
+            pane.terminalAttachments.add(ChatAttachment(Uri.parse("content://example/photo"), "photo.png", 12, true))
+        }
+        rule.onNodeWithContentDescription("Cancel upload").assertIsDisplayed()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun uploadedPathsReplaceTheCurrentSelectionAndMoveTheCaret() {
+        val result = CompletableDeferred<List<UploadedChatFile>>()
+        pane.terminalDraft = "before old after"
+        showAttachments { result.await() }
+        picked()
+        val message = rule.onNodeWithContentDescription("Message")
+        message.performTextInputSelection(TextRange(7, 10))
+        message.performTextInput("new")
+        message.performTextInputSelection(TextRange(10, 6))
+        result.complete(listOf(path, UploadedChatFile("/srv/note.txt", false)))
+        rule.onNodeWithContentDescription("Attach files").assertIsDisplayed()
+        message.performTextInput("more")
+        assertEquals("before /srv/user\\ files/photo.png /srv/note.txt more after", pane.terminalDraft)
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test
+    fun uploadFollowsTypingModeAndPastesEachPathWithAPlainSpace() {
+        val result = CompletableDeferred<List<UploadedChatFile>>()
+        showAttachments { result.await() }
+        val input = rule.onNodeWithTag("input")
+        val height = input.getUnclippedBoundsInRoot().height
+        picked()
+        assertEquals(height, input.getUnclippedBoundsInRoot().height)
+        rule.onNodeWithContentDescription("Type straight into the terminal").performClick()
+        assertEquals(height, input.getUnclippedBoundsInRoot().height)
+        rule.onNodeWithContentDescription("Cancel upload").assertIsDisplayed()
+        attachmentControls.modifiers.ctrl = true
+        attachmentControls.modifiers.lock(StickyKey.ALT)
+        result.complete(listOf(path, UploadedChatFile("/srv/note.txt", false)))
+        rule.onNodeWithContentDescription("Attach files").assertIsDisplayed()
+        assertEquals(listOf("paste /srv/user\\ files/photo.png", "bytes 32", "paste /srv/note.txt", "bytes 32"), sent)
+        assertTrue(attachmentControls.modifiers.ctrl)
+        assertTrue(attachmentControls.modifiers.isLocked(StickyKey.ALT))
+        assertEquals("", pane.terminalDraft)
+    }
+
+    @Test
+    fun directTypingSavesUploadedPathsWhenAMenuOpens() {
+        val result = CompletableDeferred<List<UploadedChatFile>>()
+        direct = true
+        showAttachments { result.await() }
+        picked()
+        rule.runOnIdle { attachmentInfo.value = ScreenInfo(prompt = permission) }
+        result.complete(listOf(path))
+        rule.onNodeWithContentDescription("Attach files").assertIsNotEnabled()
+        rule.onNodeWithContentDescription("Use the message box").performClick()
+        rule.onNodeWithContentDescription("Attach files").assertIsEnabled()
+        assertEquals("/srv/user\\ files/photo.png ", pane.terminalDraft)
+        assertEquals("Uploaded paths are in the message box.", ShadowToast.getTextOfLatestToast())
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test
+    fun openingChatDoesNotCancelTheUploadAndPathsGoToTheMessageBox() {
+        val result = CompletableDeferred<List<UploadedChatFile>>()
+        direct = true
+        showAttachments { result.await() }
+        picked()
+        rule.runOnIdle { pane.shown = true; covered = true }
+        rule.waitForIdle()
+        result.complete(listOf(path))
+        rule.waitForIdle()
+        assertEquals("/srv/user\\ files/photo.png ", pane.terminalDraft)
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test
+    fun unsafePathInABatchLeavesTheDraftAndTerminalAlone() {
+        val result = CompletableDeferred<List<UploadedChatFile>>()
+        direct = true
+        showAttachments { result.await() }
+        picked()
+        result.complete(listOf(path, UploadedChatFile("/srv/unsafe;name", false)))
+        rule.onNodeWithContentDescription("Attach files").assertIsEnabled()
+        assertEquals("The upload path can’t be pasted safely.", ShadowToast.getTextOfLatestToast())
+        assertTrue(sent.isEmpty())
+        assertEquals("", pane.terminalDraft)
+        assertTrue(pane.terminalAttachments.files.isEmpty())
+    }
+
+    @Test
+    fun uploadFailureShowsTheReasonAndClearsOnlyTheTerminalAttachments() {
+        val result = CompletableDeferred<List<UploadedChatFile>>()
+        val chatFile = ChatAttachment(Uri.parse("content://example/chat"), "chat.txt", 12, false)
+        pane.attachments.add(chatFile)
+        showAttachments { result.await() }
+        picked()
+        result.completeExceptionally(IOException("Upload failed."))
+        rule.onNodeWithContentDescription("Attach files").assertIsEnabled()
+        assertEquals("Upload failed.", ShadowToast.getTextOfLatestToast())
+        assertEquals(listOf(chatFile), pane.attachments.files)
+        assertTrue(pane.terminalAttachments.files.isEmpty())
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test
+    fun cancelUploadDiscardsCameraFile() {
+        val result = CompletableDeferred<List<UploadedChatFile>>()
+        val camera = File.createTempFile("Photo-", ".jpg", ApplicationProvider.getApplicationContext<RexMobileApp>().cacheDir)
+        var cancelled = false
+        showAttachments { try { result.await() } finally { cancelled = true } }
+        rule.runOnIdle {
+            pane.terminalAttachments.add(ChatAttachment(Uri.parse("content://example/photo"), "photo.png", 12, true, camera))
+        }
+        rule.onNodeWithContentDescription("Cancel upload").performClick()
+        rule.onNodeWithContentDescription("Attach files").assertIsEnabled()
+        rule.waitUntil { !camera.exists() }
+        assertTrue(cancelled)
+        assertTrue(pane.terminalAttachments.files.isEmpty())
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test
+    fun leavingThePaneCancelsItsUpload() {
+        val result = CompletableDeferred<List<UploadedChatFile>>()
+        var cancelled = false
+        showAttachments { try { result.await() } finally { cancelled = true } }
+        picked()
+        val other = PaneChatState().apply { terminalDraft = "different pane" }
+        rule.runOnIdle { currentPane.value = other }
+        rule.onNodeWithContentDescription("Attach files").assertIsEnabled()
+        assertTrue(cancelled)
+        assertEquals("different pane", other.terminalDraft)
+        assertTrue(pane.terminalAttachments.files.isEmpty())
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test
+    fun pasteKeyUploadsAContentUriAndStillPastesText() {
+        val context = ApplicationProvider.getApplicationContext<RexMobileApp>()
+        val uri = Uri.parse("content://example/clipboard")
+        val granted = AtomicBoolean(true)
+        shadowOf(context.contentResolver).registerInputStreamSupplier(uri) {
+            if (!granted.get()) throw SecurityException("Clipboard grant expired")
+            "sample".byteInputStream()
+        }
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        direct = true
+        showAttachments { files ->
+            granted.set(false)
+            assertEquals("sample", files.single().open().bufferedReader().use { it.readText() })
+            listOf(path)
+        }
+        val paste = rule.onNodeWithContentDescription("Paste").performScrollTo()
+        clipboard.setPrimaryClip(ClipData.newRawUri("file", uri))
+        paste.performClick()
+        rule.waitUntil(5_000) { sent.size == 2 }
+        clipboard.setPrimaryClip(ClipData.newPlainText("text", "hello"))
+        paste.performClick()
+        assertEquals(listOf("paste /srv/user\\ files/photo.png", "bytes 32", "paste hello"), sent)
+    }
+
+    @Test
+    fun filePickerResultSurvivesMovingTheAttachButton() {
+        val context = ApplicationProvider.getApplicationContext<RexMobileApp>()
+        val uri = Uri.parse("content://example/picker")
+        shadowOf(context.contentResolver).registerInputStreamSupplier(uri) { "picked file".byteInputStream() }
+        var request = 0
+        val picker = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(
+                    requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?,
+                ) {
+                    request = requestCode
+                }
+            }
+        }
+        showAttachments(picker) { files ->
+            assertEquals("picked file", files.single().open().bufferedReader().use { it.readText() })
+            listOf(path)
+        }
+        rule.onNodeWithContentDescription("Attach files").performClick()
+        rule.onNodeWithText("Files").performClick()
+        rule.onNodeWithContentDescription("Attach files").assertIsNotEnabled()
+        rule.onNodeWithContentDescription("Type straight into the terminal").performClick()
+        rule.runOnIdle { assertTrue(picker.activityResultRegistry.dispatchResult(request, listOf(uri))) }
+        rule.waitUntil(5_000) { sent.size == 2 }
+        assertEquals(listOf("paste /srv/user\\ files/photo.png", "bytes 32"), sent)
+    }
+
+    @Test
+    fun attachMenuIsAvailableInTheMessageBoxDuringAPrompt() {
+        attachmentInfo.value = ScreenInfo(prompt = permission)
+        waiting = "Waiting for the connection…"
+        showAttachments { error("No files picked") }
+        val attach = rule.onNodeWithContentDescription("Attach files").assertIsNotEnabled()
+        rule.runOnIdle { waiting = null }
+        attach.assertIsEnabled().performClick()
+        for (action in listOf("Camera", "Photos", "Files")) rule.onNodeWithText(action).assertIsDisplayed()
+    }
+
 }

@@ -35,13 +35,14 @@ internal class PaneChatStore {
 
     /** Snapshot on main before an IO scan so photos retained by other panes aren't treated as orphans. */
     fun retainedCameraFiles(): Set<File> = buildSet {
-        fun retain(pane: PaneChatState) {
-            val draft = pane.attachments
+        fun retain(draft: ChatAttachmentDraft) {
             for (attachment in draft.files) attachment.cameraFile?.let { add(it) }
             draft.pendingCamera?.let { add(it) }
         }
-        panes.values.forEach(::retain)
-        outgoing.keys.forEach(::retain)
+        for (pane in panes.values.asSequence() + outgoing.keys.asSequence()) {
+            retain(pane.attachments)
+            retain(pane.terminalAttachments)
+        }
     }
 }
 
@@ -77,6 +78,7 @@ internal class PaneChatState(val store: PaneChatStore? = null) {
     var claudeModel: String? = null
     var claudeEffort: String? = null
     val attachments = ChatAttachmentDraft()
+    val terminalAttachments = ChatAttachmentDraft()
     val sideChats = SideChats()
     var error by mutableStateOf<String?>(null)
     var unsupportedFor by mutableStateOf<Pair<String?, String>?>(null)

@@ -23,6 +23,7 @@ import com.jeffarese.rexmobile.terminal.emulator.TextStyle
 import com.jeffarese.rexmobile.terminal.view.TerminalRenderer
 import com.jeffarese.rexmobile.terminal.view.TerminalView
 import com.jeffarese.rexmobile.terminal.view.TerminalViewClient
+import com.jeffarese.rexmobile.ui.StickyModifiers
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
@@ -225,10 +226,17 @@ class TerminalViewport(context: Context, private val typeface: Typeface, private
     /** Glide back to the live screen, stopping any fling. */
     fun scrollToBottom() = terminalView.scrollToBottom()
 
-    /** Sticky modifiers from the key bar, used once by the next typed key. */
-    var stickyShift = false
-    var stickyCtrl = false
-    var stickyAlt = false
+    /** Share the key bar's modifiers so locked keys stay held when the keyboard consumes a key. */
+    internal val modifiers = StickyModifiers()
+    var stickyShift: Boolean
+        get() = modifiers.shift
+        set(value) { modifiers.shift = value }
+    var stickyCtrl: Boolean
+        get() = modifiers.ctrl
+        set(value) { modifiers.ctrl = value }
+    var stickyAlt: Boolean
+        get() = modifiers.alt
+        set(value) { modifiers.alt = value }
     var onModifiersConsumed: () -> Unit = {}
 
     private val minText = sp(MIN_TEXT_SP)
@@ -551,7 +559,7 @@ class TerminalViewport(context: Context, private val typeface: Typeface, private
             onTyped()
             val send = onRemoteKey ?: return false
             if (keyCode != KeyEvent.KEYCODE_ESCAPE) return false
-            // Read both sticky modifiers, so they are used up by this key even when the keyboard's are held.
+            // Read the sticky modifiers even if the hardware keyboard also holds them.
             val ctrl = readControlKey() or e.isCtrlPressed
             val alt = readAltKey() or e.isAltPressed
             terminalView.jumpToBottom()
@@ -584,10 +592,8 @@ class TerminalViewport(context: Context, private val typeface: Typeface, private
         }
 
         private fun consume() {
-            post {
-                stickyShift = false
-                stickyCtrl = false
-                stickyAlt = false
+            if (modifiers.oneShotArmed) post {
+                modifiers.clear()
                 onModifiersConsumed()
             }
         }

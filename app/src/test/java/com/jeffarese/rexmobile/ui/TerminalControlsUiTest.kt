@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.click
@@ -19,6 +20,10 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -505,4 +510,132 @@ class TerminalControlsUiTest {
         assertEquals(listOf("key ${KeyEvent.KEYCODE_ESCAPE}"), sink.sent)
         assertEquals(before, shadowOf(view).lastHapticFeedbackPerformed())
     }
+    @Test
+    fun directBarShowsTwelveKeysInOrderedColumnsAtPhoneWidth() {
+        rule.setContent {
+            RexTheme {
+                Box(Modifier.testTag("bar")) {
+                    KeyBar(
+                        controls, directTyping = true, onPaste = {}, onToggleTyping = {}, onToggleStrip = {},
+                        attach = { Spacer(Modifier.height(44.dp)) },
+                    )
+                }
+            }
+        }
+        val bar = rule.onNodeWithTag("bar").getUnclippedBoundsInRoot()
+        assertEquals(100.dp, bar.bottom - bar.top)
+        val order = listOf("esc", "^C", "↑", "↓", "←", "→", "⏎", "tab", "⇧⇥", "⌫", "⇧", "ctrl")
+        val strip = rule.onNodeWithContentDescription("Show Claude's controls").getUnclippedBoundsInRoot()
+        val bounds = order.map { label ->
+            rule.onNodeWithText(label).assertIsDisplayed().getUnclippedBoundsInRoot().also { assertTrue(it.right <= strip.left) }
+        }
+        for ((top, bottom) in bounds.chunked(2)) {
+            assertEquals(top.left, bottom.left)
+            assertEquals(top.right, bottom.right)
+            assertTrue(top.bottom <= bottom.top)
+        }
+        assertEquals(bounds, bounds.sortedWith(compareBy({ it.left }, { it.top })))
+        for ((index, label) in order.withIndex()) {
+            rule.onNodeWithText(label).assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.TraversalIndex, index - KEY_BAR_IDS.size.toFloat()),
+            )
+        }
+    }
+
+    @Test
+    fun holdingCtrlLocksItUntilTappedAndComposerUsesTheLock() {
+        rule.setContent {
+            RexTheme {
+                Column {
+                    KeyBar(controls, directTyping = true, onPaste = {}, onToggleTyping = {})
+                    var draft by remember { mutableStateOf(TextFieldValue()) }
+                    Composer(draft, { draft = it }, "", false, controls, onSend = {})
+                }
+            }
+        }
+        val ctrl = rule.onNodeWithText("ctrl").assertIsOff()
+        rule.mainClock.autoAdvance = false
+        ctrl.performTouchInput { down(center) }
+        rule.mainClock.advanceTimeBy(650)
+        ctrl.performTouchInput { up() }
+        rule.mainClock.autoAdvance = true
+        val locked = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Locked")
+        ctrl.assertIsOn().assert(locked)
+        val box = rule.onNodeWithContentDescription("Message")
+        box.performTextInput("c")
+        box.performTextInput("d")
+        rule.onNodeWithContentDescription("Up").performClick()
+        ctrl.assertIsOn().performClick()
+        ctrl.assertIsOff()
+        box.performTextInput("x")
+        box.assertTextEquals("x")
+        assertEquals(listOf("bytes 3", "bytes 4", "key ${KeyEvent.KEYCODE_DPAD_UP} ctrl"), sink.sent)
+
+        ctrl.performSemanticsAction(SemanticsActions.OnLongClick)
+        ctrl.assert(locked)
+    }
+
+    @Test
+    fun swipeUpSendsTheHiddenSecondaryKeyOnceAndMovingBackCancels() {
+        rule.setContent {
+            RexTheme { KeyBar(controls, directTyping = true, onPaste = {}, onToggleTyping = {}, keys = KEY_BAR_IDS - "pgup") }
+        }
+        val upKey = rule.onNodeWithContentDescription("Up")
+        rule.onNodeWithText("ctrl").performClick()
+        rule.mainClock.autoAdvance = false
+        upKey.performTouchInput {
+            down(center)
+            moveTo(center - Offset(0f, 20.dp.toPx()))
+        }
+        rule.mainClock.advanceTimeBy(550)
+        assertTrue(sink.sent.isEmpty())
+        upKey.performTouchInput { up() }
+        rule.mainClock.autoAdvance = true
+        assertEquals(listOf("key ${KeyEvent.KEYCODE_PAGE_UP} ctrl"), sink.sent)
+        upKey.performTouchInput {
+            down(center)
+            moveTo(center - Offset(0f, 20.dp.toPx()))
+            moveTo(center)
+            up()
+        }
+        assertEquals(1, sink.sent.size)
+        val alternate = upKey.fetchSemanticsNode().config[SemanticsActions.CustomActions].single()
+        rule.runOnIdle { assertTrue(alternate.action()) }
+        assertEquals("key ${KeyEvent.KEYCODE_PAGE_UP}", sink.sent.last())
+    }
+
+    @Test
+    fun draggingAcrossASwipeKeyScrollsWithoutSendingInput() {
+        rule.setContent { RexTheme { KeyBar(controls, directTyping = true, onPaste = {}, onToggleTyping = {}) } }
+        val left = rule.onNodeWithContentDescription("Left")
+        val before = left.getUnclippedBoundsInRoot().left
+        left.performTouchInput { swipe(center, center - Offset(60.dp.toPx(), 5.dp.toPx())) }
+        assertTrue(left.getUnclippedBoundsInRoot().left < before)
+        assertTrue(sink.sent.isEmpty())
+    }
+
+    @Test
+    fun tappingPasteAfterScrollingTheDirectBar() {
+        var pasted = 0
+        rule.setContent { RexTheme { KeyBar(controls, directTyping = true, onPaste = { pasted++ }, onToggleTyping = {}) } }
+        rule.onNodeWithContentDescription("Paste").performScrollTo().performClick()
+        assertEquals(1, pasted)
+    }
+
+    @Test
+    fun movingUpAfterRepeatStartsKeepsRepeatingTheMainKey() {
+        rule.setContent { RexTheme { KeyBar(controls, directTyping = true, onPaste = {}, onToggleTyping = {}) } }
+        val downKey = rule.onNodeWithContentDescription("Down")
+        rule.mainClock.autoAdvance = false
+        downKey.performTouchInput { down(center) }
+        rule.mainClock.advanceTimeBy(500)
+        val count = sink.sent.size
+        assertTrue(count > 0)
+        downKey.performTouchInput { moveTo(center - Offset(0f, 20.dp.toPx())) }
+        rule.mainClock.advanceTimeBy(150)
+        assertTrue(sink.sent.size > count)
+        downKey.performTouchInput { up() }
+        assertTrue(sink.sent.all { it == "key ${KeyEvent.KEYCODE_DPAD_DOWN}" })
+    }
+
 }

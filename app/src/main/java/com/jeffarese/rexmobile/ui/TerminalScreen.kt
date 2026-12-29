@@ -51,7 +51,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -346,19 +345,11 @@ internal fun TerminalScreen(
     }
     LaunchedEffect(blockId, state.blocks[blockId]?.unseen) { blockId?.let { conn.markSeen(it) } }
 
-    val modifiers = remember { StickyModifiers() }
-    viewport.onModifiersConsumed = { modifiers.clear() }
+    val modifiers = viewport.modifiers
     viewport.onTap = { if (active && directTyping && !chatShown) viewport.showKeyboard() }
     // Esc from a hardware keyboard goes to the server as a key, encoded for the program's keyboard mode.
     viewport.onRemoteKey = terminal?.let { t ->
         { key: RemoteKey -> if (active && !chatShown && !paneSwitch.inputBlocked) t.sendKey(key) }
-    }
-    LaunchedEffect(modifiers) {
-        snapshotFlow { Triple(modifiers.shift, modifiers.ctrl, modifiers.alt) }.collect { (s, c, a) ->
-            viewport.stickyShift = s
-            viewport.stickyCtrl = c
-            viewport.stickyAlt = a
-        }
     }
     val composerFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -658,10 +649,6 @@ internal fun TerminalScreen(
                     agentPane -> "Message ${displayProgram(meta).ifBlank { "the agent" }}…"
                     else -> "Run a command…"
                 },
-                onPaste = {
-                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.let(controls::paste)
-                },
                 onToggleTyping = { directTyping = !directTyping },
                 overlay = commandsOverlay,
                 waiting = waiting,
@@ -670,6 +657,7 @@ internal fun TerminalScreen(
                 onTyped = touched,
                 covered = chatShown,
                 modeBounds = chatPane?.modeBounds,
+                uploadFiles = if (active && chatPane != null) ({ files -> conn.uploadChatFiles(sid, files) }) else null,
             )
         }, curtain = {
             if (chatPane != null && chat != null) key(chatPane) {

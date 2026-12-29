@@ -82,6 +82,7 @@ fun Composer(
     shell: Boolean = false,
     focusRequester: FocusRequester? = null,
     inputEnabled: Boolean = true,
+    attach: (@Composable () -> Unit)? = null,
 ) {
     val haptic = LocalHapticFeedback.current
     val haptics = rememberViewHaptics()
@@ -103,6 +104,10 @@ fun Composer(
         Modifier.fillMaxWidth().padding(start = 10.dp, end = 6.dp, bottom = 8.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
+        if (attach != null) {
+            attach()
+            Spacer(Modifier.width(6.dp))
+        }
         Box(
             Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(22.dp)).background(Rex.bg)
                 .border(0.5.dp, Rex.divider, RoundedCornerShape(22.dp)).padding(horizontal = 16.dp, vertical = 11.dp),

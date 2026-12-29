@@ -39,21 +39,47 @@ interface TerminalSink {
     fun answerOwn(prompt: ScreenPrompt, text: String): Deferred<AnswerDelivery>? = null
 }
 
-/**
- * The key bar's sticky shift, ctrl and alt: a tap arms one, and the next key or typed character uses
- * it up. Shift is for the keys a phone keyboard has no shift for, such as Shift+Left or Shift+Tab.
- */
+internal enum class StickyKey { SHIFT, CTRL, ALT }
+
+/** A tap arms a modifier for one key. A hold keeps it on until the next tap. */
 @Stable
 class StickyModifiers {
-    var shift by mutableStateOf(false)
-    var ctrl by mutableStateOf(false)
-    var alt by mutableStateOf(false)
-    val armed: Boolean get() = shift || ctrl || alt
+    private var active by mutableStateOf(emptySet<StickyKey>())
+    private var locked by mutableStateOf(emptySet<StickyKey>())
+
+    var shift: Boolean
+        get() = isActive(StickyKey.SHIFT)
+        set(value) = set(StickyKey.SHIFT, value)
+    var ctrl: Boolean
+        get() = isActive(StickyKey.CTRL)
+        set(value) = set(StickyKey.CTRL, value)
+    var alt: Boolean
+        get() = isActive(StickyKey.ALT)
+        set(value) = set(StickyKey.ALT, value)
+    val armed: Boolean get() = active.isNotEmpty()
+    internal val oneShotArmed: Boolean get() = active != locked
+
+    internal fun isActive(key: StickyKey) = key in active
+
+    internal fun isLocked(key: StickyKey) = key in locked
+
+    internal fun tap(key: StickyKey) = set(key, !isActive(key))
+
+    internal fun lock(key: StickyKey) {
+        active = active + key
+        locked = locked + key
+    }
 
     fun clear() {
-        shift = false
-        ctrl = false
-        alt = false
+        active = locked
+    }
+
+    private fun set(key: StickyKey, enabled: Boolean) {
+        if (enabled) active = active + key
+        else {
+            active = active - key
+            locked = locked - key
+        }
     }
 }
 
@@ -87,6 +113,14 @@ class TerminalControls internal constructor(
     }
 
     fun paste(text: String) = sink.paste(text)
+
+    /** Give the program each attachment as a separate paste, then type a plain space. */
+    internal fun pasteAttachmentPaths(paths: List<String>) {
+        for (path in paths) {
+            sink.paste(path)
+            sink.bytes(byteArrayOf(0x20))
+        }
+    }
 
     /** Esc, which stops Claude Code's turn. */
     fun interrupt() = sink.key(KeyEvent.KEYCODE_ESCAPE)

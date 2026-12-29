@@ -8,6 +8,7 @@ import android.view.inputmethod.EditorInfo
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import com.jeffarese.rexmobile.terminal.view.TestSession
+import com.jeffarese.rexmobile.ui.StickyKey
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -125,6 +126,18 @@ class TerminalViewportTypingTest {
         viewport.stickyAlt = true
         commit("b")
         assertEquals("\u0003c\u001b[99;5u\u001b[98;3u", typed)
+    }
+
+    @Test
+    fun lockedModifiersStayHeldAcrossHardwareAndSoftKeyboardInput() {
+        viewport.modifiers.lock(StickyKey.CTRL)
+        viewport.stickyAlt = true
+        commit("c")
+        press(KeyEvent.KEYCODE_D)
+        commit("c")
+        viewport.modifiers.tap(StickyKey.CTRL)
+        commit("c")
+        assertEquals("\u001b\u0003\u0004\u0003c", typed)
     }
 
     @Test
