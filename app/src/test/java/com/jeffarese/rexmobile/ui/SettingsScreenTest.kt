@@ -1,6 +1,7 @@
 package com.jeffarese.rexmobile.ui
 
 import android.os.Looper
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.test.assertIsDisplayed
@@ -9,6 +10,7 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -18,6 +20,8 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.jeffarese.rexmobile.RexMobileApp
 import androidx.compose.ui.graphics.Color
@@ -35,6 +39,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w411dp-h914dp-xxhdpi")
@@ -71,6 +76,59 @@ class SettingsScreenTest {
         assertEquals(listOf("^C", "esc"), settings.shownKeys(KEY_BAR_IDS).take(2))
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Reset to the defaults"))
         rule.onNodeWithText("Reset to the defaults").performClick()
+        assertEquals(KEY_BAR_IDS, settings.shownKeys(KEY_BAR_IDS))
+    }
+
+    // Drawn for real: the stand-in graphics take no touches on a row with only its top corners rounded.
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun aKeyIsDraggedToItsPlace() {
+        show()
+        scrollTo("Keys").performClick()
+        // Down past three rows, and a little back without changing places again.
+        rule.onNodeWithTag("drag:esc").performTouchInput {
+            down(center)
+            repeat(34) { moveBy(Offset(0f, 5.dp.toPx())) }
+            moveBy(Offset(0f, -4.dp.toPx()))
+        }
+        // Nothing is saved until the key is dropped.
+        assertEquals(KEY_BAR_IDS, settings.shownKeys(KEY_BAR_IDS))
+        rule.onNodeWithTag("drag:esc").performTouchInput { up() }
+        rule.waitForIdle()
+        assertEquals(listOf("^C", "end", "↑", "esc", "↓"), settings.shownKeys(KEY_BAR_IDS).take(5))
+        assertEquals(KEY_BAR_IDS.toSet(), settings.shownKeys(KEY_BAR_IDS).toSet())
+        // Back up to the top, and the arrows go on from the order the drag left.
+        rule.onNodeWithTag("drag:esc").performTouchInput {
+            down(center)
+            repeat(40) { moveBy(Offset(0f, -5.dp.toPx())) }
+        }
+        rule.onNodeWithTag("drag:esc").performTouchInput { up() }
+        rule.waitForIdle()
+        assertEquals(KEY_BAR_IDS, settings.shownKeys(KEY_BAR_IDS))
+        rule.onNodeWithContentDescription("Move esc  ·  Escape down").performClick()
+        assertEquals(listOf("^C", "esc"), settings.shownKeys(KEY_BAR_IDS).take(2))
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun aKeyHeldAtAnEndScrollsTheListThere() {
+        show()
+        scrollTo("Keys").performClick()
+        rule.onNodeWithTag("drag:esc").performTouchInput {
+            down(center)
+            repeat(80) { moveBy(Offset(0f, 12.dp.toPx())) }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("drag:esc").performTouchInput { up() }
+        rule.waitForIdle()
+        assertEquals(KEY_BAR_IDS.drop(1) + "esc", settings.shownKeys(KEY_BAR_IDS))
+        rule.onNodeWithTag("drag:esc").performTouchInput {
+            down(center)
+            repeat(80) { moveBy(Offset(0f, -12.dp.toPx())) }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("drag:esc").performTouchInput { up() }
+        rule.waitForIdle()
         assertEquals(KEY_BAR_IDS, settings.shownKeys(KEY_BAR_IDS))
     }
 
